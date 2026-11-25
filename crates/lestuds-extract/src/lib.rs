@@ -12,3 +12,7 @@
         clippy::indexing_slicing
     )
 )]
+
+mod html;
+
+pub use html::{extract_html, ExtractError, Extracted};

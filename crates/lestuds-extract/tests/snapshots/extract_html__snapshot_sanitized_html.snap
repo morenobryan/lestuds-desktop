@@ -1,0 +1,7 @@
+---
+source: crates/lestuds-extract/tests/extract_html.rs
+expression: e.html
+---
+<p>This is the first paragraph of the article. It describes the shape of a fleeting moment — a curve caught between breaths.</p><p>This is the second paragraph. It carries the argument forward with care and patience.</p><pre><code>fn main() {
+    println!("hello");
+}</code></pre><img alt="A diagram" src="https://example.com/img/diagram.png"><p>Read more at <a href="https://example.com/other">the other page</a>.</p>

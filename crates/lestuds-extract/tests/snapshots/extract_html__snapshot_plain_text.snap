@@ -1,0 +1,5 @@
+---
+source: crates/lestuds-extract/tests/extract_html.rs
+expression: e.text
+---
+This is the first paragraph of the article. It describes the shape of a fleeting moment — a curve caught between breaths. This is the second paragraph. It carries the argument forward with care and patience. fn main() { println!("hello"); } Read more at the other page.
