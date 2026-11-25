@@ -1,0 +1,473 @@
+//! Integration tests for item persistence, filtering, keyset pagination and
+//! lane ordering.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use lestuds_core::{
+    ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind,
+};
+use lestuds_store::{InsertOutcome, ItemFilter, Store, StoreError};
+use rusqlite::Connection;
+use time::OffsetDateTime;
+
+fn migrated_store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    store.migrate().expect("migrate");
+    (dir, store)
+}
+
+fn ts(secs: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(secs).expect("timestamp")
+}
+
+/// Insert a section so that items can reference it (foreign keys are ON).
+fn insert_section(store: &Store, id: SectionId, name: &str, position: i32) {
+    let section = Section {
+        id,
+        name: name.to_string(),
+        kind: SectionKind::Evergreen,
+        position,
+        is_focus: false,
+    };
+    store.insert_section(&section).expect("insert section");
+}
+
+/// Build a manual inbox item with the given id and `updated_at`; every other
+/// field takes a benign default that tests override as needed.
+fn make_item(id: ItemId, updated_at: OffsetDateTime) -> Item {
+    Item {
+        id,
+        url: None,
+        title: format!("item-{id}"),
+        byline: None,
+        site: None,
+        medium: Medium::Project,
+        section_id: None,
+        est_minutes: None,
+        total_minutes: None,
+        state: ItemState::Inbox,
+        priority: 1.0,
+        progress: 0.0,
+        position_hint: None,
+        total_pages: None,
+        snoozed_until: None,
+        extraction_status: ExtractionStatus::Pending,
+        word_count: None,
+        notes: None,
+        added_at: updated_at,
+        last_opened_at: None,
+        started_at: None,
+        finished_at: None,
+        updated_at,
+    }
+}
+
+#[test]
+fn duplicate_url_key_returns_existing_id() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let mut first = make_item(ItemId::new(), now);
+    first.url = Some("https://example.com/articles/one".to_string());
+    first.medium = Medium::Article;
+
+    assert_eq!(
+        store.insert_item(&first).expect("first"),
+        InsertOutcome::Created
+    );
+
+    // A tracking-parameter variant canonicalizes to the same key and collides.
+    let mut second = make_item(ItemId::new(), now);
+    second.url = Some("https://example.com/articles/one?utm_source=twitter&fbclid=abc".to_string());
+    second.medium = Medium::Article;
+
+    assert_eq!(
+        store.insert_item(&second).expect("duplicate"),
+        InsertOutcome::Duplicate(first.id)
+    );
+
+    // Only one row was ever written.
+    let listed = store.list_items(&ItemFilter::default()).expect("list");
+    assert_eq!(listed.items.len(), 1);
+}
+
+#[test]
+fn manual_items_without_url_never_collide() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let a = make_item(ItemId::new(), now);
+    let b = make_item(ItemId::new(), now);
+
+    assert_eq!(store.insert_item(&a).expect("a"), InsertOutcome::Created);
+    assert_eq!(store.insert_item(&b).expect("b"), InsertOutcome::Created);
+}
+
+#[test]
+fn malformed_url_is_rejected() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let mut it = make_item(ItemId::new(), now);
+    it.url = Some("not a url".to_string());
+    it.medium = Medium::Article;
+
+    let err = store.insert_item(&it).expect_err("malformed url");
+    assert!(matches!(err, StoreError::InvalidUrl(_)));
+}
+
+#[test]
+fn list_orders_by_updated_at_desc_and_pages_with_cursor() {
+    let (_dir, store) = migrated_store();
+
+    let mut items = Vec::new();
+    for i in 0..5 {
+        let it = make_item(ItemId::new(), ts(1_700_000_000 + i));
+        store.insert_item(&it).expect("insert");
+        items.push(it);
+    }
+
+    let page1 = store
+        .list_items(&ItemFilter {
+            limit: 2,
+            ..ItemFilter::default()
+        })
+        .expect("page1");
+    assert_eq!(page1.items.len(), 2);
+    assert_eq!(page1.items[0].id, items[4].id);
+    assert_eq!(page1.items[1].id, items[3].id);
+    assert!(page1.next.is_some());
+
+    let page2 = store
+        .list_items(&ItemFilter {
+            limit: 2,
+            cursor: page1.next,
+            ..ItemFilter::default()
+        })
+        .expect("page2");
+    assert_eq!(page2.items.len(), 2);
+    assert_eq!(page2.items[0].id, items[2].id);
+    assert_eq!(page2.items[1].id, items[1].id);
+    assert!(page2.next.is_some());
+
+    let page3 = store
+        .list_items(&ItemFilter {
+            limit: 2,
+            cursor: page2.next,
+            ..ItemFilter::default()
+        })
+        .expect("page3");
+    assert_eq!(page3.items.len(), 1);
+    assert_eq!(page3.items[0].id, items[0].id);
+    assert!(page3.next.is_none());
+}
+
+#[test]
+fn pagination_combines_with_filters() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+
+    let mut queued = Vec::new();
+    for i in 0..4 {
+        let mut it = make_item(ItemId::new(), ts(1_700_000_000 + i));
+        it.section_id = Some(sec);
+        it.state = ItemState::Queued;
+        store.insert_item(&it).expect("insert");
+        queued.push(it);
+    }
+    // A newer inbox item that the `state` filter must exclude.
+    let inbox = make_item(ItemId::new(), ts(1_700_000_100));
+    store.insert_item(&inbox).expect("insert");
+
+    let base = ItemFilter {
+        state: Some(ItemState::Queued),
+        limit: 2,
+        ..ItemFilter::default()
+    };
+
+    let page1 = store.list_items(&base).expect("page1");
+    assert_eq!(page1.items.len(), 2);
+    assert_eq!(page1.items[0].id, queued[3].id);
+    assert_eq!(page1.items[1].id, queued[2].id);
+    assert!(page1.next.is_some());
+
+    // Cursor + state filter combined: this is where a cursor clause that used
+    // explicit `?N` placeholders would collide with the filter's `?`.
+    let page2 = store
+        .list_items(&ItemFilter {
+            cursor: page1.next,
+            ..base
+        })
+        .expect("page2");
+    assert_eq!(page2.items.len(), 2);
+    assert_eq!(page2.items[0].id, queued[1].id);
+    assert_eq!(page2.items[1].id, queued[0].id);
+    assert!(page2.next.is_none());
+}
+
+#[test]
+fn list_filters_by_state_and_section() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let sec_a = SectionId::new();
+    let sec_b = SectionId::new();
+    insert_section(&store, sec_a, "Alpha", 0);
+    insert_section(&store, sec_b, "Beta", 1);
+
+    let mut a_queued = make_item(ItemId::new(), now);
+    a_queued.section_id = Some(sec_a);
+    a_queued.state = ItemState::Queued;
+
+    let mut a_reading = make_item(ItemId::new(), now);
+    a_reading.section_id = Some(sec_a);
+    a_reading.state = ItemState::Reading;
+
+    let mut b_queued = make_item(ItemId::new(), now);
+    b_queued.section_id = Some(sec_b);
+    b_queued.state = ItemState::Queued;
+
+    let inbox = make_item(ItemId::new(), now);
+
+    for it in [&a_queued, &a_reading, &b_queued, &inbox] {
+        store.insert_item(it).expect("insert");
+    }
+
+    let queued = store
+        .list_items(&ItemFilter {
+            state: Some(ItemState::Queued),
+            ..ItemFilter::default()
+        })
+        .expect("queued");
+    assert_eq!(queued.items.len(), 2);
+
+    let in_sec_a = store
+        .list_items(&ItemFilter {
+            section: Some(sec_a),
+            ..ItemFilter::default()
+        })
+        .expect("sec_a");
+    assert_eq!(in_sec_a.items.len(), 2);
+
+    let both = store
+        .list_items(&ItemFilter {
+            state: Some(ItemState::Queued),
+            section: Some(sec_a),
+            ..ItemFilter::default()
+        })
+        .expect("both");
+    assert_eq!(both.items.len(), 1);
+    assert_eq!(both.items[0].id, a_queued.id);
+}
+
+#[test]
+fn since_returns_only_newer_items() {
+    let (_dir, store) = migrated_store();
+
+    for i in 0..3 {
+        let it = make_item(ItemId::new(), ts(1_700_000_000 + i));
+        store.insert_item(&it).expect("insert");
+    }
+
+    let page = store
+        .list_items(&ItemFilter {
+            since: Some(ts(1_700_000_001)),
+            ..ItemFilter::default()
+        })
+        .expect("since");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].updated_at, ts(1_700_000_002));
+}
+
+#[test]
+fn lane_items_orders_reading_first_then_priority() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut q2 = make_item(ItemId::new(), base);
+    q2.section_id = Some(sec);
+    q2.state = ItemState::Queued;
+    q2.priority = 2.0;
+
+    let mut r10 = make_item(ItemId::new(), base);
+    r10.section_id = Some(sec);
+    r10.state = ItemState::Reading;
+    r10.last_opened_at = Some(ts(1_700_000_000));
+
+    let mut q1 = make_item(ItemId::new(), base);
+    q1.section_id = Some(sec);
+    q1.state = ItemState::Queued;
+    q1.priority = 1.0;
+
+    let mut r11 = make_item(ItemId::new(), base);
+    r11.section_id = Some(sec);
+    r11.state = ItemState::Reading;
+    r11.last_opened_at = Some(ts(1_700_003_600));
+
+    for it in [&q2, &r10, &q1, &r11] {
+        store.insert_item(it).expect("insert");
+    }
+
+    let lane = store.lane_items(sec).expect("lane");
+    let ids: Vec<ItemId> = lane.iter().map(|i| i.id).collect();
+    assert_eq!(ids, [r11.id, r10.id, q1.id, q2.id]);
+}
+
+#[test]
+fn lane_items_orders_known_estimates_before_unknown() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut unknown_high = make_item(ItemId::new(), base);
+    unknown_high.section_id = Some(sec);
+    unknown_high.state = ItemState::Queued;
+    unknown_high.est_minutes = None;
+    unknown_high.priority = 0.5;
+
+    let mut known_low = make_item(ItemId::new(), base);
+    known_low.section_id = Some(sec);
+    known_low.state = ItemState::Queued;
+    known_low.est_minutes = Some(10);
+    known_low.priority = 5.0;
+
+    let mut known_high = make_item(ItemId::new(), base);
+    known_high.section_id = Some(sec);
+    known_high.state = ItemState::Queued;
+    known_high.est_minutes = Some(20);
+    known_high.priority = 7.0;
+
+    for it in [&unknown_high, &known_low, &known_high] {
+        store.insert_item(it).expect("insert");
+    }
+
+    let lane = store.lane_items(sec).expect("lane");
+    let ids: Vec<ItemId> = lane.iter().map(|i| i.id).collect();
+    assert_eq!(ids, [known_low.id, known_high.id, unknown_high.id]);
+}
+
+#[test]
+fn renumber_lane_rewrites_priorities_in_lane_order() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut q1 = make_item(ItemId::new(), base);
+    q1.section_id = Some(sec);
+    q1.state = ItemState::Queued;
+    q1.priority = 1.0;
+
+    let mut q2 = make_item(ItemId::new(), base);
+    q2.section_id = Some(sec);
+    q2.state = ItemState::Queued;
+    q2.priority = 1.0 + f64::EPSILON;
+
+    let mut q3 = make_item(ItemId::new(), base);
+    q3.section_id = Some(sec);
+    q3.state = ItemState::Queued;
+    q3.priority = 2.0f64.mul_add(f64::EPSILON, 1.0);
+
+    let mut reading = make_item(ItemId::new(), base);
+    reading.section_id = Some(sec);
+    reading.state = ItemState::Reading;
+    reading.priority = 7.5;
+    reading.last_opened_at = Some(base);
+
+    for it in [&q1, &q2, &q3, &reading] {
+        store.insert_item(it).expect("insert");
+    }
+
+    store.renumber_lane(sec).expect("renumber");
+
+    assert_eq!(
+        store.get_item(q1.id).expect("q1").expect("q1").priority,
+        1.0
+    );
+    assert_eq!(
+        store.get_item(q2.id).expect("q2").expect("q2").priority,
+        2.0
+    );
+    assert_eq!(
+        store.get_item(q3.id).expect("q3").expect("q3").priority,
+        3.0
+    );
+    assert_eq!(
+        store.get_item(reading.id).expect("r").expect("r").priority,
+        7.5
+    );
+}
+
+#[test]
+fn non_inbox_item_without_section_is_rejected() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let mut it = make_item(ItemId::new(), now);
+    it.state = ItemState::Queued;
+    it.section_id = None;
+
+    let err = store.insert_item(&it).expect_err("queued without section");
+    assert!(matches!(err, StoreError::Sqlite(_)));
+}
+
+#[test]
+fn update_item_keeps_fts_title_in_sync() {
+    let (dir, store) = migrated_store();
+    let path = dir.path().join("t.db");
+
+    let mut it = make_item(ItemId::new(), ts(1_700_000_000));
+    store.insert_item(&it).expect("insert");
+
+    // Simulate content extraction having already happened (Task 10): an FTS
+    // row exists for this item carrying the old title.
+    {
+        let conn = Connection::open(&path).expect("external connection");
+        conn.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
+            rusqlite::params![it.id.to_string(), "old title", "some body"],
+        )
+        .expect("fts insert");
+    }
+
+    it.title = "new title".to_string();
+    it.updated_at = ts(1_700_000_100);
+    store.update_item(&it).expect("update");
+
+    let title: String = store
+        .with_reader(|conn| conn.query_row("SELECT title FROM item_fts", [], |r| r.get(0)))
+        .expect("fts read");
+    assert_eq!(title, "new title");
+}
+
+#[test]
+fn malformed_stored_timestamp_is_rejected_not_panicked() {
+    let (dir, store) = migrated_store();
+    let path = dir.path().join("t.db");
+
+    let it = make_item(ItemId::new(), ts(1_700_000_000));
+    store.insert_item(&it).expect("insert");
+
+    // `updated_at` has no CHECK constraint, so corrupting it is possible and
+    // must surface as an error rather than a panic when the row is decoded.
+    {
+        let conn = Connection::open(&path).expect("external connection");
+        conn.execute(
+            "UPDATE items SET updated_at = 'not-a-time' WHERE id = ?1",
+            [it.id.to_string()],
+        )
+        .expect("corrupt updated_at");
+    }
+
+    let err = store.get_item(it.id).expect_err("malformed timestamp");
+    assert!(matches!(err, StoreError::Sqlite(_)));
+}

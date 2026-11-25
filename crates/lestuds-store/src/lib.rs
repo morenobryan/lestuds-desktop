@@ -14,9 +14,11 @@
 )]
 
 mod error;
+mod items;
 mod sections;
 
 pub use error::StoreError;
+pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

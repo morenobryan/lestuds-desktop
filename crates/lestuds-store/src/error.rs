@@ -40,4 +40,8 @@ pub enum StoreError {
     /// The requested row does not exist.
     #[error("not found")]
     NotFound,
+
+    /// A pagination cursor could not be decoded.
+    #[error("invalid cursor")]
+    InvalidCursor,
 }
