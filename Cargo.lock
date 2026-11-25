@@ -390,9 +390,11 @@ version = "0.1.0"
 name = "lestuds-store"
 version = "0.1.0"
 dependencies = [
+ "lestuds-core",
  "rusqlite",
  "tempfile",
  "thiserror",
+ "time",
 ]
 
 [[package]]

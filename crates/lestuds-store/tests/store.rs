@@ -11,7 +11,7 @@
 use std::sync::mpsc;
 use std::thread;
 
-use lestuds_store::Store;
+use lestuds_store::{Store, StoreError};
 use rusqlite::Connection;
 
 #[test]
@@ -140,4 +140,130 @@ fn section_kind_check_rejects_unknown_values() {
         [],
     );
     assert!(rejected.is_err(), "pre-spec 'queue' kind must be rejected");
+}
+
+mod sections {
+    use super::*;
+
+    use lestuds_core::{Section, SectionId, SectionKind, UuidGen};
+    use time::OffsetDateTime;
+
+    // File-backed so each test gets its own database; the shared-cache
+    // in-memory URI is one database per process and would leak state (and
+    // contend on the schema lock) across parallel tests.
+    fn migrated_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+        store.migrate().expect("migrate");
+        (dir, store)
+    }
+
+    fn section(name: &str, position: i32, is_focus: bool) -> Section {
+        Section {
+            id: SectionId::new(),
+            name: name.to_string(),
+            kind: SectionKind::Evergreen,
+            position,
+            is_focus,
+        }
+    }
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    #[test]
+    fn sections_list_in_position_order() {
+        let (_dir, store) = migrated_store();
+
+        // Insert out of order so the list must re-sort by position.
+        for s in [
+            section("Third", 2, false),
+            section("First", 0, false),
+            section("Second", 1, false),
+        ] {
+            store.insert_section(&s).expect("insert");
+        }
+
+        let listed = store.list_sections().expect("list");
+        let names: Vec<&str> = listed.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["First", "Second", "Third"]);
+    }
+
+    #[test]
+    fn duplicate_section_names_are_rejected_case_insensitively() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("AI", 0, false))
+            .expect("first");
+
+        let err = store
+            .insert_section(&section("ai", 1, false))
+            .expect_err("duplicate name");
+        assert!(matches!(err, StoreError::DuplicateSection));
+    }
+
+    #[test]
+    fn only_one_focus_section_can_exist() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("Focus", 0, true))
+            .expect("first focus");
+
+        // `list_sections` reports `is_focus` back.
+        let listed = store.list_sections().expect("list");
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].is_focus);
+
+        let err = store
+            .insert_section(&section("Other", 1, true))
+            .expect_err("second focus");
+        assert!(matches!(err, StoreError::DuplicateFocus));
+    }
+
+    #[test]
+    fn empty_section_name_is_rejected() {
+        let (_dir, store) = migrated_store();
+        let err = store
+            .insert_section(&section("   ", 0, false))
+            .expect_err("empty name");
+        assert!(matches!(err, StoreError::InvalidSectionName));
+    }
+
+    #[test]
+    fn ensure_section_returns_existing_case_insensitively() {
+        let (_dir, store) = migrated_store();
+        let mut ids = UuidGen;
+
+        let first = store
+            .ensure_section("AI", &mut ids, now())
+            .expect("first ensure");
+        let second = store
+            .ensure_section("ai", &mut ids, now())
+            .expect("second ensure");
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(first.name, second.name);
+        assert_eq!(store.list_sections().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn ensure_section_appends_at_the_end() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("Zero", 0, false))
+            .expect("zero");
+        store
+            .insert_section(&section("One", 1, false))
+            .expect("one");
+
+        let mut ids = UuidGen;
+        let added = store
+            .ensure_section("Two", &mut ids, now())
+            .expect("ensure");
+
+        assert_eq!(added.position, 2);
+        assert_eq!(added.kind, SectionKind::Evergreen);
+        assert!(!added.is_focus);
+    }
 }

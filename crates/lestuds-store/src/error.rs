@@ -25,6 +25,10 @@ pub enum StoreError {
     #[error("a focus section already exists")]
     DuplicateFocus,
 
+    /// A section name was empty after trimming.
+    #[error("section name cannot be empty")]
+    InvalidSectionName,
+
     /// An item with this URL already exists.
     #[error("an item with this URL already exists")]
     DuplicateUrl,

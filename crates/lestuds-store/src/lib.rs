@@ -14,6 +14,7 @@
 )]
 
 mod error;
+mod sections;
 
 pub use error::StoreError;
 
