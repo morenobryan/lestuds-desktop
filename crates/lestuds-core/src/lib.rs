@@ -14,8 +14,23 @@
     )
 )]
 
+pub mod clock;
+pub mod error;
+pub mod id;
+pub mod item;
+pub mod section;
+pub mod text;
+
 /// The version of the crate, as recorded in its manifest.
 #[must_use]
 pub const fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+// Re-export the public API for convenience.
+pub use clock::{Clock, IdGen, SystemClock, UuidGen};
+pub use error::ItemError;
+pub use id::{ItemId, JobId, SectionId};
+pub use item::{ExtractionStatus, Item, ItemState, Medium, NewItem};
+pub use section::{Section, SectionKind};
+pub use text::reading_minutes;
