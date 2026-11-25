@@ -16,10 +16,12 @@
 mod fetch;
 mod html;
 mod pdf;
+mod worker;
 
 pub use fetch::{FetchError, Fetched, Fetcher, HttpFetcher, Limits};
 pub use html::{extract_html, ExtractError, Extracted};
 pub use pdf::extract_pdf;
+pub use worker::{run_worker, WorkerError, WorkerReport, MAX_ATTEMPTS};
 
 /// Extract a reading from fetched bytes according to their media type.
 ///

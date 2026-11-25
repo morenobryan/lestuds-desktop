@@ -1,0 +1,381 @@
+//! Integration tests for the extraction worker: retry, backoff and dead-lettering.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::cell::Cell;
+
+use lestuds_core::{reading_minutes, Clock, ExtractionStatus, Item, ItemId, Medium, NewItem};
+use lestuds_extract::{run_worker, FetchError, Fetched, Fetcher, Limits, WorkerReport};
+use lestuds_store::{JobKind, Store};
+use time::{Duration, OffsetDateTime};
+
+const BASE_URL: &str = "https://example.com/post";
+const ARTICLE: &[u8] = include_bytes!("fixtures/article.html");
+
+/// A fetcher that returns a canned response and counts how often it was called.
+struct FakeFetcher {
+    response: Result<Fetched, FetchError>,
+    calls: Cell<usize>,
+}
+
+impl FakeFetcher {
+    const fn new(response: Result<Fetched, FetchError>) -> Self {
+        Self {
+            response,
+            calls: Cell::new(0),
+        }
+    }
+
+    const fn calls(&self) -> usize {
+        self.calls.get()
+    }
+}
+
+impl Fetcher for FakeFetcher {
+    fn fetch(&self, _url: &str, _limits: &Limits) -> Result<Fetched, FetchError> {
+        self.calls.set(self.calls.get() + 1);
+        self.response.clone()
+    }
+}
+
+/// A clock fixed at one instant, advanced explicitly between worker runs.
+struct TestClock {
+    now: Cell<OffsetDateTime>,
+}
+
+impl TestClock {
+    const fn new(now: OffsetDateTime) -> Self {
+        Self {
+            now: Cell::new(now),
+        }
+    }
+
+    fn advance(&self, duration: Duration) {
+        self.now.set(self.now.get() + duration);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> OffsetDateTime {
+        self.now.get()
+    }
+}
+
+fn ts(secs: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(secs).expect("timestamp")
+}
+
+fn migrated_store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    store.migrate().expect("migrate");
+    (dir, store)
+}
+
+/// Insert an article whose title is still the URL placeholder, and queue extraction.
+fn insert_article(store: &Store, now: OffsetDateTime) -> Item {
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(BASE_URL.to_string()),
+            title: BASE_URL.to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+    store.insert_item(&item).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, item.id, now)
+        .expect("enqueue");
+    item
+}
+
+/// Build a single-page PDF containing `phrase`, mirroring the `extract_pdf` fixture builder.
+fn one_page_pdf(phrase: &str) -> Vec<u8> {
+    use printpdf::{
+        BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt,
+        TextItem,
+    };
+    let ops = vec![
+        Op::StartTextSection,
+        Op::SetTextCursor {
+            pos: Point::new(Mm(20.0), Mm(270.0)),
+        },
+        Op::SetFont {
+            font: PdfFontHandle::Builtin(BuiltinFont::Helvetica),
+            size: Pt(12.0),
+        },
+        Op::SetLineHeight { lh: Pt(14.0) },
+        Op::ShowText {
+            items: vec![TextItem::Text(phrase.to_owned())],
+        },
+        Op::EndTextSection,
+    ];
+    let page = PdfPage::new(Mm(210.0), Mm(297.0), ops);
+    PdfDocument::new("Fixture")
+        .with_pages(vec![page])
+        .save(&PdfSaveOptions::default(), &mut Vec::new())
+}
+
+fn article_fetched() -> Fetched {
+    Fetched {
+        final_url: BASE_URL.to_string(),
+        content_type: "text/html; charset=utf-8".to_string(),
+        body: ARTICLE.to_vec(),
+    }
+}
+
+#[test]
+fn successful_extraction_stores_content_and_marks_ok() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_article(&store, now);
+
+    let fetcher = FakeFetcher::new(Ok(article_fetched()));
+    let clock = TestClock::new(now);
+
+    let report: WorkerReport = run_worker(&store, &fetcher, &clock, 10).expect("run");
+    assert_eq!(report.processed, 1);
+    assert_eq!(report.succeeded, 1);
+
+    let content = store.get_content(item.id).expect("get").expect("content");
+    assert_ne!(content.text, "");
+    assert!(content.word_count > 0);
+
+    let got = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(got.extraction_status, ExtractionStatus::Ok);
+    assert_eq!(got.est_minutes, Some(reading_minutes(content.word_count)));
+    assert_eq!(got.total_minutes, got.est_minutes);
+    assert_eq!(got.title, "The Shape of the Moment");
+    assert_eq!(got.byline.as_deref(), Some("Jane Author"));
+    assert_eq!(got.site.as_deref(), Some("example.com"));
+}
+
+#[test]
+fn article_estimate_is_not_overwritten_when_present() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(BASE_URL.to_string()),
+            title: BASE_URL.to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: Some(7),
+        },
+        now,
+    )
+    .expect("item");
+    store.insert_item(&item).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, item.id, now)
+        .expect("enqueue");
+
+    let fetcher = FakeFetcher::new(Ok(article_fetched()));
+    let clock = TestClock::new(now);
+
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run");
+    assert_eq!(report.succeeded, 1);
+
+    let got = store.get_item(item.id).expect("get").expect("item");
+    // The manual estimate wins; `total_minutes` still reflects the extraction estimate.
+    assert_eq!(got.est_minutes, Some(7));
+    let content = store.get_content(item.id).expect("get").expect("content");
+    assert_eq!(got.total_minutes, Some(reading_minutes(content.word_count)));
+}
+
+#[test]
+fn failure_retries_then_dead_letters() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_article(&store, now);
+
+    let fetcher = FakeFetcher::new(Err(FetchError::Status(500)));
+    let clock = TestClock::new(now);
+
+    // Attempt 1 (attempts 0 -> 1): retried, re-armed 30s out.
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run 1");
+    assert_eq!(report.processed, 1);
+    assert_eq!(report.retried, 1);
+    assert_eq!(report.dead, 0);
+    assert_eq!(
+        store
+            .get_item(item.id)
+            .expect("get")
+            .expect("item")
+            .extraction_status,
+        ExtractionStatus::Pending
+    );
+
+    // Attempt 2 (attempts 1 -> 2): still retried, re-armed 60s out.
+    clock.advance(Duration::seconds(30));
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run 2");
+    assert_eq!(report.retried, 1);
+    assert_eq!(report.dead, 0);
+
+    // Attempt 3 (attempts 2 -> 3): dead-lettered, and the item is marked failed.
+    clock.advance(Duration::seconds(60));
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run 3");
+    assert_eq!(report.retried, 0);
+    assert_eq!(report.dead, 1);
+
+    let got = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+}
+
+#[test]
+fn pdf_items_use_the_pdf_path() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let url = "https://example.com/doc.pdf";
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(url.to_string()),
+            title: url.to_string(),
+            medium: Medium::Paper,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+    store.insert_item(&item).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, item.id, now)
+        .expect("enqueue");
+
+    let phrase = "lestuds worker pdf fixture";
+    let fetcher = FakeFetcher::new(Ok(Fetched {
+        final_url: url.to_string(),
+        content_type: "application/pdf".to_string(),
+        body: one_page_pdf(phrase),
+    }));
+    let clock = TestClock::new(now);
+
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run");
+    assert_eq!(report.succeeded, 1);
+
+    let content = store.get_content(item.id).expect("get").expect("content");
+    assert!(content.text.contains(phrase), "text was {:?}", content.text);
+
+    let got = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(got.extraction_status, ExtractionStatus::Ok);
+    // PDF extraction surfaces no title, so the URL placeholder is left alone.
+    assert_eq!(got.title, url);
+}
+
+#[test]
+fn video_and_book_items_are_not_fetched() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let video = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/v".to_string()),
+            title: "video".to_string(),
+            medium: Medium::Video,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "book".to_string(),
+            medium: Medium::Book,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+    let project = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "project".to_string(),
+            medium: Medium::Project,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+
+    for it in [&video, &book, &project] {
+        store.insert_item(it).expect("insert");
+        store
+            .enqueue_job(JobKind::Extract, it.id, now)
+            .expect("enqueue");
+    }
+
+    // The fetcher would fail if it were ever called; the worker must not touch it.
+    let fetcher = FakeFetcher::new(Err(FetchError::Status(500)));
+    let clock = TestClock::new(now);
+
+    let report = run_worker(&store, &fetcher, &clock, 10).expect("run");
+    assert_eq!(report.processed, 3);
+    assert_eq!(report.succeeded, 0);
+    assert_eq!(report.retried, 0);
+    assert_eq!(report.dead, 0);
+    assert_eq!(fetcher.calls(), 0);
+
+    for it in [&video, &book, &project] {
+        let got = store.get_item(it.id).expect("get").expect("item");
+        assert_eq!(got.extraction_status, ExtractionStatus::Manual);
+    }
+}
+
+#[test]
+fn worker_stops_after_max_jobs() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    for i in 0..5 {
+        let url = format!("https://example.com/{i}");
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: Some(url.clone()),
+                title: url,
+                medium: Medium::Article,
+                section_id: None,
+                est_minutes: None,
+            },
+            now,
+        )
+        .expect("item");
+        store.insert_item(&item).expect("insert");
+        store
+            .enqueue_job(JobKind::Extract, item.id, now)
+            .expect("enqueue");
+    }
+
+    let fetcher = FakeFetcher::new(Ok(article_fetched()));
+    let clock = TestClock::new(now);
+
+    let report = run_worker(&store, &fetcher, &clock, 2).expect("run");
+    assert_eq!(report.processed, 2);
+    assert_eq!(report.succeeded, 2);
+
+    // Three jobs remain claimable.
+    let mut remaining = 0;
+    while store.claim_job(now).expect("claim").is_some() {
+        remaining += 1;
+    }
+    assert_eq!(remaining, 3);
+}
