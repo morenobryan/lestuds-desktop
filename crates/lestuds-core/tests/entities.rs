@@ -109,3 +109,200 @@ fn reading_minutes_rounds_up_at_230_wpm() {
     assert_eq!(reading_minutes(231), 2);
     assert_eq!(reading_minutes(2300), 10);
 }
+
+#[test]
+fn all_medium_variants_serialize_correctly() {
+    let ts = ts("2026-11-25T10:00:00Z");
+
+    let article = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/a".into()),
+            title: "Article".into(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&article).expect("serialize");
+    assert_eq!(json["medium"], "article");
+
+    let paper = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/p".into()),
+            title: "Paper".into(),
+            medium: Medium::Paper,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&paper).expect("serialize");
+    assert_eq!(json["medium"], "paper");
+
+    let video = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/v".into()),
+            title: "Video".into(),
+            medium: Medium::Video,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&video).expect("serialize");
+    assert_eq!(json["medium"], "video");
+
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Book".into(),
+            medium: Medium::Book,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&book).expect("serialize");
+    assert_eq!(json["medium"], "book");
+
+    let project = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Project".into(),
+            medium: Medium::Project,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&project).expect("serialize");
+    assert_eq!(json["medium"], "project");
+}
+
+#[test]
+fn all_item_state_variants_serialize_correctly() {
+    let ts = ts("2026-11-25T10:00:00Z");
+
+    let inbox = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/a".into()),
+            title: "Inbox".into(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&inbox).expect("serialize");
+    assert_eq!(json["state"], "inbox");
+
+    let queued = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/a".into()),
+            title: "Queued".into(),
+            medium: Medium::Article,
+            section_id: Some(SectionId::new()),
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&queued).expect("serialize");
+    assert_eq!(json["state"], "queued");
+
+    let mut reading = queued.clone();
+    reading.state = ItemState::Reading;
+    let json = serde_json::to_value(&reading).expect("serialize");
+    assert_eq!(json["state"], "reading");
+
+    let mut done = queued.clone();
+    done.state = ItemState::Done;
+    let json = serde_json::to_value(&done).expect("serialize");
+    assert_eq!(json["state"], "done");
+
+    let mut archived = queued;
+    archived.state = ItemState::Archived;
+    let json = serde_json::to_value(&archived).expect("serialize");
+    assert_eq!(json["state"], "archived");
+}
+
+#[test]
+fn all_extraction_status_variants_serialize_correctly() {
+    let ts = ts("2026-11-25T10:00:00Z");
+
+    let pending = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/a".into()),
+            title: "Pending".into(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+    let json = serde_json::to_value(&pending).expect("serialize");
+    assert_eq!(json["extraction_status"], "pending");
+
+    let mut ok = pending.clone();
+    ok.extraction_status = ExtractionStatus::Ok;
+    let json = serde_json::to_value(&ok).expect("serialize");
+    assert_eq!(json["extraction_status"], "ok");
+
+    let mut failed = pending.clone();
+    failed.extraction_status = ExtractionStatus::Failed;
+    let json = serde_json::to_value(&failed).expect("serialize");
+    assert_eq!(json["extraction_status"], "failed");
+
+    let mut manual = pending;
+    manual.extraction_status = ExtractionStatus::Manual;
+    let json = serde_json::to_value(&manual).expect("serialize");
+    assert_eq!(json["extraction_status"], "manual");
+}
+
+#[test]
+fn byline_and_site_round_trip() {
+    let ts = ts("2026-11-25T10:00:00Z");
+
+    let mut item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/a".into()),
+            title: "Test".into(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("valid");
+
+    assert_eq!(item.byline, None);
+    assert_eq!(item.site, None);
+
+    item.byline = Some("John Doe".into());
+    item.site = Some("Example Site".into());
+
+    let json = serde_json::to_value(&item).expect("serialize");
+    assert_eq!(json["byline"], "John Doe");
+    assert_eq!(json["site"], "Example Site");
+
+    let back: Item = serde_json::from_value(json).expect("deserialize");
+    assert_eq!(back.byline, Some("John Doe".into()));
+    assert_eq!(back.site, Some("Example Site".into()));
+}

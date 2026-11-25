@@ -16,8 +16,10 @@ pub enum Medium {
     Paper,
     /// A video.
     Video,
-    /// Audio content.
-    Audio,
+    /// A book.
+    Book,
+    /// A project (multi-part work).
+    Project,
 }
 
 impl Medium {
@@ -35,10 +37,8 @@ pub enum ItemState {
     Inbox,
     /// Assigned to a section, waiting to be consumed.
     Queued,
-    /// Currently being consumed.
-    InProgress,
-    /// Temporarily hidden.
-    Snoozed,
+    /// Currently being read/consumed.
+    Reading,
     /// Fully consumed.
     Done,
     /// Moved out of active use.
@@ -51,12 +51,12 @@ pub enum ItemState {
 pub enum ExtractionStatus {
     /// Not yet attempted.
     Pending,
-    /// Extraction is running.
-    InProgress,
     /// Extraction succeeded.
-    Success,
+    Ok,
     /// Extraction failed.
     Failed,
+    /// Requires manual intervention.
+    Manual,
 }
 
 /// The constructor input for a new [`Item`]. Not persisted on its own.
@@ -87,6 +87,10 @@ pub struct Item {
     pub medium: Medium,
     /// Assigned section, if any.
     pub section_id: Option<SectionId>,
+    /// Author or source attribution.
+    pub byline: Option<String>,
+    /// Site or publication name.
+    pub site: Option<String>,
     /// Current lifecycle state.
     pub state: ItemState,
     /// Consumption progress in \[0.0, 1.0\].
@@ -174,6 +178,8 @@ impl Item {
             title,
             medium: input.medium,
             section_id: input.section_id,
+            byline: None,
+            site: None,
             state,
             progress: 0.0,
             extraction_status: ExtractionStatus::Pending,
