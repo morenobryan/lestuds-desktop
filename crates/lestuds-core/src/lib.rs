@@ -22,6 +22,7 @@ pub mod priority;
 pub mod section;
 pub mod state;
 pub mod text;
+pub mod url;
 
 /// The version of the crate, as recorded in its manifest.
 #[must_use]
@@ -38,3 +39,4 @@ pub use priority::{priority_between, rebalance, PriorityError, TAIL_STEP};
 pub use section::{Section, SectionKind};
 pub use state::{apply, next_state, ItemEvent, TransitionError};
 pub use text::reading_minutes;
+pub use url::{canonicalize, title_key, titles_similar, CanonicalUrl, UrlError};
