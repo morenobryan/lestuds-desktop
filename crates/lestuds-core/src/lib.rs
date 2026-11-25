@@ -19,6 +19,7 @@ pub mod error;
 pub mod id;
 pub mod item;
 pub mod section;
+pub mod state;
 pub mod text;
 
 /// The version of the crate, as recorded in its manifest.
@@ -33,4 +34,5 @@ pub use error::ItemError;
 pub use id::{ItemId, JobId, SectionId};
 pub use item::{ExtractionStatus, Item, ItemState, Medium, NewItem};
 pub use section::{Section, SectionKind};
+pub use state::{apply, next_state, ItemEvent, TransitionError};
 pub use text::reading_minutes;
