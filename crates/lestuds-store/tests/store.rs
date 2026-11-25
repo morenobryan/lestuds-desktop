@@ -76,7 +76,7 @@ fn concurrent_reads_work_while_writer_is_active() {
         writer
             .execute(
                 "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
-                 VALUES ('sec-1', 'Section', 'section', 'queue', 0, 0)",
+                 VALUES ('sec-1', 'Section', 'section', 'evergreen', 0, 0)",
                 [],
             )
             .expect("insert");
@@ -108,4 +108,36 @@ fn open_in_memory_migrates_to_version_one() {
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
     assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn section_kind_check_rejects_unknown_values() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).expect("open");
+    store.migrate().expect("migrate");
+
+    // Direct SQL against the migrated schema (Task 8 owns the insert API).
+    let conn = Connection::open(&path).expect("connection");
+
+    conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-e', 'Evergreen', 'evergreen', 'evergreen', 0, 0)",
+        [],
+    )
+    .expect("evergreen accepted");
+
+    conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-f', 'Fast moving', 'fast-moving', 'fast-moving', 1, 0)",
+        [],
+    )
+    .expect("fast-moving accepted");
+
+    let rejected = conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-q', 'Queue', 'queue', 'queue', 2, 0)",
+        [],
+    );
+    assert!(rejected.is_err(), "pre-spec 'queue' kind must be rejected");
 }

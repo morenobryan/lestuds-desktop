@@ -306,3 +306,23 @@ fn byline_and_site_round_trip() {
     assert_eq!(back.byline, Some("John Doe".into()));
     assert_eq!(back.site, Some("Example Site".into()));
 }
+
+#[test]
+fn section_kind_serializes_to_kebab_case() {
+    let evergreen = serde_json::to_value(SectionKind::Evergreen).expect("serialize");
+    assert_eq!(evergreen, "evergreen");
+
+    let fast = serde_json::to_value(SectionKind::FastMoving).expect("serialize");
+    assert_eq!(fast, "fast-moving");
+
+    let back: SectionKind = serde_json::from_str("\"evergreen\"").expect("deserialize");
+    assert_eq!(back, SectionKind::Evergreen);
+
+    let back: SectionKind = serde_json::from_str("\"fast-moving\"").expect("deserialize");
+    assert_eq!(back, SectionKind::FastMoving);
+
+    // The pre-spec variants must no longer deserialize.
+    for stale in ["\"queue\"", "\"reference\"", "\"project\"", "\"archive\""] {
+        assert!(serde_json::from_str::<SectionKind>(stale).is_err());
+    }
+}

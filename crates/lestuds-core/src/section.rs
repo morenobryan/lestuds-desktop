@@ -4,18 +4,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::SectionId;
 
-/// The kind of a section.
+/// The kind of a section, driving the audit policy (§7.5).
+///
+/// Evergreen sections hold material whose value decays slowly (correctness,
+/// link rot), while fast-moving sections hold advice and tools that go stale
+/// quickly and are audited more aggressively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum SectionKind {
-    /// A reading queue.
-    Queue,
-    /// A reference collection.
-    Reference,
-    /// An active project.
-    Project,
-    /// A long-term archive.
-    Archive,
+    /// Material that stays correct for a long time; audited for link rot and
+    /// correctness, rarely superseded.
+    Evergreen,
+    /// Advice and tools that go stale quickly; audited for outdated or
+    /// superseded content.
+    FastMoving,
 }
 
 /// A user-defined section that items can belong to.

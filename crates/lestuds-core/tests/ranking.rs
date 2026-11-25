@@ -40,7 +40,7 @@ fn section(n: u128, name: &str, position: i32, is_focus: bool) -> Section {
     Section {
         id: sid(n),
         name: name.to_string(),
-        kind: SectionKind::Queue,
+        kind: SectionKind::Evergreen,
         position,
         is_focus,
     }

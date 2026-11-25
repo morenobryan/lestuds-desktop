@@ -5,7 +5,7 @@ CREATE TABLE sections (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
     name_key    TEXT NOT NULL UNIQUE,
-    kind        TEXT NOT NULL CHECK (kind IN ('queue', 'reference', 'project', 'archive')),
+    kind        TEXT NOT NULL CHECK (kind IN ('evergreen', 'fast-moving')),
     position    INTEGER NOT NULL,
     is_focus    INTEGER NOT NULL DEFAULT 0 CHECK (is_focus IN (0, 1)),
     archived_at TEXT
