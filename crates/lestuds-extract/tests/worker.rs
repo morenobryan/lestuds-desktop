@@ -230,6 +230,35 @@ fn failure_retries_then_dead_letters() {
 
     let got = store.get_item(item.id).expect("get").expect("item");
     assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+    // The failure message is surfaced so a permanent failure is visible to the user.
+    let expected = FetchError::Status(500).to_string();
+    assert_eq!(got.notes.as_deref(), Some(expected.as_str()));
+}
+
+#[test]
+fn dead_letter_does_not_overwrite_existing_notes() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_article(&store, now);
+
+    // Give the item pre-existing notes before the failures.
+    let mut with_notes = store.get_item(item.id).expect("get").expect("item");
+    with_notes.notes = Some("keep me".to_string());
+    with_notes.updated_at = now;
+    store.update_item(&with_notes).expect("update");
+
+    let fetcher = FakeFetcher::new(Err(FetchError::Status(500)));
+    let clock = TestClock::new(now);
+
+    run_worker(&store, &fetcher, &clock, 10).expect("run 1");
+    clock.advance(Duration::seconds(30));
+    run_worker(&store, &fetcher, &clock, 10).expect("run 2");
+    clock.advance(Duration::seconds(60));
+    run_worker(&store, &fetcher, &clock, 10).expect("run 3");
+
+    let got = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+    assert_eq!(got.notes.as_deref(), Some("keep me"));
 }
 
 #[test]
