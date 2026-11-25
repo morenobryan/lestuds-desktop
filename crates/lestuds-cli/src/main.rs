@@ -22,6 +22,12 @@ struct Cli {
 enum Command {
     /// Capture a URL into the inbox or a section.
     Add(commands::add::AddArgs),
+    /// Show items, newest first.
+    List(commands::list::ListArgs),
+    /// Full-text search over titles and bodies.
+    Search(commands::search::SearchArgs),
+    /// Move an inbox item into a section lane.
+    Triage(commands::triage::TriageArgs),
 }
 
 fn main() -> ExitCode {
@@ -38,5 +44,8 @@ fn run() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     match cli.command {
         Command::Add(args) => commands::add::run(&args),
+        Command::List(args) => commands::list::run(&args),
+        Command::Search(args) => commands::search::run(&args),
+        Command::Triage(args) => commands::triage::run(&args),
     }
 }

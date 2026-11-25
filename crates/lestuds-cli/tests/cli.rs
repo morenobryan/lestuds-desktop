@@ -13,8 +13,10 @@ use std::sync::Arc;
 use std::thread;
 
 use assert_cmd::Command;
-use lestuds_core::{ExtractionStatus, ItemId, ItemState};
-use lestuds_store::{ItemFilter, Store};
+use lestuds_core::{
+    Clock, ExtractionStatus, Item, ItemId, ItemState, Medium, NewItem, SystemClock, UuidGen,
+};
+use lestuds_store::{Content, ItemFilter, Store};
 use predicates::prelude::*;
 use tiny_http::{Header, Response, Server};
 
@@ -267,4 +269,253 @@ fn add_with_no_fetch_leaves_extraction_pending() {
         .expect("list items");
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].extraction_status, ExtractionStatus::Pending);
+}
+
+#[test]
+fn list_shows_state_section_and_estimate() {
+    let dir = home_dir();
+
+    lestuds()
+        .args([
+            "add",
+            "--no-fetch",
+            "--section",
+            "AI",
+            "--est",
+            "12",
+            "--title",
+            "Alpha",
+            "http://127.0.0.1:1/alpha",
+        ])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+
+    lestuds()
+        .args(["list"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("queued"))
+        .stdout(predicate::str::contains("AI"))
+        .stdout(predicate::str::contains("12m"));
+}
+
+#[test]
+fn list_filters_by_state_and_section() {
+    let dir = home_dir();
+
+    lestuds()
+        .args([
+            "add",
+            "--no-fetch",
+            "--section",
+            "AI",
+            "--title",
+            "Alpha",
+            "http://127.0.0.1:1/alpha",
+        ])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+    lestuds()
+        .args([
+            "add",
+            "--no-fetch",
+            "--title",
+            "Beta",
+            "http://127.0.0.1:1/beta",
+        ])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+
+    let all = lestuds()
+        .args(["list"])
+        .env("LESTUDS_HOME", dir.path())
+        .output()
+        .expect("list");
+    let all_stdout = String::from_utf8_lossy(&all.stdout);
+    assert!(all_stdout.contains("Alpha"), "stdout: {all_stdout}");
+    assert!(all_stdout.contains("Beta"), "stdout: {all_stdout}");
+
+    let inbox = lestuds()
+        .args(["list", "--state", "inbox"])
+        .env("LESTUDS_HOME", dir.path())
+        .output()
+        .expect("list inbox");
+    let inbox_stdout = String::from_utf8_lossy(&inbox.stdout);
+    assert!(inbox_stdout.contains("Beta"), "stdout: {inbox_stdout}");
+    assert!(!inbox_stdout.contains("Alpha"), "stdout: {inbox_stdout}");
+
+    let ai = lestuds()
+        .args(["list", "--state", "queued", "--section", "AI"])
+        .env("LESTUDS_HOME", dir.path())
+        .output()
+        .expect("list ai");
+    let ai_stdout = String::from_utf8_lossy(&ai.stdout);
+    assert!(ai_stdout.contains("Alpha"), "stdout: {ai_stdout}");
+    assert!(ai_stdout.contains("AI"), "stdout: {ai_stdout}");
+    assert!(!ai_stdout.contains("Beta"), "stdout: {ai_stdout}");
+}
+
+#[test]
+fn list_unknown_section_errors() {
+    let dir = home_dir();
+
+    lestuds()
+        .args(["list", "--section", "Nope"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Nope"));
+}
+
+#[test]
+fn search_prints_snippet_with_brackets() {
+    let dir = home_dir();
+    let store = open_store(dir.path());
+
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Shape article".to_string(),
+            medium: Medium::Project,
+            section_id: None,
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .expect("build item");
+    store.insert_item(&item).expect("insert");
+    store
+        .put_content(
+            item.id,
+            &Content {
+                html: "<p>shape of the moment</p>".to_string(),
+                text: "shape of the moment".to_string(),
+                word_count: 4,
+            },
+        )
+        .expect("content");
+    drop(store);
+
+    lestuds()
+        .args(["search", "shape"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[shape]"));
+}
+
+#[test]
+fn search_prints_no_matches_when_empty() {
+    let dir = home_dir();
+
+    lestuds()
+        .args(["search", "nothing"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("no matches"));
+}
+
+#[test]
+fn triage_moves_an_inbox_item_into_a_lane() {
+    let dir = home_dir();
+
+    let added = lestuds()
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/triage"])
+        .env("LESTUDS_HOME", dir.path())
+        .output()
+        .expect("add");
+    let stdout = String::from_utf8_lossy(&added.stdout);
+    let id = extract_id(&stdout).to_string();
+
+    lestuds()
+        .args(["triage", &id, "--section", "AI", "--est", "9"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+
+    lestuds()
+        .args(["list", "--state", "queued", "--section", "AI"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("queued"))
+        .stdout(predicate::str::contains("AI"))
+        .stdout(predicate::str::contains("9m"));
+}
+
+#[test]
+fn triage_creates_the_section_when_missing() {
+    let dir = home_dir();
+
+    let added = lestuds()
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/newsection"])
+        .env("LESTUDS_HOME", dir.path())
+        .output()
+        .expect("add");
+    let stdout = String::from_utf8_lossy(&added.stdout);
+    let id = extract_id(&stdout).to_string();
+
+    lestuds()
+        .args(["triage", &id, "--section", "Fresh Lane"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+
+    let store = open_store(dir.path());
+    let sections = store.list_sections().expect("sections");
+    assert!(sections.iter().any(|s| s.name == "Fresh Lane"));
+}
+
+#[test]
+fn triage_rejects_a_done_item() {
+    let dir = home_dir();
+    let store = open_store(dir.path());
+
+    let mut ids = UuidGen;
+    let section = store
+        .ensure_section("AI", &mut ids, SystemClock.now())
+        .expect("section");
+
+    let mut item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Already done".to_string(),
+            medium: Medium::Project,
+            section_id: Some(section.id),
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .expect("item");
+    item.state = ItemState::Done;
+    store.insert_item(&item).expect("insert");
+    let id = item.id.to_string();
+    drop(store);
+
+    lestuds()
+        .args(["triage", &id, "--section", "AI"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("inbox"));
+}
+
+#[test]
+fn unknown_id_reports_not_found() {
+    let dir = home_dir();
+    let missing = "00000000-0000-0000-0000-000000000000";
+
+    lestuds()
+        .args(["triage", missing, "--section", "AI"])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(missing));
 }
