@@ -19,6 +19,7 @@ pub mod error;
 pub mod id;
 pub mod item;
 pub mod priority;
+pub mod ranking;
 pub mod section;
 pub mod state;
 pub mod text;
@@ -36,6 +37,10 @@ pub use error::ItemError;
 pub use id::{ItemId, JobId, SectionId};
 pub use item::{ExtractionStatus, Item, ItemState, Medium, NewItem};
 pub use priority::{priority_between, rebalance, PriorityError, TAIL_STEP};
+pub use ranking::{
+    compose, is_eligible, medium_fits_place, Bench, BenchEntry, Moment, Place, PlacePolicy,
+    RankReason,
+};
 pub use section::{Section, SectionKind};
 pub use state::{apply, next_state, ItemEvent, TransitionError};
 pub use text::reading_minutes;
