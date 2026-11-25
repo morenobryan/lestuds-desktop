@@ -13,10 +13,12 @@
     )
 )]
 
+mod content;
 mod error;
 mod items;
 mod sections;
 
+pub use content::{Content, SearchHit};
 pub use error::StoreError;
 pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
 

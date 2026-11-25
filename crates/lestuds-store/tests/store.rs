@@ -267,3 +267,185 @@ mod sections {
         assert!(!added.is_focus);
     }
 }
+
+mod content {
+    use super::*;
+
+    use lestuds_core::{Item, ItemId, Medium, NewItem};
+    use time::OffsetDateTime;
+
+    // File-backed so each test gets its own database (see the `sections` note).
+    fn migrated_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+        store.migrate().expect("migrate");
+        (dir, store)
+    }
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn insert_item(store: &Store, title: &str) -> Item {
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: None,
+                title: title.to_string(),
+                medium: Medium::Project,
+                section_id: None,
+                est_minutes: None,
+            },
+            now(),
+        )
+        .expect("item");
+        store.insert_item(&item).expect("insert");
+        item
+    }
+
+    fn content(html: &str, text: &str, word_count: u32) -> lestuds_store::Content {
+        lestuds_store::Content {
+            html: html.to_string(),
+            text: text.to_string(),
+            word_count,
+        }
+    }
+
+    #[test]
+    fn search_finds_a_phrase_in_the_body() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Bench notes");
+        store
+            .put_content(
+                item.id,
+                &content("<p>hi</p>", "the bench ranks by the shape of the moment", 9),
+            )
+            .expect("put content");
+
+        let hits = store.search("shape of the moment", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_id, item.id);
+        assert!(hits[0].snippet.contains("shape"));
+    }
+
+    #[test]
+    fn search_finds_title_matches_without_content() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Attention Is All You Need");
+
+        let hits = store.search("attention", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_id, item.id);
+    }
+
+    #[test]
+    fn renaming_an_item_updates_the_fts_title() {
+        let (_dir, store) = migrated_store();
+        let mut item = insert_item(&store, "Old Title Words");
+        assert_eq!(store.search("old", 10).expect("old present").len(), 1);
+
+        item.title = "Renamed Distinct Words".to_string();
+        item.updated_at = now();
+        store.update_item(&item).expect("update");
+
+        assert_eq!(store.search("old", 10).expect("old gone").len(), 0);
+        assert_eq!(store.search("renamed", 10).expect("new present").len(), 1);
+    }
+
+    #[test]
+    fn updating_content_replaces_search_body() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Replacement");
+        store
+            .put_content(item.id, &content("<p>a</p>", "the quick brown fox", 4))
+            .expect("first");
+
+        assert_eq!(store.search("quick", 10).expect("quick present").len(), 1);
+
+        store
+            .put_content(item.id, &content("<p>b</p>", "the lazy dog", 3))
+            .expect("second");
+
+        assert_eq!(store.search("quick", 10).expect("quick gone").len(), 0);
+        assert_eq!(store.search("lazy", 10).expect("lazy present").len(), 1);
+    }
+
+    #[test]
+    fn deleting_an_item_removes_its_fts_rows() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Disappearing Act");
+        store
+            .put_content(
+                item.id,
+                &content("<p>x</p>", "a uniquely deletable phrase", 4),
+            )
+            .expect("put");
+
+        assert_eq!(
+            store.search("deletable", 10).expect("body present").len(),
+            1
+        );
+
+        store.delete_item(item.id).expect("delete");
+
+        assert_eq!(store.search("deletable", 10).expect("body gone").len(), 0);
+        assert_eq!(
+            store.search("disappearing", 10).expect("title gone").len(),
+            0
+        );
+    }
+
+    #[test]
+    fn search_escapes_fts_syntax() {
+        let (_dir, store) = migrated_store();
+        insert_item(&store, "Operators");
+
+        // FTS5 operators must be treated as literal text, never as syntax.
+        let hits = store
+            .search("AND OR ( \" * NEAR:", 10)
+            .expect("no sql error");
+        assert_eq!(hits.len(), 0);
+    }
+
+    #[test]
+    fn search_honors_limit() {
+        let (_dir, store) = migrated_store();
+        for title in ["alpha one", "beta one", "gamma one"] {
+            insert_item(&store, title);
+        }
+
+        let hits = store.search("one", 2).expect("search");
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn search_empty_query_returns_nothing() {
+        let (_dir, store) = migrated_store();
+        insert_item(&store, "Something");
+
+        assert_eq!(store.search("", 10).expect("empty").len(), 0);
+        assert_eq!(store.search("   ", 10).expect("whitespace").len(), 0);
+    }
+
+    #[test]
+    fn put_content_round_trips_through_get_content() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Roundtrip");
+        let stored = content("<article><p>x</p></article>", "hello world", 2);
+
+        store.put_content(item.id, &stored).expect("put");
+
+        assert_eq!(
+            store.get_content(item.id).expect("get").expect("some"),
+            stored
+        );
+        assert_eq!(
+            store
+                .get_item(item.id)
+                .expect("item")
+                .expect("item")
+                .word_count,
+            Some(2)
+        );
+    }
+}

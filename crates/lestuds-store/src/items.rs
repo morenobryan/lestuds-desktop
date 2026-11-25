@@ -166,6 +166,13 @@ impl Store {
             ],
         )?;
 
+        // Seed the full-text row with the title and an empty body so a title-only
+        // search works before any content is extracted.
+        tx.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+            params![item.id.to_string(), item.title.clone()],
+        )?;
+
         tx.commit()?;
         Ok(InsertOutcome::Created)
     }
@@ -273,9 +280,9 @@ impl Store {
     ///
     /// `id`, `url`, `url_key` and `added_at` are set only at insert time;
     /// everything else — including `updated_at`, which is taken from the passed
-    /// item — is written here. When a full-text row exists for the item, its
-    /// `title` is updated in the same transaction so search never shows a stale
-    /// title.
+    /// item — is written here. The full-text title is updated in the same
+    /// transaction (or a fresh row with an empty body is inserted when none
+    /// exists yet) so search never shows a stale title.
     ///
     /// # Errors
     ///
@@ -318,11 +325,18 @@ impl Store {
             ],
         )?;
 
-        // Keep the full-text title in sync (a no-op when no FTS row exists yet).
-        tx.execute(
+        // Keep the full-text title in sync. If content extraction has not run
+        // yet there is no FTS row, so insert a fresh one carrying an empty body.
+        let changed = tx.execute(
             "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
             params![item.title.clone(), item.id.to_string()],
         )?;
+        if changed == 0 {
+            tx.execute(
+                "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+                params![item.id.to_string(), item.title.clone()],
+            )?;
+        }
 
         tx.commit()?;
         Ok(())
