@@ -12,3 +12,181 @@
         clippy::indexing_slicing
     )
 )]
+
+mod error;
+
+pub use error::StoreError;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{Connection, OpenFlags};
+
+/// Number of read-only connections in the pool, dispatched round-robin.
+const READER_COUNT: usize = 4;
+
+/// URI of the shared-cache in-memory database used by [`Store::open_in_memory`].
+const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
+
+/// Migrations, in the order they must be applied. Entry `i` brings the schema
+/// from version `i` to version `i + 1`.
+const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+
+/// A handle to the lestuds SQLite database.
+///
+/// A single writer connection serialises every mutation, while a pool of four
+/// reader connections serves reads round-robin so a long write never blocks
+/// readers (and vice versa, under WAL).
+pub struct Store {
+    writer: Mutex<Connection>,
+    readers: Vec<Mutex<Connection>>,
+    next_reader: AtomicUsize,
+}
+
+impl Store {
+    /// Open (or create) the database at `path`, creating its parent directory
+    /// if it does not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Io`] if the parent directory cannot be created, or
+    /// [`StoreError::Sqlite`] if a connection cannot be opened or configured.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        Self::new_with(|| open_file_connection(path))
+    }
+
+    /// Open an in-memory database shared across all of the store's connections.
+    ///
+    /// No files are created: the database lives while at least one connection is
+    /// open (the store holds five) and disappears when the [`Store`] is dropped.
+    /// Intended for tests and tooling.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if a connection cannot be opened.
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::new_with(open_in_memory_connection)
+    }
+
+    /// Apply any pending migrations, bringing the schema to the latest version.
+    ///
+    /// Each migration runs inside its own transaction together with the
+    /// `PRAGMA user_version` bump that records it, so a failed migration leaves
+    /// the schema and version untouched. Applying migrations twice is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Migration`] if a migration statement fails, or
+    /// [`StoreError::Sqlite`] if the transaction machinery itself fails.
+    pub fn migrate(&mut self) -> Result<(), StoreError> {
+        let conn = get_mut(&mut self.writer);
+        let mut current = user_version(conn)?;
+        for (target, sql) in (1_i64..).zip(MIGRATIONS) {
+            if current < target {
+                let tx = conn.transaction()?;
+                tx.execute_batch(sql).map_err(|e| {
+                    StoreError::Migration(format!("migration {target} failed: {e}"))
+                })?;
+                tx.pragma_update(None, "user_version", target)?;
+                tx.commit()?;
+                current = target;
+            }
+        }
+        Ok(())
+    }
+
+    /// The current schema version, read from `PRAGMA user_version`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the pragma cannot be read.
+    pub fn schema_version(&self) -> Result<i64, StoreError> {
+        self.with_reader(user_version)
+    }
+
+    /// Run a read-only closure against a pooled reader connection.
+    ///
+    /// The pool hands out its connections round-robin. This is the low-level
+    /// read primitive that later, typed store methods build on; it is public so
+    /// integration tests can exercise the pool and inspect connection settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the closure fails.
+    pub fn with_reader<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>,
+    ) -> Result<T, StoreError> {
+        let conn = lock_reader(self);
+        f(&conn).map_err(StoreError::from)
+    }
+
+    fn new_with<F>(open: F) -> Result<Self, StoreError>
+    where
+        F: Fn() -> Result<Connection, StoreError>,
+    {
+        let writer = open()?;
+        let readers = (0..READER_COUNT)
+            .map(|_| open())
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            writer: Mutex::new(writer),
+            readers: readers.into_iter().map(Mutex::new).collect(),
+            next_reader: AtomicUsize::new(0),
+        })
+    }
+}
+
+fn open_file_connection(path: &Path) -> Result<Connection, StoreError> {
+    let conn = Connection::open(path)?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+fn open_in_memory_connection() -> Result<Connection, StoreError> {
+    let conn = Connection::open_with_flags(
+        IN_MEMORY_URI,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<(), StoreError> {
+    // `journal_mode` reports its new value, so drive it with a query; the other
+    // two are plain setters with no result row.
+    let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    conn.pragma_update(None, "busy_timeout", 5000_i64)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(())
+}
+
+fn user_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+fn lock_reader(store: &Store) -> MutexGuard<'_, Connection> {
+    let idx = store.next_reader.fetch_add(1, Ordering::Relaxed) % store.readers.len();
+    // `idx` is a modulo of the length, so `get` never returns `None`; the writer
+    // fallback keeps this total without indexing, unwrap, expect or panic.
+    let conn = store.readers.get(idx).unwrap_or(&store.writer);
+    lock(conn)
+}
+
+fn lock(mutex: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn get_mut(mutex: &mut Mutex<Connection>) -> &mut Connection {
+    mutex
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

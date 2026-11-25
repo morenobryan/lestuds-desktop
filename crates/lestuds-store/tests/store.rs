@@ -1,0 +1,111 @@
+//! Integration tests for the store foundation: pragmas, migrations, FTS5 and
+//! the reader pool.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::mpsc;
+use std::thread;
+
+use lestuds_store::Store;
+use rusqlite::Connection;
+
+#[test]
+fn fresh_database_migrates_to_version_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    assert_eq!(store.schema_version().expect("version"), 0);
+    store.migrate().expect("migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn migration_is_idempotent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    store.migrate().expect("first migrate");
+    store.migrate().expect("second migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn wal_and_busy_timeout_are_enabled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(&dir.path().join("t.db")).expect("open");
+
+    let mode: String = store
+        .with_reader(|conn| conn.query_row("PRAGMA journal_mode", [], |row| row.get(0)))
+        .expect("journal_mode");
+    assert_eq!(mode, "wal");
+
+    let busy: i64 = store
+        .with_reader(|conn| conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0)))
+        .expect("busy_timeout");
+    assert_eq!(busy, 5000);
+
+    let fk: i64 = store
+        .with_reader(|conn| conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0)))
+        .expect("foreign_keys");
+    assert_eq!(fk, 1);
+}
+
+#[test]
+fn fts5_is_available() {
+    let conn = Connection::open_in_memory().expect("open");
+    conn.execute_batch("CREATE VIRTUAL TABLE probe USING fts5 (x);")
+        .expect("fts5 probe");
+}
+
+#[test]
+fn concurrent_reads_work_while_writer_is_active() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).expect("open");
+    store.migrate().expect("migrate");
+
+    let writer = Connection::open(&path).expect("writer connection");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+
+    let writer_thread = thread::spawn(move || {
+        writer.execute_batch("BEGIN IMMEDIATE;").expect("begin");
+        writer
+            .execute(
+                "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+                 VALUES ('sec-1', 'Section', 'section', 'queue', 0, 0)",
+                [],
+            )
+            .expect("insert");
+        ready_tx.send(()).expect("signal ready");
+        // Hold the write transaction open until the reader has finished.
+        done_rx.recv().expect("reader finished");
+        writer.execute_batch("COMMIT;").expect("commit");
+    });
+
+    ready_rx
+        .recv()
+        .expect("writer acquired its write transaction");
+
+    // The reader pool must still answer while the writer holds its transaction.
+    // In WAL mode the reader sees the last committed snapshot (zero rows) rather
+    // than blocking behind the writer's uncommitted insert.
+    let count: i64 = store
+        .with_reader(|conn| conn.query_row("SELECT count(*) FROM sections", [], |row| row.get(0)))
+        .expect("read while writer active");
+    assert_eq!(count, 0);
+
+    done_tx.send(()).expect("release writer");
+    writer_thread.join().expect("writer finished");
+}
+
+#[test]
+fn open_in_memory_migrates_to_version_one() {
+    let mut store = Store::open_in_memory().expect("open");
+    assert_eq!(store.schema_version().expect("version"), 0);
+    store.migrate().expect("migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
