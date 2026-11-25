@@ -13,6 +13,33 @@
     )
 )]
 
+mod fetch;
 mod html;
+mod pdf;
 
+pub use fetch::{FetchError, Fetched, Fetcher, HttpFetcher, Limits};
 pub use html::{extract_html, ExtractError, Extracted};
+pub use pdf::extract_pdf;
+
+/// Extract a reading from fetched bytes according to their media type.
+///
+/// Only `text/html` and `application/pdf` are supported; parameters such as `charset` are
+/// ignored. Every other media type yields [`ExtractError::NoContent`].
+///
+/// # Errors
+///
+/// Propagates extraction errors from the selected extractor, or returns
+/// [`ExtractError::NoContent`] for unsupported media types.
+pub fn extract(body: &[u8], content_type: &str, base_url: &str) -> Result<Extracted, ExtractError> {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match media_type.as_str() {
+        "text/html" => extract_html(body, base_url),
+        "application/pdf" => extract_pdf(body),
+        _ => Err(ExtractError::NoContent),
+    }
+}

@@ -23,4 +23,7 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "MPL-2.0",
+    # ureq's rustls default root store (webpki-roots) is published under this permissive
+    # data licence.
+    "CDLA-Permissive-2.0",
 ]

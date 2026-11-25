@@ -8,12 +8,16 @@ publish.workspace = true
 ammonia = "4"
 ego-tree = "0.11"
 lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+pdf-extract = "0.12"
 readability = { version = "0.3", default-features = false }
 scraper = "0.29"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 
 [dev-dependencies]
 insta = "1"
+printpdf = { version = "0.12", default-features = false }
+tiny_http = "0.12"
 
 [lints]
 workspace = true
