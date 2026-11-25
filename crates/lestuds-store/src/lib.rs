@@ -16,11 +16,13 @@
 mod content;
 mod error;
 mod items;
+mod jobs;
 mod sections;
 
 pub use content::{Content, SearchHit};
 pub use error::StoreError;
 pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
+pub use jobs::{Job, JobKind, JobOutcome};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

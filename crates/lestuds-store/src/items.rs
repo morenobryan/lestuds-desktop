@@ -433,7 +433,7 @@ fn find_id_by_url_key(
 /// The fixed nine fractional digits (and the `Z` suffix) make the string sort
 /// chronologically under SQLite's byte-wise TEXT comparison, which is what the
 /// keyset pagination relies on.
-fn ts_to_text(ts: OffsetDateTime) -> String {
+pub fn ts_to_text(ts: OffsetDateTime) -> String {
     let ts = ts.to_offset(UtcOffset::UTC);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
@@ -448,7 +448,11 @@ fn ts_to_text(ts: OffsetDateTime) -> String {
 }
 
 /// Parse a stored timestamp back into an [`OffsetDateTime`].
-fn ts_from_text(s: &str) -> rusqlite::Result<OffsetDateTime> {
+///
+/// # Errors
+///
+/// Returns an error if the text is not a valid RFC 3339 timestamp.
+pub fn ts_from_text(s: &str) -> rusqlite::Result<OffsetDateTime> {
     OffsetDateTime::parse(s, &Rfc3339)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
 }
