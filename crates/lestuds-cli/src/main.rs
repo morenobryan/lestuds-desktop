@@ -2,5 +2,41 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // CLI output
 
-#[allow(clippy::missing_const_for_fn)] // `main` is the binary entry point, never called from a const context.
-fn main() {}
+mod commands;
+mod paths;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+/// Capture and get through things worth learning.
+#[derive(Debug, Parser)]
+#[command(name = "lestuds", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// The top-level subcommands.
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Capture a URL into the inbox or a section.
+    Add(commands::add::AddArgs),
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run() -> anyhow::Result<ExitCode> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Add(args) => commands::add::run(&args),
+    }
+}
