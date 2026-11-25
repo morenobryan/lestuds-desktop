@@ -46,22 +46,32 @@ pub fn priority_between(prev: Option<f64>, next: Option<f64>) -> Result<f64, Pri
                 return Err(PriorityError::NonFinite);
             }
             let result = p + TAIL_STEP;
-            if result.is_finite() {
-                Ok(result)
-            } else {
-                Err(PriorityError::NonFinite)
+            if !result.is_finite() {
+                return Err(PriorityError::NonFinite);
             }
+            // Absorption at extreme values (e.g. f64::MAX + 1024 == f64::MAX)
+            // would yield a duplicate priority; treat as exhaustion.
+            #[allow(clippy::float_cmp)]
+            if result <= p {
+                return Err(PriorityError::Exhausted);
+            }
+            Ok(result)
         }
         (None, Some(n)) => {
             if !n.is_finite() {
                 return Err(PriorityError::NonFinite);
             }
             let result = n - TAIL_STEP;
-            if result.is_finite() {
-                Ok(result)
-            } else {
-                Err(PriorityError::NonFinite)
+            if !result.is_finite() {
+                return Err(PriorityError::NonFinite);
             }
+            // Absorption at extreme values (e.g. f64::MIN - 1024 == f64::MIN)
+            // would yield a duplicate priority; treat as exhaustion.
+            #[allow(clippy::float_cmp)]
+            if result >= n {
+                return Err(PriorityError::Exhausted);
+            }
+            Ok(result)
         }
         (Some(p), Some(n)) => {
             if !p.is_finite() || !n.is_finite() {

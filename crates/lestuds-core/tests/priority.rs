@@ -129,6 +129,22 @@ fn rebalance_many() {
     assert_eq!(rebalance(5), vec![1.0, 2.0, 3.0, 4.0, 5.0]);
 }
 
+#[test]
+fn tail_append_at_max_is_exhausted() {
+    assert_eq!(
+        priority_between(Some(f64::MAX), None),
+        Err(PriorityError::Exhausted)
+    );
+}
+
+#[test]
+fn head_append_at_min_is_exhausted() {
+    assert_eq!(
+        priority_between(None, Some(f64::MIN)),
+        Err(PriorityError::Exhausted)
+    );
+}
+
 proptest! {
     #[test]
     fn result_is_strictly_between(prev in any::<f64>(), gap in 1e-6f64..1e6f64) {
