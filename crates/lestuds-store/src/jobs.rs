@@ -175,9 +175,9 @@ impl Store {
     /// Increments `attempts`, stores `last_error`, and clears the lease. If
     /// `attempts` reaches `max_attempts` the job is dead: its row is kept with
     /// `run_after` parked at a far-future sentinel, and its item's
-    /// `extraction_status` is set to `failed`. The item timestamp is updated and
-    /// the error is recorded in notes if none exist. Otherwise the job is
-    /// re-armed at `now + 30s * 2^(attempts-1)`.
+    /// `extraction_status` is set to `failed`. The item timestamp advances to
+    /// `now` unless it is already newer, and the error is recorded in notes if
+    /// none exist. Otherwise the job is re-armed at `now + 30s * 2^(attempts-1)`.
     ///
     /// # Errors
     ///
@@ -226,8 +226,9 @@ impl Store {
 
         if matches!(outcome, JobOutcome::Dead) {
             if let Some(item_id) = item_id {
+                // Canonical UTC timestamps sort chronologically as text.
                 tx.execute(
-                    "UPDATE items SET extraction_status = 'failed', updated_at = ?2, \
+                    "UPDATE items SET extraction_status = 'failed', updated_at = MAX(updated_at, ?2), \
                      notes = COALESCE(notes, ?3) WHERE id = ?1",
                     params![item_id, ts_to_text(now), error],
                 )?;

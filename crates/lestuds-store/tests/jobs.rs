@@ -175,6 +175,45 @@ fn death_marks_the_item_failed() {
 }
 
 #[test]
+fn dead_letter_preserves_a_newer_item_edit() {
+    let (dir, store) = migrated_store();
+    let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
+    let claimed_at = ts(1_700_000_000);
+    let failed_at = ts(1_700_000_010);
+    let edited_at = failed_at + Duration::nanoseconds(1);
+
+    for notes in [Some("my own notes"), None] {
+        let mut item = insert_item(&store, claimed_at);
+        let id = store
+            .enqueue_job(JobKind::Extract, item.id, claimed_at)
+            .expect("enqueue");
+        assert_eq!(
+            store.claim_job(claimed_at).expect("claim").expect("due").id,
+            id
+        );
+
+        // A separate store handle writes after the claim, with a timestamp
+        // slightly ahead of the worker's failure clock.
+        item.title = "edited while extracting".to_string();
+        item.notes = notes.map(str::to_string);
+        item.updated_at = edited_at;
+        editor.update_item(&item).expect("edit item");
+
+        assert_eq!(
+            store
+                .fail_job(id, "permanent failure", failed_at, 1)
+                .expect("fail"),
+            JobOutcome::Dead
+        );
+        let got = store.get_item(item.id).expect("get").expect("item");
+        assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+        assert_eq!(got.updated_at, edited_at);
+        assert_eq!(got.title, item.title);
+        assert_eq!(got.notes.as_deref(), notes.or(Some("permanent failure")));
+    }
+}
+
+#[test]
 fn two_threads_claim_disjoint_jobs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("t.db");

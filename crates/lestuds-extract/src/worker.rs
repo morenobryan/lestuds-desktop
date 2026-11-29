@@ -86,7 +86,7 @@ pub fn run_worker(
         let Some(job) = store.claim_job(now)? else {
             break;
         };
-        process_job(store, fetcher, &job, now, &mut report)?;
+        process_job(store, fetcher, &job, now, clock, &mut report)?;
     }
     Ok(report)
 }
@@ -97,6 +97,7 @@ fn process_job(
     fetcher: &dyn Fetcher,
     job: &Job,
     now: OffsetDateTime,
+    clock: &dyn Clock,
     report: &mut WorkerReport,
 ) -> Result<(), WorkerError> {
     report.processed += 1;
@@ -113,7 +114,7 @@ fn process_job(
 
     match item.medium {
         Medium::Article | Medium::Paper => {
-            extract_and_store(store, fetcher, job, &mut item, now, report)?;
+            extract_and_store(store, fetcher, job, &mut item, now, clock, report)?;
         }
         Medium::Video | Medium::Book | Medium::Project => {
             mark_manual(store, job, &mut item, now)?;
@@ -130,17 +131,18 @@ fn extract_and_store(
     job: &Job,
     item: &mut Item,
     now: OffsetDateTime,
+    clock: &dyn Clock,
     report: &mut WorkerReport,
 ) -> Result<(), WorkerError> {
     let Some(url) = item.url.as_deref() else {
-        record_failure(store, job, "item has no URL to fetch", now, report)?;
+        record_failure(store, job, "item has no URL to fetch", clock, report)?;
         return Ok(());
     };
 
     let response = match fetcher.fetch(url, &Limits::default()) {
         Ok(response) => response,
         Err(error) => {
-            record_failure(store, job, &error.to_string(), now, report)?;
+            record_failure(store, job, &error.to_string(), clock, report)?;
             return Ok(());
         }
     };
@@ -148,7 +150,7 @@ fn extract_and_store(
     let extracted = match extract(&response.body, &response.content_type, &response.final_url) {
         Ok(extracted) => extracted,
         Err(error) => {
-            record_failure(store, job, &error.to_string(), now, report)?;
+            record_failure(store, job, &error.to_string(), clock, report)?;
             return Ok(());
         }
     };
@@ -214,10 +216,10 @@ fn record_failure(
     store: &Store,
     job: &Job,
     error: &str,
-    now: OffsetDateTime,
+    clock: &dyn Clock,
     report: &mut WorkerReport,
 ) -> Result<(), WorkerError> {
-    match store.fail_job(job.id, error, now, MAX_ATTEMPTS)? {
+    match store.fail_job(job.id, error, clock.now(), MAX_ATTEMPTS)? {
         JobOutcome::Retried { .. } => report.retried += 1,
         JobOutcome::Dead => report.dead += 1,
     }

@@ -43,7 +43,7 @@ impl Fetcher for FakeFetcher {
     }
 }
 
-/// A clock fixed at one instant, advanced explicitly between worker runs.
+/// A clock that only advances when the test explicitly moves it.
 struct TestClock {
     now: Cell<OffsetDateTime>,
 }
@@ -63,6 +63,16 @@ impl TestClock {
 impl Clock for TestClock {
     fn now(&self) -> OffsetDateTime {
         self.now.get()
+    }
+}
+
+/// Simulate time spent fetching before an error, without sleeping or using the network.
+struct SlowFailure<'a>(&'a TestClock);
+
+impl Fetcher for SlowFailure<'_> {
+    fn fetch(&self, _url: &str, _limits: &Limits) -> Result<Fetched, FetchError> {
+        self.0.advance(Duration::seconds(10));
+        Err(FetchError::Status(500))
     }
 }
 
@@ -222,17 +232,39 @@ fn failure_retries_then_dead_letters() {
     assert_eq!(report.retried, 1);
     assert_eq!(report.dead, 0);
 
-    // Attempt 3 (attempts 2 -> 3): dead-lettered, and the item is marked failed.
+    // Attempt 3 (attempts 2 -> 3): dead-lettered after a fetch taking 10s.
     clock.advance(Duration::seconds(60));
-    let report = run_worker(&store, &fetcher, &clock, 10).expect("run 3");
+    let report = run_worker(&store, &SlowFailure(&clock), &clock, 10).expect("run 3");
     assert_eq!(report.retried, 0);
     assert_eq!(report.dead, 1);
 
     let got = store.get_item(item.id).expect("get").expect("item");
     assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+    assert_eq!(got.updated_at, now + Duration::seconds(100));
     // The failure message is surfaced so a permanent failure is visible to the user.
     let expected = FetchError::Status(500).to_string();
     assert_eq!(got.notes.as_deref(), Some(expected.as_str()));
+}
+
+#[test]
+fn retry_backoff_starts_at_failure_time() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_article(&store, now);
+    let clock = TestClock::new(now);
+
+    let report = run_worker(&store, &SlowFailure(&clock), &clock, 1).expect("run");
+    assert_eq!(report.retried, 1);
+
+    let due = now + Duration::seconds(40);
+    assert!(store
+        .claim_job(due - Duration::seconds(1))
+        .expect("claim early")
+        .is_none());
+    let job = store.claim_job(due).expect("claim on time").expect("due");
+    assert_eq!(job.item_id, Some(item.id));
+    assert_eq!(job.attempts, 1);
+    assert_eq!(job.run_after, due);
 }
 
 #[test]
