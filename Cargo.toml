@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/lestuds-cli",
     "crates/lestuds-core",
+    "crates/lestuds-desktop",
     "crates/lestuds-extract",
     "crates/lestuds-store",
 ]

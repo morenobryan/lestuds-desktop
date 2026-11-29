@@ -17,6 +17,7 @@ mod content;
 mod error;
 mod items;
 mod jobs;
+pub mod paths;
 mod sections;
 
 pub use content::{Content, ExtractionWrite, SearchHit};
