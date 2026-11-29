@@ -3,9 +3,11 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use lestuds_core::{canonicalize, Clock, Item, ItemId, Medium, NewItem, SystemClock, UuidGen};
-use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::{InsertOutcome, JobKind, Store};
+use lestuds_core::{
+    canonicalize, Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, SystemClock, UuidGen,
+};
+use lestuds_extract::{run_worker, HttpFetcher};
+use lestuds_store::{InsertOutcome, Store};
 
 use crate::paths;
 
@@ -64,7 +66,7 @@ pub enum MediumArg {
 pub fn run(args: &AddArgs) -> anyhow::Result<ExitCode> {
     let canonical = canonicalize(&args.url)?;
 
-    let home = paths::resolve_home();
+    let home = paths::resolve_home()?;
     let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
@@ -83,13 +85,13 @@ pub fn run(args: &AddArgs) -> anyhow::Result<ExitCode> {
         None => None,
     };
 
-    let title = args.title.clone().unwrap_or_else(|| canonical.url.clone());
+    let title = args.title.clone().unwrap_or(canonical.url);
     let medium = args.medium.map_or(Medium::Article, medium_of);
 
     let item = Item::new(
         ItemId::new(),
         NewItem {
-            url: Some(canonical.url),
+            url: Some(args.url.clone()),
             title,
             medium,
             section_id,
@@ -99,23 +101,22 @@ pub fn run(args: &AddArgs) -> anyhow::Result<ExitCode> {
     )
     .context("build the item")?;
 
-    match store.insert_item(&item).context("save the item")? {
+    let outcome = store
+        .insert_capture(&item, !args.no_fetch)
+        .context("save the item and queue extraction")?;
+    if !args.no_fetch {
+        run_worker(&store, &HttpFetcher, &SystemClock, MAX_JOBS).context("extract content")?;
+    }
+
+    match outcome {
         InsertOutcome::Duplicate(existing) => {
             println!("already saved: {existing}");
         }
         InsertOutcome::Created => {
-            store
-                .enqueue_job(JobKind::Extract, item.id, now)
-                .context("queue extraction")?;
-
-            let summary = if args.no_fetch {
-                "pending"
-            } else {
-                let report = run_worker(&store, &HttpFetcher, &SystemClock, MAX_JOBS)
-                    .context("extract content")?;
-                extraction_summary(&report)
-            };
-
+            let (status, retry_pending) = store
+                .extraction_state(item.id)
+                .context("load extraction status")?;
+            let summary = extraction_summary(status, retry_pending);
             println!("added {} {summary}", item.id);
         }
     }
@@ -134,16 +135,13 @@ const fn medium_of(arg: MediumArg) -> Medium {
     }
 }
 
-/// The one-word extraction result for the summary line.
-const fn extraction_summary(report: &WorkerReport) -> &'static str {
-    if report.succeeded > 0 {
-        "ok"
-    } else if report.dead > 0 || report.retried > 0 {
-        "failed"
-    } else if report.processed > 0 {
-        // A video, book or project is captured and marked `manual` without error.
-        "ok"
-    } else {
-        "pending"
+/// The persisted extraction outcome for the captured item.
+const fn extraction_summary(status: ExtractionStatus, retry_pending: bool) -> &'static str {
+    match status {
+        ExtractionStatus::Ok => "ok",
+        ExtractionStatus::Failed => "failed",
+        ExtractionStatus::Manual => "manual",
+        ExtractionStatus::Pending if retry_pending => "retry scheduled",
+        ExtractionStatus::Pending => "pending",
     }
 }

@@ -98,6 +98,56 @@ fn duplicate_url_key_returns_existing_id() {
 }
 
 #[test]
+fn insert_persists_canonical_url() {
+    let (_dir, store) = migrated_store();
+    let mut item = make_item(ItemId::new(), ts(1_700_000_000));
+    item.url = Some("https://EXAMPLE.com/post?utm_source=mail#section".to_string());
+    store.insert_item(&item).expect("insert");
+    let saved = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(saved.url.as_deref(), Some("https://example.com/post"));
+}
+
+#[test]
+fn section_is_absent_if_and_only_if_item_is_inbox() {
+    let (_dir, store) = migrated_store();
+    let section = SectionId::new();
+    insert_section(&store, section, "Lane", 0);
+    let mut item = make_item(ItemId::new(), ts(1_700_000_000));
+    item.section_id = Some(section);
+    assert!(matches!(
+        store.insert_item(&item),
+        Err(StoreError::Sqlite(_))
+    ));
+
+    item.section_id = None;
+    item.state = ItemState::Queued;
+    assert!(matches!(
+        store.insert_item(&item),
+        Err(StoreError::Sqlite(_))
+    ));
+
+    item.state = ItemState::Inbox;
+    store.insert_item(&item).expect("valid inbox item");
+    item.section_id = Some(section);
+    assert!(matches!(
+        store.update_item(&item),
+        Err(StoreError::Sqlite(_))
+    ));
+}
+
+#[test]
+fn update_of_missing_item_leaves_no_fts_row() {
+    let (_dir, store) = migrated_store();
+    let item = make_item(ItemId::new(), ts(1_700_000_000));
+    let result = store.update_item(&item);
+    let rows: i64 = store
+        .with_reader(|conn| conn.query_row("SELECT count(*) FROM item_fts", [], |row| row.get(0)))
+        .expect("query FTS");
+    assert_eq!(rows, 0);
+    assert!(matches!(result, Err(StoreError::NotFound)));
+}
+
+#[test]
 fn manual_items_without_url_never_collide() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);

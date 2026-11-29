@@ -16,7 +16,7 @@ use assert_cmd::Command;
 use lestuds_core::{
     Clock, ExtractionStatus, Item, ItemId, ItemState, Medium, NewItem, SystemClock, UuidGen,
 };
-use lestuds_store::{Content, ItemFilter, Store};
+use lestuds_store::{Content, ItemFilter, JobKind, JobOutcome, Store};
 use predicates::prelude::*;
 use tiny_http::{Header, Response, Server};
 
@@ -218,7 +218,10 @@ fn add_stores_the_item_even_when_the_fetch_fails() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("added "), "stdout: {stdout}");
-    assert!(stdout.contains("failed"), "stdout: {stdout}");
+    assert!(
+        stdout.trim_end().ends_with("retry scheduled"),
+        "stdout: {stdout}"
+    );
 
     let store = open_store(dir.path());
     let page = store
@@ -518,4 +521,350 @@ fn unknown_id_reports_not_found() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains(missing));
+}
+
+fn cli(home: &Path) -> Command {
+    let mut command = lestuds();
+    command.env("LESTUDS_HOME", home);
+    command
+}
+
+#[test]
+fn add_reports_new_item_retry_even_if_older_work_succeeded() {
+    let dir = home_dir();
+    let (good_url, good, good_handle) = start_article_server();
+    let (bad_url, bad, bad_handle) = start_failing_server();
+    cli(dir.path())
+        .args(["add", "--no-fetch", &good_url])
+        .assert()
+        .success();
+    let output = cli(dir.path())
+        .args(["add", &bad_url])
+        .output()
+        .expect("add");
+    stop_server(&good, good_handle);
+    stop_server(&bad, bad_handle);
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.trim_end().ends_with("retry scheduled"), "{stdout}");
+    let store = open_store(dir.path());
+    let items = store
+        .list_items(&ItemFilter::default())
+        .expect("items")
+        .items;
+    assert!(items
+        .iter()
+        .any(|item| item.extraction_status == ExtractionStatus::Ok));
+    let id = ItemId::from_str(extract_id(&stdout)).expect("id");
+    assert_eq!(
+        store.get_item(id).unwrap().unwrap().extraction_status,
+        ExtractionStatus::Pending
+    );
+}
+
+#[test]
+fn add_reports_manual_separately_from_extracted() {
+    let dir = home_dir();
+    cli(dir.path())
+        .args(["add", "--medium", "book", "http://127.0.0.1:1/book"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(" manual"));
+    let items = open_store(dir.path())
+        .list_items(&ItemFilter::default())
+        .unwrap()
+        .items;
+    assert_eq!(items[0].extraction_status, ExtractionStatus::Manual);
+}
+
+#[test]
+fn duplicate_with_fetch_drains_existing_work_without_enqueuing_again() {
+    let dir = home_dir();
+    let (url, server, handle) = start_article_server();
+    cli(dir.path())
+        .args(["add", "--no-fetch", &url])
+        .assert()
+        .success();
+    cli(dir.path())
+        .args(["add", &url])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already saved:"));
+    stop_server(&server, handle);
+    let store = open_store(dir.path());
+    let items = store.list_items(&ItemFilter::default()).unwrap().items;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].extraction_status, ExtractionStatus::Ok);
+    let jobs: i64 = store
+        .with_reader(|conn| conn.query_row("SELECT count(*) FROM jobs", [], |row| row.get(0)))
+        .unwrap();
+    assert_eq!(jobs, 0);
+}
+
+#[test]
+fn duplicate_recovers_missing_or_dead_extraction_jobs() {
+    let dir = home_dir();
+    let (url, server, handle) = start_article_server();
+    let store = open_store(dir.path());
+    for recovery in ["missing", "dead"] {
+        let url = format!("{url}/{recovery}");
+        let output = cli(dir.path())
+            .args(["add", "--no-fetch", &url])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let id = ItemId::from_str(extract_id(&String::from_utf8_lossy(&output.stdout))).unwrap();
+        let now = SystemClock.now();
+        let job = store.claim_job(now).unwrap().unwrap();
+        assert_eq!(job.item_id, Some(id));
+        if recovery == "dead" {
+            for attempt in 1..=3 {
+                store.fail_job(job.id, "previous error", now, 3).unwrap();
+                let expected = if attempt < 3 {
+                    ExtractionStatus::Pending
+                } else {
+                    ExtractionStatus::Failed
+                };
+                assert_eq!(
+                    store.get_item(id).unwrap().unwrap().extraction_status,
+                    expected
+                );
+            }
+        } else {
+            store.complete_job(job.id).unwrap();
+        }
+        cli(dir.path())
+            .args(["add", &url])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("already saved:"));
+        assert_eq!(
+            store.get_item(id).unwrap().unwrap().extraction_status,
+            ExtractionStatus::Ok,
+            "{recovery}"
+        );
+    }
+    stop_server(&server, handle);
+}
+
+#[test]
+fn duplicate_keeps_a_leased_or_delayed_retry_job() {
+    let dir = home_dir();
+    let url = "http://127.0.0.1:1/active";
+    cli(dir.path())
+        .args(["add", "--no-fetch", url])
+        .assert()
+        .success();
+    let store = open_store(dir.path());
+    let now = SystemClock.now();
+    let job = store.claim_job(now).unwrap().unwrap();
+    assert_eq!(job.kind, JobKind::Extract);
+    cli(dir.path()).args(["add", url]).assert().success();
+    assert!(store.claim_job(now).unwrap().is_none());
+    let JobOutcome::Retried { run_after } = store.fail_job(job.id, "transient", now, 3).unwrap()
+    else {
+        panic!("first failure must be retried");
+    };
+    cli(dir.path()).args(["add", url]).assert().success();
+    let count: i64 = store
+        .with_reader(|conn| conn.query_row("SELECT count(*) FROM jobs", [], |row| row.get(0)))
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(store.claim_job(run_after).unwrap().unwrap().attempts, 1);
+}
+
+#[test]
+fn capture_rolls_back_item_and_fts_when_enqueue_fails() {
+    let dir = home_dir();
+    let store = open_store(dir.path());
+    // Inject an actual SQLite failure at the enqueue boundary.
+    store.with_reader(|conn| conn.execute_batch(
+        "CREATE TRIGGER reject_enqueue BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'enqueue blocked'); END;"
+    )).unwrap();
+    cli(dir.path())
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/atomic"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("enqueue blocked"));
+    let count: i64 = store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT (SELECT count(*) FROM items) + (SELECT count(*) FROM item_fts)",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn direct_adds_and_triage_append_in_queued_priority_order() {
+    let dir = home_dir();
+    for title in ["first", "second"] {
+        cli(dir.path())
+            .args([
+                "add",
+                "--no-fetch",
+                "--section",
+                "Lane",
+                "--est",
+                "9",
+                "--title",
+                title,
+                &format!("http://127.0.0.1:1/{title}"),
+            ])
+            .assert()
+            .success();
+    }
+    let store = open_store(dir.path());
+    let section = store.list_sections().unwrap()[0].id;
+    let lane = store.lane_items(section).unwrap();
+    assert_eq!(lane[0].title, "first");
+    assert_eq!(lane[1].title, "second");
+    assert!(lane[0].priority < lane[1].priority);
+    let output = cli(dir.path())
+        .args([
+            "add",
+            "--no-fetch",
+            "--title",
+            "third",
+            "http://127.0.0.1:1/third",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let id = extract_id(&String::from_utf8_lossy(&output.stdout)).to_string();
+    cli(dir.path())
+        .args(["triage", &id, "--section", "Lane", "--est", "9"])
+        .assert()
+        .success();
+    let lane = store.lane_items(section).unwrap();
+    assert_eq!(lane[2].title, "third");
+    assert!(lane[1].priority < lane[2].priority);
+}
+
+#[test]
+fn appending_after_finite_extreme_renumbers_and_retries() {
+    let dir = home_dir();
+    cli(dir.path())
+        .args([
+            "add",
+            "--no-fetch",
+            "--section",
+            "Lane",
+            "--title",
+            "old",
+            "http://127.0.0.1:1/old",
+        ])
+        .assert()
+        .success();
+    let store = open_store(dir.path());
+    let section = store.list_sections().unwrap()[0].id;
+    let mut old = store.lane_items(section).unwrap().remove(0);
+    old.priority = f64::MAX;
+    store.update_item(&old).unwrap();
+    cli(dir.path())
+        .args([
+            "add",
+            "--no-fetch",
+            "--section",
+            "Lane",
+            "--title",
+            "new",
+            "http://127.0.0.1:1/new",
+        ])
+        .assert()
+        .success();
+    let lane = store.lane_items(section).unwrap();
+    assert_eq!(lane[0].id, old.id);
+    assert_eq!(lane[1].title, "new");
+    assert!(lane[0].priority < lane[1].priority);
+    assert!(lane[1].priority.is_finite());
+}
+
+#[test]
+fn triage_accepts_printed_prefix_and_reports_unknown_or_ambiguous_prefixes() {
+    let dir = home_dir();
+    let store = open_store(dir.path());
+    for id in [
+        "12345678-0000-0000-0000-000000000001",
+        "12345678-0000-0000-0000-000000000002",
+        "abcdef00-0000-0000-0000-000000000001",
+        "abcdef01-0000-0000-0000-000000000001",
+    ] {
+        let item = Item::new(
+            ItemId::from_str(id).unwrap(),
+            NewItem {
+                url: None,
+                title: id.to_string(),
+                medium: Medium::Project,
+                section_id: None,
+                est_minutes: None,
+            },
+            SystemClock.now(),
+        )
+        .unwrap();
+        store.insert_item(&item).unwrap();
+    }
+    let output = cli(dir.path())
+        .args(["list", "--state", "inbox"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let prefix = stdout
+        .lines()
+        .find(|line| line.starts_with("abcdef00"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    cli(dir.path())
+        .args(["triage", prefix, "--section", "Lane"])
+        .assert()
+        .success();
+    cli(dir.path())
+        .args(["triage", "ABCDEF01-", "--section", "Lane"])
+        .assert()
+        .success();
+    cli(dir.path())
+        .args(["triage", "deadbeef", "--section", "Lane"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no item").and(predicate::str::contains("deadbeef")));
+    cli(dir.path())
+        .args(["triage", "12345678", "--section", "Lane"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ambiguous"));
+}
+
+#[test]
+fn unusable_data_directory_does_not_fall_back_to_current_directory() {
+    let dir = home_dir();
+    for home in [None, Some(""), Some("relative")] {
+        let mut command = lestuds();
+        command
+            .current_dir(dir.path())
+            .env_remove("LESTUDS_HOME")
+            .env_remove("HOME")
+            .arg("list");
+        if let Some(home) = home {
+            command.env("HOME", home);
+        }
+        command
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("HOME"));
+    }
+    lestuds()
+        .current_dir(dir.path())
+        .env("LESTUDS_HOME", "")
+        .arg("list")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("LESTUDS_HOME"));
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }

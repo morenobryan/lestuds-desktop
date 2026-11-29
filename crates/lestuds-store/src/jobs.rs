@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use lestuds_core::{ItemId, JobId};
 use rusqlite::types::Type;
-use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
@@ -53,7 +53,47 @@ pub enum JobOutcome {
 const LEASE: Duration = Duration::hours(1);
 
 /// The `run_after` value parked on a dead job so it is never claimed again.
-const DEAD_RUN_AFTER: &str = "9999-12-31T23:59:59.000000000Z";
+pub const DEAD_RUN_AFTER: &str = "9999-12-31T23:59:59.000000000Z";
+
+pub fn enqueue_job_on(
+    conn: &Connection,
+    kind: JobKind,
+    item_id: ItemId,
+    now: OffsetDateTime,
+) -> Result<JobId, StoreError> {
+    let id = JobId::new();
+    conn.execute(
+        "INSERT INTO jobs (id, kind, item_id, attempts, last_error, run_after, lease_until) \
+         VALUES (?1, ?2, ?3, 0, NULL, ?4, NULL)",
+        params![
+            id.to_string(),
+            kind_str(kind),
+            item_id.to_string(),
+            ts_to_text(now)
+        ],
+    )?;
+    Ok(id)
+}
+
+/// Re-arm an unfinished capture only if it has no active extract job.
+/// A leased or delayed job is still active; dead rows are kept for inspection.
+pub fn recover_extraction(
+    conn: &Connection,
+    item_id: ItemId,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let changed = conn.execute(
+        "UPDATE items SET extraction_status = 'pending', updated_at = ?2 \
+         WHERE id = ?1 AND extraction_status IN ('pending', 'failed') \
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE item_id = ?1 AND kind = 'extract' \
+                         AND run_after != ?3)",
+        params![item_id.to_string(), ts_to_text(now), DEAD_RUN_AFTER],
+    )?;
+    if changed != 0 {
+        enqueue_job_on(conn, JobKind::Extract, item_id, now)?;
+    }
+    Ok(())
+}
 
 impl Store {
     /// Queue a unit of work for `item`, due immediately at `now`.
@@ -68,18 +108,7 @@ impl Store {
         item_id: ItemId,
         now: OffsetDateTime,
     ) -> Result<JobId, StoreError> {
-        let id = JobId::new();
-        lock(&self.writer).execute(
-            "INSERT INTO jobs (id, kind, item_id, attempts, last_error, run_after, lease_until) \
-             VALUES (?1, ?2, ?3, 0, NULL, ?4, NULL)",
-            params![
-                id.to_string(),
-                kind_str(kind),
-                item_id.to_string(),
-                ts_to_text(now),
-            ],
-        )?;
-        Ok(id)
+        enqueue_job_on(&lock(&self.writer), kind, item_id, now)
     }
 
     /// Claim the earliest due, unleased job, leasing it for [`LEASE`].
@@ -103,10 +132,11 @@ impl Store {
         let candidate = tx
             .query_row(
                 "SELECT id FROM jobs \
-                 WHERE run_after <= ?1 AND (lease_until IS NULL OR lease_until <= ?1) \
+                 WHERE run_after <= ?1 AND run_after != ?2 \
+                   AND (lease_until IS NULL OR lease_until <= ?1) \
                  ORDER BY run_after, id \
                  LIMIT 1",
-                [&now_text],
+                params![now_text, DEAD_RUN_AFTER],
                 |row| row.get::<_, String>(0),
             )
             .optional()?;
@@ -145,8 +175,9 @@ impl Store {
     /// Increments `attempts`, stores `last_error`, and clears the lease. If
     /// `attempts` reaches `max_attempts` the job is dead: its row is kept with
     /// `run_after` parked at a far-future sentinel, and its item's
-    /// `extraction_status` is set to `failed`. Otherwise the job is re-armed at
-    /// `now + 30s * 2^(attempts-1)`.
+    /// `extraction_status` is set to `failed`. The item timestamp is updated and
+    /// the error is recorded in notes if none exist. Otherwise the job is
+    /// re-armed at `now + 30s * 2^(attempts-1)`.
     ///
     /// # Errors
     ///
@@ -161,7 +192,7 @@ impl Store {
         max_attempts: u32,
     ) -> Result<JobOutcome, StoreError> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let (attempts, item_id) = tx
             .query_row(
@@ -196,8 +227,9 @@ impl Store {
         if matches!(outcome, JobOutcome::Dead) {
             if let Some(item_id) = item_id {
                 tx.execute(
-                    "UPDATE items SET extraction_status = 'failed' WHERE id = ?1",
-                    [item_id],
+                    "UPDATE items SET extraction_status = 'failed', updated_at = ?2, \
+                     notes = COALESCE(notes, ?3) WHERE id = ?1",
+                    params![item_id, ts_to_text(now), error],
                 )?;
             }
         }

@@ -219,34 +219,7 @@ fn record_failure(
 ) -> Result<(), WorkerError> {
     match store.fail_job(job.id, error, now, MAX_ATTEMPTS)? {
         JobOutcome::Retried { .. } => report.retried += 1,
-        JobOutcome::Dead => {
-            report.dead += 1;
-            record_dead_notes(store, job, error, now)?;
-        }
-    }
-    Ok(())
-}
-
-/// On dead-lettering, surface the failure message in the item's notes when empty.
-///
-/// `fail_job` already sets `extraction_status = Failed`; this only records *why*, and only
-/// when the item has no notes yet, so a user's own notes are never overwritten.
-fn record_dead_notes(
-    store: &Store,
-    job: &Job,
-    error: &str,
-    now: OffsetDateTime,
-) -> Result<(), WorkerError> {
-    let Some(item_id) = job.item_id else {
-        return Ok(());
-    };
-    let Some(mut item) = store.get_item(item_id)? else {
-        return Ok(());
-    };
-    if item.notes.is_none() {
-        item.notes = Some(error.to_string());
-        item.updated_at = now;
-        store.update_item(&item)?;
+        JobOutcome::Dead => report.dead += 1,
     }
     Ok(())
 }

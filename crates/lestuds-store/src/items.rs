@@ -4,13 +4,18 @@ use std::str::FromStr;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use lestuds_core::{ExtractionStatus, Item, ItemId, ItemState, Medium, SectionId};
+use lestuds_core::{
+    apply, canonicalize, priority_between, ExtractionStatus, IdGen, Item, ItemEvent, ItemId,
+    ItemState, Medium, Section, SectionId, TransitionError,
+};
 use rusqlite::types::{Type, Value};
-use rusqlite::{params, params_from_iter, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, TransactionBehavior};
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::error::StoreError;
+use crate::jobs::{enqueue_job_on, recover_extraction, JobKind, DEAD_RUN_AFTER};
+use crate::sections::ensure_section_on;
 use crate::{lock, Store};
 
 /// Default page size when a caller does not specify one.
@@ -32,6 +37,12 @@ pub enum InsertOutcome {
     Created,
     /// Another item already has this URL; its id is returned.
     Duplicate(ItemId),
+}
+
+#[derive(Clone, Copy)]
+enum InsertMode {
+    Item,
+    Capture { recover_duplicate: bool },
 }
 
 /// An opaque pagination cursor produced by [`Store::list_items`].
@@ -111,25 +122,58 @@ impl Store {
     /// Returns [`StoreError::InvalidUrl`] for a malformed URL, or
     /// [`StoreError::Sqlite`] if the insert fails (for example when a non-inbox
     /// item has no section, violating the schema's CHECK).
-    #[allow(clippy::significant_drop_tightening)]
     pub fn insert_item(&self, item: &Item) -> Result<InsertOutcome, StoreError> {
-        let url_key = match &item.url {
-            Some(url) => {
-                let canonical = lestuds_core::canonicalize(url)
-                    .map_err(|e| StoreError::InvalidUrl(e.to_string()))?;
-                Some(canonical.key)
-            }
-            None => None,
-        };
+        self.insert_with_mode(item, InsertMode::Item)
+    }
 
+    /// Save a capture at the queued lane tail (if applicable) and enqueue extraction
+    /// atomically. With `recover_duplicate`, a duplicate in need of extraction is
+    /// re-armed if it has no live job.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
+    pub fn insert_capture(
+        &self,
+        item: &Item,
+        recover_duplicate: bool,
+    ) -> Result<InsertOutcome, StoreError> {
+        self.insert_with_mode(item, InsertMode::Capture { recover_duplicate })
+    }
+
+    // The writer lock spans the duplicate check, lane allocation and insert.
+    #[allow(clippy::significant_drop_tightening)]
+    fn insert_with_mode(&self, item: &Item, mode: InsertMode) -> Result<InsertOutcome, StoreError> {
+        let canonical = item
+            .url
+            .as_deref()
+            .map(canonicalize)
+            .transpose()
+            .map_err(|e| StoreError::InvalidUrl(e.to_string()))?;
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        if let Some(key) = &url_key {
-            if let Some(existing) = find_id_by_url_key(&tx, key)? {
+        if let Some(url) = &canonical {
+            if let Some(existing) = find_id_by_url_key(&tx, &url.key)? {
+                if matches!(
+                    mode,
+                    InsertMode::Capture {
+                        recover_duplicate: true
+                    }
+                ) {
+                    recover_extraction(&tx, existing, item.added_at)?;
+                }
+                tx.commit()?;
                 return Ok(InsertOutcome::Duplicate(existing));
             }
         }
+
+        let priority = match (mode, item.state, item.section_id) {
+            (InsertMode::Capture { .. }, ItemState::Queued, Some(section)) => {
+                append_priority(&tx, section)?
+            }
+            _ => item.priority,
+        };
 
         tx.execute(
             "INSERT INTO items (id, url, url_key, title, byline, site, medium, section_id, \
@@ -140,8 +184,8 @@ impl Store {
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             params![
                 item.id.to_string(),
-                item.url.clone(),
-                url_key,
+                canonical.as_ref().map(|url| &url.url),
+                canonical.as_ref().map(|url| &url.key),
                 item.title.clone(),
                 item.byline.clone(),
                 item.site.clone(),
@@ -150,7 +194,7 @@ impl Store {
                 item.est_minutes,
                 item.total_minutes,
                 state_str(item.state),
-                item.priority,
+                priority,
                 item.progress,
                 item.position_hint.clone(),
                 item.total_pages,
@@ -173,8 +217,70 @@ impl Store {
             params![item.id.to_string(), item.title.clone()],
         )?;
 
+        if let InsertMode::Capture { .. } = mode {
+            enqueue_job_on(&tx, JobKind::Extract, item.id, item.added_at)?;
+        }
+
         tx.commit()?;
         Ok(InsertOutcome::Created)
+    }
+
+    /// Return persisted extraction status and whether an extraction retry is pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing or a database error
+    /// if the query fails.
+    pub fn extraction_state(&self, id: ItemId) -> Result<(ExtractionStatus, bool), StoreError> {
+        self.with_reader(|conn| {
+            conn.query_row(
+                "SELECT extraction_status, extraction_status = 'pending' AND EXISTS (\
+                     SELECT 1 FROM jobs WHERE item_id = items.id AND kind = 'extract' \
+                     AND attempts > 0 AND run_after != ?2) FROM items WHERE id = ?1",
+                params![id.to_string(), DEAD_RUN_AFTER],
+                |row| Ok((parse_extraction(&row.get::<_, String>(0)?)?, row.get(1)?)),
+            )
+            .optional()
+        })?
+        .ok_or(StoreError::NotFound)
+    }
+
+    /// Move an inbox item to the end of a section's queue, creating the section
+    /// if needed. The id may be a full UUID or an unambiguous UUID prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if the id is invalid, unknown or ambiguous, the
+    /// item is not in the inbox, or the section or item write fails.
+    // Keep resolution, the state check and tail allocation in the same write lock.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn triage_item(
+        &self,
+        id: &str,
+        section_name: &str,
+        est_minutes: Option<u32>,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(ItemId, Section), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = resolve_item_id(&tx, id)?;
+        let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if item.state != ItemState::Inbox {
+            return Err(TransitionError::Illegal {
+                from: item.state,
+                event: ItemEvent::Triage,
+            }
+            .into());
+        }
+        let section = ensure_section_on(&tx, section_name, ids)?;
+        item.section_id = Some(section.id);
+        item.est_minutes = est_minutes.or(item.est_minutes);
+        apply(&mut item, ItemEvent::Triage, now)?;
+        item.priority = append_priority(&tx, section.id)?;
+        update_item_on(&tx, &item)?;
+        tx.commit()?;
+        Ok((id, section))
     }
 
     /// Return the item with this id, if it exists.
@@ -183,14 +289,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlite`] if the query fails.
     pub fn get_item(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
-        self.with_reader(|conn| {
-            conn.query_row(
-                &format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1"),
-                [id.to_string()],
-                item_from_row,
-            )
-            .optional()
-        })
+        self.with_reader(|conn| get_item_on(conn, id))
     }
 
     /// Return the item whose canonical `url_key` equals `key`, if any.
@@ -286,62 +385,72 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Sqlite`] if the update fails.
+    /// Returns [`StoreError::NotFound`] if the item is missing or
+    /// [`StoreError::Sqlite`] if the update fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn update_item(&self, item: &Item) -> Result<(), StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction()?;
+        update_item_on(&tx, item)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
 
-        tx.execute(
-            "UPDATE items SET \
+fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+    let changed = conn.execute(
+        "UPDATE items SET \
              title = ?2, byline = ?3, site = ?4, medium = ?5, section_id = ?6, \
              est_minutes = ?7, total_minutes = ?8, state = ?9, priority = ?10, \
              progress = ?11, position_hint = ?12, total_pages = ?13, snoozed_until = ?14, \
              extraction_status = ?15, word_count = ?16, notes = ?17, \
              last_opened_at = ?18, started_at = ?19, finished_at = ?20, updated_at = ?21 \
              WHERE id = ?1",
-            params![
-                item.id.to_string(),
-                item.title.clone(),
-                item.byline.clone(),
-                item.site.clone(),
-                medium_str(item.medium),
-                item.section_id.map(|s| s.to_string()),
-                item.est_minutes,
-                item.total_minutes,
-                state_str(item.state),
-                item.priority,
-                item.progress,
-                item.position_hint.clone(),
-                item.total_pages,
-                item.snoozed_until.map(ts_to_text),
-                extraction_str(item.extraction_status),
-                item.word_count,
-                item.notes.clone(),
-                item.last_opened_at.map(ts_to_text),
-                item.started_at.map(ts_to_text),
-                item.finished_at.map(ts_to_text),
-                ts_to_text(item.updated_at),
-            ],
-        )?;
-
-        // Keep the full-text title in sync. If content extraction has not run
-        // yet there is no FTS row, so insert a fresh one carrying an empty body.
-        let changed = tx.execute(
-            "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
-            params![item.title.clone(), item.id.to_string()],
-        )?;
-        if changed == 0 {
-            tx.execute(
-                "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-                params![item.id.to_string(), item.title.clone()],
-            )?;
-        }
-
-        tx.commit()?;
-        Ok(())
+        params![
+            item.id.to_string(),
+            item.title.clone(),
+            item.byline.clone(),
+            item.site.clone(),
+            medium_str(item.medium),
+            item.section_id.map(|s| s.to_string()),
+            item.est_minutes,
+            item.total_minutes,
+            state_str(item.state),
+            item.priority,
+            item.progress,
+            item.position_hint.clone(),
+            item.total_pages,
+            item.snoozed_until.map(ts_to_text),
+            extraction_str(item.extraction_status),
+            item.word_count,
+            item.notes.clone(),
+            item.last_opened_at.map(ts_to_text),
+            item.started_at.map(ts_to_text),
+            item.finished_at.map(ts_to_text),
+            ts_to_text(item.updated_at),
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
     }
 
+    // Keep the full-text title in sync. If content extraction has not run
+    // yet there is no FTS row, so insert a fresh one carrying an empty body.
+    let changed = conn.execute(
+        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
+        params![item.title.clone(), item.id.to_string()],
+    )?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+            params![item.id.to_string(), item.title.clone()],
+        )?;
+    }
+
+    Ok(())
+}
+
+impl Store {
     /// List a section's reading and queued items in lane order.
     ///
     /// Reading items come first, newest `last_opened_at` first (NULLs last),
@@ -383,28 +492,88 @@ impl Store {
     #[allow(clippy::significant_drop_tightening)]
     pub fn renumber_lane(&self, section: SectionId) -> Result<(), StoreError> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
-
-        let ids = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM items \
-                 WHERE section_id = ?1 AND state = 'queued' \
-                 ORDER BY (est_minutes IS NULL), priority, id",
-            )?;
-            let ids = stmt.query_map([section.to_string()], |row| row.get::<_, String>(0))?;
-            ids.collect::<Result<Vec<String>, _>>()?
-        };
-
-        for (id, priority) in ids.iter().zip(lestuds_core::rebalance(ids.len())) {
-            tx.execute(
-                "UPDATE items SET priority = ?1 WHERE id = ?2",
-                params![priority, id],
-            )?;
-        }
-
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        renumber_lane_on(&tx, section)?;
         tx.commit()?;
         Ok(())
     }
+}
+
+fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, StoreError> {
+    let tail = || {
+        conn.query_row(
+            "SELECT MAX(priority) FROM items WHERE section_id = ?1 AND state = 'queued'",
+            [section.to_string()],
+            |row| row.get(0),
+        )
+    };
+    if let Ok(priority) = priority_between(tail()?, None) {
+        return Ok(priority);
+    }
+    renumber_lane_on(conn, section)?;
+    priority_between(tail()?, None).map_err(|_| StoreError::PriorityExhausted)
+}
+
+fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreError> {
+    let ids = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM items \
+                 WHERE section_id = ?1 AND state = 'queued' \
+                 ORDER BY (est_minutes IS NULL), priority, id",
+        )?;
+        let ids = stmt.query_map([section.to_string()], |row| row.get::<_, String>(0))?;
+        ids.collect::<Result<Vec<String>, _>>()?
+    };
+
+    for (id, priority) in ids.iter().zip(lestuds_core::rebalance(ids.len())) {
+        conn.execute(
+            "UPDATE items SET priority = ?1 WHERE id = ?2",
+            params![priority, id],
+        )?;
+    }
+
+    Ok(())
+}
+
+fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> {
+    conn.query_row(
+        &format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1"),
+        [id.to_string()],
+        item_from_row,
+    )
+    .optional()
+}
+
+fn resolve_item_id(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {
+    if let Ok(id) = ItemId::from_str(input) {
+        return Ok(id);
+    }
+    if input.is_empty() || !input.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err(StoreError::InvalidItemId);
+    }
+
+    // Normalize a compact prefix to the hyphenated form stored in SQLite.
+    let input = input.to_ascii_lowercase();
+    let mut prefix = String::new();
+    for (index, ch) in input.chars().filter(|ch| *ch != '-').enumerate() {
+        if matches!(index, 8 | 12 | 16 | 20) {
+            prefix.push('-');
+        }
+        prefix.push(ch);
+    }
+    if input.ends_with('-') && matches!(prefix.len(), 8 | 13 | 18 | 23) {
+        prefix.push('-');
+    }
+    if prefix.is_empty() || prefix.len() >= 36 || (input.contains('-') && input != prefix) {
+        return Err(StoreError::InvalidItemId);
+    }
+    let mut stmt = conn.prepare("SELECT id FROM items WHERE id GLOB ?1 LIMIT 2")?;
+    let mut rows = stmt.query([format!("{prefix}*")])?;
+    let first: String = rows.next()?.ok_or(StoreError::NotFound)?.get(0)?;
+    if rows.next()?.is_some() {
+        return Err(StoreError::AmbiguousItemId);
+    }
+    ItemId::from_str(&first).map_err(|e| StoreError::Sqlite(id_error(e)))
 }
 
 /// Look up the id of the item with this `url_key`, if any.

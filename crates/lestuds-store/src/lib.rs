@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 /// Number of read-only connections in the pool, dispatched round-robin.
 const READER_COUNT: usize = 4;
@@ -94,13 +94,17 @@ impl Store {
         let mut current = user_version(conn)?;
         for (target, sql) in (1_i64..).zip(MIGRATIONS) {
             if current < target {
-                let tx = conn.transaction()?;
-                tx.execute_batch(sql).map_err(|e| {
-                    StoreError::Migration(format!("migration {target} failed: {e}"))
-                })?;
-                tx.pragma_update(None, "user_version", target)?;
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // Another process may have migrated while we waited for the write lock.
+                current = user_version(&tx)?;
+                if current < target {
+                    tx.execute_batch(sql).map_err(|e| {
+                        StoreError::Migration(format!("migration {target} failed: {e}"))
+                    })?;
+                    tx.pragma_update(None, "user_version", target)?;
+                    current = target;
+                }
                 tx.commit()?;
-                current = target;
             }
         }
         Ok(())

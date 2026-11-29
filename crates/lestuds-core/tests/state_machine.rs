@@ -209,6 +209,137 @@ fn unarchive_without_section_is_rejected() {
     assert!(matches!(err, TransitionError::MissingSection));
 }
 
+#[test]
+fn full_transition_matrix_and_metadata() {
+    use ItemEvent::{Archive, Complete, Open, PutBack, Reopen, ToInbox, Triage, Unarchive};
+    use ItemState::{Archived, Done, Inbox, Queued, Reading};
+
+    let events = [
+        Triage, Open, PutBack, Complete, Archive, Unarchive, Reopen, ToInbox,
+    ];
+    let cases = [
+        (
+            Inbox,
+            [
+                Some(Queued),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(Inbox),
+            ],
+        ),
+        (
+            Queued,
+            [
+                None,
+                Some(Reading),
+                None,
+                Some(Done),
+                Some(Archived),
+                None,
+                None,
+                Some(Inbox),
+            ],
+        ),
+        (
+            Reading,
+            [
+                None,
+                None,
+                Some(Queued),
+                Some(Done),
+                Some(Archived),
+                None,
+                None,
+                Some(Inbox),
+            ],
+        ),
+        (
+            Done,
+            [
+                None,
+                None,
+                None,
+                None,
+                Some(Archived),
+                None,
+                Some(Queued),
+                None,
+            ],
+        ),
+        (
+            Archived,
+            [
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(Queued),
+                None,
+                Some(Inbox),
+            ],
+        ),
+    ];
+    let now = fixed_now() + time::Duration::days(1);
+    for (from, row) in cases {
+        for (event, to) in events.into_iter().zip(row) {
+            let mut item = make_item((from != Inbox || event == Triage).then(SectionId::new));
+            item.state = from;
+            item.progress = 0.5;
+            item.position_hint = Some("bookmark".to_string());
+            item.last_opened_at = Some(fixed_now());
+            item.started_at = Some(fixed_now());
+            item.finished_at = Some(fixed_now());
+            item.snoozed_until = Some(now + time::Duration::days(1));
+            let expected = expected_transition(&item, event, to, now);
+            let result = apply(&mut item, event, now);
+            if let Some(to) = to {
+                assert_eq!(next_state(from, event), Ok(to));
+                assert_eq!(result, Ok(()));
+            } else {
+                assert_eq!(
+                    next_state(from, event),
+                    Err(TransitionError::Illegal { from, event })
+                );
+                assert_eq!(result, Err(TransitionError::Illegal { from, event }));
+            }
+            assert_eq!(item, expected, "{from:?} + {event:?}");
+        }
+    }
+}
+
+fn expected_transition(
+    item: &Item,
+    event: ItemEvent,
+    to: Option<ItemState>,
+    now: OffsetDateTime,
+) -> Item {
+    let mut expected = item.clone();
+    if let Some(to) = to {
+        expected.state = to;
+        expected.updated_at = now;
+        match event {
+            ItemEvent::Triage => expected.snoozed_until = None,
+            ItemEvent::Open => expected.last_opened_at = Some(now),
+            ItemEvent::Complete => expected.finished_at = Some(now),
+            ItemEvent::Reopen => {
+                expected.finished_at = None;
+                expected.snoozed_until = None;
+            }
+            ItemEvent::ToInbox => {
+                expected.section_id = None;
+                expected.snoozed_until = None;
+            }
+            _ => {}
+        }
+    }
+    expected
+}
+
 proptest! {
     #[test]
     fn every_state_and_event_is_total(s in arb_state(), e in arb_event()) {

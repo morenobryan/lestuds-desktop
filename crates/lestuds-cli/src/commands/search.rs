@@ -29,7 +29,7 @@ pub struct SearchArgs {
 /// Returns an error for any storage failure while opening, migrating or
 /// searching. An empty result set is not an error: it prints `no matches`.
 pub fn run(args: &SearchArgs) -> anyhow::Result<ExitCode> {
-    let home = paths::resolve_home();
+    let home = paths::resolve_home()?;
     let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 

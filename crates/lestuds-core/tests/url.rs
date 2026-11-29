@@ -12,6 +12,15 @@ use proptest::prop_assert_eq;
 use proptest::proptest;
 
 #[test]
+fn multiple_trailing_slashes_do_not_change_canonical_identity() {
+    let canonical = canonicalize("https://example.com/post///").unwrap();
+    assert_eq!(canonical.url, "https://example.com/post");
+    assert_eq!(canonicalize(&canonical.url).unwrap(), canonical);
+    let root = canonicalize("https://example.com///").unwrap();
+    assert_eq!(root.url, "https://example.com/");
+}
+
+#[test]
 fn tracking_params_are_stripped() {
     let a = canonicalize("https://Example.com/Post/?utm_source=x&utm_medium=y#top").expect("url");
     let b = canonicalize("https://example.com/Post").expect("url");

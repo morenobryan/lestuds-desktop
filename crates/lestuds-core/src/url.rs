@@ -98,11 +98,10 @@ pub fn canonicalize(raw: &str) -> Result<CanonicalUrl, UrlError> {
         None => {}
     }
 
-    // Drop trailing slash on non-root paths.
+    // Drop all trailing slashes so the stored URL is itself canonical.
     let path = parsed.path().to_owned();
     if path.len() > 1 && path.ends_with('/') {
-        let trimmed = &path[..path.len() - 1];
-        parsed.set_path(trimmed);
+        parsed.set_path(path.trim_end_matches('/'));
     }
 
     // Filter tracking query params, then sort remaining by (name, value).

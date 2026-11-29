@@ -7,14 +7,28 @@ be searched, assigned to a section, and triaged into a lane. This is the M1
 "spine": the domain, the SQLite store, extraction, and a command-line interface.
 There is no GUI or HTTP API yet; those arrive in later milestones.
 
+## Build and install
+
+Install Rust with [rustup](https://rustup.rs/), then run these commands from
+the repository root:
+
+```console
+$ cargo build --release --locked -p lestuds-cli
+$ ./target/release/lestuds --help
+$ cargo install --locked --path crates/lestuds-cli
+```
+
+`cargo install` puts `lestuds` in Cargo's bin directory (typically
+`~/.cargo/bin`). Add it to your `PATH` if the shell cannot find `lestuds`.
+
 ## Command surface
 
 | Command | What it does |
 |---|---|
-| `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL. Fetches and extracts text, then drains up to four extraction jobs. Prints `added <id>` and a one-word extraction summary. |
+| `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL and drain up to four due extraction jobs unless `--no-fetch` is set. Prints `added <id>` and that item's outcome: `pending`, `retry scheduled`, `ok`, `manual`, or `failed`. A duplicate prints the existing ID and still drains due work unless `--no-fetch` is set. |
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
-| `lestuds triage <id> --section NAME [--est N]` | Move an inbox item into a section lane. |
+| `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
 
 ```console
 $ lestuds add https://example.com/post
@@ -27,7 +41,7 @@ $ lestuds search "shape of the moment"
 $ lestuds list --state inbox
 550e8400  inbox     —                 1m  The Bench Ranks
 
-$ lestuds triage 550e8400-e29b-41d4-a716-446655440000 --section "AI fundamentals" --est 9
+$ lestuds triage 550e8400 --section "AI fundamentals" --est 9
 triaged 550e8400-e29b-41d4-a716-446655440000 -> AI fundamentals (est 9m)
 ```
 

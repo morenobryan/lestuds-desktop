@@ -17,7 +17,7 @@ use url::Url;
 pub struct Limits {
     /// Maximum number of body bytes accepted. One extra byte is read to detect overflow.
     pub max_bytes: usize,
-    /// Timeout applied to connection setup and each socket read.
+    /// Total deadline for the fetch, including redirects and the response body.
     pub timeout: Duration,
 }
 
@@ -100,8 +100,7 @@ impl Fetcher for HttpFetcher {
         // ureq treats 4xx/5xx as errors by default; we want the status code ourselves.
         let config = Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_connect(Some(limits.timeout))
-            .timeout_per_read(Some(limits.timeout))
+            .timeout_global(Some(limits.timeout))
             .build();
         let agent = Agent::new_with_config(config);
 

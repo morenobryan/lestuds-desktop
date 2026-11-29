@@ -41,6 +41,22 @@ pub enum StoreError {
     #[error("not found")]
     NotFound,
 
+    /// An item lookup did not contain a UUID or UUID prefix.
+    #[error("invalid item id")]
+    InvalidItemId,
+
+    /// More than one stored item matches the supplied prefix.
+    #[error("ambiguous item id prefix; supply more characters")]
+    AmbiguousItemId,
+
+    /// The item state transition is not allowed.
+    #[error("item transition: {0}")]
+    Transition(#[from] lestuds_core::TransitionError),
+
+    /// The lane still has no allocatable priority after renumbering.
+    #[error("could not allocate a queued priority")]
+    PriorityExhausted,
+
     /// A pagination cursor could not be decoded.
     #[error("invalid cursor")]
     InvalidCursor,

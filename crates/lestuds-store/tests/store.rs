@@ -103,6 +103,42 @@ fn concurrent_reads_work_while_writer_is_active() {
 }
 
 #[test]
+fn ensuring_section_waits_for_concurrent_writer_before_lookup() {
+    use lestuds_core::UuidGen;
+    use time::OffsetDateTime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).unwrap();
+    store.migrate().unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+         INSERT INTO sections (id, name, name_key, kind, position, is_focus)
+         VALUES ('12345678-0000-0000-0000-000000000001', 'Shared', 'shared', 'evergreen', 3, 0);",
+        )
+        .unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        result_tx
+            .send(store.ensure_section("shared", &mut UuidGen, OffsetDateTime::UNIX_EPOCH))
+            .unwrap();
+    });
+    started_rx.recv().unwrap();
+    let early = result_rx.recv_timeout(std::time::Duration::from_millis(200));
+    writer.execute_batch("COMMIT;").unwrap();
+    let section = early
+        .unwrap_or_else(|_| result_rx.recv().unwrap())
+        .expect("concurrent ensure");
+    thread.join().unwrap();
+    assert_eq!(section.name, "Shared");
+    assert_eq!(section.position, 3);
+}
+
+#[test]
 fn open_in_memory_migrates_to_version_one() {
     let mut store = Store::open_in_memory().expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);

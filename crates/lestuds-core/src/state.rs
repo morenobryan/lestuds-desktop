@@ -14,7 +14,7 @@ pub enum ItemEvent {
     Open,
     /// Put back a reading item into the queue (Reading -> Queued).
     PutBack,
-    /// Mark a reading item as complete (Reading -> Done).
+    /// Mark a queued or reading item as complete.
     Complete,
     /// Archive an item (Queued | Reading | Done -> Archived).
     Archive,
@@ -22,7 +22,7 @@ pub enum ItemEvent {
     Unarchive,
     /// Reopen a completed item (Done -> Queued).
     Reopen,
-    /// Return any item to the inbox (any -> Inbox).
+    /// Return a queued, reading or archived item to the inbox; also valid in the inbox.
     ToInbox,
 }
 
@@ -60,13 +60,15 @@ pub const fn next_state(
         | (ItemState::Reading, ItemEvent::PutBack)
         | (ItemState::Done, ItemEvent::Reopen)
         | (ItemState::Archived, ItemEvent::Unarchive) => Ok(ItemState::Queued),
-        (ItemState::Inbox | ItemState::Archived, ItemEvent::ToInbox) => Ok(ItemState::Inbox),
+        (
+            ItemState::Inbox | ItemState::Queued | ItemState::Reading | ItemState::Archived,
+            ItemEvent::ToInbox,
+        ) => Ok(ItemState::Inbox),
 
         // Queued transitions
         (ItemState::Queued, ItemEvent::Open) => Ok(ItemState::Reading),
 
-        // Reading transitions
-        (ItemState::Reading, ItemEvent::Complete) => Ok(ItemState::Done),
+        (ItemState::Queued | ItemState::Reading, ItemEvent::Complete) => Ok(ItemState::Done),
 
         // Archive is valid from Queued, Reading, or Done
         (ItemState::Queued | ItemState::Reading | ItemState::Done, ItemEvent::Archive) => {
@@ -87,7 +89,7 @@ pub const fn next_state(
 /// - `Complete`: sets `finished_at`
 /// - `Reopen`: requires `section_id.is_some()`, clears `finished_at` and `snoozed_until`
 /// - `Unarchive`: requires `section_id.is_some()`
-/// - `ToInbox`: clears `section_id`
+/// - `ToInbox`: clears `section_id` and `snoozed_until`, preserving reading history
 ///
 /// # Errors
 ///
@@ -133,6 +135,7 @@ pub fn apply(
         }
         ItemEvent::ToInbox => {
             item.section_id = None;
+            item.snoozed_until = None;
         }
         _ => {}
     }

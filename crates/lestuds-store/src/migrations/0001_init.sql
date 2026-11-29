@@ -40,7 +40,7 @@ CREATE TABLE items (
     started_at        TEXT,
     finished_at       TEXT,
     updated_at        TEXT NOT NULL,
-    CHECK ((state = 'inbox') OR (section_id IS NOT NULL))
+    CHECK ((state = 'inbox') = (section_id IS NULL))
 );
 
 -- Stored extracted content, keyed by item.
@@ -69,3 +69,4 @@ CREATE TABLE jobs (
 CREATE INDEX items_lane ON items (section_id, state, priority);
 CREATE INDEX items_updated ON items (updated_at);
 CREATE INDEX jobs_due ON jobs (run_after);
+CREATE INDEX jobs_item_kind ON jobs (item_id, kind);

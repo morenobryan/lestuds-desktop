@@ -7,9 +7,10 @@
     clippy::indexing_slicing
 )]
 
+use std::io::{self, Read};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lestuds_core::reading_minutes;
 use lestuds_extract::{
@@ -182,6 +183,49 @@ fn http_fetcher_follows_redirects_and_reports_final_url() {
     assert_eq!(fetched.final_url, format!("{url}/final"));
     assert_eq!(fetched.content_type, "text/html; charset=utf-8");
     assert!(String::from_utf8_lossy(&fetched.body).contains("redirected body"));
+}
+
+struct SlowDrip(u8);
+
+impl Read for SlowDrip {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0 == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        thread::sleep(Duration::from_millis(100));
+        buf[0] = b'x';
+        self.0 -= 1;
+        Ok(1)
+    }
+}
+
+#[test]
+fn http_deadline_spans_redirect_and_slow_drip_body() {
+    let (url, server, handle) = start_server(|request| {
+        if request.url() == "/start" {
+            thread::sleep(Duration::from_millis(350));
+            let location = Header::from_bytes("Location", "/drip").expect("location");
+            let _ = request.respond(Response::empty(302).with_header(location));
+        } else {
+            let _ = request.respond(Response::new(
+                200.into(),
+                vec![],
+                SlowDrip(4),
+                Some(4),
+                None,
+            ));
+        }
+    });
+    let limits = Limits {
+        timeout: Duration::from_millis(600),
+        ..Limits::default()
+    };
+    let start = Instant::now();
+    let result = HttpFetcher::new().fetch(&format!("{url}/start"), &limits);
+    let elapsed = start.elapsed();
+    stop_server(&server, handle);
+    assert_eq!(result, Err(FetchError::Timeout));
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
 }
 
 #[test]

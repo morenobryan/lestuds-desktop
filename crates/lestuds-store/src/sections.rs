@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use lestuds_core::{IdGen, Section, SectionId, SectionKind};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use time::OffsetDateTime;
 
 use crate::error::StoreError;
@@ -16,7 +16,7 @@ impl Store {
     /// case-insensitive and ignores surrounding whitespace. A duplicate name
     /// fails with [`StoreError::DuplicateSection`], and a second `is_focus`
     /// section fails with [`StoreError::DuplicateFocus`]. The checks run inside
-    /// one transaction; the single writer connection makes them race-free.
+    /// one immediate transaction, including across processes.
     ///
     /// # Errors
     ///
@@ -32,7 +32,7 @@ impl Store {
     pub fn insert_section(&self, section: &Section) -> Result<(), StoreError> {
         let name_key = section_name_key(&section.name)?;
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if name_key_exists(&tx, &name_key)? {
             return Err(StoreError::DuplicateSection);
@@ -94,60 +94,64 @@ impl Store {
         &self,
         name: &str,
         ids: &mut dyn IdGen,
-        now: OffsetDateTime,
+        _now: OffsetDateTime,
     ) -> Result<Section, StoreError> {
-        let name_key = section_name_key(name)?;
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
-
-        if let Some(existing) = tx
-            .query_row(
-                "SELECT id, name, kind, position, is_focus \
-                 FROM sections \
-                 WHERE name_key = ?1",
-                [&name_key],
-                section_from_row,
-            )
-            .optional()?
-        {
-            return Ok(existing);
-        }
-
-        // Sections carry no created/updated timestamps in M1 (`archived_at` is
-        // unused), so `now` is accepted for signature parity with the other
-        // write methods but not stored.
-        let _ = now;
-
-        let position: i32 = tx.query_row(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM sections",
-            [],
-            |row| row.get(0),
-        )?;
-
-        let section = Section {
-            id: SectionId::from(ids.new_id()),
-            name: name.to_string(),
-            kind: SectionKind::Evergreen,
-            position,
-            is_focus: false,
-        };
-
-        tx.execute(
-            "INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
-            params![
-                section.id.to_string(),
-                section.name,
-                name_key,
-                kind_str(section.kind),
-                section.position,
-                section.is_focus,
-            ],
-        )?;
-
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let section = ensure_section_on(&tx, name, ids)?;
         tx.commit()?;
         Ok(section)
     }
+}
+
+/// Find or create a section using the caller's immediate transaction.
+pub fn ensure_section_on(
+    conn: &Connection,
+    name: &str,
+    ids: &dyn IdGen,
+) -> Result<Section, StoreError> {
+    let name_key = section_name_key(name)?;
+    if let Some(existing) = conn
+        .query_row(
+            "SELECT id, name, kind, position, is_focus \
+                 FROM sections \
+                 WHERE name_key = ?1",
+            [&name_key],
+            section_from_row,
+        )
+        .optional()?
+    {
+        return Ok(existing);
+    }
+
+    let position: i32 = conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM sections",
+        [],
+        |row| row.get(0),
+    )?;
+
+    let section = Section {
+        id: SectionId::from(ids.new_id()),
+        name: name.to_string(),
+        kind: SectionKind::Evergreen,
+        position,
+        is_focus: false,
+    };
+
+    conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+        params![
+            section.id.to_string(),
+            section.name,
+            name_key,
+            kind_str(section.kind),
+            section.position,
+            section.is_focus,
+        ],
+    )?;
+
+    Ok(section)
 }
 
 /// Compute the `name_key` for a section name: trimmed and lowercased.

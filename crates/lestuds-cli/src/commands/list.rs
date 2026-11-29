@@ -63,7 +63,7 @@ impl StateArg {
 /// Returns an error for an unknown section name, or for any storage failure
 /// while opening, migrating or listing.
 pub fn run(args: &ListArgs) -> anyhow::Result<ExitCode> {
-    let home = paths::resolve_home();
+    let home = paths::resolve_home()?;
     let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 

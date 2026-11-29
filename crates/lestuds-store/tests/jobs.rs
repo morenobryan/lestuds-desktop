@@ -128,7 +128,10 @@ fn failure_backs_off_then_dies_at_max_attempts() {
 fn death_marks_the_item_failed() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
-    let item = insert_item(&store, now);
+    let mut item = insert_item(&store, now);
+    item.notes = Some("my own notes".to_string());
+    store.update_item(&item).expect("add notes");
+    let failed_at = now + Duration::seconds(60);
 
     let id = store
         .enqueue_job(JobKind::Extract, item.id, now)
@@ -136,13 +139,15 @@ fn death_marks_the_item_failed() {
 
     assert_eq!(
         store
-            .fail_job(id, "permanent failure", now, 1)
+            .fail_job(id, "permanent failure", failed_at, 1)
             .expect("fail"),
         JobOutcome::Dead
     );
 
     let got = store.get_item(item.id).expect("get").expect("item");
     assert_eq!(got.extraction_status, ExtractionStatus::Failed);
+    assert_eq!(got.updated_at, failed_at);
+    assert_eq!(got.notes.as_deref(), Some("my own notes"));
 
     // The dead job is kept for inspection: its error stays and `run_after` is
     // parked at the far-future sentinel so it is never claimed again.
