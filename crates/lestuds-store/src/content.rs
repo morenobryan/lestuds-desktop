@@ -2,11 +2,13 @@
 
 use std::str::FromStr;
 
-use lestuds_core::ItemId;
+use lestuds_core::{ItemId, JobId};
 use rusqlite::types::Type;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
+use time::OffsetDateTime;
 
 use crate::error::StoreError;
+use crate::items::ts_to_text;
 use crate::{lock, Store};
 
 /// Upper bound on the number of hits a search may return. Larger limits are
@@ -24,6 +26,23 @@ pub struct Content {
     pub word_count: u32,
 }
 
+/// The content and metadata produced by one successful fetch and extraction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractionWrite {
+    /// The item's source URL when the fetch started, before any redirects.
+    pub source_url: String,
+    /// The extracted content.
+    pub content: Content,
+    /// The extracted title, or empty when unavailable.
+    pub title: String,
+    /// The author, if extracted.
+    pub byline: Option<String>,
+    /// The site, if extracted.
+    pub site: Option<String>,
+    /// The estimated reading time in minutes.
+    pub est_minutes: u32,
+}
+
 /// One matching item returned by [`Store::search`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
@@ -38,6 +57,88 @@ pub struct SearchHit {
 }
 
 impl Store {
+    /// Publish extracted content and complete the job in one immediate transaction.
+    ///
+    /// Only extraction-owned fields are updated, plus a placeholder title and an
+    /// unset estimate. The search index uses the title persisted by this transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ExtractionSourceChanged`] if the source no longer
+    /// matches (including a deleted item), [`StoreError::NotFound`] if there is
+    /// no matching job, or [`StoreError::Sqlite`] if a statement fails. No
+    /// extraction changes are committed on error.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn finish_extraction(
+        &self,
+        job: JobId,
+        item: ItemId,
+        result: &ExtractionWrite,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let item = item.to_string();
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let title: String = tx
+            .query_row(
+                "UPDATE items SET \
+                     title = CASE WHEN ?3 != '' AND (title = '' OR title = url) THEN ?3 ELSE title END, \
+                     byline = COALESCE(?4, byline), site = COALESCE(?5, site), \
+                     est_minutes = COALESCE(est_minutes, ?6), total_minutes = ?6, \
+                     word_count = ?7, extraction_status = 'ok', updated_at = MAX(updated_at, ?8) \
+                 WHERE id = ?1 AND url = ?2 RETURNING title",
+                params![
+                    item,
+                    result.source_url,
+                    result.title,
+                    result.byline,
+                    result.site,
+                    result.est_minutes,
+                    result.content.word_count,
+                    ts_to_text(now),
+                ],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::ExtractionSourceChanged)?;
+
+        write_content_on(&tx, &item, &result.content)?;
+        replace_search_on(&tx, &item, &title, &result.content.text)?;
+        complete_item_job_on(&tx, job, &item)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Complete a job without fetching for a manually consumed item.
+    ///
+    /// Only a currently pending video, book, or project is marked manual.
+    /// The status update and job removal share one immediate transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if there is no matching job, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn finish_manual_extraction(
+        &self,
+        job: JobId,
+        item: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let item = item.to_string();
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE items SET extraction_status = 'manual', updated_at = MAX(updated_at, ?2) \
+             WHERE id = ?1 AND extraction_status = 'pending' \
+               AND medium IN ('video', 'book', 'project')",
+            params![item, ts_to_text(now)],
+        )?;
+        complete_item_job_on(&tx, job, &item)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Store extracted content for an item.
     ///
     /// Runs in one transaction: upserts the `item_content` row, sets
@@ -52,43 +153,20 @@ impl Store {
     /// item does not exist (the `item_content` foreign key rejects the row).
     #[allow(clippy::significant_drop_tightening)]
     pub fn put_content(&self, item_id: ItemId, content: &Content) -> Result<(), StoreError> {
+        let item = item_id.to_string();
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
-
-        tx.execute(
-            "INSERT INTO item_content (item_id, html, text, word_count) \
-             VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT(item_id) DO UPDATE SET \
-                 html = excluded.html, \
-                 text = excluded.text, \
-                 word_count = excluded.word_count",
-            params![
-                item_id.to_string(),
-                content.html.clone(),
-                content.text.clone(),
-                i64::from(content.word_count),
-            ],
-        )?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write_content_on(&tx, &item, content)?;
 
         tx.execute(
             "UPDATE items SET word_count = ?1 WHERE id = ?2",
-            params![i64::from(content.word_count), item_id.to_string()],
+            params![content.word_count, item],
         )?;
 
-        let title = tx.query_row(
-            "SELECT title FROM items WHERE id = ?1",
-            [item_id.to_string()],
-            |row| row.get::<_, String>(0),
-        )?;
-
-        tx.execute(
-            "DELETE FROM item_fts WHERE item_id = ?1",
-            [item_id.to_string()],
-        )?;
-        tx.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
-            params![item_id.to_string(), title, content.text.clone()],
-        )?;
+        let title = tx.query_row("SELECT title FROM items WHERE id = ?1", [&item], |row| {
+            row.get::<_, String>(0)
+        })?;
+        replace_search_on(&tx, &item, &title, &content.text)?;
 
         tx.commit()?;
         Ok(())
@@ -186,6 +264,42 @@ impl Store {
             rows.collect()
         })
     }
+}
+
+fn write_content_on(tx: &Transaction<'_>, item: &str, content: &Content) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO item_content (item_id, html, text, word_count) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(item_id) DO UPDATE SET \
+             html = excluded.html, text = excluded.text, word_count = excluded.word_count",
+        params![item, content.html, content.text, content.word_count],
+    )?;
+    Ok(())
+}
+
+fn replace_search_on(
+    tx: &Transaction<'_>,
+    item: &str,
+    title: &str,
+    body: &str,
+) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM item_fts WHERE item_id = ?1", [item])?;
+    tx.execute(
+        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
+        params![item, title, body],
+    )?;
+    Ok(())
+}
+
+fn complete_item_job_on(tx: &Transaction<'_>, job: JobId, item: &str) -> Result<(), StoreError> {
+    let changed = tx.execute(
+        "DELETE FROM jobs WHERE id = ?1 AND item_id = ?2",
+        params![job.to_string(), item],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
 }
 
 /// Decode one full-text hit from a result row.

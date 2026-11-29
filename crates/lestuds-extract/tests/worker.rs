@@ -9,9 +9,14 @@
 
 use std::cell::Cell;
 
-use lestuds_core::{reading_minutes, Clock, ExtractionStatus, Item, ItemId, Medium, NewItem};
-use lestuds_extract::{run_worker, FetchError, Fetched, Fetcher, Limits, WorkerReport};
-use lestuds_store::{JobKind, Store};
+use lestuds_core::{
+    reading_minutes, Clock, ExtractionStatus, Item, ItemId, ItemState, JobId, Medium, NewItem,
+    UuidGen,
+};
+use lestuds_extract::{
+    run_worker, FetchError, Fetched, Fetcher, Limits, WorkerError, WorkerReport,
+};
+use lestuds_store::{JobKind, Store, StoreError};
 use time::{Duration, OffsetDateTime};
 
 const BASE_URL: &str = "https://example.com/post";
@@ -40,6 +45,15 @@ impl Fetcher for FakeFetcher {
     fn fetch(&self, _url: &str, _limits: &Limits) -> Result<Fetched, FetchError> {
         self.calls.set(self.calls.get() + 1);
         self.response.clone()
+    }
+}
+
+struct EditingFetcher<F>(F);
+
+impl<F: Fn()> Fetcher for EditingFetcher<F> {
+    fn fetch(&self, _url: &str, _limits: &Limits) -> Result<Fetched, FetchError> {
+        (self.0)();
+        Ok(article_fetched())
     }
 }
 
@@ -88,7 +102,7 @@ fn migrated_store() -> (tempfile::TempDir, Store) {
 }
 
 /// Insert an article whose title is still the URL placeholder, and queue extraction.
-fn insert_article(store: &Store, now: OffsetDateTime) -> Item {
+fn insert_article(store: &Store, now: OffsetDateTime) -> (Item, JobId) {
     let item = Item::new(
         ItemId::new(),
         NewItem {
@@ -102,10 +116,10 @@ fn insert_article(store: &Store, now: OffsetDateTime) -> Item {
     )
     .expect("item");
     store.insert_item(&item).expect("insert");
-    store
+    let job = store
         .enqueue_job(JobKind::Extract, item.id, now)
         .expect("enqueue");
-    item
+    (item, job)
 }
 
 /// Build a single-page PDF containing `phrase`, mirroring the `extract_pdf` fixture builder.
@@ -147,7 +161,7 @@ fn article_fetched() -> Fetched {
 fn successful_extraction_stores_content_and_marks_ok() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
-    let item = insert_article(&store, now);
+    let (item, _) = insert_article(&store, now);
 
     let fetcher = FakeFetcher::new(Ok(article_fetched()));
     let clock = TestClock::new(now);
@@ -167,6 +181,131 @@ fn successful_extraction_stores_content_and_marks_ok() {
     assert_eq!(got.title, "The Shape of the Moment");
     assert_eq!(got.byline.as_deref(), Some("Jane Author"));
     assert_eq!(got.site.as_deref(), Some("example.com"));
+}
+
+#[test]
+fn extraction_success_preserves_edits_during_fetch() {
+    let (dir, store) = migrated_store();
+    let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
+    let now = ts(1_700_000_000);
+    let edited_at = now + Duration::minutes(1);
+    let (item, _) = insert_article(&store, now);
+    let title = "My retitled reading";
+    let expected_section = editor
+        .ensure_section("Study", &mut UuidGen, now)
+        .expect("section");
+
+    let fetcher = EditingFetcher(|| {
+        editor
+            .triage_item(&item.id.to_string(), "Study", Some(23), &UuidGen, edited_at)
+            .expect("triage");
+        let mut edited = editor.get_item(item.id).expect("read").expect("item");
+        title.clone_into(&mut edited.title);
+        editor.update_item(&edited).expect("retitle");
+    });
+    let report = run_worker(&store, &fetcher, &TestClock::new(now), 1).expect("run");
+
+    let got = store.get_item(item.id).expect("read").expect("item");
+    assert_eq!(got.title, title);
+    assert_eq!(got.section_id, Some(expected_section.id));
+    assert_eq!(got.est_minutes, Some(23));
+    assert_eq!(got.state, ItemState::Queued);
+    assert_eq!(got.updated_at, edited_at);
+    assert_eq!(got.extraction_status, ExtractionStatus::Ok);
+    let hits = store.search("retitled fleeting", 10).expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].item_id, item.id);
+    assert_eq!(hits[0].title, title);
+    assert_eq!(report.succeeded, 1);
+    assert_no_jobs(&store);
+}
+
+#[test]
+fn extraction_does_not_publish_after_source_url_changes() {
+    let (dir, store) = migrated_store();
+    let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
+    let now = ts(1_700_000_000);
+    let (item, _) = insert_article(&store, now);
+    let new_url = "https://example.com/replacement";
+    let fetcher = EditingFetcher(|| {
+        // No public store operation retargets an item; simulate that write in SQLite.
+        editor
+            .with_reader(|conn| {
+                conn.execute(
+                    "UPDATE items SET url = ?1, url_key = ?1 WHERE id = ?2",
+                    [new_url, &item.id.to_string()],
+                )
+            })
+            .expect("retarget");
+    });
+    let report = run_worker(&store, &fetcher, &TestClock::new(now), 1).expect("run");
+
+    let mut expected = item;
+    expected.url = Some(new_url.to_owned());
+    assert_no_extraction(&store, &expected);
+    assert_eq!(report.succeeded, 0);
+    assert_no_jobs(&store);
+}
+
+#[test]
+fn extraction_rolls_back_if_the_job_was_cancelled() {
+    let (dir, store) = migrated_store();
+    let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
+    let now = ts(1_700_000_000);
+    let (item, job) = insert_article(&store, now);
+    let fetcher = EditingFetcher(|| editor.complete_job(job).expect("cancel job"));
+
+    let result = run_worker(&store, &fetcher, &TestClock::new(now), 1);
+    assert_no_extraction(&store, &item);
+    assert!(matches!(
+        result,
+        Err(WorkerError::Store(StoreError::NotFound))
+    ));
+}
+
+fn assert_no_extraction(store: &Store, item: &Item) {
+    assert!(store.get_content(item.id).expect("content query").is_none());
+    assert_eq!(store.get_item(item.id).expect("read").as_ref(), Some(item));
+    assert_eq!(store.search("fleeting", 10).expect("search"), []);
+}
+
+fn assert_no_jobs(store: &Store) {
+    let jobs = store
+        .with_reader(|conn| {
+            conn.query_row("SELECT count(*) FROM jobs", [], |row| row.get::<_, u32>(0))
+        })
+        .expect("count jobs");
+    assert_eq!(jobs, 0);
+}
+
+#[test]
+fn manual_completion_preserves_newer_timestamp() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let edited_at = now + Duration::minutes(1);
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "A newly edited title".to_owned(),
+            medium: Medium::Book,
+            section_id: None,
+            est_minutes: Some(150),
+        },
+        edited_at,
+    )
+    .expect("book");
+    store.insert_item(&book).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, book.id, now)
+        .expect("enqueue");
+    let fetcher = FakeFetcher::new(Err(FetchError::Status(500)));
+
+    run_worker(&store, &fetcher, &TestClock::new(now), 1).expect("run");
+    let mut expected = book;
+    expected.extraction_status = ExtractionStatus::Manual;
+    assert_eq!(store.get_item(expected.id).expect("read"), Some(expected));
+    assert_no_jobs(&store);
 }
 
 #[test]
@@ -207,7 +346,7 @@ fn article_estimate_is_not_overwritten_when_present() {
 fn failure_retries_then_dead_letters() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
-    let item = insert_article(&store, now);
+    let (item, _) = insert_article(&store, now);
 
     let fetcher = FakeFetcher::new(Err(FetchError::Status(500)));
     let clock = TestClock::new(now);
@@ -250,7 +389,7 @@ fn failure_retries_then_dead_letters() {
 fn retry_backoff_starts_at_failure_time() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
-    let item = insert_article(&store, now);
+    let (item, _) = insert_article(&store, now);
     let clock = TestClock::new(now);
 
     let report = run_worker(&store, &SlowFailure(&clock), &clock, 1).expect("run");
@@ -271,7 +410,7 @@ fn retry_backoff_starts_at_failure_time() {
 fn dead_letter_does_not_overwrite_existing_notes() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
-    let item = insert_article(&store, now);
+    let (item, _) = insert_article(&store, now);
 
     // Give the item pre-existing notes before the failures.
     let mut with_notes = store.get_item(item.id).expect("get").expect("item");

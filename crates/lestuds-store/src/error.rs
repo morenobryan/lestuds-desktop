@@ -41,6 +41,10 @@ pub enum StoreError {
     #[error("not found")]
     NotFound,
 
+    /// The item no longer has the URL that produced an extraction result.
+    #[error("the extraction source URL has changed")]
+    ExtractionSourceChanged,
+
     /// An item lookup did not contain a UUID or UUID prefix.
     #[error("invalid item id")]
     InvalidItemId,
