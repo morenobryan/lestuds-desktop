@@ -45,6 +45,10 @@ pub enum StoreError {
     #[error("the extraction source URL has changed")]
     ExtractionSourceChanged,
 
+    /// The extraction job no longer exists.
+    #[error("the extraction job was cancelled")]
+    ExtractionJobCancelled,
+
     /// An item lookup did not contain a UUID or UUID prefix.
     #[error("invalid item id")]
     InvalidItemId,

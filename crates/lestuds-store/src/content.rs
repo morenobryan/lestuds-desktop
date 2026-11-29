@@ -5,7 +5,7 @@ use std::str::FromStr;
 use lestuds_core::{ItemId, JobId};
 use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
 use crate::items::ts_to_text;
@@ -65,9 +65,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::ExtractionSourceChanged`] if the source no longer
-    /// matches (including a deleted item), [`StoreError::NotFound`] if there is
-    /// no matching job, or [`StoreError::Sqlite`] if a statement fails. No
-    /// extraction changes are committed on error.
+    /// matches (including a deleted item), [`StoreError::ExtractionJobCancelled`]
+    /// if the job disappeared, [`StoreError::NotFound`] if the job belongs to
+    /// another item, or [`StoreError::Sqlite`] if a statement fails. No extraction
+    /// changes are committed on error.
     #[allow(clippy::significant_drop_tightening)]
     pub fn finish_extraction(
         &self,
@@ -113,10 +114,13 @@ impl Store {
     ///
     /// Only a currently pending video, book, or project is marked manual.
     /// The status update and job removal share one immediate transaction.
+    /// If the item is now a pending article or paper, the same job is instead
+    /// released with a short delay so it can be dispatched again.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if there is no matching job, or
+    /// Returns [`StoreError::ExtractionJobCancelled`] if the job disappeared,
+    /// [`StoreError::NotFound`] if the job belongs to another item, or
     /// [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn finish_manual_extraction(
@@ -128,13 +132,31 @@ impl Store {
         let item = item.to_string();
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
+        let marked = tx.execute(
             "UPDATE items SET extraction_status = 'manual', updated_at = MAX(updated_at, ?2) \
              WHERE id = ?1 AND extraction_status = 'pending' \
                AND medium IN ('video', 'book', 'project')",
             params![item, ts_to_text(now)],
         )?;
-        complete_item_job_on(&tx, job, &item)?;
+        let pending_fetch = marked == 0
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1 \
+                 AND extraction_status = 'pending' AND medium IN ('article', 'paper'))",
+                [&item],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if pending_fetch {
+            // Do not immediately reclaim work if the medium keeps changing.
+            let job = job.to_string();
+            let changed = tx.execute(
+                "UPDATE jobs SET run_after = MAX(run_after, ?3), lease_until = NULL \
+                 WHERE id = ?1 AND item_id = ?2",
+                params![job, item, ts_to_text(now + Duration::seconds(1))],
+            )?;
+            require_job_change(&tx, &job, changed)?;
+        } else {
+            complete_item_job_on(&tx, job, &item)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -292,12 +314,26 @@ fn replace_search_on(
 }
 
 fn complete_item_job_on(tx: &Transaction<'_>, job: JobId, item: &str) -> Result<(), StoreError> {
+    let job = job.to_string();
     let changed = tx.execute(
         "DELETE FROM jobs WHERE id = ?1 AND item_id = ?2",
-        params![job.to_string(), item],
+        params![job, item],
     )?;
+    require_job_change(tx, &job, changed)
+}
+
+fn require_job_change(tx: &Transaction<'_>, job: &str, changed: usize) -> Result<(), StoreError> {
     if changed == 0 {
-        return Err(StoreError::NotFound);
+        let exists = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE id = ?1)",
+            [job],
+            |row| row.get::<_, bool>(0),
+        )?;
+        return Err(if exists {
+            StoreError::NotFound
+        } else {
+            StoreError::ExtractionJobCancelled
+        });
     }
     Ok(())
 }

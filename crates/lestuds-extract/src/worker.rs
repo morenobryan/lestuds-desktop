@@ -69,7 +69,8 @@ impl From<StoreError> for WorkerError {
 /// due. A claimed job is dispatched on its item's medium: articles and papers are fetched,
 /// extracted and stored; videos, books and projects are marked
 /// [`ExtractionStatus::Manual`](lestuds_core::ExtractionStatus::Manual) without any network
-/// access. A missing item or a fetch whose source changed is counted only as processed.
+/// access. A cancelled job, missing item, or fetch whose source changed is counted only as
+/// processed.
 ///
 /// # Errors
 ///
@@ -117,7 +118,10 @@ fn process_job(
             extract_and_store(store, fetcher, job, &item, now, clock, report)?;
         }
         Medium::Video | Medium::Book | Medium::Project => {
-            store.finish_manual_extraction(job.id, item.id, now)?;
+            match store.finish_manual_extraction(job.id, item.id, now) {
+                Ok(()) | Err(StoreError::ExtractionJobCancelled) => (),
+                Err(error) => return Err(error.into()),
+            }
         }
     }
 
@@ -170,6 +174,7 @@ fn extract_and_store(
     match store.finish_extraction(job.id, item.id, &write, now) {
         Ok(()) => report.succeeded += 1,
         Err(StoreError::ExtractionSourceChanged) => store.complete_job(job.id)?,
+        Err(StoreError::ExtractionJobCancelled) => (),
         Err(error) => return Err(error.into()),
     }
     Ok(())

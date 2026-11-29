@@ -248,25 +248,78 @@ fn extraction_does_not_publish_after_source_url_changes() {
 }
 
 #[test]
-fn extraction_rolls_back_if_the_job_was_cancelled() {
+fn cancelled_extraction_rolls_back_and_worker_processes_next_job() {
     let (dir, store) = migrated_store();
     let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
     let now = ts(1_700_000_000);
     let (item, job) = insert_article(&store, now);
-    let fetcher = EditingFetcher(|| editor.complete_job(job).expect("cancel job"));
+    let later = now + Duration::seconds(1);
+    let next_url = "https://example.com/next";
+    let next = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(next_url.to_owned()),
+            title: next_url.to_owned(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        later,
+    )
+    .expect("next article");
+    store.insert_item(&next).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, next.id, later)
+        .expect("enqueue");
+    let first_fetch = Cell::new(true);
+    let fetcher = EditingFetcher(|| {
+        if first_fetch.replace(false) {
+            editor.complete_job(job).expect("cancel first job");
+        }
+    });
+
+    let result = run_worker(&store, &fetcher, &TestClock::new(later), 2);
+    assert_no_extraction(&store, &item);
+    let report = result.expect("cancellation should not abort the worker pass");
+    assert_eq!(report.processed, 2);
+    assert_eq!(report.succeeded, 1);
+    let hits = store.search("fleeting", 10).expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].item_id, next.id);
+    assert_no_jobs(&store);
+}
+
+#[test]
+fn extraction_surfaces_sqlite_job_completion_failure() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let (item, _) = insert_article(&store, now);
+    store
+        .with_reader(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER refuse_job_delete BEFORE DELETE ON jobs \
+                 BEGIN SELECT RAISE(ABORT, 'cannot delete job'); END;",
+            )
+        })
+        .expect("install job deletion failure");
+    let fetcher = FakeFetcher::new(Ok(article_fetched()));
 
     let result = run_worker(&store, &fetcher, &TestClock::new(now), 1);
-    assert_no_extraction(&store, &item);
     assert!(matches!(
         result,
-        Err(WorkerError::Store(StoreError::NotFound))
+        Err(WorkerError::Store(StoreError::Sqlite(_)))
     ));
+    assert_no_extraction(&store, &item);
 }
 
 fn assert_no_extraction(store: &Store, item: &Item) {
     assert!(store.get_content(item.id).expect("content query").is_none());
     assert_eq!(store.get_item(item.id).expect("read").as_ref(), Some(item));
-    assert_eq!(store.search("fleeting", 10).expect("search"), []);
+    assert!(store
+        .search("fleeting", 10)
+        .expect("search")
+        .iter()
+        .all(|hit| hit.item_id != item.id));
 }
 
 fn assert_no_jobs(store: &Store) {
@@ -305,6 +358,50 @@ fn manual_completion_preserves_newer_timestamp() {
     let mut expected = book;
     expected.extraction_status = ExtractionStatus::Manual;
     assert_eq!(store.get_item(expected.id).expect("read"), Some(expected));
+    assert_no_jobs(&store);
+}
+
+#[test]
+fn manual_completion_defers_work_when_pending_item_becomes_fetchable() {
+    let (dir, store) = migrated_store();
+    let editor = Store::open(&dir.path().join("t.db")).expect("open editor");
+    let now = ts(1_700_000_000);
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(BASE_URL.to_owned()),
+            title: "A book".to_owned(),
+            medium: Medium::Book,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("book");
+    store.insert_item(&book).expect("insert");
+    store
+        .enqueue_job(JobKind::Extract, book.id, now)
+        .expect("enqueue");
+    let job = store.claim_job(now).expect("claim").expect("job");
+
+    // The worker has made its manual dispatch decision, but has not written it yet.
+    let mut edited = editor.get_item(book.id).expect("read").expect("item");
+    assert_eq!(edited.medium, Medium::Book);
+    edited.medium = Medium::Article;
+    editor.update_item(&edited).expect("change medium");
+    store
+        .finish_manual_extraction(job.id, book.id, now)
+        .expect("finish stale manual dispatch");
+    assert_no_extraction(&store, &edited);
+    assert!(store
+        .claim_job(now)
+        .expect("no immediate reclaim")
+        .is_none());
+
+    let clock = TestClock::new(now + Duration::seconds(10));
+    let fetcher = FakeFetcher::new(Ok(article_fetched()));
+    let report = run_worker(&store, &fetcher, &clock, 1).expect("run deferred job");
+    assert_eq!(report.succeeded, 1, "pending article must retain its job");
     assert_no_jobs(&store);
 }
 
