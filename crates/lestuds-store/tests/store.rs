@@ -1,0 +1,487 @@
+//! Integration tests for the store foundation: pragmas, migrations, FTS5 and
+//! the reader pool.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::mpsc;
+use std::thread;
+
+use lestuds_store::{Store, StoreError};
+use rusqlite::Connection;
+
+#[test]
+fn fresh_database_migrates_to_version_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    assert_eq!(store.schema_version().expect("version"), 0);
+    store.migrate().expect("migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn migration_is_idempotent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    store.migrate().expect("first migrate");
+    store.migrate().expect("second migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn wal_and_busy_timeout_are_enabled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(&dir.path().join("t.db")).expect("open");
+
+    let mode: String = store
+        .with_reader(|conn| conn.query_row("PRAGMA journal_mode", [], |row| row.get(0)))
+        .expect("journal_mode");
+    assert_eq!(mode, "wal");
+
+    let busy: i64 = store
+        .with_reader(|conn| conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0)))
+        .expect("busy_timeout");
+    assert_eq!(busy, 5000);
+
+    let fk: i64 = store
+        .with_reader(|conn| conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0)))
+        .expect("foreign_keys");
+    assert_eq!(fk, 1);
+}
+
+#[test]
+fn fts5_is_available() {
+    let conn = Connection::open_in_memory().expect("open");
+    conn.execute_batch("CREATE VIRTUAL TABLE probe USING fts5 (x);")
+        .expect("fts5 probe");
+}
+
+#[test]
+fn concurrent_reads_work_while_writer_is_active() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).expect("open");
+    store.migrate().expect("migrate");
+
+    let writer = Connection::open(&path).expect("writer connection");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+
+    let writer_thread = thread::spawn(move || {
+        writer.execute_batch("BEGIN IMMEDIATE;").expect("begin");
+        writer
+            .execute(
+                "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+                 VALUES ('sec-1', 'Section', 'section', 'evergreen', 0, 0)",
+                [],
+            )
+            .expect("insert");
+        ready_tx.send(()).expect("signal ready");
+        // Hold the write transaction open until the reader has finished.
+        done_rx.recv().expect("reader finished");
+        writer.execute_batch("COMMIT;").expect("commit");
+    });
+
+    ready_rx
+        .recv()
+        .expect("writer acquired its write transaction");
+
+    // The reader pool must still answer while the writer holds its transaction.
+    // In WAL mode the reader sees the last committed snapshot (zero rows) rather
+    // than blocking behind the writer's uncommitted insert.
+    let count: i64 = store
+        .with_reader(|conn| conn.query_row("SELECT count(*) FROM sections", [], |row| row.get(0)))
+        .expect("read while writer active");
+    assert_eq!(count, 0);
+
+    done_tx.send(()).expect("release writer");
+    writer_thread.join().expect("writer finished");
+}
+
+#[test]
+fn ensuring_section_waits_for_concurrent_writer_before_lookup() {
+    use lestuds_core::UuidGen;
+    use time::OffsetDateTime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).unwrap();
+    store.migrate().unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+         INSERT INTO sections (id, name, name_key, kind, position, is_focus)
+         VALUES ('12345678-0000-0000-0000-000000000001', 'Shared', 'shared', 'evergreen', 3, 0);",
+        )
+        .unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        result_tx
+            .send(store.ensure_section("shared", &mut UuidGen, OffsetDateTime::UNIX_EPOCH))
+            .unwrap();
+    });
+    started_rx.recv().unwrap();
+    let early = result_rx.recv_timeout(std::time::Duration::from_millis(200));
+    writer.execute_batch("COMMIT;").unwrap();
+    let section = early
+        .unwrap_or_else(|_| result_rx.recv().unwrap())
+        .expect("concurrent ensure");
+    thread.join().unwrap();
+    assert_eq!(section.name, "Shared");
+    assert_eq!(section.position, 3);
+}
+
+#[test]
+fn open_in_memory_migrates_to_version_one() {
+    let mut store = Store::open_in_memory().expect("open");
+    assert_eq!(store.schema_version().expect("version"), 0);
+    store.migrate().expect("migrate");
+    assert_eq!(store.schema_version().expect("version"), 1);
+}
+
+#[test]
+fn section_kind_check_rejects_unknown_values() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+    let mut store = Store::open(&path).expect("open");
+    store.migrate().expect("migrate");
+
+    // Direct SQL against the migrated schema (Task 8 owns the insert API).
+    let conn = Connection::open(&path).expect("connection");
+
+    conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-e', 'Evergreen', 'evergreen', 'evergreen', 0, 0)",
+        [],
+    )
+    .expect("evergreen accepted");
+
+    conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-f', 'Fast moving', 'fast-moving', 'fast-moving', 1, 0)",
+        [],
+    )
+    .expect("fast-moving accepted");
+
+    let rejected = conn.execute(
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus) \
+         VALUES ('sec-q', 'Queue', 'queue', 'queue', 2, 0)",
+        [],
+    );
+    assert!(rejected.is_err(), "pre-spec 'queue' kind must be rejected");
+}
+
+mod sections {
+    use super::*;
+
+    use lestuds_core::{Section, SectionId, SectionKind, UuidGen};
+    use time::OffsetDateTime;
+
+    // File-backed so each test gets its own database; the shared-cache
+    // in-memory URI is one database per process and would leak state (and
+    // contend on the schema lock) across parallel tests.
+    fn migrated_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+        store.migrate().expect("migrate");
+        (dir, store)
+    }
+
+    fn section(name: &str, position: i32, is_focus: bool) -> Section {
+        Section {
+            id: SectionId::new(),
+            name: name.to_string(),
+            kind: SectionKind::Evergreen,
+            position,
+            is_focus,
+        }
+    }
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    #[test]
+    fn sections_list_in_position_order() {
+        let (_dir, store) = migrated_store();
+
+        // Insert out of order so the list must re-sort by position.
+        for s in [
+            section("Third", 2, false),
+            section("First", 0, false),
+            section("Second", 1, false),
+        ] {
+            store.insert_section(&s).expect("insert");
+        }
+
+        let listed = store.list_sections().expect("list");
+        let names: Vec<&str> = listed.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["First", "Second", "Third"]);
+    }
+
+    #[test]
+    fn duplicate_section_names_are_rejected_case_insensitively() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("AI", 0, false))
+            .expect("first");
+
+        let err = store
+            .insert_section(&section("ai", 1, false))
+            .expect_err("duplicate name");
+        assert!(matches!(err, StoreError::DuplicateSection));
+    }
+
+    #[test]
+    fn only_one_focus_section_can_exist() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("Focus", 0, true))
+            .expect("first focus");
+
+        // `list_sections` reports `is_focus` back.
+        let listed = store.list_sections().expect("list");
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].is_focus);
+
+        let err = store
+            .insert_section(&section("Other", 1, true))
+            .expect_err("second focus");
+        assert!(matches!(err, StoreError::DuplicateFocus));
+    }
+
+    #[test]
+    fn empty_section_name_is_rejected() {
+        let (_dir, store) = migrated_store();
+        let err = store
+            .insert_section(&section("   ", 0, false))
+            .expect_err("empty name");
+        assert!(matches!(err, StoreError::InvalidSectionName));
+    }
+
+    #[test]
+    fn ensure_section_returns_existing_case_insensitively() {
+        let (_dir, store) = migrated_store();
+        let mut ids = UuidGen;
+
+        let first = store
+            .ensure_section("AI", &mut ids, now())
+            .expect("first ensure");
+        let second = store
+            .ensure_section("ai", &mut ids, now())
+            .expect("second ensure");
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(first.name, second.name);
+        assert_eq!(store.list_sections().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn ensure_section_appends_at_the_end() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("Zero", 0, false))
+            .expect("zero");
+        store
+            .insert_section(&section("One", 1, false))
+            .expect("one");
+
+        let mut ids = UuidGen;
+        let added = store
+            .ensure_section("Two", &mut ids, now())
+            .expect("ensure");
+
+        assert_eq!(added.position, 2);
+        assert_eq!(added.kind, SectionKind::Evergreen);
+        assert!(!added.is_focus);
+    }
+}
+
+mod content {
+    use super::*;
+
+    use lestuds_core::{Item, ItemId, Medium, NewItem};
+    use time::OffsetDateTime;
+
+    // File-backed so each test gets its own database (see the `sections` note).
+    fn migrated_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+        store.migrate().expect("migrate");
+        (dir, store)
+    }
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn insert_item(store: &Store, title: &str) -> Item {
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: None,
+                title: title.to_string(),
+                medium: Medium::Project,
+                section_id: None,
+                est_minutes: None,
+            },
+            now(),
+        )
+        .expect("item");
+        store.insert_item(&item).expect("insert");
+        item
+    }
+
+    fn content(html: &str, text: &str, word_count: u32) -> lestuds_store::Content {
+        lestuds_store::Content {
+            html: html.to_string(),
+            text: text.to_string(),
+            word_count,
+        }
+    }
+
+    #[test]
+    fn search_finds_a_phrase_in_the_body() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Bench notes");
+        store
+            .put_content(
+                item.id,
+                &content("<p>hi</p>", "the bench ranks by the shape of the moment", 9),
+            )
+            .expect("put content");
+
+        let hits = store.search("shape of the moment", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_id, item.id);
+        assert!(hits[0].snippet.contains("shape"));
+    }
+
+    #[test]
+    fn search_finds_title_matches_without_content() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Attention Is All You Need");
+
+        let hits = store.search("attention", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_id, item.id);
+    }
+
+    #[test]
+    fn renaming_an_item_updates_the_fts_title() {
+        let (_dir, store) = migrated_store();
+        let mut item = insert_item(&store, "Old Title Words");
+        assert_eq!(store.search("old", 10).expect("old present").len(), 1);
+
+        item.title = "Renamed Distinct Words".to_string();
+        item.updated_at = now();
+        store.update_item(&item).expect("update");
+
+        assert_eq!(store.search("old", 10).expect("old gone").len(), 0);
+        assert_eq!(store.search("renamed", 10).expect("new present").len(), 1);
+    }
+
+    #[test]
+    fn updating_content_replaces_search_body() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Replacement");
+        store
+            .put_content(item.id, &content("<p>a</p>", "the quick brown fox", 4))
+            .expect("first");
+
+        assert_eq!(store.search("quick", 10).expect("quick present").len(), 1);
+
+        store
+            .put_content(item.id, &content("<p>b</p>", "the lazy dog", 3))
+            .expect("second");
+
+        assert_eq!(store.search("quick", 10).expect("quick gone").len(), 0);
+        assert_eq!(store.search("lazy", 10).expect("lazy present").len(), 1);
+    }
+
+    #[test]
+    fn deleting_an_item_removes_its_fts_rows() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Disappearing Act");
+        store
+            .put_content(
+                item.id,
+                &content("<p>x</p>", "a uniquely deletable phrase", 4),
+            )
+            .expect("put");
+
+        assert_eq!(
+            store.search("deletable", 10).expect("body present").len(),
+            1
+        );
+
+        store.delete_item(item.id).expect("delete");
+
+        assert_eq!(store.search("deletable", 10).expect("body gone").len(), 0);
+        assert_eq!(
+            store.search("disappearing", 10).expect("title gone").len(),
+            0
+        );
+    }
+
+    #[test]
+    fn search_escapes_fts_syntax() {
+        let (_dir, store) = migrated_store();
+        insert_item(&store, "Operators");
+
+        // FTS5 operators must be treated as literal text, never as syntax.
+        let hits = store
+            .search("AND OR ( \" * NEAR:", 10)
+            .expect("no sql error");
+        assert_eq!(hits.len(), 0);
+    }
+
+    #[test]
+    fn search_honors_limit() {
+        let (_dir, store) = migrated_store();
+        for title in ["alpha one", "beta one", "gamma one"] {
+            insert_item(&store, title);
+        }
+
+        let hits = store.search("one", 2).expect("search");
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn search_empty_query_returns_nothing() {
+        let (_dir, store) = migrated_store();
+        insert_item(&store, "Something");
+
+        assert_eq!(store.search("", 10).expect("empty").len(), 0);
+        assert_eq!(store.search("   ", 10).expect("whitespace").len(), 0);
+    }
+
+    #[test]
+    fn put_content_round_trips_through_get_content() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Roundtrip");
+        let stored = content("<article><p>x</p></article>", "hello world", 2);
+
+        store.put_content(item.id, &stored).expect("put");
+
+        assert_eq!(
+            store.get_content(item.id).expect("get").expect("some"),
+            stored
+        );
+        assert_eq!(
+            store
+                .get_item(item.id)
+                .expect("item")
+                .expect("item")
+                .word_count,
+            Some(2)
+        );
+    }
+}

@@ -1,0 +1,51 @@
+//! The `lestuds` command-line interface.
+
+#![allow(clippy::print_stdout, clippy::print_stderr)] // CLI output
+
+mod commands;
+mod paths;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+/// Capture and get through things worth learning.
+#[derive(Debug, Parser)]
+#[command(name = "lestuds", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// The top-level subcommands.
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Capture a URL into the inbox or a section.
+    Add(commands::add::AddArgs),
+    /// Show items, newest first.
+    List(commands::list::ListArgs),
+    /// Full-text search over titles and bodies.
+    Search(commands::search::SearchArgs),
+    /// Move an inbox item into a section lane.
+    Triage(commands::triage::TriageArgs),
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run() -> anyhow::Result<ExitCode> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Add(args) => commands::add::run(&args),
+        Command::List(args) => commands::list::run(&args),
+        Command::Search(args) => commands::search::run(&args),
+        Command::Triage(args) => commands::triage::run(&args),
+    }
+}
