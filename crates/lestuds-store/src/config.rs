@@ -10,6 +10,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine as _;
 use lestuds_core::SectionId;
@@ -24,6 +25,12 @@ const TOKEN_FILE: &str = "token";
 
 /// Number of random bytes in a bearer token.
 const TOKEN_BYTES: usize = 32;
+
+/// Attempts to read a token after losing the exclusive-create race.
+const CREATE_RETRY_ATTEMPTS: usize = 20;
+
+/// Delay between attempts to read a token that another process is creating.
+const CREATE_RETRY_DELAY: Duration = Duration::from_millis(5);
 
 /// Default loopback port for the local API.
 pub const DEFAULT_PORT: u16 = 8765;
@@ -42,6 +49,10 @@ pub enum ConfigError {
     /// The token file did not contain a 32-byte base64url token.
     #[error("invalid token file")]
     InvalidToken,
+
+    /// The token file could not be restricted to owner-only permissions.
+    #[error("token file is not private (mode {0:o})")]
+    InsecureTokenPermissions(u32),
 
     /// The operating system random source failed.
     #[error("could not read random bytes: {0}")]
@@ -94,13 +105,21 @@ impl Config {
     pub fn load(home: &Path) -> Result<Self, ConfigError> {
         match fs::read(Self::path(home)) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let config = Self::default();
-                config.save(home)?;
-                Ok(config)
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create_default(home),
             Err(error) => Err(ConfigError::Io(error)),
         }
+    }
+
+    /// Create the default file without replacing a file another entry point just won,
+    /// then re-read the winner so concurrent first starts agree on one configuration.
+    fn create_default(home: &Path) -> Result<Self, ConfigError> {
+        let config = Self::default();
+        let bytes = serde_json::to_vec_pretty(&config)?;
+        if write_new_atomic(&Self::path(home), &bytes, 0o600)? {
+            return Ok(config);
+        }
+        let bytes = fs::read(Self::path(home))?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     /// Atomically write the configuration to `home`.
@@ -137,15 +156,42 @@ impl Token {
     /// base64url value, [`ConfigError::Random`] when the random source fails, and
     /// [`ConfigError::Io`] when the file cannot be read or written.
     pub fn load_or_create(home: &Path) -> Result<Self, ConfigError> {
-        match fs::read_to_string(Self::path(home)) {
-            Ok(existing) => Self::parse(&existing),
+        let path = Self::path(home);
+        match fs::read_to_string(&path) {
+            Ok(existing) => {
+                let token = Self::parse(&existing)?;
+                ensure_private(&path)?;
+                Ok(token)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let token = Self::generate()?;
-                token.save(home)?;
-                Ok(token)
+                if write_new_atomic(&path, token.0.as_bytes(), 0o600)? {
+                    ensure_private(&path)?;
+                    Ok(token)
+                } else {
+                    // Another process won the create race. Return the token that is
+                    // actually on disk so every cold start converges on one value.
+                    Self::read_winner(&path)
+                }
             }
             Err(error) => Err(ConfigError::Io(error)),
         }
+    }
+
+    /// Generate and atomically replace the token, returning the new value.
+    ///
+    /// The caller is responsible for swapping its live token (Task 7); the old value
+    /// stops verifying as soon as this succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Random`] when the random source fails, and
+    /// [`ConfigError::Io`] when the file cannot be written privately.
+    pub fn rotate(home: &Path) -> Result<Self, ConfigError> {
+        let token = Self::generate()?;
+        token.save(home)?;
+        ensure_private(&Self::path(home))?;
+        Ok(token)
     }
 
     /// The token value, for the `Authorization: Bearer` header and pairing delivery.
@@ -185,6 +231,29 @@ impl Token {
         ))
     }
 
+    fn read_winner(path: &Path) -> Result<Self, ConfigError> {
+        let mut last_error = None;
+        for attempt in 0..CREATE_RETRY_ATTEMPTS {
+            match fs::read_to_string(path) {
+                Ok(existing) => match Self::parse(&existing) {
+                    Ok(token) => {
+                        ensure_private(path)?;
+                        return Ok(token);
+                    }
+                    Err(error) => last_error = Some(error),
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    last_error = Some(ConfigError::Io(error));
+                }
+                Err(error) => return Err(ConfigError::Io(error)),
+            }
+            if attempt + 1 < CREATE_RETRY_ATTEMPTS {
+                std::thread::sleep(CREATE_RETRY_DELAY);
+            }
+        }
+        last_error.map_or(Err(ConfigError::InvalidToken), Err)
+    }
+
     fn save(&self, home: &Path) -> Result<(), ConfigError> {
         write_atomic(&Self::path(home), self.0.as_bytes(), 0o600)
     }
@@ -222,6 +291,47 @@ fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), ConfigError>
     temporary
         .persist(path)
         .map_err(|error| ConfigError::Io(error.error))?;
+    Ok(())
+}
+
+/// Like [`write_atomic`], but never replaces an existing file.
+///
+/// Returns `false` when another process won the create race, so the caller can read the
+/// winner instead of overwriting it. The temporary file is complete before the
+/// no-clobber rename, so a winner is never visible partially written.
+fn write_new_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<bool, ConfigError> {
+    let parent = path.parent().ok_or(ConfigError::MissingParent)?;
+    fs::create_dir_all(parent)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    set_mode(temporary.path(), mode)?;
+    match temporary.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(ConfigError::Io(error.error)),
+    }
+}
+
+/// Ensure an existing token file is owner-only, repairing a world-readable mode.
+fn ensure_private(path: &Path) -> Result<(), ConfigError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+        if mode != 0o600 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+            let repaired = fs::metadata(path)?.permissions().mode() & 0o777;
+            if repaired != 0o600 {
+                return Err(ConfigError::InsecureTokenPermissions(repaired));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
     Ok(())
 }
 

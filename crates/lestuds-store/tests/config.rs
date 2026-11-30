@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Barrier};
 
 use base64::Engine as _;
 use lestuds_core::SectionId;
@@ -127,4 +128,94 @@ fn invalid_token_file_is_an_error_and_is_not_reset() {
     let error = Token::load_or_create(home).expect_err("invalid token must fail");
     assert!(matches!(error, ConfigError::InvalidToken));
     assert_eq!(fs::read(&path).expect("read token"), b"not a valid token");
+}
+
+#[test]
+fn an_existing_world_readable_token_is_restricted_to_owner_only() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    let token = Token::load_or_create(home).expect("token");
+    let path = Token::path(home);
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("make token readable");
+    assert_eq!(token_mode(&path), 0o644);
+
+    let loaded = Token::load_or_create(home).expect("reload token");
+    assert_eq!(loaded.expose(), token.expose());
+    assert_eq!(token_mode(&path), 0o600);
+}
+
+#[test]
+fn a_same_length_one_character_different_token_is_rejected() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let token = Token::load_or_create(directory.path()).expect("token");
+    let original = token.expose();
+
+    let mut near_miss = String::with_capacity(original.len());
+    let mut characters = original.chars();
+    let first = characters.next().expect("token is not empty");
+    near_miss.push(if first == 'A' { 'B' } else { 'A' });
+    near_miss.extend(characters);
+
+    assert_eq!(near_miss.len(), original.len());
+    assert_ne!(near_miss, original);
+    assert!(!token.verify(&near_miss));
+}
+
+#[test]
+fn concurrent_initialization_converges_on_one_token() {
+    for _ in 0..10 {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = Arc::new(directory.path().to_path_buf());
+        let barrier = Arc::new(Barrier::new(8));
+
+        let mut threads = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let home = Arc::clone(&home);
+            let barrier = Arc::clone(&barrier);
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                let (_config, token) = init(home.as_path()).expect("init");
+                token.expose().to_string()
+            }));
+        }
+
+        let mut tokens = Vec::with_capacity(threads.len());
+        for thread in threads {
+            tokens.push(thread.join().expect("join"));
+        }
+        let first = tokens.first().expect("at least one token");
+        assert!(
+            tokens.iter().all(|token| token == first),
+            "racing initializers must converge: {tokens:?}"
+        );
+    }
+}
+
+#[test]
+fn rotate_replaces_the_token_and_the_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    let old = Token::load_or_create(home).expect("token");
+    let old_value = old.expose().to_string();
+
+    let rotated = Token::rotate(home).expect("rotate");
+    assert_ne!(rotated.expose(), old_value);
+    assert_eq!(
+        fs::read_to_string(Token::path(home)).expect("read rotated token"),
+        rotated.expose()
+    );
+    assert_eq!(token_mode(&Token::path(home)), 0o600);
+
+    let reloaded = Token::load_or_create(home).expect("reload token");
+    assert!(!reloaded.verify(&old_value));
+    assert!(reloaded.verify(rotated.expose()));
+}
+
+fn token_mode(path: &std::path::Path) -> u32 {
+    fs::metadata(path)
+        .expect("token metadata")
+        .permissions()
+        .mode()
+        & 0o777
 }

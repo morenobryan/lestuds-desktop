@@ -8,6 +8,7 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::BTreeSet;
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use lestuds_store::Store;
 use tokio::sync::{broadcast, RwLock};
 
 const PAIRED_ORIGIN: &str = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const UNPAIRED_ORIGIN: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const WEB_ORIGIN: &str = "https://evil.example";
 const WRONG_TOKEN: &str = "not-the-real-token";
 const ALLOWED_METHODS: &str = "GET,POST,PATCH,OPTIONS";
@@ -35,6 +37,15 @@ fn agent() -> ureq::Agent {
 
 fn bearer(token: &str) -> String {
     format!("Bearer {token}")
+}
+
+fn near_miss(token: &str) -> String {
+    let first = token.chars().next().expect("token is not empty");
+    let replacement = if first == 'A' { 'B' } else { 'A' };
+    let mut changed = String::with_capacity(token.len());
+    changed.push(replacement);
+    changed.extend(token.chars().skip(1));
+    changed
 }
 
 fn read_json(mut response: ureq::http::Response<ureq::Body>) -> serde_json::Value {
@@ -111,7 +122,17 @@ fn health_is_public_and_reports_the_version() {
         .call()
         .expect("health request");
     assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
     let body = read_json(response);
+    let object = body.as_object().expect("health object");
+    let keys: BTreeSet<&str> = object.keys().map(String::as_str).collect();
+    assert_eq!(keys, BTreeSet::from(["status", "version"]));
     assert_eq!(body["status"], "ok");
     assert!(
         body["version"]
@@ -138,6 +159,14 @@ fn authenticated_routes_require_a_bearer_token() {
         .header("Authorization", bearer(WRONG_TOKEN))
         .call()
         .expect("wrong token request");
+    assert_eq!(response.status(), 403);
+    assert_eq!(error_code(&read_json(response)), "invalid_token");
+
+    let response = request
+        .get(items_url(&handle))
+        .header("Authorization", bearer(&near_miss(&token)))
+        .call()
+        .expect("same-length near-miss token request");
     assert_eq!(response.status(), 403);
     assert_eq!(error_code(&read_json(response)), "invalid_token");
 
@@ -301,6 +330,78 @@ fn web_origin_cannot_use_authenticated_routes() {
 }
 
 #[test]
+fn unpaired_extension_origin_is_rejected_without_cors() {
+    let (_home, handle, token) = start_api();
+    let request = agent();
+
+    let response = request
+        .get(items_url(&handle))
+        .header("Origin", UNPAIRED_ORIGIN)
+        .header("Authorization", bearer(&token))
+        .call()
+        .expect("unpaired extension request");
+    assert_eq!(response.status(), 403);
+    assert!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "unpaired extension origins get no CORS grant"
+    );
+    assert_eq!(error_code(&read_json(response)), "origin_not_allowed");
+
+    let response = request
+        .options(items_url(&handle))
+        .header("Origin", UNPAIRED_ORIGIN)
+        .header("Access-Control-Request-Method", "GET")
+        .call()
+        .expect("unpaired extension preflight");
+    assert_eq!(response.status(), 403);
+    assert!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "unpaired extension preflights get no CORS grant"
+    );
+}
+
+#[test]
+fn paired_origin_keeps_cors_headers_on_auth_errors() {
+    let (_home, handle, token) = start_api();
+    let request = agent();
+
+    let response = request
+        .get(items_url(&handle))
+        .header("Origin", PAIRED_ORIGIN)
+        .call()
+        .expect("paired origin without token");
+    assert_eq!(response.status(), 401);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some(PAIRED_ORIGIN)
+    );
+
+    let response = request
+        .get(items_url(&handle))
+        .header("Origin", PAIRED_ORIGIN)
+        .header("Authorization", bearer(&near_miss(&token)))
+        .call()
+        .expect("paired origin with wrong token");
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|value| value.to_str().ok()),
+        Some(PAIRED_ORIGIN)
+    );
+}
+
+#[test]
 fn pair_routes_are_not_mounted_yet() {
     let (_home, handle, token) = start_api();
     let response = agent()
@@ -341,6 +442,17 @@ fn shutdown_closes_the_listener() {
 
     let result = request.get(format!("http://{addr}/api/v1/health")).call();
     assert!(result.is_err(), "listener must be closed after shutdown");
+}
+
+#[test]
+fn dropping_the_handle_closes_the_listener() {
+    let (_home, handle, _token) = start_api();
+    let addr = handle.addr;
+
+    drop(handle);
+
+    let result = agent().get(format!("http://{addr}/api/v1/health")).call();
+    assert!(result.is_err(), "drop must close the listener");
 }
 
 #[test]

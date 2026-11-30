@@ -48,7 +48,7 @@ pub struct ApiConfig {
 ///
 /// Some fields are consumed by routes added in later M3 tasks; they live here from the
 /// first skeleton so the shared shape does not change underneath those routes.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "consumed by later M3 tasks")]
 #[derive(Clone)]
 pub struct AppState {
     pub home: PathBuf,
@@ -57,6 +57,19 @@ pub struct AppState {
     pub config: Arc<RwLock<Config>>,
     pub events: broadcast::Sender<ChangeEvent>,
     pub mode: ApiMode,
+}
+
+impl AppState {
+    fn from_config(config: &ApiConfig) -> Self {
+        Self {
+            home: config.home.clone(),
+            store: Arc::clone(&config.store),
+            token: Arc::clone(&config.token),
+            config: Arc::clone(&config.config),
+            events: config.events.clone(),
+            mode: config.mode,
+        }
+    }
 }
 
 /// A running loopback API server.
@@ -144,23 +157,13 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         .map_err(StartError::Listener)?;
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
+    let state = AppState::from_config(&config);
     let ApiConfig {
-        home,
-        store,
         token,
         config,
         events,
-        mode,
         ..
     } = config;
-    let state = AppState {
-        home,
-        store,
-        token: Arc::clone(&token),
-        config: Arc::clone(&config),
-        events: events.clone(),
-        mode,
-    };
 
     let router = crate::router(state);
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -193,4 +196,37 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         shutdown: Some(shutdown_sender),
         thread: Some(thread),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::{broadcast, RwLock};
+
+    #[test]
+    fn handle_and_state_share_the_event_bus() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path();
+        let mut store = Store::open(&home.join("lestuds.db")).expect("store");
+        store.migrate().expect("migrate");
+        let config = Config::load(home).expect("config");
+        let token = Token::load_or_create(home).expect("token");
+        let (events, _receiver) = broadcast::channel(4);
+        let api = ApiConfig {
+            home: home.to_path_buf(),
+            store: Arc::new(store),
+            port: 0,
+            token: Arc::new(RwLock::new(token)),
+            config: Arc::new(RwLock::new(config)),
+            events: events.clone(),
+            mode: ApiMode::Desktop,
+        };
+
+        let state = AppState::from_config(&api);
+        let handle = start(api).expect("start");
+
+        assert!(state.events.same_channel(&events));
+        assert!(handle.events.same_channel(&state.events));
+        handle.shutdown();
+    }
 }

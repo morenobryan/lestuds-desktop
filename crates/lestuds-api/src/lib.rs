@@ -10,6 +10,16 @@
 //! The skeleton in this task exposes health, bearer auth, CORS and the shared change
 //! event bus; data routes arrive in later tasks.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
 use axum::{middleware, routing::get, Router};
 
 mod auth;
