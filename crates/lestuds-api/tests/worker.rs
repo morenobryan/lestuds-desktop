@@ -390,8 +390,8 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
 fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     let fixture = Fixture::new();
     let latch = Arc::new(RequestLatch::new());
-    // The post-release delay keeps the loop's first pass in flight long enough
-    // for an ungated manual pass to overlap deterministically.
+    // The 300 ms post-release delay is the overlap window: an ungated manual
+    // pass would start its second request while this first pass is still running.
     let article =
         ArticleServer::start_with_latch(Duration::from_millis(300), Some(Arc::clone(&latch)));
     let first = fixture.capture(&format!("{}/gated-one", article.url));
@@ -410,7 +410,8 @@ fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     );
 
     // The flag is set immediately before the gated call; release only after the
-    // manual thread signals, so there is no sleep-based heuristic.
+    // manual thread signals. The latch delay above, not a test sleep, is the
+    // overlap window.
     let manual_started = Arc::new(AtomicBool::new(false));
     let gate = Arc::clone(&fixture.gate);
     let store = Arc::clone(&fixture.store);

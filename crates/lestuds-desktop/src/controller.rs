@@ -53,6 +53,16 @@ pub struct ActionTicket {
     filter: u64,
 }
 
+/// A ticket capturing the state at the start of an extraction pass.
+///
+/// Extraction is background work: it must not retire user actions, but a snapshot
+/// from before a filter change or an action commit must not be applied later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractionTicket {
+    filter: u64,
+    actions_committed: u64,
+}
+
 /// Modifier state for one key press.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyModifiers {
@@ -176,6 +186,7 @@ pub struct Controller {
     refresh_generation: u64,
     filter_generation: u64,
     action_generation: u64,
+    action_commit_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
@@ -218,6 +229,7 @@ impl Controller {
             refresh_generation: 0,
             filter_generation: 0,
             action_generation: 0,
+            action_commit_generation: 0,
             retired_progress: None,
         };
         controller.refresh(now)?;
@@ -414,15 +426,6 @@ impl Controller {
         true
     }
 
-    /// Report a background-extraction setup error only if it is still current.
-    pub fn report_background_error(&mut self, generation: u64, error: &DesktopError) -> bool {
-        if generation != self.refresh_generation {
-            return false;
-        }
-        self.report_error(error);
-        true
-    }
-
     /// The newest background-refresh generation.
     #[must_use]
     pub const fn refresh_generation(&self) -> u64 {
@@ -485,6 +488,7 @@ impl Controller {
         if !self.action_is_current(ticket) {
             return false;
         }
+        self.action_commit_generation = self.action_commit_generation.wrapping_add(1);
         self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.apply_refresh(refresh);
         true
@@ -601,16 +605,17 @@ impl Controller {
     ) -> bool {
         let current = self.apply_action_refresh(ticket, refresh);
         self.capture_in_flight = false;
+        if !current {
+            return false;
+        }
         self.url_input.clear();
         self.url_editing = false;
         self.notice = Some(match outcome {
             InsertOutcome::Created => "Saved".to_owned(),
             InsertOutcome::Duplicate(_) => "Already saved".to_owned(),
         });
-        if current {
-            self.error = None;
-        }
-        current
+        self.error = None;
+        true
     }
 
     /// Record a failed capture and recompute extraction flags.
@@ -623,6 +628,18 @@ impl Controller {
         if self.action_is_current(ticket) {
             self.notice = None;
             self.report_error(error);
+        } else if self.notice.as_deref() == Some("capturing…") {
+            // Clear this capture's own phase hint, but leave any newer banner.
+            self.notice = None;
+        }
+    }
+
+    /// Start an extraction pass and capture the state its snapshot must match.
+    pub const fn begin_extraction(&mut self) -> ExtractionTicket {
+        self.begin_extraction_pass();
+        ExtractionTicket {
+            filter: self.filter_generation,
+            actions_committed: self.action_commit_generation,
         }
     }
 
@@ -637,41 +654,44 @@ impl Controller {
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) {
-        let generation = self.begin_refresh();
-        self.apply_extraction_background(generation, report, refresh);
+        let ticket = self.begin_extraction();
+        self.apply_extraction_result(ticket, report, refresh);
     }
 
-    /// Apply an extraction result only if its background generation is current.
+    /// Apply an extraction result if its filter/action generation is still valid.
     ///
-    /// Extraction is not a user action: it never mints action tickets and never
-    /// retires an in-flight complete/snooze/open. Notices and snapshots from a
-    /// retired pass are ignored so they cannot overwrite a newer action banner.
-    pub fn apply_extraction_background(
+    /// The apply token is minted *after* the snapshot was collected, so a fresher
+    /// extraction snapshot wins over an event refresh that began mid-pass. A
+    /// filter change or a committed user action retires the pass instead. The
+    /// notice is written only when the pass applies, so a retired pass cannot
+    /// overwrite a newer action banner.
+    pub fn apply_extraction_result(
         &mut self,
-        generation: u64,
+        ticket: ExtractionTicket,
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
         self.extraction_running = false;
-        let current = generation == self.refresh_generation;
+        if ticket.filter != self.filter_generation
+            || ticket.actions_committed != self.action_commit_generation
+        {
+            return false;
+        }
+
+        // The snapshot is already collected, so this is the newest background
+        // generation and retires any event refresh begun during the pass.
+        self.begin_refresh();
+
         let refresh_failed = match refresh {
             Ok(refresh) => {
-                if current {
-                    self.apply_refresh(refresh);
-                }
+                self.apply_refresh(refresh);
                 false
             }
             Err(error) => {
-                if current {
-                    self.report_error(&error);
-                }
+                self.report_error(&error);
                 true
             }
         };
-
-        if !current {
-            return false;
-        }
 
         match report {
             Ok(report) => {
@@ -695,14 +715,29 @@ impl Controller {
         true
     }
 
+    /// Report an extraction setup failure if its pass is still valid.
+    pub fn report_extraction_error(
+        &mut self,
+        ticket: ExtractionTicket,
+        error: &DesktopError,
+    ) -> bool {
+        self.extraction_running = false;
+        if ticket.filter != self.filter_generation
+            || ticket.actions_committed != self.action_commit_generation
+        {
+            return false;
+        }
+        self.report_error(error);
+        true
+    }
+
     /// Run one bounded extraction pass and refresh the session.
     ///
     /// # Errors
     ///
     /// Returns a worker, storage or refresh error.
     pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
-        self.begin_extraction_pass();
-        let generation = self.begin_refresh();
+        let ticket = self.begin_extraction();
         let (report, refresh) = background::extract_and_refresh_gated(
             &self.service,
             &self.moment,
@@ -710,7 +745,7 @@ impl Controller {
             MAX_EXTRACTION_JOBS,
             &self.extraction_gate,
         );
-        self.apply_extraction_background(generation, &report, refresh);
+        self.apply_extraction_result(ticket, &report, refresh);
         report
     }
 

@@ -82,8 +82,8 @@ use gpui::{
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, ChangeInbox, Controller, DesktopError, DesktopService, HostedApi, KeyAction,
-    KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
+    KeyAction, KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
     SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
@@ -127,8 +127,9 @@ impl Shell {
         let url_focus = cx.focus_handle();
         window.focus(&root_focus);
         let mut hosted = hosted;
-        // TEST SEAM: an OS thread-spawn failure cannot be forced portably, so
-        // the banner composition is unit-tested with a synthetic io::Error.
+        // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
+        // `server::tests::worker_and_change_inbox_failures_surface_in_the_banner`
+        // covers the banner composition with a synthetic io::Error.
         let change_inbox = match hosted.change_inbox() {
             Ok(inbox) => Some(inbox),
             Err(error) => {
@@ -258,8 +259,7 @@ impl Shell {
     }
 
     fn extract_after_capture(&mut self, cx: &Context<Self>) {
-        self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_extraction();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -278,8 +278,7 @@ impl Shell {
     }
 
     pub(crate) fn extract_async(&mut self, cx: &Context<Self>) {
-        self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_extraction();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -297,18 +296,21 @@ impl Shell {
         Self::apply_extraction_task(cx, task, generation);
     }
 
-    fn apply_extraction_task(cx: &Context<Self>, task: ExtractionTask, generation: u64) {
+    fn apply_extraction_task(
+        cx: &Context<Self>,
+        task: ExtractionTask,
+        generation: ExtractionTicket,
+    ) {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((report, refresh)) => {
                         this.controller
-                            .apply_extraction_background(generation, &report, refresh);
+                            .apply_extraction_result(generation, &report, refresh);
                     }
                     Err(error) => {
-                        this.controller.finish_extraction_pass();
-                        this.controller.report_background_error(generation, &error);
+                        this.controller.report_extraction_error(generation, &error);
                     }
                 }
                 cx.notify();
