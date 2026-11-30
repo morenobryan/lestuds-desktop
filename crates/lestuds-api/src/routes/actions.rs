@@ -38,9 +38,9 @@ pub struct UpdateRequest {
     /// Replacement title; `null` is rejected rather than clearing the title.
     #[serde(default, deserialize_with = "double_option")]
     title: Option<Option<String>>,
-    /// Replacement priority multiplier.
-    #[serde(default)]
-    priority: Option<f64>,
+    /// Replacement priority multiplier; `null` is rejected.
+    #[serde(default, deserialize_with = "double_option")]
+    priority: Option<Option<f64>>,
     /// Replacement estimate; `null` clears it.
     #[serde(default, deserialize_with = "double_option")]
     est_minutes: Option<Option<u32>>,
@@ -92,7 +92,7 @@ pub struct SnoozeRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressRequest {
-    /// Fraction in `[0, 1]`; finite values are clamped by the store.
+    /// Finite fraction in `[0, 1]`; out-of-range values are rejected here.
     fraction: f64,
 }
 
@@ -127,33 +127,35 @@ pub async fn patch(
             ));
         }
     };
-    if request
-        .priority
-        .is_some_and(|priority| !priority.is_finite())
-    {
-        return Err(ApiError::bad_request(
-            "invalid_priority",
-            "priority must be finite",
-        ));
-    }
+    let priority = match request.priority {
+        None => None,
+        Some(Some(priority)) if priority.is_finite() => Some(priority),
+        Some(Some(_) | None) => {
+            return Err(ApiError::bad_request(
+                "invalid_priority",
+                "priority must be a finite number",
+            ));
+        }
+    };
 
     let patch = MetadataPatch {
         title,
-        priority: request.priority,
+        priority,
         est_minutes: request.est_minutes,
         notes: request.notes,
     };
-    let announce = !patch.is_empty();
+    // An empty patch is a read: no IMMEDIATE transaction and no change event.
+    if patch.is_empty() {
+        return Ok(Json(load_item(&state, id)?));
+    }
+
     let item = state
         .store
         .update_metadata(id, &patch, SystemClock.now())
         .map_err(ApiError::from_store)?;
-
-    if announce {
-        let _ = state
-            .events
-            .send(ChangeEvent::new(ChangeKind::MetadataUpdated).for_item(item.id));
-    }
+    let _ = state
+        .events
+        .send(ChangeEvent::new(ChangeKind::MetadataUpdated).for_item(item.id));
     Ok(Json(item))
 }
 
@@ -267,10 +269,12 @@ pub async fn progress(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<ProgressRequest>,
 ) -> Result<Json<Item>, ApiError> {
-    if !request.fraction.is_finite() {
+    // The store clamps for internal callers; the HTTP contract is stricter and
+    // rejects anything outside the documented inclusive range.
+    if !request.fraction.is_finite() || !(0.0..=1.0).contains(&request.fraction) {
         return Err(ApiError::bad_request(
             "invalid_progress",
-            "reading progress must be finite",
+            "reading progress must be a finite fraction between 0 and 1",
         ));
     }
     let id = state

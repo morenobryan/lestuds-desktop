@@ -206,8 +206,23 @@ fn assert_no_event(receiver: &mut broadcast::Receiver<ChangeEvent>) {
             receiver.try_recv(),
             Err(broadcast::error::TryRecvError::Empty)
         ),
-        "the failed capture must not emit a change event"
+        "a failed action must not emit a change event"
     );
+}
+
+fn assert_event(
+    receiver: &mut broadcast::Receiver<ChangeEvent>,
+    kind: ChangeKind,
+    item: ItemId,
+) -> ChangeEvent {
+    match receiver.try_recv() {
+        Ok(event) => {
+            assert_eq!(event.kind, kind, "expected a {kind:?} event");
+            assert_eq!(event.item_id, Some(item), "event must target the item");
+            event
+        }
+        Err(error) => panic!("expected a {kind:?} event, got {error}"),
+    }
 }
 
 fn authorized_post_raw(
@@ -263,16 +278,6 @@ fn capture_with(handle: &ApiHandle, token: &str, body: &serde_json::Value) -> se
 
 fn parse_timestamp(value: &serde_json::Value) -> OffsetDateTime {
     OffsetDateTime::parse(value.as_str().expect("timestamp string"), &Rfc3339).expect("rfc3339")
-}
-
-fn assert_event(receiver: &mut broadcast::Receiver<ChangeEvent>, kind: ChangeKind, item: ItemId) {
-    match receiver.try_recv() {
-        Ok(event) => {
-            assert_eq!(event.kind, kind, "expected a {kind:?} event");
-            assert_eq!(event.item_id, Some(item), "event must target the item");
-        }
-        Err(error) => panic!("expected a {kind:?} event, got {error}"),
-    }
 }
 
 #[test]
@@ -1766,6 +1771,16 @@ fn patch_rejects_invalid_fields_and_accepts_a_prefix_id() {
     assert_eq!(null_title.status(), 400);
     assert_eq!(error_code(&read_json(null_title)), "invalid_title");
 
+    // `null` is documented only for est_minutes/notes; priority null is invalid.
+    let null_priority = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "priority": null }),
+    );
+    assert_eq!(null_priority.status(), 400);
+    assert_eq!(error_code(&read_json(null_priority)), "invalid_priority");
+
     // serde_json rejects an overflowing float literal before the handler sees
     // it; either way a non-finite priority is a 400, never a write.
     let huge_priority = authorized_patch_raw(&handle, &token, &path, r#"{"priority":1e999}"#);
@@ -1894,6 +1909,40 @@ fn patch_syncs_the_full_text_title() {
 }
 
 #[test]
+fn empty_patch_is_a_read_only_no_op_without_an_event() {
+    let (_home, handle, token) = start_api();
+    let item = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/patch-empty",
+            "title": "Empty patch target",
+            "section_name": "Empty Lane",
+            "est_minutes": 10,
+        }),
+    );
+    let id = item_id_of(&item);
+    let path = format!("/api/v1/items/{id}");
+
+    // Make a real edit before subscribing so the baseline is non-default.
+    let setup = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "notes": "keep me" }),
+    );
+    assert_eq!(setup.status(), 200);
+    let baseline = read_json(authorized_get(&handle, &token, &path));
+
+    let mut events = handle.events.subscribe();
+    let response = authorized_patch_json(&handle, &token, &path, &serde_json::json!({}));
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(body, baseline, "an empty PATCH must not change the row");
+    assert_no_event(&mut events);
+}
+
+#[test]
 fn triage_files_by_name_and_id_at_the_lane_tail() {
     let (home, handle, token) = start_api();
     let first = capture_with(
@@ -1944,9 +1993,19 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
         "the triaged item is last in lane order"
     );
 
-    // By id: a new lane is created through the sections route.
+    // By id: seed existing queued work, then triage behind it.
     let section = create_section(&handle, &token, "Id Lane", None);
     let section_id = section_id_of(&section);
+    let seeded = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-id-head",
+            "title": "Id lane head",
+            "section_id": section_id.to_string(),
+            "est_minutes": 10,
+        }),
+    );
     let inbox = capture_with(
         &handle,
         &token,
@@ -1966,6 +2025,17 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
     let triaged = read_json(response);
     assert_eq!(triaged["section_id"], section_id.to_string());
     assert_eq!(triaged["state"], "queued");
+    assert!(
+        triaged["priority"].as_f64().expect("priority")
+            > seeded["priority"].as_f64().expect("seeded priority"),
+        "triage by id appends after existing queued work"
+    );
+    let id_lane_items = store.lane_items(section_id).expect("id lane items");
+    assert_eq!(
+        id_lane_items.last().map(|item| item.id),
+        Some(inbox_id),
+        "the triaged item is last in the id lane"
+    );
 }
 
 #[test]
@@ -2024,13 +2094,31 @@ fn triage_rejects_non_inbox_items_and_invalid_selectors() {
     assert_eq!(unknown_item.status(), 404);
     assert_eq!(error_code(&read_json(unknown_item)), "not_found");
 
+    // A valid item plus an unknown section must fail on the section specifically.
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-unknown-section",
+            "title": "Valid inbox item",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
     let unknown_section = authorized_post_json(
         &handle,
         &token,
-        &format!("/api/v1/items/{}/triage", ItemId::new()),
+        &format!("/api/v1/items/{inbox_id}/triage"),
         &serde_json::json!({ "section_id": SectionId::new().to_string() }),
     );
     assert_eq!(unknown_section.status(), 404);
+    let unknown_section_body = read_json(unknown_section);
+    assert_eq!(error_code(&unknown_section_body), "not_found");
+    assert_eq!(
+        unknown_section_body
+            .pointer("/error/message")
+            .and_then(serde_json::Value::as_str),
+        Some("section not found")
+    );
 }
 
 #[test]
@@ -2253,24 +2341,37 @@ fn progress_validates_and_persists_for_reading_items() {
     assert_eq!(response.status(), 200);
     assert_eq!(read_json(response)["progress"], 0.5);
 
-    // Finite out-of-range values are clamped by the store.
-    let response = authorized_post_json(
+    // Finite out-of-range values are rejected at the HTTP boundary; clamping
+    // remains a store-internal affordance for non-HTTP callers.
+    for fraction in [1.4, -0.2] {
+        let response = authorized_post_json(
+            &handle,
+            &token,
+            &path,
+            &serde_json::json!({ "fraction": fraction }),
+        );
+        assert_eq!(response.status(), 400, "fraction {fraction}");
+        assert_eq!(error_code(&read_json(response)), "invalid_progress");
+    }
+    // The rejected writes left the accepted value untouched.
+    let fetched = read_json(authorized_get(
         &handle,
         &token,
-        &path,
-        &serde_json::json!({ "fraction": 1.4 }),
-    );
-    assert_eq!(response.status(), 200);
-    assert_eq!(read_json(response)["progress"], 1.0);
+        &format!("/api/v1/items/{id}"),
+    ));
+    assert_eq!(fetched["progress"], 0.5);
 
-    let response = authorized_post_json(
-        &handle,
-        &token,
-        &path,
-        &serde_json::json!({ "fraction": -0.2 }),
-    );
-    assert_eq!(response.status(), 200);
-    assert_eq!(read_json(response)["progress"], 0.0);
+    // Both inclusive boundaries are accepted.
+    for (fraction, expected) in [(0.0, 0.0), (1.0, 1.0)] {
+        let response = authorized_post_json(
+            &handle,
+            &token,
+            &path,
+            &serde_json::json!({ "fraction": fraction }),
+        );
+        assert_eq!(response.status(), 200, "fraction {fraction}");
+        assert_eq!(read_json(response)["progress"], expected);
+    }
 
     let huge = authorized_post_raw(
         &handle,
@@ -2296,7 +2397,7 @@ fn progress_validates_and_persists_for_reading_items() {
 }
 
 #[test]
-fn successful_actions_emit_change_events_and_failures_do_not() {
+fn successful_actions_emit_change_events() {
     let (home, handle, token) = start_api();
     let queued = capture_with(
         &handle,
@@ -2308,6 +2409,11 @@ fn successful_actions_emit_change_events_and_failures_do_not() {
         }),
     );
     let queued_id = item_id_of(&queued);
+    let event_section: SectionId = queued["section_id"]
+        .as_str()
+        .expect("event section")
+        .parse()
+        .expect("section uuid");
     let inbox = capture_with(
         &handle,
         &token,
@@ -2317,15 +2423,6 @@ fn successful_actions_emit_change_events_and_failures_do_not() {
         }),
     );
     let inbox_id = item_id_of(&inbox);
-    let failed = capture_with(
-        &handle,
-        &token,
-        &serde_json::json!({
-            "url": "https://example.com/events-failed",
-            "title": "Event failure",
-        }),
-    );
-    let failed_id = item_id_of(&failed);
     let mut events = handle.events.subscribe();
 
     let patched = authorized_patch_json(
@@ -2344,7 +2441,12 @@ fn successful_actions_emit_change_events_and_failures_do_not() {
         &serde_json::json!({ "section_name": "Event Lane" }),
     );
     assert_eq!(triaged.status(), 200);
-    assert_event(&mut events, ChangeKind::Triaged, inbox_id);
+    let triaged_event = assert_event(&mut events, ChangeKind::Triaged, inbox_id);
+    assert_eq!(
+        triaged_event.section_id,
+        Some(event_section),
+        "a Triage event names the destination section"
+    );
 
     let completed = authorized_post_json(
         &handle,
@@ -2379,14 +2481,104 @@ fn successful_actions_emit_change_events_and_failures_do_not() {
     );
     assert_eq!(progressed.status(), 200);
     assert_event(&mut events, ChangeKind::Progressed, queued_id);
+}
 
-    // A rejected action must not announce a change.
-    let rejected = authorized_post_json(
+#[test]
+fn failed_actions_do_not_emit_change_events() {
+    let (home, handle, token) = start_api();
+    let queued = capture_with(
         &handle,
         &token,
-        &format!("/api/v1/items/{failed_id}/complete"),
+        &serde_json::json!({
+            "url": "https://example.com/events-queued-failure",
+            "title": "Queued failure",
+            "section_name": "Failure Lane",
+        }),
+    );
+    let queued_id = item_id_of(&queued);
+    let reading = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-reading-failure",
+            "title": "Reading failure",
+            "section_name": "Failure Lane",
+        }),
+    );
+    let reading_id = item_id_of(&reading);
+    let done = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-done-failure",
+            "title": "Done failure",
+            "section_name": "Failure Lane",
+        }),
+    );
+    let done_id = item_id_of(&done);
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-inbox-failure",
+            "title": "Inbox failure",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+
+    let now = SystemClock.now();
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store.open_item(reading_id, now).expect("open reading item");
+    store
+        .complete_item(done_id, now)
+        .expect("complete done item");
+    let until = (now + time::Duration::hours(2))
+        .format(&Rfc3339)
+        .expect("format until");
+    let mut events = handle.events.subscribe();
+
+    let rejected_triage = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{reading_id}/triage"),
+        &serde_json::json!({ "section_name": "Failure Lane" }),
+    );
+    assert_eq!(rejected_triage.status(), 409);
+    assert_no_event(&mut events);
+
+    let rejected_snooze = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{done_id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(rejected_snooze.status(), 409);
+    assert_no_event(&mut events);
+
+    let rejected_complete = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/complete"),
         &serde_json::json!({}),
     );
-    assert_eq!(rejected.status(), 409);
+    assert_eq!(rejected_complete.status(), 409);
+    assert_no_event(&mut events);
+
+    let rejected_progress = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/progress"),
+        &serde_json::json!({ "fraction": 0.5 }),
+    );
+    assert_eq!(rejected_progress.status(), 409);
+    assert_no_event(&mut events);
+
+    let rejected_patch = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}"),
+        &serde_json::json!({ "priority": null }),
+    );
+    assert_eq!(rejected_patch.status(), 400);
     assert_no_event(&mut events);
 }

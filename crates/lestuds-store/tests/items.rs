@@ -1150,3 +1150,46 @@ fn update_metadata_rejects_missing_items_and_non_finite_priorities() {
     assert_eq!(updated.updated_at, now);
     assert_eq!(updated.title, item.title);
 }
+
+#[test]
+fn update_metadata_does_not_touch_state_columns() {
+    let (dir, store) = migrated_store();
+    let path = dir.path().join("t.db");
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+
+    // A full-row update would include `state` in its SET list and abort here,
+    // even when the value is unchanged. The narrow metadata write must not.
+    let conn = Connection::open(&path).expect("trigger connection");
+    conn.execute_batch(
+        "CREATE TRIGGER reject_state_update BEFORE UPDATE OF state ON items \
+         BEGIN SELECT RAISE(ABORT, 'state touched'); END;",
+    )
+    .expect("create trigger");
+    drop(conn);
+
+    let updated = store
+        .update_metadata(
+            item.id,
+            &MetadataPatch {
+                title: Some("trigger-safe title".to_string()),
+                priority: Some(4.0),
+                est_minutes: Some(Some(12)),
+                notes: Some(Some("trigger-safe notes".to_string())),
+            },
+            ts(1_700_000_100),
+        )
+        .expect("metadata update must not touch state");
+
+    assert_eq!(updated.title, "trigger-safe title");
+    assert_eq!(updated.priority, 4.0);
+    assert_eq!(updated.est_minutes, Some(12));
+    assert_eq!(updated.notes.as_deref(), Some("trigger-safe notes"));
+    assert_eq!(updated.state, ItemState::Queued);
+}

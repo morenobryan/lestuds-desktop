@@ -638,6 +638,11 @@ impl Store {
         patch: &MetadataPatch,
         now: OffsetDateTime,
     ) -> Result<Item, StoreError> {
+        // An empty patch is a read; do not take the writer lock or open an
+        // IMMEDIATE transaction for it.
+        if patch.is_empty() {
+            return self.get_item(id)?.ok_or(StoreError::NotFound);
+        }
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = update_metadata_on(&tx, id, patch, now)?;
@@ -654,12 +659,6 @@ fn update_metadata_on(
 ) -> Result<Item, StoreError> {
     if patch.priority.is_some_and(|priority| !priority.is_finite()) {
         return Err(StoreError::InvalidPriority);
-    }
-    let Some(existing) = get_item_on(conn, id)? else {
-        return Err(StoreError::NotFound);
-    };
-    if patch.is_empty() {
-        return Ok(existing);
     }
 
     let mut assignments: Vec<String> = Vec::with_capacity(4);

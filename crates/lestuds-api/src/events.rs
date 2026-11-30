@@ -1,9 +1,9 @@
 //! In-process change notifications for the desktop app.
 //!
-//! The API broadcasts an event after a successful mutation (capture, triage, complete,
-//! progress, section creation). The app subscribes and refreshes the current view
-//! without polling. The bus is created in Task 1 so later routes can emit without
-//! changing the handle shape.
+//! The API broadcasts an event after a successful mutation: capture, triage, complete,
+//! snooze, progress, item metadata update (`MetadataUpdated`) or section creation. The
+//! app subscribes and refreshes the current view without polling. The bus is created in
+//! Task 1 so later routes can emit without changing the handle shape.
 
 use lestuds_core::{ItemId, SectionId};
 
