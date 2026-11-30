@@ -11,13 +11,16 @@
 use std::collections::BTreeSet;
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ChangeKind};
-use lestuds_core::ItemId;
+use lestuds_core::{
+    Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, Section, SectionId, SectionKind,
+    SystemClock,
+};
 use lestuds_store::config::{Config, Token};
-use lestuds_store::Store;
+use lestuds_store::{Content, JobOutcome, Store};
 use tokio::sync::{broadcast, RwLock};
 
 const PAIRED_ORIGIN: &str = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -60,16 +63,21 @@ fn error_code(value: &serde_json::Value) -> &str {
         .expect("error code")
 }
 
-fn api_config(home: &Path, port: u16) -> (ApiConfig, String) {
+fn api_config_with(
+    home: &Path,
+    port: u16,
+    customize: impl FnOnce(&mut Config, &Store),
+) -> (ApiConfig, String) {
     let mut config = Config::load(home).expect("config");
     config.paired_origins.push(PAIRED_ORIGIN.to_string());
-    config.save(home).expect("save config");
 
     let token = Token::load_or_create(home).expect("token");
     let exposed = token.expose().to_string();
 
     let mut store = Store::open(&home.join("lestuds.db")).expect("store");
     store.migrate().expect("migrate");
+    customize(&mut config, &store);
+    config.save(home).expect("save config");
     let (events, _receiver) = broadcast::channel(16);
 
     let config = ApiConfig {
@@ -84,6 +92,10 @@ fn api_config(home: &Path, port: u16) -> (ApiConfig, String) {
     (config, exposed)
 }
 
+fn api_config(home: &Path, port: u16) -> (ApiConfig, String) {
+    api_config_with(home, port, |_, _| {})
+}
+
 fn start_api_with_port(port: u16) -> (tempfile::TempDir, ApiHandle, String) {
     let home = tempfile::tempdir().expect("tempdir");
     let (config, token) = api_config(home.path(), port);
@@ -93,6 +105,15 @@ fn start_api_with_port(port: u16) -> (tempfile::TempDir, ApiHandle, String) {
 
 fn start_api() -> (tempfile::TempDir, ApiHandle, String) {
     start_api_with_port(0)
+}
+
+fn start_api_custom(
+    customize: impl FnOnce(&mut Config, &Store),
+) -> (tempfile::TempDir, ApiHandle, String) {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (config, token) = api_config_with(home.path(), 0, customize);
+    let handle = start(config).expect("start api");
+    (home, handle, token)
 }
 
 fn base(handle: &ApiHandle) -> String {
@@ -105,6 +126,70 @@ fn items_url(handle: &ApiHandle) -> String {
 
 fn health_url(handle: &ApiHandle) -> String {
     format!("{}/api/v1/health", base(handle))
+}
+
+fn authorized_get(handle: &ApiHandle, token: &str, path: &str) -> ureq::http::Response<ureq::Body> {
+    agent()
+        .get(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("authorized get")
+}
+
+fn authorized_post_json(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> ureq::http::Response<ureq::Body> {
+    agent()
+        .post(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .expect("authorized post")
+}
+
+fn create_section(
+    handle: &ApiHandle,
+    token: &str,
+    name: &str,
+    kind: Option<&str>,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({ "name": name });
+    if let Some(kind) = kind {
+        body["kind"] = serde_json::Value::String(kind.to_string());
+    }
+    let response = authorized_post_json(handle, token, "/api/v1/sections", &body);
+    assert_eq!(response.status(), 201, "create section {name}");
+    read_json(response)
+}
+
+fn capture_item(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> (u16, serde_json::Value) {
+    let response = authorized_post_json(handle, token, path, body);
+    let status = response.status().as_u16();
+    (status, read_json(response))
+}
+
+fn item_id_of(body: &serde_json::Value) -> ItemId {
+    body["id"]
+        .as_str()
+        .expect("item id")
+        .parse()
+        .expect("item id uuid")
+}
+
+fn section_id_of(body: &serde_json::Value) -> SectionId {
+    body["id"]
+        .as_str()
+        .expect("section id")
+        .parse()
+        .expect("section id uuid")
 }
 
 #[test]
@@ -182,8 +267,11 @@ fn authenticated_routes_require_a_bearer_token() {
         .header("Authorization", bearer(&token))
         .call()
         .expect("authorized request");
-    assert_eq!(response.status(), 404);
-    assert_eq!(error_code(&read_json(response)), "not_found");
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        read_json(response),
+        serde_json::json!({ "items": [], "next": null })
+    );
 }
 
 #[test]
@@ -196,7 +284,7 @@ fn paired_extension_origin_gets_cors_headers() {
         .call()
         .expect("paired origin request");
 
-    assert_eq!(response.status(), 404);
+    assert_eq!(response.status(), 200);
     assert_eq!(
         response
             .headers()
@@ -467,4 +555,742 @@ fn change_event_bus_is_shared_with_the_handle() {
 
     handle.events.send(event.clone()).expect("broadcast event");
     assert_eq!(receiver.blocking_recv().expect("receive event"), event);
+}
+
+#[test]
+fn sections_create_list_and_reject_duplicates() {
+    let (_home, handle, token) = start_api();
+    let request = agent();
+
+    let list = authorized_get(&handle, &token, "/api/v1/sections");
+    assert_eq!(list.status(), 200);
+    assert_eq!(read_json(list), serde_json::json!([]));
+
+    let mut receiver = handle.events.subscribe();
+    let created = create_section(&handle, &token, "Reading", None);
+    assert_eq!(created["name"], "Reading");
+    assert_eq!(created["kind"], "evergreen");
+    assert_eq!(created["position"], 0);
+    assert_eq!(created["is_focus"], false);
+    let section_id = section_id_of(&created);
+
+    let event = receiver.blocking_recv().expect("section event");
+    assert_eq!(event.kind, ChangeKind::SectionCreated);
+    assert_eq!(event.section_id, Some(section_id));
+
+    let fast = create_section(&handle, &token, "News", Some("fast-moving"));
+    assert_eq!(fast["kind"], "fast-moving");
+
+    let list = authorized_get(&handle, &token, "/api/v1/sections");
+    assert_eq!(list.status(), 200);
+    let listed = read_json(list);
+    let names: Vec<&str> = listed
+        .as_array()
+        .expect("sections array")
+        .iter()
+        .filter_map(|section| section["name"].as_str())
+        .collect();
+    assert_eq!(names, ["Reading", "News"]);
+
+    let duplicate = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/sections",
+        &serde_json::json!({ "name": "  reading  " }),
+    );
+    assert_eq!(duplicate.status(), 409);
+    assert_eq!(error_code(&read_json(duplicate)), "duplicate_section");
+
+    let empty = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/sections",
+        &serde_json::json!({ "name": "   " }),
+    );
+    assert_eq!(empty.status(), 400);
+    assert_eq!(error_code(&read_json(empty)), "invalid_section_name");
+
+    // The canonical listing shape is a JSON array of full section objects.
+    let list = authorized_get(&handle, &token, "/api/v1/sections");
+    let listed = read_json(list);
+    let first = &listed.as_array().expect("sections array")[0];
+    let keys: BTreeSet<&str> = first
+        .as_object()
+        .expect("section object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["id", "name", "kind", "position", "is_focus"])
+    );
+
+    // Explicitly exercise the request builder so the unused import is meaningful.
+    let direct = request
+        .get(format!("{}/api/v1/sections", base(&handle)))
+        .header("Authorization", bearer(&token))
+        .call()
+        .expect("direct sections get");
+    assert_eq!(direct.status(), 200);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn item_pages_combine_filters_cursors_and_since() {
+    let (_home, handle, token) = start_api();
+    let alpha = section_id_of(&create_section(&handle, &token, "Alpha", None));
+    let beta = section_id_of(&create_section(&handle, &token, "Beta", None));
+
+    let mut last_updated = String::new();
+    for (index, title) in ["A1", "A2", "A3"].iter().enumerate() {
+        let (status, item) = capture_item(
+            &handle,
+            &token,
+            "/api/v1/items",
+            &serde_json::json!({
+                "url": format!("https://example.com/alpha/{index}"),
+                "title": title,
+                "section_name": "Alpha",
+            }),
+        );
+        assert_eq!(status, 201);
+        assert_eq!(item["section_id"], alpha.to_string());
+        last_updated = item["updated_at"].as_str().expect("updated_at").to_string();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (_, beta_item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/beta/1",
+            "title": "B1",
+            "section_name": "Beta",
+        }),
+    );
+    assert_eq!(beta_item["section_id"], beta.to_string());
+    let (_, inbox_item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/inbox/1",
+            "title": "Inbox only",
+        }),
+    );
+    assert_eq!(inbox_item["state"], "inbox");
+
+    let first = authorized_get(
+        &handle,
+        &token,
+        &format!("/api/v1/items?state=queued&section={alpha}&limit=2"),
+    );
+    assert_eq!(first.status(), 200);
+    let page = read_json(first);
+    let keys: BTreeSet<&str> = page
+        .as_object()
+        .expect("page object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["items", "next"]));
+    let mut first_ids: Vec<String> = page["items"]
+        .as_array()
+        .expect("items array")
+        .iter()
+        .map(|item| {
+            assert_eq!(item["state"], "queued");
+            assert_eq!(item["section_id"], alpha.to_string());
+            item["id"].as_str().expect("id").to_string()
+        })
+        .collect();
+    assert_eq!(first_ids.len(), 2);
+    let cursor = page["next"].as_str().expect("next cursor").to_string();
+
+    let second = authorized_get(
+        &handle,
+        &token,
+        &format!("/api/v1/items?state=queued&section={alpha}&limit=2&cursor={cursor}"),
+    );
+    assert_eq!(second.status(), 200);
+    let page = read_json(second);
+    let second_ids: Vec<String> = page["items"]
+        .as_array()
+        .expect("items array")
+        .iter()
+        .map(|item| item["id"].as_str().expect("id").to_string())
+        .collect();
+    assert_eq!(second_ids.len(), 1);
+    assert_eq!(page["next"], serde_json::Value::Null);
+    first_ids.extend(second_ids);
+    first_ids.sort_unstable();
+    first_ids.dedup();
+    assert_eq!(first_ids.len(), 3, "no item repeats across pages");
+
+    let inbox = authorized_get(&handle, &token, "/api/v1/items?state=inbox");
+    let inbox_page = read_json(inbox);
+    let inbox_items = inbox_page["items"].as_array().expect("items");
+    assert_eq!(inbox_items.len(), 1);
+    assert_eq!(inbox_items[0]["title"], "Inbox only");
+
+    std::thread::sleep(Duration::from_millis(2));
+    let (_, newest) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/alpha/4",
+            "title": "A4",
+            "section_name": "Alpha",
+        }),
+    );
+    assert_eq!(newest["state"], "queued");
+    let since = authorized_get(
+        &handle,
+        &token,
+        &format!("/api/v1/items?section={alpha}&since={last_updated}"),
+    );
+    assert_eq!(since.status(), 200);
+    let since_page = read_json(since);
+    let since_titles: Vec<&str> = since_page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["title"].as_str())
+        .collect();
+    assert_eq!(since_titles, ["A4"]);
+
+    let invalid = authorized_get(&handle, &token, "/api/v1/items?section=not-a-uuid");
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(error_code(&read_json(invalid)), "invalid_section");
+
+    let bad_cursor = authorized_get(&handle, &token, "/api/v1/items?cursor=not-a-cursor");
+    assert_eq!(bad_cursor.status(), 400);
+    assert_eq!(error_code(&read_json(bad_cursor)), "invalid_cursor");
+}
+
+#[test]
+fn search_returns_hits_with_filters_and_ignores_cursor() {
+    let (_home, handle, token) = start_api();
+    let alpha = section_id_of(&create_section(&handle, &token, "Alpha", None));
+
+    let (_, queued) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/rust/queued",
+            "title": "Rust ownership in depth",
+            "section_name": "Alpha",
+        }),
+    );
+    assert_eq!(queued["state"], "queued");
+    let (_, inbox) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/rust/inbox",
+            "title": "Rust async runtimes",
+        }),
+    );
+    assert_eq!(inbox["state"], "inbox");
+
+    let all = authorized_get(&handle, &token, "/api/v1/items?q=rust&limit=1");
+    assert_eq!(all.status(), 200);
+    let page = read_json(all);
+    let keys: BTreeSet<&str> = page
+        .as_object()
+        .expect("search page")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["items", "next"]));
+    assert_eq!(page["next"], serde_json::Value::Null);
+    let hits = page["items"].as_array().expect("hits");
+    assert_eq!(hits.len(), 1, "limit applied to hits");
+    let hit_keys: BTreeSet<&str> = hits[0]
+        .as_object()
+        .expect("hit object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(hit_keys, BTreeSet::from(["item", "snippet", "score"]));
+    assert!(hits[0]["snippet"].is_string());
+    assert!(hits[0]["score"].is_number());
+    assert!(hits[0]["item"]["title"]
+        .as_str()
+        .is_some_and(|title| title.contains("Rust")));
+
+    let filtered = authorized_get(
+        &handle,
+        &token,
+        &format!("/api/v1/items?q=rust&section={alpha}"),
+    );
+    assert_eq!(filtered.status(), 200);
+    let filtered = read_json(filtered);
+    let hits = filtered["items"].as_array().expect("hits");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["item"]["section_id"], alpha.to_string());
+
+    let inbox_only = authorized_get(&handle, &token, "/api/v1/items?q=rust&state=inbox");
+    let inbox_only = read_json(inbox_only);
+    let hits = inbox_only["items"].as_array().expect("hits");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["item"]["state"], "inbox");
+
+    let ignored = authorized_get(
+        &handle,
+        &token,
+        "/api/v1/items?q=rust&since=2999-01-01T00:00:00Z&cursor=not-a-cursor",
+    );
+    assert_eq!(ignored.status(), 200);
+    let ignored = read_json(ignored);
+    assert_eq!(ignored["next"], serde_json::Value::Null);
+    assert_ne!(ignored["items"].as_array().expect("hits").len(), 0);
+
+    let blank = authorized_get(&handle, &token, "/api/v1/items?q=%20%20");
+    assert_eq!(blank.status(), 200);
+    let blank = read_json(blank);
+    let keys: BTreeSet<&str> = blank
+        .as_object()
+        .expect("page object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["items", "next"]));
+    let first = &blank["items"].as_array().expect("items")[0];
+    assert!(first.get("id").is_some(), "empty q returns ordinary items");
+    assert!(first.get("snippet").is_none());
+}
+
+#[test]
+fn capture_persists_metadata_and_files_at_the_lane_tail() {
+    let (_home, handle, token) = start_api();
+    let mut receiver = handle.events.subscribe();
+
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://Example.com/story/?utm_source=newsletter#top",
+            "title": "A talk",
+            "byline": "Ada Lovelace",
+            "site": "Example",
+            "medium": "video",
+            "total_minutes": 42,
+            "est_minutes": 30,
+            "section_name": "Talks",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(item["url"], "https://example.com/story");
+    assert_eq!(item["title"], "A talk");
+    assert_eq!(item["byline"], "Ada Lovelace");
+    assert_eq!(item["site"], "Example");
+    assert_eq!(item["medium"], "video");
+    assert_eq!(item["total_minutes"], 42);
+    assert_eq!(item["est_minutes"], 30);
+    assert_eq!(item["state"], "queued");
+    let section_id = item["section_id"].as_str().expect("section id");
+    let first_priority = item["priority"].as_f64().expect("priority");
+
+    let event = receiver.blocking_recv().expect("capture event");
+    assert_eq!(event.kind, ChangeKind::Captured);
+    assert_eq!(event.item_id, Some(item_id_of(&item)));
+
+    let sections = read_json(authorized_get(&handle, &token, "/api/v1/sections"));
+    let talks = sections
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|section| section["name"] == "Talks")
+        .expect("created section");
+    assert_eq!(talks["kind"], "evergreen");
+
+    std::thread::sleep(Duration::from_millis(2));
+    let (status, second) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/second-talk",
+            "title": "Second talk",
+            "section_id": section_id,
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(second["section_id"], section_id);
+    assert!(
+        second["priority"].as_f64().expect("priority") > first_priority,
+        "the second capture sits after the first at the lane tail"
+    );
+}
+
+#[test]
+fn captures_land_in_the_inbox_unless_auto_file_defaults_apply() {
+    let (_home, handle, token) = start_api();
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/no-section",
+            "title": "No section",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(item["state"], "inbox");
+    assert_eq!(item["section_id"], serde_json::Value::Null);
+
+    let lane = Section {
+        id: SectionId::new(),
+        name: "Auto Lane".to_string(),
+        kind: SectionKind::Evergreen,
+        position: 0,
+        is_focus: false,
+    };
+    let expected = lane.id;
+    let (_home, handle, token) = start_api_custom(move |config, store| {
+        store.insert_section(&lane).expect("lane");
+        config.auto_file_captures = true;
+        config.default_section_id = Some(expected);
+    });
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/auto-filed",
+            "title": "Auto filed",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(item["state"], "queued");
+    assert_eq!(item["section_id"], expected.to_string());
+
+    let stale = SectionId::new();
+    let (home, handle, token) = start_api_custom(move |config, _store| {
+        config.auto_file_captures = true;
+        config.default_section_id = Some(stale);
+    });
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/stale-default",
+            "title": "Stale default",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(item["state"], "inbox");
+    assert_eq!(item["section_id"], serde_json::Value::Null);
+    let reloaded = Config::load(home.path()).expect("config");
+    assert_eq!(
+        reloaded.default_section_id, None,
+        "a stale default is cleared"
+    );
+}
+
+#[test]
+fn manual_captures_are_limited_to_books_and_projects() {
+    let (_home, handle, token) = start_api();
+
+    let (status, book) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "title": "Deep Work", "medium": "book" }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(book["medium"], "book");
+    assert_eq!(book["url"], serde_json::Value::Null);
+    assert_eq!(book["state"], "inbox");
+
+    let (status, project) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "title": "Build a shed",
+            "medium": "project",
+            "section_name": "Projects",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(project["medium"], "project");
+    assert_eq!(project["state"], "queued");
+
+    let article = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "title": "No URL article" }),
+    );
+    assert_eq!(article.status(), 400);
+    assert_eq!(error_code(&read_json(article)), "invalid_item");
+
+    let paper = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "title": "No URL paper", "medium": "paper" }),
+    );
+    assert_eq!(paper.status(), 400);
+    assert_eq!(error_code(&read_json(paper)), "invalid_item");
+
+    let untitled = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "medium": "book" }),
+    );
+    assert_eq!(untitled.status(), 400);
+    assert_eq!(error_code(&read_json(untitled)), "invalid_item");
+}
+
+#[test]
+fn duplicate_captures_return_the_existing_item_with_details() {
+    let (_home, handle, token) = start_api();
+    let (status, first) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/duplicate",
+            "title": "Original",
+        }),
+    );
+    assert_eq!(status, 201);
+    let existing = item_id_of(&first);
+
+    let duplicate = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://Example.com/duplicate/?utm_source=mail#section",
+            "title": "Different title",
+        }),
+    );
+    assert_eq!(duplicate.status(), 409);
+    let error = read_json(duplicate);
+    assert_eq!(error_code(&error), "duplicate");
+    assert_eq!(
+        error["error"]["details"]["existing_item_id"],
+        existing.to_string()
+    );
+    assert!(error["error"]["message"]
+        .as_str()
+        .is_some_and(|message| !message.is_empty()));
+    let error_keys: BTreeSet<&str> = error
+        .as_object()
+        .expect("error envelope")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(error_keys, BTreeSet::from(["error"]));
+    let detail_keys: BTreeSet<&str> = error["error"]["details"]
+        .as_object()
+        .expect("details")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(detail_keys, BTreeSet::from(["existing_item_id"]));
+
+    let items = read_json(authorized_get(&handle, &token, "/api/v1/items"));
+    assert_eq!(items["items"].as_array().expect("items").len(), 1);
+}
+
+#[test]
+fn force_capture_returns_the_existing_item_and_rearms_a_dead_job() {
+    let (home, handle, token) = start_api();
+    let (status, first) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/rearm",
+            "title": "Rearm me",
+        }),
+    );
+    assert_eq!(status, 201);
+    let id = item_id_of(&first);
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let now = SystemClock.now();
+    let job = store.claim_job(now).expect("claim").expect("extract job");
+    assert_eq!(job.item_id, Some(id));
+    let outcome = store
+        .fail_job(job.id, "boom", now, 1)
+        .expect("dead-letter job");
+    assert_eq!(outcome, JobOutcome::Dead);
+    let (state, _) = store.extraction_state(id).expect("state");
+    assert_eq!(state, ExtractionStatus::Failed);
+
+    let (status, forced) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items?force=true",
+        &serde_json::json!({
+            "url": "https://example.com/rearm",
+            "title": "Rearm me",
+        }),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(item_id_of(&forced), id);
+    assert_eq!(forced["title"], "Rearm me");
+    let (state, _) = store.extraction_state(id).expect("state after force");
+    assert_eq!(state, ExtractionStatus::Pending);
+    let rearmed = store
+        .claim_job(SystemClock.now())
+        .expect("claim rearmed")
+        .expect("live extract job");
+    assert_eq!(rearmed.item_id, Some(id));
+    assert_eq!(rearmed.attempts, 0);
+}
+
+#[test]
+fn concurrent_captures_of_one_url_create_one_row() {
+    let (_home, handle, token) = start_api();
+    let url = format!("{}/api/v1/items", base(&handle));
+    let body = serde_json::json!({
+        "url": "https://example.com/race",
+        "title": "Race",
+    })
+    .to_string();
+    let barrier = Arc::new(Barrier::new(4));
+
+    let statuses: Vec<u16> = std::thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for _ in 0..4 {
+            let url = url.clone();
+            let token = token.clone();
+            let body = body.clone();
+            let barrier = Arc::clone(&barrier);
+            threads.push(scope.spawn(move || {
+                barrier.wait();
+                agent()
+                    .post(&url)
+                    .header("Authorization", bearer(&token))
+                    .header("Content-Type", "application/json")
+                    .send(body.as_str())
+                    .expect("concurrent capture")
+                    .status()
+                    .as_u16()
+            }));
+        }
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("thread"))
+            .collect()
+    });
+
+    let mut sorted = statuses;
+    sorted.sort_unstable();
+    assert_eq!(sorted, [201, 409, 409, 409]);
+    let page = read_json(authorized_get(&handle, &token, "/api/v1/items"));
+    assert_eq!(page["items"].as_array().expect("items").len(), 1);
+}
+
+#[test]
+fn content_round_trips_and_missing_content_is_404() {
+    let (home, handle, token) = start_api();
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/content",
+            "title": "Content",
+        }),
+    );
+    assert_eq!(status, 201);
+    let id = item_id_of(&item);
+
+    let missing = authorized_get(&handle, &token, &format!("/api/v1/items/{id}/content"));
+    assert_eq!(missing.status(), 404);
+    assert_eq!(error_code(&read_json(missing)), "not_found");
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store
+        .put_content(
+            id,
+            &Content {
+                html: "<p>Hello world</p>".to_string(),
+                text: "Hello world".to_string(),
+                word_count: 2,
+            },
+        )
+        .expect("content");
+
+    let response = authorized_get(&handle, &token, &format!("/api/v1/items/{id}/content"));
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    let keys: BTreeSet<&str> = body
+        .as_object()
+        .expect("content object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["html", "text", "word_count"]));
+    assert_eq!(body["html"], "<p>Hello world</p>");
+    assert_eq!(body["text"], "Hello world");
+    assert_eq!(body["word_count"], 2);
+}
+
+#[test]
+fn unknown_and_ambiguous_item_ids_map_to_the_contract_errors() {
+    let (home, handle, token) = start_api();
+    let unknown = ItemId::new();
+
+    let missing = authorized_get(&handle, &token, &format!("/api/v1/items/{unknown}"));
+    assert_eq!(missing.status(), 404);
+    assert_eq!(error_code(&read_json(missing)), "not_found");
+
+    let malformed = authorized_get(&handle, &token, "/api/v1/items/not-a-uuid");
+    assert_eq!(malformed.status(), 404);
+    assert_eq!(error_code(&read_json(malformed)), "invalid_item_id");
+
+    let missing_content =
+        authorized_get(&handle, &token, &format!("/api/v1/items/{unknown}/content"));
+    assert_eq!(missing_content.status(), 404);
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let now = SystemClock.now();
+    let first: ItemId = "11111111-1111-4111-8111-000000000001".parse().expect("id");
+    let second: ItemId = "11111111-1111-4111-8111-000000000002".parse().expect("id");
+    for (id, title) in [(first, "First"), (second, "Second")] {
+        let item = Item::new(
+            id,
+            NewItem {
+                url: None,
+                title: title.to_string(),
+                medium: Medium::Book,
+                section_id: None,
+                est_minutes: None,
+            },
+            now,
+        )
+        .expect("item");
+        store.insert_item(&item).expect("insert");
+    }
+
+    let ambiguous = authorized_get(&handle, &token, "/api/v1/items/11111111");
+    assert_eq!(ambiguous.status(), 400);
+    assert_eq!(error_code(&read_json(ambiguous)), "ambiguous_item_id");
+
+    let exact = authorized_get(&handle, &token, &format!("/api/v1/items/{first}"));
+    assert_eq!(exact.status(), 200);
+    assert_eq!(item_id_of(&read_json(exact)), first);
+
+    let prefix = authorized_get(
+        &handle,
+        &token,
+        "/api/v1/items/11111111-1111-4111-8111-000000000002",
+    );
+    assert_eq!(prefix.status(), 200);
+    assert_eq!(item_id_of(&read_json(prefix)), second);
 }

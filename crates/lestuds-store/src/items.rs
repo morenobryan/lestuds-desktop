@@ -16,7 +16,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::error::StoreError;
 use crate::jobs::{enqueue_job_on, recover_extraction, JobKind, DEAD_RUN_AFTER};
 use crate::sections::ensure_section_on;
-use crate::{lock, Store};
+use crate::{lock, lock_reader, Store};
 
 /// Default page size when a caller does not specify one.
 const DEFAULT_LIMIT: u32 = 100;
@@ -264,7 +264,7 @@ impl Store {
     ) -> Result<(ItemId, Section), StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = resolve_item_id(&tx, id)?;
+        let id = resolve_item_id_on(&tx, id)?;
         let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
         if item.state != ItemState::Inbox {
             return Err(TransitionError::Illegal {
@@ -375,6 +375,21 @@ impl Store {
         set_progress_on(&tx, id, fraction, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Resolve a full UUID or an unambiguous UUID prefix to an item id.
+    ///
+    /// This is the same resolution used by [`Store::triage_item`], exposed so the
+    /// HTTP routes can accept the short ids the CLI also accepts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidItemId`] for a malformed id,
+    /// [`StoreError::NotFound`] when nothing matches, or
+    /// [`StoreError::AmbiguousItemId`] when more than one item matches the prefix.
+    pub fn resolve_item_id(&self, input: &str) -> Result<ItemId, StoreError> {
+        let conn = lock_reader(self);
+        resolve_item_id_on(&conn, input)
     }
 
     /// Return the item with this id, if it exists.
@@ -730,7 +745,7 @@ fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> 
     .optional()
 }
 
-fn resolve_item_id(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {
+fn resolve_item_id_on(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {
     if let Ok(id) = ItemId::from_str(input) {
         return Ok(id);
     }

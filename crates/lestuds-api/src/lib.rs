@@ -7,8 +7,9 @@
 //!
 //! [`start`] binds the listener before returning, runs the server on a background
 //! runtime, and yields an [`ApiHandle`] whose [`ApiHandle::shutdown`] stops it cleanly.
-//! The skeleton in this task exposes health, bearer auth, CORS and the shared change
-//! event bus; data routes arrive in later tasks.
+//! The mounted contract covers sections, capture, keyset item pages, bm25 search,
+//! item lookup and stored content alongside health, bearer auth, CORS and the shared
+//! change-event bus.
 
 #![cfg_attr(
     test,
@@ -24,6 +25,7 @@ use axum::{middleware, routing::get, Router};
 
 mod auth;
 mod cors;
+mod dto;
 mod error;
 mod events;
 mod routes;
@@ -46,6 +48,16 @@ pub(crate) fn is_public_path(path: &str) -> bool {
 fn router(state: state::AppState) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(routes::health::health))
+        .route(
+            "/api/v1/sections",
+            get(routes::sections::list).post(routes::sections::create),
+        )
+        .route(
+            "/api/v1/items",
+            get(routes::items::list).post(routes::items::capture),
+        )
+        .route("/api/v1/items/{id}", get(routes::items::get))
+        .route("/api/v1/items/{id}/content", get(routes::items::content))
         .fallback(routes::health::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

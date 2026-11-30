@@ -902,6 +902,47 @@ fn set_progress_clamps_and_rejects_non_finite_values() {
 }
 
 #[test]
+fn resolve_item_id_accepts_full_and_unambiguous_prefixes() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let id: ItemId = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001".parse().expect("id");
+    let mut item = make_item(id, now);
+    item.medium = Medium::Book;
+    store.insert_item(&item).expect("insert");
+
+    assert_eq!(store.resolve_item_id(&id.to_string()).expect("full"), id);
+    assert_eq!(store.resolve_item_id("aaaaaaaa").expect("prefix"), id);
+    assert!(matches!(
+        store.resolve_item_id("bbbbbbbb"),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.resolve_item_id("not-a-uuid"),
+        Err(StoreError::InvalidItemId)
+    ));
+}
+
+#[test]
+fn resolve_item_id_rejects_ambiguous_prefixes() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    for raw in [
+        "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+        "bbbbbbbb-bbbb-4bbb-8bbb-000000000002",
+    ] {
+        let id: ItemId = raw.parse().expect("id");
+        let mut item = make_item(id, now);
+        item.medium = Medium::Book;
+        store.insert_item(&item).expect("insert");
+    }
+
+    assert!(matches!(
+        store.resolve_item_id("bbbbbbbb"),
+        Err(StoreError::AmbiguousItemId)
+    ));
+}
+
+#[test]
 fn set_progress_rejects_unknown_non_reading_items() {
     let (_dir, store) = migrated_store();
     let sec = SectionId::new();
