@@ -40,7 +40,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         for name in &sections {
             let target = name.clone();
             controls = controls.child(action_button(
-                "Triage",
+                format!("Triage → {target}"),
                 format!("triage-{}-{target}", item.id),
                 cx,
                 move |this, cx| {

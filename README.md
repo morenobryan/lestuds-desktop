@@ -54,7 +54,7 @@ The window opens on the bench. Use:
 | `1` / `2` / `3` / `4`, or the time buttons | 5, 15, 30 or 60+ minutes |
 | `d` / `p` / `b` | Desk, Phone or Bed |
 | `j` / `k`, `↓` / `↑` | Move the selection |
-| `Enter` | Open the selected article in the offline reader |
+| `Enter` | Open the selected article in the offline reader (bench only) |
 | `x` | Mark the selected item done and select its successor |
 | `s` | Snooze the selected item for a day |
 | `/` | Cycle the section filter through all lanes and each lane |
@@ -68,11 +68,12 @@ IME or paste claims. Capture runs extraction on a background executor and never
 blocks the render loop. **Extract** retries pending jobs, **Refresh** re-reads
 the shared database.
 
-Opening an article uses only stored HTML/text, so it works with no network. The
-reader records scroll progress, debounces writes, and flushes the newest value on
-close. On reopen it restores the persisted fraction with a best-effort scroll
-offset computed from the laid-out document height; it is not pixel-accurate, and
-the persisted fraction is authoritative.
+Opening an article uses only stored HTML/text, so it works with no network. While
+the reader is open, scroll progress is written 500 ms after the last scroll event;
+the newest value is also flushed when the reader closes or the window closes. On
+reopen it restores the persisted fraction with a best-effort scroll offset computed
+from the laid-out document height; it is not pixel-accurate, and the persisted
+fraction is authoritative.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.

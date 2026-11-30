@@ -1,8 +1,8 @@
 //! Acceptance for the native desktop study loop, driven through session actions.
 //!
-//! The test captures over loopback, extracts with the real worker and fetcher,
-//! triages, ranks, reads after the server is stopped, persists progress across a
-//! new controller, completes, and checks the controller's successor selection.
+//! The tests exercise the same controller and background flows the native views
+//! call: capture over loopback, bounded extraction, triage, ranking, offline
+//! reading, progress debounce/close, completion and successor selection.
 
 #![allow(
     clippy::assert_is_empty,
@@ -16,9 +16,11 @@ use std::sync::Arc;
 use std::thread;
 
 use lestuds_core::{
-    Item, ItemId, ItemState, Medium, NewItem, Place, Section, SectionId, SectionKind,
+    Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId, SectionKind,
 };
-use lestuds_desktop::{Controller, DesktopService, View};
+use lestuds_desktop::{
+    background, Controller, DesktopError, DesktopService, KeyAction, View, SNOOZE_WINDOW,
+};
 use lestuds_store::{InsertOutcome, Store};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
@@ -79,6 +81,10 @@ fn id_for_url(controller: &Controller, suffix: &str) -> ItemId {
         .expect("captured inbox item")
 }
 
+fn refresh_moment(controller: &mut Controller, now: OffsetDateTime) {
+    controller.refresh(now).unwrap();
+}
+
 #[test]
 fn capture_extract_triage_read_offline_resume_and_advance() {
     let (base, server, handle) = start_article_server();
@@ -114,9 +120,10 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
     assert!(controller.inbox().is_empty());
     assert_eq!(controller.sections().len(), 1);
 
-    controller.set_minutes(Some(15), now).unwrap();
-    controller.set_place(Place::Desk, now).unwrap();
-    controller.set_section(None, now).unwrap();
+    controller.set_minutes(Some(15));
+    controller.set_place(Place::Desk);
+    controller.set_section(None);
+    refresh_moment(&mut controller, now);
     assert_eq!(entry_ids(&controller), vec![first, second]);
     assert_eq!(controller.selected_bench_id(), Some(first));
 
@@ -145,9 +152,10 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
     // A fresh controller over the same home must resume the last fraction and
     // still read the article with the fixture gone.
     let mut reopened = Controller::open(&home).unwrap();
-    reopened.set_minutes(Some(15), now).unwrap();
-    reopened.set_place(Place::Desk, now).unwrap();
-    reopened.set_section(None, now).unwrap();
+    reopened.set_minutes(Some(15));
+    reopened.set_place(Place::Desk);
+    reopened.set_section(None);
+    refresh_moment(&mut reopened, now);
     assert_eq!(entry_ids(&reopened), vec![first, second]);
     assert_eq!(reopened.selected_bench_id(), Some(first));
 
@@ -208,15 +216,16 @@ fn editable_focus_suppresses_bench_shortcuts() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15), now).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
     let before_minutes = controller.moment().minutes;
 
     // The URL field is focused: printable shortcuts become text, nothing moves,
     // and no item changes state.
-    assert!(controller.handle_key("j", true, now));
-    assert!(controller.handle_key("x", true, now));
-    assert!(controller.handle_key("1", true, now));
+    assert_eq!(controller.handle_key("j", true), KeyAction::None);
+    assert_eq!(controller.handle_key("x", true), KeyAction::None);
+    assert_eq!(controller.handle_key("1", true), KeyAction::None);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
     assert_eq!(controller.moment().minutes, before_minutes);
     assert_eq!(controller.url_input(), "jx1");
@@ -228,19 +237,25 @@ fn editable_focus_suppresses_bench_shortcuts() {
     // GPUI reports Enter as a newline key character; it still cancels an empty edit.
     controller.cancel_url_edit();
     controller.begin_url_edit();
-    assert!(controller.handle_key("\n", true, now));
+    assert_eq!(controller.handle_key("\n", true), KeyAction::CancelUrlEdit);
     assert!(!controller.url_editing());
 
     controller.cancel_url_edit();
-    assert!(controller.handle_key("j", false, now));
+    assert_eq!(controller.handle_key("j", false), KeyAction::None);
     assert_eq!(controller.selected_bench_id(), Some(second.id));
-    assert!(controller.handle_key("k", false, now));
+    assert_eq!(controller.handle_key("k", false), KeyAction::None);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
 
-    assert!(controller.handle_key("1", false, now));
+    assert_eq!(controller.handle_key("1", false), KeyAction::RefreshMoment);
     assert_eq!(controller.moment().minutes, Some(5));
+    refresh_moment(&mut controller, now);
+    assert_eq!(entry_ids(&controller), vec![first.id, second.id, third.id]);
 
-    assert!(controller.handle_key("x", false, now));
+    assert_eq!(
+        controller.handle_key("x", false),
+        KeyAction::CompleteSelected
+    );
+    controller.complete_selected(now).unwrap();
     assert_eq!(
         store.get_item(first.id).unwrap().unwrap().state,
         ItemState::Done
@@ -248,9 +263,9 @@ fn editable_focus_suppresses_bench_shortcuts() {
     assert_eq!(entry_ids(&controller), vec![second.id, third.id]);
     assert_eq!(controller.selected_bench_id(), Some(second.id));
 
-    assert!(controller.handle_key("i", false, now));
+    assert_eq!(controller.handle_key("i", false), KeyAction::None);
     assert_eq!(controller.view(), View::Inbox);
-    assert!(controller.handle_key("escape", false, now));
+    assert_eq!(controller.handle_key("escape", false), KeyAction::None);
     assert_eq!(controller.view(), View::Bench);
 }
 
@@ -273,27 +288,33 @@ fn section_filter_cycles_through_all_and_each_lane() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15), now).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_id(), Some(first.id));
     assert_eq!(
         entry_ids(&controller),
         vec![first.id, second_one.id, second_two.id]
     );
 
-    controller.set_section(Some(second_lane.id), now).unwrap();
+    controller.set_section(Some(second_lane.id));
+    refresh_moment(&mut controller, now);
     assert_eq!(entry_ids(&controller), vec![second_one.id, second_two.id]);
     assert_eq!(controller.selected_bench_id(), Some(second_one.id));
 
     // `/` walks all -> First -> Second -> all.
-    controller.set_section(None, now).unwrap();
-    assert!(controller.handle_key("/", false, now));
+    controller.set_section(None);
+    refresh_moment(&mut controller, now);
+    assert_eq!(controller.handle_key("/", false), KeyAction::RefreshMoment);
     assert_eq!(controller.moment().section, Some(first_lane.id));
+    refresh_moment(&mut controller, now);
     assert_eq!(entry_ids(&controller), vec![first.id]);
-    assert!(controller.handle_key("/", false, now));
+    assert_eq!(controller.handle_key("/", false), KeyAction::RefreshMoment);
     assert_eq!(controller.moment().section, Some(second_lane.id));
+    refresh_moment(&mut controller, now);
     assert_eq!(entry_ids(&controller), vec![second_one.id, second_two.id]);
-    assert!(controller.handle_key("/", false, now));
+    assert_eq!(controller.handle_key("/", false), KeyAction::RefreshMoment);
     assert_eq!(controller.moment().section, None);
+    refresh_moment(&mut controller, now);
     assert_eq!(
         entry_ids(&controller),
         vec![first.id, second_one.id, second_two.id]
@@ -301,21 +322,285 @@ fn section_filter_cycles_through_all_and_each_lane() {
 }
 
 #[test]
-fn background_helpers_match_the_synchronous_actions() {
+fn background_flows_drive_the_same_state_as_the_native_shell() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let moment = lestuds_core::Moment {
+    let moment = Moment {
         minutes: Some(15),
         place: Place::Desk,
         section: None,
     };
-    let refresh = Controller::collect(&service, &moment, now).unwrap();
-    assert!(refresh.bench.bench.entries.is_empty());
-    assert!(refresh.inbox.is_empty());
-    assert_eq!(refresh.sections, Vec::<Section>::new());
-    assert_eq!(Controller::extract_with(&service, 1).unwrap().processed, 0);
+    let url = "https://example.test/background";
+
+    let (outcome, refresh) = background::capture(&service, url, &moment, now).unwrap();
+    assert_eq!(outcome, InsertOutcome::Created);
+    assert_eq!(refresh.inbox.len(), 1);
+    let id = refresh.inbox.first().expect("inbox row").id;
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.apply_capture(refresh);
+    assert!(!controller.capture_in_flight());
+    assert!(controller.inbox().iter().any(|item| item.id == id));
+    assert!(controller.extraction_pending());
+    assert!(!controller.begin_capture(), "duplicate submit is ignored");
+
+    let refresh = background::triage(&service, id, "Study", Some(9), &moment, now).unwrap();
+    controller.apply_triage(refresh, id);
+    assert!(controller.inbox().is_empty());
+    assert_eq!(entry_ids(&controller), vec![id]);
+
+    let (snapshot, refresh) = background::open(&service, id, &moment, now).unwrap();
+    controller.apply_open(snapshot, refresh);
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), Some(id));
+
+    controller.record_scroll(0.55, now).unwrap();
+    let write = controller
+        .begin_close_reader(now)
+        .expect("close returns the final fraction");
+    assert!((write.fraction - 0.55).abs() < f64::EPSILON);
+    let refresh = background::close_reader(&service, Some(write), &moment, now).unwrap();
+    controller.apply_refresh(refresh);
+    assert_eq!(controller.view(), View::Bench);
+    let persisted = Store::open(&home.join("lestuds.db"))
+        .unwrap()
+        .get_item(id)
+        .unwrap()
+        .unwrap()
+        .progress;
+    assert!((persisted - 0.55).abs() < f64::EPSILON, "{persisted}");
+
+    let refresh = background::complete(&service, id, None, &moment, now).unwrap();
+    controller.apply_complete(refresh, None);
+    assert!(controller.bench().bench.entries.is_empty());
+    let store = Store::open(&home.join("lestuds.db")).unwrap();
+    assert_eq!(
+        store.get_item(id).unwrap().expect("stored item").state,
+        ItemState::Done
+    );
+}
+
+#[test]
+fn successor_picks_same_index_then_preceding_for_middle_and_last_rows() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let items = [
+        queued_item("first", &lane, 5, 1.0, now),
+        queued_item("second", &lane, 5, 2.0, now),
+        queued_item("third", &lane, 5, 3.0, now),
+        queued_item("fourth", &lane, 5, 4.0, now),
+    ];
+    for item in &items {
+        store.insert_item(item).unwrap();
+    }
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert_eq!(
+        entry_ids(&controller),
+        items.iter().map(|item| item.id).collect::<Vec<_>>()
+    );
+
+    // Remove the middle row: the row now at the same index is selected.
+    controller.select_bench(items[1].id);
+    controller.complete_selected(now).unwrap();
+    assert_eq!(
+        entry_ids(&controller),
+        vec![items[0].id, items[2].id, items[3].id]
+    );
+    assert_eq!(controller.selected_bench_id(), Some(items[2].id));
+
+    // Remove the last row: the preceding row is selected.
+    controller.select_bench(items[3].id);
+    controller.complete_selected(now).unwrap();
+    assert_eq!(entry_ids(&controller), vec![items[0].id, items[2].id]);
+    assert_eq!(controller.selected_bench_id(), Some(items[2].id));
+}
+
+#[test]
+fn inbox_successor_picks_same_index_then_preceding() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first = inbox_item("first", "https://example.test/first", now);
+    let second = inbox_item(
+        "second",
+        "https://example.test/second",
+        now + Duration::seconds(1),
+    );
+    let third = inbox_item(
+        "third",
+        "https://example.test/third",
+        now + Duration::seconds(2),
+    );
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let inbox = controller
+        .inbox()
+        .iter()
+        .map(|item| item.id)
+        .collect::<Vec<_>>();
+    assert_eq!(inbox.len(), 3);
+
+    // Remove the middle inbox row: same index survives.
+    controller.triage(inbox[1], "Study", None, now).unwrap();
+    assert_eq!(controller.selected_inbox_id(), Some(inbox[2]));
+
+    // Remove the last inbox row: preceding row survives.
+    controller.triage(inbox[2], "Study", None, now).unwrap();
+    assert_eq!(controller.selected_inbox_id(), Some(inbox[0]));
+    assert_eq!(controller.inbox().len(), 1);
+}
+
+#[test]
+fn snooze_key_and_reader_completion_route_through_handle_key() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = article_queued_item("first", &lane, 5, 1.0, now);
+    let second = article_queued_item("second", &lane, 5, 2.0, now);
+    let third = article_queued_item("third", &lane, 5, 3.0, now);
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+
+    controller.select_bench(first.id);
+    assert_eq!(controller.handle_key("s", false), KeyAction::SnoozeSelected);
+    controller.snooze_selected(now).unwrap();
+    let snoozed = store.get_item(first.id).unwrap().unwrap();
+    assert_eq!(snoozed.snoozed_until, Some(now + SNOOZE_WINDOW));
+    assert_eq!(entry_ids(&controller), vec![second.id, third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(second.id));
+
+    assert_eq!(
+        controller.handle_key("enter", false),
+        KeyAction::OpenSelected
+    );
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), Some(second.id));
+    assert_eq!(
+        controller.handle_key("x", false),
+        KeyAction::CompleteSelected
+    );
+    controller.complete_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Bench);
+    assert_eq!(
+        store.get_item(second.id).unwrap().unwrap().state,
+        ItemState::Done
+    );
+    assert_eq!(entry_ids(&controller), vec![third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(third.id));
+}
+
+#[test]
+fn scroll_debounce_waits_five_hundred_ms_and_close_flushes() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = article_queued_item("debounced", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.select_bench(item.id);
+    controller.open_selected(now).unwrap();
+    let recorded = now + Duration::seconds(1);
+    controller.record_scroll(0.40, recorded).unwrap();
+
+    controller
+        .tick(recorded + Duration::milliseconds(499))
+        .unwrap();
+    assert!(
+        Store::open(&home.join("lestuds.db"))
+            .unwrap()
+            .get_item(item.id)
+            .unwrap()
+            .unwrap()
+            .progress
+            .abs()
+            < f64::EPSILON,
+        "no write before the debounce"
+    );
+    assert!(controller
+        .take_tick_write(recorded + Duration::milliseconds(499))
+        .is_none());
+
+    controller
+        .tick(recorded + Duration::milliseconds(500))
+        .unwrap();
+    let persisted = Store::open(&home.join("lestuds.db"))
+        .unwrap()
+        .get_item(item.id)
+        .unwrap()
+        .unwrap()
+        .progress;
+    assert!((persisted - 0.40).abs() < f64::EPSILON, "{persisted}");
+
+    // A newer record that never reaches its debounce is still flushed on close.
+    controller
+        .record_scroll(0.85, now + Duration::seconds(2))
+        .unwrap();
+    controller.close_reader(now + Duration::seconds(3)).unwrap();
+    let closed = Store::open(&home.join("lestuds.db"))
+        .unwrap()
+        .get_item(item.id)
+        .unwrap()
+        .unwrap()
+        .progress;
+    assert!((closed - 0.85).abs() < f64::EPSILON, "{closed}");
+}
+
+#[test]
+fn capture_guard_blocks_duplicates_and_success_clears_errors() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    let now = OffsetDateTime::now_utc();
+
+    assert!(controller.capture("not a URL", now).is_err());
+    assert!(controller.error().is_some());
+
+    assert!(controller.begin_capture());
+    assert!(controller.extraction_pending());
+    assert!(!controller.begin_capture(), "a second submit is ignored");
+    controller.fail_capture(&DesktopError::NoSelection);
+    assert!(!controller.capture_in_flight());
+    assert!(controller.error().is_some());
+    controller.clear_error();
+
+    controller
+        .capture("https://example.test/ok", now)
+        .expect("fresh capture");
+    assert!(controller.error().is_none());
+    assert_eq!(controller.inbox().len(), 1);
+    assert!(controller.extraction_pending());
+    assert!(
+        !controller.begin_capture(),
+        "capture pending blocks another"
+    );
 }
 
 fn section(name: &str, position: i32) -> Section {
@@ -351,6 +636,44 @@ fn queued_item(
     item
 }
 
+fn article_queued_item(
+    title: &str,
+    section: &Section,
+    est_minutes: u32,
+    priority: f64,
+    at: OffsetDateTime,
+) -> Item {
+    let mut item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(format!("https://example.test/{title}")),
+            title: title.to_owned(),
+            medium: Medium::Article,
+            section_id: Some(section.id),
+            est_minutes: Some(est_minutes),
+        },
+        at,
+    )
+    .unwrap();
+    item.priority = priority;
+    item
+}
+
+fn inbox_item(title: &str, url: &str, at: OffsetDateTime) -> Item {
+    Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(url.to_owned()),
+            title: title.to_owned(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        at,
+    )
+    .unwrap()
+}
+
 #[test]
 fn capture_rejects_invalid_urls_without_losing_the_inbox() {
     let dir = tempdir().unwrap();
@@ -362,18 +685,4 @@ fn capture_rejects_invalid_urls_without_losing_the_inbox() {
     assert!(controller.error().is_some());
     controller.clear_error();
     assert!(controller.error().is_none());
-}
-
-#[test]
-fn insert_outcome_is_created_for_a_fresh_capture() {
-    let dir = tempdir().unwrap();
-    let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
-    let now = OffsetDateTime::now_utc();
-    assert_eq!(
-        controller
-            .capture("https://example.test/article", now)
-            .unwrap(),
-        InsertOutcome::Created
-    );
 }

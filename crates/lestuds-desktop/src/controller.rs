@@ -7,13 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-use lestuds_core::{
-    Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId, SystemClock,
-};
-use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
+use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
+use lestuds_extract::WorkerReport;
 use lestuds_store::InsertOutcome;
 use time::{Duration, OffsetDateTime};
 
+use crate::background;
 use crate::service::{BenchSnapshot, DesktopError, DesktopService, ProgressBuffer, ReaderSnapshot};
 
 /// Maximum number of due extraction jobs one bounded worker pass may claim.
@@ -34,6 +33,29 @@ pub enum View {
     Inbox,
     /// One article in the offline reader.
     Reader,
+}
+
+/// What a key press asks the native shell to do off the UI thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    /// Nothing beyond the state change already applied.
+    None,
+    /// The moment filters changed; reload the bench in the background.
+    RefreshMoment,
+    /// Capture the inline URL, then extract it.
+    CaptureUrl,
+    /// Open the selected bench row.
+    OpenSelected,
+    /// Complete the selected bench or reader item.
+    CompleteSelected,
+    /// Snooze the selected bench or reader item.
+    SnoozeSelected,
+    /// Flush and close the reader.
+    CloseReader,
+    /// Focus the inline URL field.
+    BeginUrlEdit,
+    /// Blur/clear the inline URL field.
+    CancelUrlEdit,
 }
 
 /// A consistent read of every collection the session displays.
@@ -79,6 +101,7 @@ impl ReaderState {
 /// Actions are synchronous so tests can drive them directly. The native views
 /// run the service-facing work they call on a background executor and apply the
 /// returned [`Refresh`] on the UI thread.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Controller {
     home: PathBuf,
     service: DesktopService,
@@ -95,6 +118,7 @@ pub struct Controller {
     error: Option<String>,
     extraction_pending: bool,
     extraction_failed: bool,
+    capture_in_flight: bool,
 }
 
 impl Controller {
@@ -125,6 +149,7 @@ impl Controller {
             error: None,
             extraction_pending: false,
             extraction_failed: false,
+            capture_in_flight: false,
         };
         controller.refresh(OffsetDateTime::now_utc())?;
         Ok(controller)
@@ -140,11 +165,7 @@ impl Controller {
         moment: &Moment,
         now: OffsetDateTime,
     ) -> Result<Refresh, DesktopError> {
-        Ok(Refresh {
-            bench: service.bench(moment, now)?,
-            inbox: service.inbox()?,
-            sections: service.sections()?,
-        })
+        background::collect(service, moment, now)
     }
 
     /// Run one bounded extraction pass with the real fetcher and clock.
@@ -156,12 +177,7 @@ impl Controller {
         service: &DesktopService,
         max_jobs: usize,
     ) -> Result<WorkerReport, DesktopError> {
-        Ok(run_worker(
-            service.store(),
-            &HttpFetcher,
-            &SystemClock,
-            max_jobs,
-        )?)
+        background::extract_worker(service, max_jobs)
     }
 
     /// The home directory this session uses.
@@ -319,29 +335,72 @@ impl Controller {
         url: &str,
         now: OffsetDateTime,
     ) -> Result<InsertOutcome, DesktopError> {
-        let result = self.service.capture(url, now);
-        let outcome = match result {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.report_error(&error);
-                return Err(error);
+        let result = background::capture(&self.service, url, &self.moment, now);
+        match result {
+            Ok((outcome, refresh)) => {
+                self.apply_capture(refresh);
+                Ok(outcome)
             }
-        };
-        self.finish_capture(now)?;
-        Ok(outcome)
+            Err(error) => {
+                self.fail_capture(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Mark a capture/extraction attempt in flight, rejecting duplicates.
+    ///
+    /// Returns `false` while a capture or extraction is already pending, so a
+    /// second Enter is ignored instead of starting overlapping work.
+    pub fn begin_capture(&mut self) -> bool {
+        if self.capture_in_flight || self.extraction_pending {
+            return false;
+        }
+        self.capture_in_flight = true;
+        self.extraction_pending = true;
+        self.error = None;
+        true
+    }
+
+    /// Whether a capture submitted from the inline field is still in flight.
+    #[must_use]
+    pub const fn capture_in_flight(&self) -> bool {
+        self.capture_in_flight
     }
 
     /// Apply a capture performed by a background task.
     pub fn apply_capture(&mut self, refresh: Refresh) {
+        self.capture_in_flight = false;
         self.url_input.clear();
         self.url_editing = false;
+        self.error = None;
         self.apply_refresh(refresh);
     }
 
-    fn finish_capture(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
-        self.url_input.clear();
-        self.url_editing = false;
-        self.refresh(now)
+    /// Record a failed capture and recompute extraction flags.
+    pub fn fail_capture(&mut self, error: &DesktopError) {
+        self.capture_in_flight = false;
+        self.update_extraction_flags();
+        self.report_error(error);
+    }
+
+    /// Apply an extraction pass made after a successful capture.
+    ///
+    /// The refreshed collections are applied even when the worker failed, so the
+    /// item's failed/pending extraction state stays visible.
+    pub fn apply_extraction(
+        &mut self,
+        report: &Result<WorkerReport, DesktopError>,
+        refresh: Result<Refresh, DesktopError>,
+    ) {
+        match refresh {
+            Ok(refresh) => self.apply_refresh(refresh),
+            Err(error) => self.report_error(&error),
+        }
+        match report {
+            Ok(_) => self.error = None,
+            Err(error) => self.report_error(error),
+        }
     }
 
     /// Run one bounded extraction pass and refresh the session.
@@ -350,16 +409,10 @@ impl Controller {
     ///
     /// Returns a worker, storage or refresh error.
     pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
-        let result = Self::extract_with(&self.service, MAX_EXTRACTION_JOBS);
-        let report = match result {
-            Ok(report) => report,
-            Err(error) => {
-                self.report_error(&error);
-                return Err(error);
-            }
-        };
-        self.refresh(now)?;
-        Ok(report)
+        let (report, refresh) =
+            background::extract_and_refresh(&self.service, &self.moment, now, MAX_EXTRACTION_JOBS);
+        self.apply_extraction(&report, refresh);
+        report
     }
 
     /// Move an inbox item into a section lane and refresh.
@@ -374,15 +427,17 @@ impl Controller {
         estimate: Option<u32>,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
-        let old_index = self.inbox_index(id);
-        let result = self.service.triage(id, section, estimate, now);
-        if let Err(error) = result {
-            self.report_error(&error);
-            return Err(error);
+        let result = background::triage(&self.service, id, section, estimate, &self.moment, now);
+        match result {
+            Ok(refresh) => {
+                self.apply_triage(refresh, id);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
         }
-        self.refresh(now)?;
-        self.select_inbox_successor(old_index);
-        Ok(())
     }
 
     /// Apply a triage performed by a background task.
@@ -390,52 +445,26 @@ impl Controller {
         let old_index = self.inbox_index(removed);
         self.apply_refresh(refresh);
         self.select_inbox_successor(old_index);
+        self.error = None;
     }
 
-    /// Change the available-minutes filter and refresh.
-    ///
-    /// # Errors
-    ///
-    /// Returns a refresh error.
-    pub fn set_minutes(
-        &mut self,
-        minutes: Option<u32>,
-        now: OffsetDateTime,
-    ) -> Result<(), DesktopError> {
+    /// Change the available-minutes filter without touching the database.
+    pub const fn set_minutes(&mut self, minutes: Option<u32>) {
         self.moment.minutes = minutes;
-        self.refresh(now)
     }
 
-    /// Change the place filter and refresh.
-    ///
-    /// # Errors
-    ///
-    /// Returns a refresh error.
-    pub fn set_place(&mut self, place: Place, now: OffsetDateTime) -> Result<(), DesktopError> {
+    /// Change the place filter without touching the database.
+    pub const fn set_place(&mut self, place: Place) {
         self.moment.place = place;
-        self.refresh(now)
     }
 
-    /// Change the section filter and refresh.
-    ///
-    /// # Errors
-    ///
-    /// Returns a refresh error.
-    pub fn set_section(
-        &mut self,
-        section: Option<SectionId>,
-        now: OffsetDateTime,
-    ) -> Result<(), DesktopError> {
+    /// Change the section filter without touching the database.
+    pub const fn set_section(&mut self, section: Option<SectionId>) {
         self.moment.section = section;
-        self.refresh(now)
     }
 
     /// Cycle the section filter through `all` and each known section.
-    ///
-    /// # Errors
-    ///
-    /// Returns a refresh error.
-    pub fn cycle_section(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn cycle_section(&mut self) {
         let mut options: Vec<Option<SectionId>> = vec![None];
         options.extend(self.sections.iter().map(|section| Some(section.id)));
         let current = options
@@ -444,7 +473,7 @@ impl Controller {
             .unwrap_or(0);
         let next_index = (current + 1) % options.len();
         let next = options.get(next_index).copied().flatten();
-        self.set_section(next, now)
+        self.set_section(next);
     }
 
     /// Move the selection to the next row on the active screen.
@@ -484,17 +513,17 @@ impl Controller {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
-        let result = self.service.open_article(id, now);
-        let snapshot = match result {
-            Ok(snapshot) => snapshot,
+        let result = background::open(&self.service, id, &self.moment, now);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_open(snapshot, refresh);
+                Ok(())
+            }
             Err(error) => {
                 self.report_error(&error);
-                return Err(error);
+                Err(error)
             }
-        };
-        self.reader = Some(ReaderState::new(snapshot));
-        self.view = View::Reader;
-        self.refresh(now)
+        }
     }
 
     /// Apply an article opened by a background task.
@@ -502,6 +531,7 @@ impl Controller {
         self.reader = Some(ReaderState::new(snapshot));
         self.view = View::Reader;
         self.apply_refresh(refresh);
+        self.error = None;
     }
 
     /// Record the newest scroll fraction without writing it yet.
@@ -596,19 +626,22 @@ impl Controller {
     ///
     /// Returns a progress-write or refresh error.
     pub fn close_reader(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
-        let Some(mut reader) = self.reader.take() else {
+        if self.reader.is_none() {
             return Ok(());
-        };
-        reader.progress.close();
-        let flush = reader
-            .progress
-            .flush(&self.service, reader.snapshot.item.id, now);
-        self.view = View::Bench;
-        if let Err(error) = flush {
-            self.report_error(&error);
-            return Err(error);
         }
-        self.refresh(now)
+        let write = self.begin_close_reader(now);
+        let result = background::close_reader(&self.service, write, &self.moment, now);
+        match result {
+            Ok(refresh) => {
+                self.apply_refresh(refresh);
+                self.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
     }
 
     /// Close the reader and return any final progress write for a background task.
@@ -634,42 +667,39 @@ impl Controller {
     pub fn complete_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         match self.view {
             View::Reader => {
-                let Some(mut reader) = self.reader.take() else {
+                let Some(id) = self.reader_id() else {
                     return Ok(());
                 };
-                let id = reader.snapshot.item.id;
-                reader.progress.close();
-                let flush = reader
-                    .progress
-                    .flush(&self.service, reader.snapshot.item.id, now);
-                self.view = View::Bench;
-                if let Err(error) = flush {
-                    self.report_error(&error);
-                    return Err(error);
-                }
                 let old_index = self.bench_index(id);
-                let result = self.service.complete(id, now);
-                if let Err(error) = result {
-                    self.report_error(&error);
-                    return Err(error);
+                let write = self.begin_close_reader(now);
+                let result = background::complete(&self.service, id, write, &self.moment, now);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_complete(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
                 }
-                self.refresh(now)?;
-                self.select_bench_successor(old_index);
-                Ok(())
             }
             View::Bench => {
                 let Some(id) = self.bench_selection else {
                     return Err(DesktopError::NoSelection);
                 };
                 let old_index = self.bench_index(id);
-                let result = self.service.complete(id, now);
-                if let Err(error) = result {
-                    self.report_error(&error);
-                    return Err(error);
+                let result = background::complete(&self.service, id, None, &self.moment, now);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_complete(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
                 }
-                self.refresh(now)?;
-                self.select_bench_successor(old_index);
-                Ok(())
             }
             View::Inbox => Ok(()),
         }
@@ -679,6 +709,7 @@ impl Controller {
     pub fn apply_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
         self.apply_refresh(refresh);
         self.select_bench_successor(old_index);
+        self.error = None;
     }
 
     /// Hide the selected bench or reader item for a day.
@@ -690,42 +721,39 @@ impl Controller {
         let until = now + SNOOZE_WINDOW;
         match self.view {
             View::Reader => {
-                let Some(mut reader) = self.reader.take() else {
+                let Some(id) = self.reader_id() else {
                     return Ok(());
                 };
-                let id = reader.snapshot.item.id;
-                reader.progress.close();
-                let flush = reader
-                    .progress
-                    .flush(&self.service, reader.snapshot.item.id, now);
-                self.view = View::Bench;
-                if let Err(error) = flush {
-                    self.report_error(&error);
-                    return Err(error);
-                }
                 let old_index = self.bench_index(id);
-                let result = self.service.snooze(id, until, now);
-                if let Err(error) = result {
-                    self.report_error(&error);
-                    return Err(error);
+                let write = self.begin_close_reader(now);
+                let result = background::snooze(&self.service, id, until, write, &self.moment, now);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_snooze(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
                 }
-                self.refresh(now)?;
-                self.select_bench_successor(old_index);
-                Ok(())
             }
             View::Bench => {
                 let Some(id) = self.bench_selection else {
                     return Err(DesktopError::NoSelection);
                 };
                 let old_index = self.bench_index(id);
-                let result = self.service.snooze(id, until, now);
-                if let Err(error) = result {
-                    self.report_error(&error);
-                    return Err(error);
+                let result = background::snooze(&self.service, id, until, None, &self.moment, now);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_snooze(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
                 }
-                self.refresh(now)?;
-                self.select_bench_successor(old_index);
-                Ok(())
             }
             View::Inbox => Ok(()),
         }
@@ -735,6 +763,7 @@ impl Controller {
     pub fn apply_snooze(&mut self, refresh: Refresh, old_index: Option<usize>) {
         self.apply_refresh(refresh);
         self.select_bench_successor(old_index);
+        self.error = None;
     }
 
     /// Switch screens without touching the database.
@@ -784,32 +813,33 @@ impl Controller {
     /// Handle a key in either an editable field or the bench.
     ///
     /// Editing suppresses every bench shortcut: printable keys edit the URL,
-    /// backspace deletes, Enter captures and Escape cancels. When not editing,
-    /// returns whether the key was a session shortcut.
-    pub fn handle_key(&mut self, key: &str, editing: bool, now: OffsetDateTime) -> bool {
+    /// backspace deletes, Enter requests a capture and Escape cancels. Non-edit
+    /// keys update session state and return the background work they require.
+    pub fn handle_key(&mut self, key: &str, editing: bool) -> KeyAction {
         if editing {
-            self.edit_key(key, now);
-            return true;
+            return self.edit_key(key);
         }
-        self.shortcut_key(key, now)
+        self.shortcut_key(key)
     }
 
-    fn edit_key(&mut self, key: &str, now: OffsetDateTime) {
+    fn edit_key(&mut self, key: &str) -> KeyAction {
         match normalized_key(key) {
             "enter" | "Enter" => {
-                let url = self.url_input.trim().to_owned();
-                if url.is_empty() {
+                if self.url_input.trim().is_empty() {
                     self.url_editing = false;
-                    return;
+                    KeyAction::CancelUrlEdit
+                } else {
+                    KeyAction::CaptureUrl
                 }
-                let _ = self.capture(&url, now);
             }
             "escape" | "Escape" => {
                 self.url_input.clear();
                 self.url_editing = false;
+                KeyAction::CancelUrlEdit
             }
             "backspace" | "Backspace" => {
                 self.url_input.pop();
+                KeyAction::None
             }
             _ => {
                 let mut chars = key.chars();
@@ -818,89 +848,91 @@ impl Controller {
                         self.url_input.push(character);
                     }
                 }
+                KeyAction::None
             }
         }
     }
 
-    fn shortcut_key(&mut self, key: &str, now: OffsetDateTime) -> bool {
+    fn shortcut_key(&mut self, key: &str) -> KeyAction {
         match normalized_key(key).to_ascii_lowercase().as_str() {
             "1" => {
-                let _ = self.set_minutes(Some(5), now);
-                true
+                self.set_minutes(Some(5));
+                KeyAction::RefreshMoment
             }
             "2" => {
-                let _ = self.set_minutes(Some(15), now);
-                true
+                self.set_minutes(Some(15));
+                KeyAction::RefreshMoment
             }
             "3" => {
-                let _ = self.set_minutes(Some(30), now);
-                true
+                self.set_minutes(Some(30));
+                KeyAction::RefreshMoment
             }
             "4" => {
-                let _ = self.set_minutes(None, now);
-                true
+                self.set_minutes(None);
+                KeyAction::RefreshMoment
             }
             "d" => {
-                let _ = self.set_place(Place::Desk, now);
-                true
+                self.set_place(Place::Desk);
+                KeyAction::RefreshMoment
             }
             "p" => {
-                let _ = self.set_place(Place::Phone, now);
-                true
+                self.set_place(Place::Phone);
+                KeyAction::RefreshMoment
             }
             "b" => {
-                let _ = self.set_place(Place::Bed, now);
-                true
+                self.set_place(Place::Bed);
+                KeyAction::RefreshMoment
             }
             "j" | "down" => {
                 self.select_next();
-                true
+                KeyAction::None
             }
             "k" | "up" => {
                 self.select_prev();
-                true
+                KeyAction::None
             }
             "enter" => {
                 if self.view == View::Bench {
-                    let _ = self.open_selected(now);
-                    true
+                    KeyAction::OpenSelected
                 } else {
-                    false
+                    KeyAction::None
                 }
             }
             "x" => {
                 if matches!(self.view, View::Bench | View::Reader) {
-                    let _ = self.complete_selected(now);
-                    true
+                    KeyAction::CompleteSelected
                 } else {
-                    false
+                    KeyAction::None
                 }
             }
             "s" => {
                 if matches!(self.view, View::Bench | View::Reader) {
-                    let _ = self.snooze_selected(now);
-                    true
+                    KeyAction::SnoozeSelected
                 } else {
-                    false
+                    KeyAction::None
                 }
             }
             "/" => {
-                let _ = self.cycle_section(now);
-                true
+                self.cycle_section();
+                KeyAction::RefreshMoment
             }
             "i" => {
                 self.set_view(View::Inbox);
-                true
+                KeyAction::None
+            }
+            "u" => {
+                self.begin_url_edit();
+                KeyAction::BeginUrlEdit
             }
             "escape" => {
                 if self.view == View::Reader {
-                    let _ = self.close_reader(now);
+                    KeyAction::CloseReader
                 } else {
                     self.set_view(View::Bench);
+                    KeyAction::None
                 }
-                true
             }
-            _ => false,
+            _ => KeyAction::None,
         }
     }
 
