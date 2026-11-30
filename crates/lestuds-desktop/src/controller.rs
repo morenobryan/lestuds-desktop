@@ -5,6 +5,7 @@
 //! this state and call the same actions the acceptance test drives, so keyboard
 //! routing and selection rules have one implementation.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
@@ -119,6 +120,9 @@ pub struct Controller {
     extraction_pending: bool,
     extraction_failed: bool,
     capture_in_flight: bool,
+    notice: Option<String>,
+    in_flight_items: HashSet<ItemId>,
+    refresh_generation: u64,
 }
 
 impl Controller {
@@ -150,6 +154,9 @@ impl Controller {
             extraction_pending: false,
             extraction_failed: false,
             capture_in_flight: false,
+            notice: None,
+            in_flight_items: HashSet::new(),
+            refresh_generation: 0,
         };
         controller.refresh(OffsetDateTime::now_utc())?;
         Ok(controller)
@@ -288,14 +295,42 @@ impl Controller {
         self.error.as_deref()
     }
 
+    /// The current non-error hint, such as a capture already in progress.
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     /// Clear the error banner.
     pub fn clear_error(&mut self) {
         self.error = None;
     }
 
+    /// Clear the hint banner.
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
+    }
+
     /// Record an error for display.
     pub fn report_error(&mut self, error: &DesktopError) {
         self.error = Some(error.to_string());
+    }
+
+    /// Begin a refresh and return its generation.
+    ///
+    /// Only the newest generation may replace the displayed snapshot.
+    pub const fn begin_refresh(&mut self) -> u64 {
+        self.refresh_generation = self.refresh_generation.wrapping_add(1);
+        self.refresh_generation
+    }
+
+    /// Apply a refresh only if no newer refresh has started.
+    pub fn apply_refresh_generation(&mut self, generation: u64, refresh: Refresh) -> bool {
+        if generation != self.refresh_generation {
+            return false;
+        }
+        self.apply_refresh(refresh);
+        true
     }
 
     /// Replace session state from a collected snapshot.
@@ -313,9 +348,10 @@ impl Controller {
     ///
     /// Returns an error if a snapshot cannot be read.
     pub fn refresh(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let generation = self.begin_refresh();
         match Self::collect(&self.service, &self.moment, now) {
             Ok(refresh) => {
-                self.apply_refresh(refresh);
+                self.apply_refresh_generation(generation, refresh);
                 Ok(())
             }
             Err(error) => {
@@ -323,6 +359,26 @@ impl Controller {
                 Err(error)
             }
         }
+    }
+
+    /// Reserve an item for one write action, rejecting an in-flight repeat.
+    ///
+    /// The native shell calls this before spawning open/complete/snooze/triage,
+    /// and the synchronous action methods use it too, so a fast double key is a
+    /// no-op rather than a second state transition.
+    pub fn begin_item_action(&mut self, id: ItemId) -> bool {
+        self.in_flight_items.insert(id)
+    }
+
+    /// Release an item after its write action finishes.
+    pub fn finish_item_action(&mut self, id: ItemId) {
+        self.in_flight_items.remove(&id);
+    }
+
+    /// Whether an item write action is currently in flight.
+    #[must_use]
+    pub fn item_action_in_flight(&self, id: ItemId) -> bool {
+        self.in_flight_items.contains(&id)
     }
 
     /// Capture a URL into the inbox and refresh the session.
@@ -348,16 +404,19 @@ impl Controller {
         }
     }
 
-    /// Mark a capture/extraction attempt in flight, rejecting duplicates.
+    /// Mark one capture attempt in flight, rejecting a duplicate submit.
     ///
-    /// Returns `false` while a capture or extraction is already pending, so a
-    /// second Enter is ignored instead of starting overlapping work.
+    /// Only the current capture task blocks another submit. An item left pending
+    /// extraction by an earlier capture does not block a new capture, so retries
+    /// and later captures remain possible. A rejected submit leaves a visible
+    /// "capture in progress" hint instead of failing silently.
     pub fn begin_capture(&mut self) -> bool {
-        if self.capture_in_flight || self.extraction_pending {
+        if self.capture_in_flight {
+            self.notice = Some("capture in progress…".to_owned());
             return false;
         }
         self.capture_in_flight = true;
-        self.extraction_pending = true;
+        self.notice = None;
         self.error = None;
         true
     }
@@ -373,6 +432,7 @@ impl Controller {
         self.capture_in_flight = false;
         self.url_input.clear();
         self.url_editing = false;
+        self.notice = None;
         self.error = None;
         self.apply_refresh(refresh);
     }
@@ -380,26 +440,51 @@ impl Controller {
     /// Record a failed capture and recompute extraction flags.
     pub fn fail_capture(&mut self, error: &DesktopError) {
         self.capture_in_flight = false;
+        self.notice = None;
         self.update_extraction_flags();
         self.report_error(error);
     }
 
     /// Apply an extraction pass made after a successful capture.
     ///
-    /// The refreshed collections are applied even when the worker failed, so the
-    /// item's failed/pending extraction state stays visible.
+    /// A present refresh snapshot is applied even when the worker failed, so the
+    /// item's failed/pending extraction state stays visible. A refresh failure is
+    /// reported and is never overwritten by a successful worker result in the same
+    /// call. Dead jobs show an extraction-failed banner; retries show retrying.
     pub fn apply_extraction(
         &mut self,
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) {
-        match refresh {
-            Ok(refresh) => self.apply_refresh(refresh),
-            Err(error) => self.report_error(&error),
-        }
+        let refresh_failed = match refresh {
+            Ok(refresh) => {
+                self.apply_refresh(refresh);
+                false
+            }
+            Err(error) => {
+                self.report_error(&error);
+                true
+            }
+        };
+
         match report {
-            Ok(_) => self.error = None,
-            Err(error) => self.report_error(error),
+            Ok(report) => {
+                if report.dead > 0 || self.extraction_failed {
+                    self.notice = Some("extraction failed".to_owned());
+                } else if report.retried > 0 || self.extraction_pending {
+                    self.notice = Some("extraction retrying".to_owned());
+                } else {
+                    self.notice = None;
+                }
+                if !refresh_failed {
+                    self.error = None;
+                }
+            }
+            Err(error) => {
+                if !refresh_failed {
+                    self.report_error(error);
+                }
+            }
         }
     }
 
@@ -427,7 +512,11 @@ impl Controller {
         estimate: Option<u32>,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
         let result = background::triage(&self.service, id, section, estimate, &self.moment, now);
+        self.finish_item_action(id);
         match result {
             Ok(refresh) => {
                 self.apply_triage(refresh, id);
@@ -513,7 +602,11 @@ impl Controller {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
         let result = background::open(&self.service, id, &self.moment, now);
+        self.finish_item_action(id);
         match result {
             Ok((snapshot, refresh)) => {
                 self.apply_open(snapshot, refresh);
@@ -644,6 +737,27 @@ impl Controller {
         }
     }
 
+    /// Flush the reader's newest progress during window teardown.
+    ///
+    /// This is the single acknowledged synchronous write on the teardown path:
+    /// the window is going away before the debounce can fire, so the final value
+    /// must reach the database before the process exits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::save_progress`].
+    pub fn flush_reader_on_close(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(mut reader) = self.reader.take() else {
+            return Ok(());
+        };
+        reader.progress.close();
+        let result = reader
+            .progress
+            .flush(&self.service, reader.snapshot.item.id, now);
+        self.view = View::Bench;
+        result
+    }
+
     /// Close the reader and return any final progress write for a background task.
     #[must_use]
     pub fn begin_close_reader(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
@@ -670,9 +784,13 @@ impl Controller {
                 let Some(id) = self.reader_id() else {
                     return Ok(());
                 };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
                 let old_index = self.bench_index(id);
                 let write = self.begin_close_reader(now);
                 let result = background::complete(&self.service, id, write, &self.moment, now);
+                self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
                         self.apply_complete(refresh, old_index);
@@ -688,8 +806,12 @@ impl Controller {
                 let Some(id) = self.bench_selection else {
                     return Err(DesktopError::NoSelection);
                 };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
                 let old_index = self.bench_index(id);
                 let result = background::complete(&self.service, id, None, &self.moment, now);
+                self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
                         self.apply_complete(refresh, old_index);
@@ -724,9 +846,13 @@ impl Controller {
                 let Some(id) = self.reader_id() else {
                     return Ok(());
                 };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
                 let old_index = self.bench_index(id);
                 let write = self.begin_close_reader(now);
                 let result = background::snooze(&self.service, id, until, write, &self.moment, now);
+                self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
                         self.apply_snooze(refresh, old_index);
@@ -742,8 +868,12 @@ impl Controller {
                 let Some(id) = self.bench_selection else {
                     return Err(DesktopError::NoSelection);
                 };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
                 let old_index = self.bench_index(id);
                 let result = background::snooze(&self.service, id, until, None, &self.moment, now);
+                self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
                         self.apply_snooze(refresh, old_index);

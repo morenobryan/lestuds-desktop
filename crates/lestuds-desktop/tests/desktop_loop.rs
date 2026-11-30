@@ -21,6 +21,7 @@ use lestuds_core::{
 use lestuds_desktop::{
     background, Controller, DesktopError, DesktopService, KeyAction, View, SNOOZE_WINDOW,
 };
+use lestuds_extract::WorkerReport;
 use lestuds_store::{InsertOutcome, Store};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
@@ -344,7 +345,6 @@ fn background_flows_drive_the_same_state_as_the_native_shell() {
     assert!(!controller.capture_in_flight());
     assert!(controller.inbox().iter().any(|item| item.id == id));
     assert!(controller.extraction_pending());
-    assert!(!controller.begin_capture(), "duplicate submit is ignored");
 
     let refresh = background::triage(&service, id, "Study", Some(9), &moment, now).unwrap();
     controller.apply_triage(refresh, id);
@@ -584,8 +584,11 @@ fn capture_guard_blocks_duplicates_and_success_clears_errors() {
     assert!(controller.error().is_some());
 
     assert!(controller.begin_capture());
-    assert!(controller.extraction_pending());
+    assert!(controller.capture_in_flight());
     assert!(!controller.begin_capture(), "a second submit is ignored");
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("capture in progress")));
     controller.fail_capture(&DesktopError::NoSelection);
     assert!(!controller.capture_in_flight());
     assert!(controller.error().is_some());
@@ -598,9 +601,142 @@ fn capture_guard_blocks_duplicates_and_success_clears_errors() {
     assert_eq!(controller.inbox().len(), 1);
     assert!(controller.extraction_pending());
     assert!(
-        !controller.begin_capture(),
-        "capture pending blocks another"
+        controller.begin_capture(),
+        "pending extraction does not block a new capture"
     );
+    controller.fail_capture(&DesktopError::NoSelection);
+}
+
+#[test]
+fn repeated_complete_and_snooze_are_noops_while_in_flight() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    for item in [&first, &second] {
+        store.insert_item(item).unwrap();
+    }
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+
+    controller.select_bench(first.id);
+    assert!(controller.begin_item_action(first.id));
+    controller.complete_selected(now).unwrap();
+    assert_eq!(
+        store.get_item(first.id).unwrap().unwrap().state,
+        ItemState::Queued
+    );
+    assert!(controller.error().is_none());
+    assert!(entry_ids(&controller).contains(&first.id));
+    controller.finish_item_action(first.id);
+    controller.complete_selected(now).unwrap();
+    assert_eq!(
+        store.get_item(first.id).unwrap().unwrap().state,
+        ItemState::Done
+    );
+    assert!(controller.error().is_none());
+
+    controller.select_bench(second.id);
+    assert!(controller.begin_item_action(second.id));
+    controller.snooze_selected(now).unwrap();
+    assert_eq!(
+        store.get_item(second.id).unwrap().unwrap().snoozed_until,
+        None
+    );
+    assert!(controller.error().is_none());
+    controller.finish_item_action(second.id);
+    controller.snooze_selected(now).unwrap();
+    assert_eq!(
+        store.get_item(second.id).unwrap().unwrap().snoozed_until,
+        Some(now + SNOOZE_WINDOW)
+    );
+    assert!(controller.error().is_none());
+}
+
+#[test]
+fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let moment = Moment {
+        minutes: Some(15),
+        place: Place::Desk,
+        section: None,
+    };
+    let (_outcome, refresh) =
+        background::capture(&service, "https://example.test/pending", &moment, now).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+
+    controller.apply_extraction(
+        &Ok(WorkerReport {
+            processed: 1,
+            retried: 1,
+            ..WorkerReport::default()
+        }),
+        Ok(refresh.clone()),
+    );
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("retrying")));
+    assert!(controller.error().is_none());
+
+    controller.apply_extraction(
+        &Ok(WorkerReport {
+            processed: 1,
+            dead: 1,
+            ..WorkerReport::default()
+        }),
+        Ok(refresh),
+    );
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("failed")));
+
+    // A refresh failure is reported and a successful worker result in the same
+    // call must not clear it.
+    controller.clear_error();
+    controller.apply_extraction(&Ok(WorkerReport::default()), Err(DesktopError::NoSelection));
+    assert!(controller
+        .error()
+        .is_some_and(|error| error.contains("no item is selected")));
+}
+
+#[test]
+fn stale_refresh_generation_is_discarded() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let five = queued_item("five", &lane, 5, 1.0, now);
+    let thirty = queued_item("thirty", &lane, 30, 2.0, now);
+    for item in [&five, &thirty] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let old_moment = controller.moment();
+    let old_generation = controller.begin_refresh();
+    controller.set_minutes(Some(30));
+    let new_generation = controller.begin_refresh();
+
+    let service = DesktopService::open(&home).unwrap();
+    let stale = background::collect(&service, &old_moment, now).unwrap();
+    assert!(!controller.apply_refresh_generation(old_generation, stale));
+    assert_eq!(entry_ids(&controller), vec![five.id]);
+
+    let fresh = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_refresh_generation(new_generation, fresh));
+    assert_eq!(entry_ids(&controller), vec![five.id, thirty.id]);
 }
 
 fn section(name: &str, position: i32) -> Section {

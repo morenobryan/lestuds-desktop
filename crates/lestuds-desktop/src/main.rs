@@ -131,17 +131,22 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn refresh_async(&self, cx: &Context<Self>) {
+    pub(crate) fn refresh_async(&mut self, cx: &Context<Self>) {
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let generation = self.controller.begin_refresh();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            background::collect(&service, &moment, now)
+            background::collect(&service, &moment, now).map(|refresh| (generation, refresh))
         });
-        Self::apply_background(cx, task, |this, refresh| {
-            this.controller.apply_refresh(refresh);
-            this.controller.clear_error();
+        Self::apply_background(cx, task, |this, (generation, refresh)| {
+            if this
+                .controller
+                .apply_refresh_generation(generation, refresh)
+            {
+                this.controller.clear_error();
+            }
         });
     }
 
@@ -215,12 +220,15 @@ impl Shell {
     }
 
     pub(crate) fn triage_async(
-        &self,
+        &mut self,
         id: ItemId,
         section: String,
         estimate: Option<u32>,
         cx: &Context<Self>,
     ) {
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -228,15 +236,28 @@ impl Shell {
             let service = DesktopService::open(&home)?;
             background::triage(&service, id, &section, estimate, &moment, now)
         });
-        Self::apply_background(cx, task, move |this, refresh| {
-            this.controller.apply_triage(refresh, id);
-        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(refresh) => this.controller.apply_triage(refresh, id),
+                    Err(error) => this.controller.report_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    pub(crate) fn open_async(&self, cx: &Context<Self>) {
+    pub(crate) fn open_async(&mut self, cx: &Context<Self>) {
         let Some(id) = self.controller.selected_bench_id() else {
             return;
         };
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -244,13 +265,25 @@ impl Shell {
             let service = DesktopService::open(&home)?;
             background::open(&service, id, &moment, now)
         });
-        Self::apply_background(cx, task, |this, (snapshot, refresh)| {
-            let id = snapshot.item.id;
-            let progress = snapshot.progress;
-            this.controller.apply_open(snapshot, refresh);
-            this.scroll.set_offset(point(px(0.0), px(0.0)));
-            this.restore_for = Some((id, progress));
-        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh)) => {
+                        let open_id = snapshot.item.id;
+                        let progress = snapshot.progress;
+                        this.controller.apply_open(snapshot, refresh);
+                        this.scroll.set_offset(point(px(0.0), px(0.0)));
+                        this.restore_for = Some((open_id, progress));
+                    }
+                    Err(error) => this.controller.report_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn complete_async(&mut self, cx: &Context<Self>) {
@@ -261,6 +294,9 @@ impl Shell {
         let Some(id) = self.controller.selected_id() else {
             return;
         };
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let write = if view == View::Reader {
@@ -276,10 +312,22 @@ impl Shell {
             let refresh = background::complete(&service, id, write, &moment, now)?;
             Ok((refresh, old_index))
         });
-        Self::apply_background(cx, task, |this, (refresh, old_index)| {
-            this.controller.apply_complete(refresh, old_index);
-            this.restore_for = None;
-        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, old_index)) => {
+                        this.controller.apply_complete(refresh, old_index);
+                        this.restore_for = None;
+                    }
+                    Err(error) => this.controller.report_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn snooze_async(&mut self, cx: &Context<Self>) {
@@ -290,6 +338,9 @@ impl Shell {
         let Some(id) = self.controller.selected_id() else {
             return;
         };
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let until = now + SNOOZE_WINDOW;
@@ -306,10 +357,22 @@ impl Shell {
             let refresh = background::snooze(&service, id, until, write, &moment, now)?;
             Ok((refresh, old_index))
         });
-        Self::apply_background(cx, task, |this, (refresh, old_index)| {
-            this.controller.apply_snooze(refresh, old_index);
-            this.restore_for = None;
-        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, old_index)) => {
+                        this.controller.apply_snooze(refresh, old_index);
+                        this.restore_for = None;
+                    }
+                    Err(error) => this.controller.report_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn close_reader_async(&mut self, cx: &Context<Self>) {
@@ -433,19 +496,22 @@ impl Shell {
         }
     }
 
-    pub(crate) fn set_minutes_filter(&mut self, minutes: Option<u32>, cx: &Context<Self>) {
+    pub(crate) fn set_minutes_filter(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) {
         self.controller.set_minutes(minutes);
         self.refresh_async(cx);
+        cx.notify();
     }
 
-    pub(crate) fn set_place_filter(&mut self, place: Place, cx: &Context<Self>) {
+    pub(crate) fn set_place_filter(&mut self, place: Place, cx: &mut Context<Self>) {
         self.controller.set_place(place);
         self.refresh_async(cx);
+        cx.notify();
     }
 
-    pub(crate) fn cycle_section_filter(&mut self, cx: &Context<Self>) {
+    pub(crate) fn cycle_section_filter(&mut self, cx: &mut Context<Self>) {
         self.controller.cycle_section();
         self.refresh_async(cx);
+        cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -482,6 +548,7 @@ impl Shell {
         let pending = self.controller.extraction_pending();
         let failed = self.controller.extraction_failed();
         let error = self.controller.error().map(str::to_owned);
+        let notice = self.controller.notice().map(str::to_owned);
         let moment = self.controller.moment();
         let section = moment
             .section
@@ -601,6 +668,17 @@ impl Shell {
                     .child(error),
             );
         }
+        if let Some(notice) = notice {
+            column = column.child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(0x3a_321a))
+                    .text_color(rgb(0xf0_d080))
+                    .text_sm()
+                    .child(notice),
+            );
+        }
         column.into_any_element()
     }
 }
@@ -608,10 +686,13 @@ impl Shell {
 #[cfg(target_os = "macos")]
 impl Drop for Shell {
     fn drop(&mut self) {
-        // Window close/quit drops the view; flush the newest reader fraction even
-        // when the debounce timer has not fired.
+        // This is the single acknowledged synchronous teardown write: the window
+        // is disappearing before the debounce can fire, so the newest reader
+        // fraction must reach the database now. No other teardown path writes.
         self.record_scroll_now();
-        let _ = self.controller.close_reader(OffsetDateTime::now_utc());
+        let _ = self
+            .controller
+            .flush_reader_on_close(OffsetDateTime::now_utc());
     }
 }
 
