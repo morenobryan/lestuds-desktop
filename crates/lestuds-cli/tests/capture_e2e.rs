@@ -10,7 +10,9 @@
 //!
 //! Pairing approval is simulated through the same [`PairingManager`] the desktop
 //! app calls; the native modal itself is not exercised here (see the Task 9
-//! report/README).
+//! report/README). The extension half of these tests is a server-side copy of the
+//! `extension/api.js` and `capture.js` request shapes, not execution of those JS
+//! modules; the extension's own Node units cover the real module.
 
 #![allow(
     clippy::unwrap_used,
@@ -24,16 +26,21 @@ use std::{
     net::TcpListener,
     path::Path,
     process::{Child, Command, Stdio},
-    sync::Arc,
+    str::FromStr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use assert_cmd::Command as AssertCommand;
 use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, PairingManager};
+use lestuds_core::{Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, SystemClock};
 use lestuds_store::{
     config::{Config, Token},
-    Store,
+    Content, ItemFilter, Store,
 };
 use serde_json::{json, Value};
 use time::OffsetDateTime;
@@ -122,9 +129,13 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 /// An in-process API in Desktop mode, where the app's approval prompt lives.
+///
+/// `handle` is declared before `home` so the server (and its store) shuts down
+/// before the temporary data directory is removed.
 struct DesktopFixture {
-    home: tempfile::TempDir,
     handle: ApiHandle,
+    store: Arc<Store>,
+    home: tempfile::TempDir,
     token: String,
 }
 
@@ -151,6 +162,7 @@ fn start_desktop_fixture(paired_origins: Vec<String>) -> DesktopFixture {
 
     let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
     store.migrate().expect("migrate");
+    let store = Arc::new(store);
     let (events, _receiver) = broadcast::channel(16);
     let config = Arc::new(RwLock::new(config));
     let token = Arc::new(RwLock::new(token));
@@ -166,7 +178,7 @@ fn start_desktop_fixture(paired_origins: Vec<String>) -> DesktopFixture {
 
     let handle = start(ApiConfig {
         home: home.path().to_path_buf(),
-        store: Arc::new(store),
+        store: Arc::clone(&store),
         port: 0,
         token,
         config,
@@ -180,8 +192,9 @@ fn start_desktop_fixture(paired_origins: Vec<String>) -> DesktopFixture {
     .expect("start desktop API");
 
     DesktopFixture {
-        home,
         handle,
+        store,
+        home,
         token: exposed,
     }
 }
@@ -277,6 +290,10 @@ fn desktop_pairing_approval_delivers_the_same_token_and_capture_reaches_the_inbo
     assert_eq!(item["medium"], "video");
     assert_eq!(item["total_minutes"], 13);
     assert_eq!(item["state"], "inbox");
+    assert_eq!(
+        item["extraction_status"], "pending",
+        "the capture response must return before extraction settles"
+    );
 
     // The inbox read the extension/app sees carries the same row and CORS grant.
     let inbox = agent()
@@ -324,6 +341,49 @@ fn desktop_pairing_approval_delivers_the_same_token_and_capture_reaches_the_inbo
         "a web origin must never get a CORS grant"
     );
     assert_eq!(error_code(&read_json(web)), "origin_not_allowed");
+
+    // A web origin cannot mutate through POST, even with a valid token.
+    let web_capture = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Origin", WEB_ORIGIN)
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "url": "https://evil.example/owned" }).to_string())
+        .expect("web origin capture");
+    assert_eq!(web_capture.status().as_u16(), 403);
+    assert!(
+        header(&web_capture, "access-control-allow-origin").is_none(),
+        "a web origin must not mutate through a CORS grant"
+    );
+    assert_eq!(error_code(&read_json(web_capture)), "origin_not_allowed");
+
+    // Nor can it use the pair route.
+    let web_pair = agent()
+        .post(format!("{base}/api/v1/pair/requests"))
+        .header("Origin", WEB_ORIGIN)
+        .header("Content-Type", "application/json")
+        .send(json!({ "client_name": "not an extension" }).to_string())
+        .expect("web origin pair");
+    assert_eq!(web_pair.status().as_u16(), 403);
+    assert!(
+        header(&web_pair, "access-control-allow-origin").is_none(),
+        "a web origin must never get a pair CORS grant"
+    );
+    assert_eq!(error_code(&read_json(web_pair)), "origin_not_allowed");
+
+    // A paired-origin preflight advertises the authorization headers api.js sends.
+    let items_preflight = agent()
+        .options(format!("{base}/api/v1/items"))
+        .header("Origin", EXTENSION)
+        .header("Access-Control-Request-Method", "POST")
+        .header(
+            "Access-Control-Request-Headers",
+            "authorization,content-type",
+        )
+        .call()
+        .expect("items preflight");
+    assert_eq!(items_preflight.status().as_u16(), 204);
+    assert_cors(&items_preflight, EXTENSION);
 
     // The pair path preflight works for an unpaired extension origin.
     let preflight = agent()
@@ -373,9 +433,28 @@ fn desktop_pairing_approval_delivers_the_same_token_and_capture_reaches_the_inbo
 }
 
 #[test]
-fn extension_api_js_sections_and_save_receive_the_expected_cors_grant() {
+fn extension_api_server_contract_copy_sections_and_save_receive_cors() {
+    // This is a server-side copy of `extension/api.js` / `capture.js`: the same
+    // headers and payloads, with no JavaScript execution. The real module is
+    // covered by the extension's Node units; here we pin what the server must
+    // accept and return, including the section dropdown shape and section_id save.
     let fixture = start_desktop_fixture(vec![EXTENSION.to_owned()]);
     let base = fixture.base();
+
+    // Create the section an app/CLI client would have made before the popup loads.
+    let created_section = agent()
+        .post(format!("{base}/api/v1/sections"))
+        .header("Accept", "application/json")
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "name": "Extension Lane" }).to_string())
+        .expect("create section");
+    assert_eq!(created_section.status().as_u16(), 201);
+    assert_cors(&created_section, EXTENSION);
+    let section = read_json(created_section);
+    let section_id = section["id"].as_str().expect("section id").to_owned();
+    assert_eq!(section["name"], "Extension Lane");
 
     // api.js `sections()` sends Accept plus the bearer token; the browser attaches Origin.
     let sections = agent()
@@ -387,7 +466,11 @@ fn extension_api_js_sections_and_save_receive_the_expected_cors_grant() {
         .expect("sections as api.js");
     assert_eq!(sections.status().as_u16(), 200);
     assert_cors(&sections, EXTENSION);
-    assert_eq!(read_json(sections), json!([]));
+    let sections = read_json(sections);
+    let sections = sections.as_array().expect("sections array");
+    assert_eq!(sections.len(), 1, "the popup needs the real section shape");
+    assert_eq!(sections[0]["id"], section_id);
+    assert_eq!(sections[0]["name"], "Extension Lane");
 
     // api.js `save()` sends the content-script metadata shape as JSON.
     let payload = json!({
@@ -412,6 +495,7 @@ fn extension_api_js_sections_and_save_receive_the_expected_cors_grant() {
     let item_id = item["id"].as_str().expect("item id").to_owned();
     assert_eq!(item["byline"], "Grace Hopper");
     assert_eq!(item["total_minutes"], 7);
+    assert_eq!(item["state"], "inbox");
 
     // The same save maps to api.js's `{kind:"duplicate", existingItemId}` branch.
     let duplicate = agent()
@@ -432,6 +516,121 @@ fn extension_api_js_sections_and_save_receive_the_expected_cors_grant() {
             .and_then(Value::as_str),
         Some(item_id.as_str())
     );
+
+    // `buildCapturePayload(..., {sectionId})` sends section_id; the item is filed.
+    let section_payload = json!({
+        "url": "https://example.com/extension-section",
+        "title": "Extension Section Contract",
+        "section_id": section_id
+    });
+    let filed = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Accept", "application/json")
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(section_payload.to_string())
+        .expect("section save as api.js");
+    assert_eq!(filed.status().as_u16(), 201);
+    assert_cors(&filed, EXTENSION);
+    let filed = read_json(filed);
+    assert_eq!(filed["section_id"], section_id);
+    assert_eq!(filed["state"], "queued");
+    assert_eq!(filed["title"], "Extension Section Contract");
+}
+
+#[test]
+fn forced_duplicate_keeps_one_row_and_rearms_a_dead_extraction() {
+    let fixture = start_desktop_fixture(vec![EXTENSION.to_owned()]);
+    let base = fixture.base();
+    let url = "https://example.com/dead-extraction";
+
+    let created = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "url": url }).to_string())
+        .expect("capture for dead extraction");
+    assert_eq!(created.status().as_u16(), 201);
+    let created = read_json(created);
+    let id = ItemId::from_str(created["id"].as_str().expect("item id")).expect("uuid");
+
+    let now = SystemClock.now();
+    let job = fixture
+        .store
+        .claim_job(now)
+        .expect("claim first job")
+        .expect("capture queued a job");
+    for attempt in 1..=3 {
+        fixture
+            .store
+            .fail_job(job.id, "dead extraction", now, 3)
+            .expect("fail job");
+        let expected = if attempt < 3 {
+            ExtractionStatus::Pending
+        } else {
+            ExtractionStatus::Failed
+        };
+        assert_eq!(
+            fixture
+                .store
+                .get_item(id)
+                .expect("read item")
+                .expect("item exists")
+                .extraction_status,
+            expected
+        );
+    }
+    assert_eq!(
+        fixture
+            .store
+            .list_items(&ItemFilter::default())
+            .expect("list items")
+            .items
+            .len(),
+        1,
+        "the capture created exactly one row"
+    );
+
+    let forced = agent()
+        .post(format!("{base}/api/v1/items?force=true"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "url": url }).to_string())
+        .expect("forced duplicate");
+    assert_eq!(forced.status().as_u16(), 200);
+    let forced = read_json(forced);
+    assert_eq!(forced["id"], id.to_string());
+    assert_eq!(
+        forced["extraction_status"], "pending",
+        "force re-arms the failed extraction"
+    );
+
+    let (status, _) = fixture
+        .store
+        .extraction_state(id)
+        .expect("extraction state");
+    assert_eq!(status, ExtractionStatus::Pending);
+    let rearmed = fixture
+        .store
+        .claim_job(SystemClock.now())
+        .expect("claim re-armed job")
+        .expect("the re-armed job must be claimable");
+    assert_eq!(rearmed.item_id, Some(id));
+    assert_eq!(rearmed.attempts, 0, "the job is fresh, not the dead row");
+
+    assert_eq!(
+        fixture
+            .store
+            .list_items(&ItemFilter::default())
+            .expect("list items after force")
+            .items
+            .len(),
+        1,
+        "force must not insert a second row"
+    );
 }
 
 /// A loopback fixture site for the headless worker's network fetch.
@@ -439,15 +638,23 @@ struct ArticleServer {
     url: String,
     server: Arc<tiny_http::Server>,
     thread: Option<thread::JoinHandle<()>>,
+    release: Arc<AtomicBool>,
 }
 
 impl ArticleServer {
     fn start() -> Self {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("article server"));
         let url = format!("http://{}", server.server_addr());
+        let release = Arc::new(AtomicBool::new(false));
         let cloned = Arc::clone(&server);
+        let gate = Arc::clone(&release);
         let thread = thread::spawn(move || {
             while let Ok(request) = cloned.recv() {
+                // Hold the worker's fetch until the test has seen the immediate
+                // capture response. This makes "initially pending" deterministic.
+                while !gate.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
                 let content_type = tiny_http::Header::from_bytes(
                     &b"Content-Type"[..],
                     &b"text/html; charset=utf-8"[..],
@@ -461,12 +668,18 @@ impl ArticleServer {
             url,
             server,
             thread: Some(thread),
+            release,
         }
+    }
+
+    fn release(&self) {
+        self.release.store(true, Ordering::SeqCst);
     }
 }
 
 impl Drop for ArticleServer {
     fn drop(&mut self) {
+        self.release();
         self.server.unblock();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -497,16 +710,6 @@ fn wait_for_health(port: u16, timeout: Duration) -> bool {
     health(port)
 }
 
-fn spawn_serve(home: &Path, port: u16) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_lestuds"))
-        .args(["serve", "--port", &port.to_string()])
-        .env("LESTUDS_HOME", home)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn serve")
-}
-
 fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -518,18 +721,96 @@ fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<std::process::E
     None
 }
 
-fn stop_child(child: &mut Child, signal: &str) {
-    let pid = child.id().to_string();
-    Command::new("kill")
-        .args([signal, &pid])
-        .status()
-        .expect("send signal");
-    let Some(status) = wait_for_exit(child, Duration::from_secs(10)) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("serve did not exit after {signal}");
-    };
-    assert!(status.success(), "serve must exit cleanly after {signal}");
+/// A spawned `lestuds serve` with a panic-safe guard and captured stderr.
+///
+/// The guard kills and reaps the child on any unwind, including a failed health
+/// wait, so a test panic cannot leave a server holding the loopback port. Stderr
+/// goes to a temporary file so startup and bind errors can be reported in the
+/// assertion that failed.
+struct ServeProcess {
+    child: Option<Child>,
+    stderr: tempfile::NamedTempFile,
+    port: u16,
+}
+
+impl ServeProcess {
+    fn spawn(home: &Path, port: u16) -> Self {
+        let stderr = tempfile::NamedTempFile::new().expect("serve stderr file");
+        let stderr_handle = stderr.reopen().expect("reopen serve stderr");
+        let child = Command::new(env!("CARGO_BIN_EXE_lestuds"))
+            .args(["serve", "--port", &port.to_string()])
+            .env("LESTUDS_HOME", home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(stderr_handle))
+            .spawn()
+            .expect("spawn serve");
+        Self {
+            child: Some(child),
+            stderr,
+            port,
+        }
+    }
+
+    fn stderr_text(&self) -> String {
+        fs::read_to_string(self.stderr.path()).unwrap_or_default()
+    }
+
+    fn wait_for_health(&self, timeout: Duration) -> bool {
+        wait_for_health(self.port, timeout)
+    }
+
+    #[cfg(unix)]
+    fn stop(&mut self, signal: &str) {
+        let waited = {
+            let child = self.child.as_mut().expect("serve is running");
+            let pid = child.id().to_string();
+            Command::new("kill")
+                .args([signal, &pid])
+                .status()
+                .expect("send signal");
+            wait_for_exit(child, Duration::from_secs(10))
+        };
+        let Some(status) = waited else {
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            panic!(
+                "serve did not exit after {signal}; stderr: {}",
+                self.stderr_text()
+            );
+        };
+        let _ = self.child.take();
+        assert!(
+            status.success(),
+            "serve must exit cleanly after {signal}; stderr: {}",
+            self.stderr_text()
+        );
+    }
+
+    #[cfg(not(unix))]
+    fn stop(&mut self, _signal: &str) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for ServeProcess {
+    #[allow(clippy::print_stderr)]
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            if std::thread::panicking() {
+                let stderr = self.stderr_text();
+                if !stderr.trim().is_empty() {
+                    eprintln!("lestuds serve stderr:\n{stderr}");
+                }
+            }
+        }
+    }
 }
 
 fn cli(home: &Path) -> AssertCommand {
@@ -555,6 +836,58 @@ fn read_token(home: &Path) -> String {
         .expect("token file")
         .trim()
         .to_owned()
+}
+
+fn write_token(home: &Path, token: &str) {
+    let path = home.join("token");
+    fs::write(&path, token).expect("write token");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("token mode");
+    }
+}
+
+/// A separate CLI home whose config/token point at the running server.
+fn prepare_cli_home(port: u16, token: &str) -> tempfile::TempDir {
+    let home = tempfile::tempdir().expect("cli tempdir");
+    Config {
+        port,
+        ..Config::default()
+    }
+    .save(home.path())
+    .expect("save cli config");
+    write_token(home.path(), token);
+    home
+}
+
+/// Seed a local-only row in the CLI home so a direct read would be visible.
+fn seed_decoy(home: &Path) {
+    let mut store = Store::open(&home.join("lestuds.db")).expect("open decoy store");
+    store.migrate().expect("migrate decoy store");
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Decoy Local".to_owned(),
+            medium: Medium::Project,
+            section_id: None,
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .expect("build decoy item");
+    store.insert_item(&item).expect("insert decoy");
+    store
+        .put_content(
+            item.id,
+            &Content {
+                html: "<p>distinctive decoy local</p>".to_owned(),
+                text: "distinctive decoy local".to_owned(),
+                word_count: 3,
+            },
+        )
+        .expect("store decoy content");
 }
 
 fn capture(port: u16, token: &str, url: &str) -> BodyResponse {
@@ -595,22 +928,31 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     let article = ArticleServer::start();
     let port = free_port();
     let home = prepare_home(port);
-    let mut serve = spawn_serve(home.path(), port);
+    let mut serve = ServeProcess::spawn(home.path(), port);
     assert!(
-        wait_for_health(port, Duration::from_secs(10)),
-        "serve must answer /health"
+        serve.wait_for_health(Duration::from_secs(10)),
+        "serve must answer /health; stderr: {}",
+        serve.stderr_text()
     );
 
     let token = read_token(home.path());
+    let cli_home = prepare_cli_home(port, &token);
+    seed_decoy(cli_home.path());
     let url = format!("{}/served", article.url);
 
-    // Capture over HTTP with the token file, then let the worker extract it.
+    // Capture over HTTP with the token file; the fixture holds the worker's fetch
+    // so the immediate response must still be pending.
     let created = capture(port, &token, &url);
     assert_eq!(created.status().as_u16(), 201);
     let item = read_json(created);
     let id = item["id"].as_str().expect("item id").to_owned();
     assert_eq!(item["state"], "inbox");
+    assert_eq!(
+        item["extraction_status"], "pending",
+        "the capture response must not inline extraction"
+    );
 
+    article.release();
     let extracted = wait_for_extraction(port, &token, &id);
     assert_eq!(
         extracted["extraction_status"], "ok",
@@ -622,8 +964,9 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     );
     assert_eq!(extracted["site"], "127.0.0.1");
 
-    // `lestuds list` and `search` choose HTTP and read the server home.
-    let list = cli(home.path()).arg("list").output().expect("run list");
+    // A separate CLI home points at the server but holds a local decoy. HTTP must
+    // win, so the server row appears and the decoy never does.
+    let list = cli(cli_home.path()).arg("list").output().expect("run list");
     assert!(
         list.status.success(),
         "list stderr: {}",
@@ -633,8 +976,12 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     assert!(stdout.contains("Served capture"), "stdout: {stdout}");
     assert!(stdout.contains(&id[..8]), "stdout: {stdout}");
     assert!(stdout.contains("inbox"), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("Decoy Local"),
+        "the CLI home's local row must not appear over HTTP: {stdout}"
+    );
 
-    let search = cli(home.path())
+    let search = cli(cli_home.path())
         .args(["search", "distinctive"])
         .output()
         .expect("run search");
@@ -646,9 +993,13 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     let stdout = String::from_utf8_lossy(&search.stdout);
     assert!(stdout.contains("Served capture"), "stdout: {stdout}");
     assert!(stdout.contains("[distinctive]"), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("Decoy Local"),
+        "search must read the server, not the CLI home: {stdout}"
+    );
 
     // Triage through the CLI, then read the lane back through HTTP.
-    let triaged = cli(home.path())
+    let triaged = cli(cli_home.path())
         .args(["triage", &id, "--section", "Served Lane", "--est", "9"])
         .output()
         .expect("run triage");
@@ -661,7 +1012,7 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     assert!(stdout.contains("Served Lane"), "stdout: {stdout}");
     assert!(stdout.contains("est 9m"), "stdout: {stdout}");
 
-    let queued = cli(home.path())
+    let queued = cli(cli_home.path())
         .args(["list", "--state", "queued", "--section", "Served Lane"])
         .output()
         .expect("run queued list");
@@ -721,17 +1072,18 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     assert_eq!(read_json(forced)["id"], id);
 
     // Rotation on disk takes effect on the next serve start: old 403, new 200.
-    stop_child(&mut serve, "-INT");
+    serve.stop("-INT");
     assert!(!health(port), "the listener must be closed before restart");
     let old_token = token;
     let rotated = Token::rotate(home.path()).expect("rotate token on disk");
     let new_token = rotated.expose().to_owned();
     assert_ne!(old_token, new_token);
 
-    let mut restarted = spawn_serve(home.path(), port);
+    let mut restarted = ServeProcess::spawn(home.path(), port);
     assert!(
-        wait_for_health(port, Duration::from_secs(10)),
-        "restarted serve must answer /health"
+        restarted.wait_for_health(Duration::from_secs(10)),
+        "restarted serve must answer /health; stderr: {}",
+        restarted.stderr_text()
     );
     let old = agent()
         .get(format!("http://127.0.0.1:{port}/api/v1/items"))
@@ -747,7 +1099,7 @@ fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
     assert_eq!(fresh.status().as_u16(), 200, "the new token must work");
 
     // Stopping the server makes the CLI fall back to direct SQLite.
-    stop_child(&mut restarted, "-TERM");
+    restarted.stop("-TERM");
     assert!(!health(port), "the listener must be closed after shutdown");
     let fallback = cli(home.path()).arg("list").output().expect("run fallback");
     assert!(

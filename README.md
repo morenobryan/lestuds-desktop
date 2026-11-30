@@ -91,11 +91,9 @@ duration when the page provides one.
 
 Install it unpacked:
 
-1. Run `just gate` (or at least `just extension-test`) once so the extension
-   tests are green.
-2. Open `chrome://extensions`, enable **Developer mode**, choose **Load
+1. Open `chrome://extensions`, enable **Developer mode**, choose **Load
    unpacked**, and select the repository's `extension/` directory.
-3. Pin **lestuds** to the toolbar.
+2. Pin **lestuds** to the toolbar.
 
 Pair and save:
 
@@ -206,17 +204,29 @@ $ just gate
 ```
 
 `just capture-e2e` starts the real `lestuds serve` binary against a temporary
-home and a loopback fixture page, then proves capture, worker extraction, CLI
-`list`/`search`/`triage` over HTTP, content reads, duplicate handling, token
-rotation and the direct-SQLite fallback after shutdown. It also drives the
-desktop-mode API: the test approves pairing through the same `PairingManager`
-the app's native prompt calls, polls the delivered token twice, captures as the
-extension does (`Origin: chrome-extension://…` plus the bearer token), asserts
-the response CORS grant, rejects a web origin, and checks that live rotation
-makes the old token `403` and the new token `200`. The native approval modal is
-exercised separately by the desktop pairing smoke; the native Chrome toolbar
-button and popup click remain manual, while the extension's request shapes and
-storage behaviour are covered by the Node units.
+home and a loopback fixture page, then proves capture, immediate-pending
+response, worker extraction, CLI `list`/`search`/`triage` over HTTP, content
+reads, duplicate handling (one row, forced re-arm of a dead job), token rotation
+and the direct-SQLite fallback after shutdown. The CLI phase runs from a second
+home whose config/token point at the server and which holds a local decoy row;
+the decoy never appears, proving the commands used HTTP rather than the local
+database. It also drives the desktop-mode API: the test approves pairing through
+the same `PairingManager` the app's native prompt calls, polls the delivered
+token twice, captures as the extension does (`Origin: chrome-extension://…` plus
+the bearer token), asserts non-empty section and `section_id` save shapes, checks
+the CORS grant on success and error responses, rejects web-origin GET/POST and
+pair requests, preflights the authorization headers, and checks that live
+rotation makes the old token `403` and the new token `200`.
+
+The extension half of `capture-e2e` is a server-side copy of the `api.js` and
+`capture.js` request shapes, not an execution of those JavaScript modules; the
+extension's Node units cover the real module. To exercise the native approval
+prompt and toolbar manually: run
+`LESTUDS_HOME="$(mktemp -d)" cargo run --locked -p lestuds-desktop`, load the
+unpacked extension, click **Connect**, confirm the prompt shows the exact
+`chrome-extension://…` origin, and click **Allow**. The automated acceptance
+test simulates that Allow call through `PairingManager`; the native toolbar and
+popup click remain manual.
 
 `just check` runs the shorter, per-change gate (formatting, clippy, tests,
 deny) without coverage or the acceptance tests.
