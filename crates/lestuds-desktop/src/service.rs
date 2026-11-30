@@ -313,6 +313,7 @@ impl DesktopService {
             id,
             latest: None,
             flushed: None,
+            closed: false,
         }
     }
 
@@ -362,6 +363,7 @@ pub struct ProgressRecorder<'a> {
     id: ItemId,
     latest: Option<f64>,
     flushed: Option<f64>,
+    closed: bool,
 }
 
 impl std::fmt::Debug for ProgressRecorder<'_> {
@@ -370,6 +372,7 @@ impl std::fmt::Debug for ProgressRecorder<'_> {
             .field("id", &self.id)
             .field("latest", &self.latest)
             .field("flushed", &self.flushed)
+            .field("closed", &self.closed)
             .finish_non_exhaustive()
     }
 }
@@ -378,18 +381,33 @@ impl ProgressRecorder<'_> {
     /// Record the newest scroll position without writing it yet.
     ///
     /// Finite fractions are clamped to `[0.0, 1.0]`; non-finite values are
-    /// rejected and leave the previously recorded fraction untouched.
+    /// rejected and leave the previously recorded fraction untouched. Once the
+    /// session is closed, records are ignored so a late debounce cannot move
+    /// progress backwards.
     ///
     /// # Errors
     ///
     /// Returns [`DesktopError::InvalidProgress`] when `fraction` is NaN or
     /// infinite.
     pub const fn record(&mut self, fraction: f64) -> Result<(), DesktopError> {
+        if self.closed {
+            return Ok(());
+        }
         if !fraction.is_finite() {
             return Err(DesktopError::InvalidProgress);
         }
         self.latest = Some(fraction.clamp(0.0, 1.0));
         Ok(())
+    }
+
+    /// Mark the read session closed.
+    ///
+    /// Later [`ProgressRecorder::record`] calls are ignored, while
+    /// [`ProgressRecorder::flush`] can still persist the latest value recorded
+    /// before the close (for example when the close path flushes a pending
+    /// scroll event).
+    pub const fn close(&mut self) {
+        self.closed = true;
     }
 
     /// Persist the newest recorded fraction, if it has not been persisted yet.

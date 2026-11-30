@@ -22,8 +22,8 @@ impl ReaderDocument {
     /// document.
     #[must_use]
     pub fn from_stored_html(html: &str, fallback_text: &str) -> Self {
-        let mut blocks = parse_document(html);
-        if blocks.is_empty() {
+        let mut blocks = prune_blocks(parse_document(html));
+        if !blocks.iter().any(Block::has_visible_content) {
             blocks = fallback_blocks(fallback_text);
         }
         Self { blocks }
@@ -100,6 +100,75 @@ pub enum Inline {
         /// Alternative text supplied by the source.
         alt: String,
     },
+}
+
+impl Block {
+    /// Drop this block when it renders no text, image or code.
+    ///
+    /// Containers are pruned recursively. A rule carries no readable content
+    /// itself, but is kept when other visible blocks remain so ordinary article
+    /// separators survive conversion.
+    fn prune(self) -> Option<Self> {
+        match self {
+            Self::Paragraph(inlines) if !inline_has_content(&inlines) => None,
+            Self::Paragraph(inlines) => Some(Self::Paragraph(inlines)),
+            Self::Heading { children, .. } if !inline_has_content(&children) => None,
+            Self::Heading { level, children } => Some(Self::Heading { level, children }),
+            Self::List { ordered, items } => {
+                let items: Vec<Vec<Self>> = items
+                    .into_iter()
+                    .map(prune_blocks)
+                    .filter(|item| item.iter().any(Self::has_visible_content))
+                    .collect();
+                if items.is_empty() {
+                    None
+                } else {
+                    Some(Self::List { ordered, items })
+                }
+            }
+            Self::Blockquote(blocks) => {
+                let blocks = prune_blocks(blocks);
+                if blocks.iter().any(Self::has_visible_content) {
+                    Some(Self::Blockquote(blocks))
+                } else {
+                    None
+                }
+            }
+            Self::CodeBlock { text, .. } if text.trim().is_empty() => None,
+            Self::CodeBlock { language, text } => Some(Self::CodeBlock { language, text }),
+            other => Some(other),
+        }
+    }
+
+    /// Whether this block renders any readable content.
+    ///
+    /// Rules are structural separators, not content, so a document that only
+    /// contains rules still falls back to stored plain text.
+    fn has_visible_content(&self) -> bool {
+        match self {
+            Self::Paragraph(inlines) => inline_has_content(inlines),
+            Self::Heading { children, .. } => inline_has_content(children),
+            Self::List { items, .. } => items.iter().flatten().any(Self::has_visible_content),
+            Self::Blockquote(blocks) => blocks.iter().any(Self::has_visible_content),
+            Self::CodeBlock { text, .. } => !text.trim().is_empty(),
+            Self::Image { .. } => true,
+            Self::Rule => false,
+        }
+    }
+}
+
+fn prune_blocks(blocks: Vec<Block>) -> Vec<Block> {
+    blocks.into_iter().filter_map(Block::prune).collect()
+}
+
+fn inline_has_content(inlines: &[Inline]) -> bool {
+    inlines.iter().any(|inline| match inline {
+        Inline::Text(text) | Inline::Code(text) => !text.trim().is_empty(),
+        Inline::Emphasis(children) | Inline::Strong(children) | Inline::Link { children, .. } => {
+            inline_has_content(children)
+        }
+        Inline::Image { .. } => true,
+    })
 }
 
 /// Elements whose content is never rendered or executed.

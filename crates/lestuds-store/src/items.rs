@@ -331,10 +331,11 @@ impl Store {
     /// Open an article for reading using the core state rules.
     ///
     /// A queued item becomes reading with `last_opened_at` and, on its first
-    /// open, `started_at` set to `now`. An already-reading item only refreshes
-    /// `last_opened_at`. Only `state`, `last_opened_at`, `started_at` and
-    /// `updated_at` are written, so unrelated edits made through another handle
-    /// survive; `updated_at` keeps whichever is later.
+    /// open, `started_at` set to `now`. An already-reading item refreshes
+    /// `last_opened_at` without moving it backwards. Only `state`,
+    /// `last_opened_at`, `started_at` and `updated_at` are written, so unrelated
+    /// edits made through another handle survive; `updated_at` keeps whichever
+    /// is later.
     ///
     /// # Errors
     ///
@@ -593,8 +594,9 @@ fn open_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<It
     }
 
     let changed = conn.execute(
-        "UPDATE items SET state = ?2, last_opened_at = ?3, started_at = ?4, \
-         updated_at = MAX(updated_at, ?5) WHERE id = ?1",
+        "UPDATE items SET state = ?2, \
+         last_opened_at = MAX(COALESCE(last_opened_at, ?3), ?3), \
+         started_at = ?4, updated_at = MAX(updated_at, ?5) WHERE id = ?1",
         params![
             id.to_string(),
             state_str(item.state),

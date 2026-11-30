@@ -46,6 +46,25 @@ fn links(inlines: &[Inline], out: &mut Vec<String>) {
     }
 }
 
+fn block_text(block: &Block) -> String {
+    match block {
+        Block::Paragraph(inlines)
+        | Block::Heading {
+            children: inlines, ..
+        } => plain(inlines),
+        Block::List { items, .. } => items
+            .iter()
+            .flatten()
+            .map(block_text)
+            .collect::<Vec<_>>()
+            .join(" "),
+        Block::Blockquote(blocks) => blocks.iter().map(block_text).collect::<Vec<_>>().join(" "),
+        Block::CodeBlock { text, .. } => text.clone(),
+        Block::Image { alt, .. } => format!("[image:{alt}]"),
+        Block::Rule => String::new(),
+    }
+}
+
 #[test]
 fn headings_become_leveled_blocks() {
     let doc = document("<h1>Top</h1><h3>Nested</h3><p>Body</p>");
@@ -99,9 +118,17 @@ fn ordered_and_unordered_lists_keep_nested_blocks() {
     assert!(!*ordered);
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].len(), 1);
-    assert!(items[1]
-        .iter()
-        .any(|block| matches!(block, Block::List { ordered: false, .. })));
+    assert_eq!(block_text(&items[0][0]), "one");
+    assert_eq!(items[1].len(), 2);
+    assert_eq!(block_text(&items[1][0]), "two");
+    let Block::List {
+        ordered: false,
+        items: nested,
+    } = &items[1][1]
+    else {
+        panic!("expected nested list, got {:?}", items[1][1]);
+    };
+    assert_eq!(block_text(&nested[0][0]), "nested");
 
     let ordered_doc = document("<ol><li>first</li><li>second</li></ol>");
     let Block::List { ordered, items } = &ordered_doc.blocks[0] else {
@@ -109,6 +136,8 @@ fn ordered_and_unordered_lists_keep_nested_blocks() {
     };
     assert!(*ordered);
     assert_eq!(items.len(), 2);
+    assert_eq!(block_text(&items[0][0]), "first");
+    assert_eq!(block_text(&items[1][0]), "second");
 }
 
 #[test]
@@ -231,6 +260,42 @@ fn html_without_readable_content_uses_the_fallback_text() {
         panic!("expected fallback paragraph, got {:?}", doc.blocks[0]);
     };
     assert_eq!(plain(inlines), "Recovered text.");
+}
+
+#[test]
+fn content_free_blocks_use_the_fallback_text() {
+    for html in [
+        "<p></p>",
+        "<p>   </p>",
+        "<h2></h2>",
+        "<hr>",
+        "<p></p><h2></h2><hr>",
+    ] {
+        let doc = ReaderDocument::from_stored_html(html, "Fallback paragraph.");
+        assert_eq!(doc.blocks.len(), 1, "html: {html}");
+        let Block::Paragraph(inlines) = &doc.blocks[0] else {
+            panic!(
+                "expected fallback paragraph for {html}, got {:?}",
+                doc.blocks[0]
+            );
+        };
+        assert_eq!(plain(inlines), "Fallback paragraph.");
+    }
+}
+
+#[test]
+fn content_free_blocks_are_filtered_when_readable_content_exists() {
+    let doc = ReaderDocument::from_stored_html(
+        "<p></p><h2>Title</h2><p>Body</p><hr>",
+        "Fallback paragraph.",
+    );
+    assert_eq!(doc.blocks.len(), 3);
+    let texts: Vec<String> = doc.blocks.iter().map(block_text).collect();
+    assert_eq!(
+        texts,
+        vec!["Title".to_owned(), "Body".to_owned(), String::new()]
+    );
+    assert!(matches!(doc.blocks[2], Block::Rule));
 }
 
 #[test]

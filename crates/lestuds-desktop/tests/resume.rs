@@ -196,6 +196,7 @@ fn closing_before_the_debounce_persists_the_latest_fraction_and_resumes() {
         recorder.record(0.42).unwrap();
         // The read session closes before its debounce timer can fire; the close
         // path flushes the pending value.
+        recorder.close();
         recorder.flush(NOW + Duration::seconds(1)).unwrap();
     }
 
@@ -207,6 +208,31 @@ fn closing_before_the_debounce_persists_the_latest_fraction_and_resumes() {
     assert!((snapshot.progress - 0.42).abs() < f64::EPSILON);
     assert_eq!(snapshot.item.state, ItemState::Reading);
     assert_eq!(snapshot.item.last_opened_at, Some(NOW + Duration::hours(1)));
+}
+
+#[test]
+fn closing_ignores_a_late_record_and_keeps_the_persisted_fraction() {
+    let fixture = fixture(HTML, "The article body.");
+    fixture.service.open_article(fixture.item.id, NOW).unwrap();
+
+    {
+        let mut recorder = fixture.service.progress_recorder(fixture.item.id);
+        recorder.record(0.80).unwrap();
+        recorder.flush(NOW + Duration::seconds(1)).unwrap();
+        recorder.close();
+
+        // A debounce callback that fires after close must not move progress
+        // backwards, and repeated flushes are idempotent.
+        recorder.record(0.30).unwrap();
+        recorder.flush(NOW + Duration::seconds(2)).unwrap();
+        recorder.flush(NOW + Duration::seconds(3)).unwrap();
+    }
+
+    let reopened = DesktopService::open(&fixture.home).unwrap();
+    let snapshot = reopened
+        .open_article(fixture.item.id, NOW + Duration::hours(1))
+        .unwrap();
+    assert!((snapshot.progress - 0.80).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -263,6 +289,14 @@ fn progress_updates_clamp_and_reject_non_finite_values() {
         recorder.record(f64::NEG_INFINITY),
         Err(DesktopError::InvalidProgress)
     ));
+
+    recorder.record(1.7).unwrap();
+    recorder.flush(NOW).unwrap();
+    assert!((stored(&fixture).progress - 1.0).abs() < f64::EPSILON);
+
+    recorder.record(-0.4).unwrap();
+    recorder.flush(NOW + Duration::seconds(1)).unwrap();
+    assert!(stored(&fixture).progress.abs() < f64::EPSILON);
 }
 
 #[test]
@@ -321,12 +355,12 @@ fn progress_is_rejected_for_done_and_archived_items() {
 }
 
 #[test]
-fn extracted_article_still_opens_after_its_source_server_is_gone() {
+fn stored_content_is_the_only_source_needed_to_open_an_article() {
     let fixture = fixture(HTML, "The article body.");
     let snapshot = fixture.service.open_article(fixture.item.id, NOW).unwrap();
 
-    // Opening the reader only reads the shared database: the stored HTML and
-    // text are already local, so no source server needs to be reachable.
+    // No server is created or contacted here: opening the reader reads only the
+    // stored HTML/text from the shared database.
     assert!(snapshot.has_content);
     assert_eq!(snapshot.document.blocks.len(), 2);
     assert!(fixture

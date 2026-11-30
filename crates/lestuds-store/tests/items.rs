@@ -747,6 +747,34 @@ fn open_item_refreshes_a_reading_item_without_resetting_started_at() {
 }
 
 #[test]
+fn open_item_does_not_move_last_opened_at_backwards() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let started = ts(1_700_000_000);
+    let opened = ts(1_700_000_600);
+    let earlier = ts(1_700_000_300);
+
+    let mut item = make_item(ItemId::new(), started);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    item.started_at = Some(started);
+    item.last_opened_at = Some(opened);
+    item.updated_at = opened;
+    store.insert_item(&item).expect("insert");
+
+    let result = store.open_item(item.id, earlier).expect("open");
+
+    assert_eq!(result.state, ItemState::Reading);
+    assert_eq!(result.last_opened_at, Some(opened));
+    assert_eq!(result.updated_at, opened);
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.last_opened_at, Some(opened));
+    assert_eq!(stored.updated_at, opened);
+}
+
+#[test]
 fn open_item_rejects_unknown_and_unopenable_states() {
     let (_dir, store) = migrated_store();
     let sec = SectionId::new();
