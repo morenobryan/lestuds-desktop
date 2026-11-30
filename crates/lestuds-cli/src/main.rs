@@ -2,6 +2,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // CLI output
 
+mod api_client;
 mod commands;
 
 use std::process::ExitCode;

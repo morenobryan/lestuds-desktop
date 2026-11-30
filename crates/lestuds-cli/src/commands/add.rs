@@ -1,5 +1,6 @@
 //! The `add` subcommand: capture a URL into the inbox or a section.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context;
@@ -9,6 +10,7 @@ use lestuds_core::{
 use lestuds_extract::{run_worker, HttpFetcher};
 use lestuds_store::{InsertOutcome, Store};
 
+use crate::api_client::{ApiClient, CaptureOutcome, CaptureRequest, CliTransport};
 use crate::paths;
 
 /// Maximum jobs drained per `add` invocation.
@@ -67,7 +69,43 @@ pub fn run(args: &AddArgs) -> anyhow::Result<ExitCode> {
     let canonical = canonicalize(&args.url)?;
 
     let home = paths::resolve_home()?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    match CliTransport::select(&home)? {
+        CliTransport::Http(client) => run_http(&client, args),
+        CliTransport::Direct => run_direct(&home, args, canonical.url),
+    }
+}
+
+/// Capture through the running API, polling for extraction unless `--no-fetch`.
+fn run_http(client: &ApiClient, args: &AddArgs) -> anyhow::Result<ExitCode> {
+    let request = CaptureRequest {
+        url: Some(args.url.clone()),
+        title: args.title.clone(),
+        medium: args.medium.map(medium_of),
+        est_minutes: args.est,
+        section_name: args.section.clone(),
+    };
+    match client.capture(&request).context("capture the URL")? {
+        CaptureOutcome::Duplicate(existing) => {
+            println!("already saved: {existing}");
+        }
+        CaptureOutcome::Created(item) => {
+            let item = if args.no_fetch {
+                *item
+            } else {
+                client
+                    .wait_for_extraction(&item.id.to_string())
+                    .context("wait for extraction")?
+            };
+            let summary = extraction_summary(item.extraction_status, false);
+            println!("added {} {summary}", item.id);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The original direct-SQLite capture path, unchanged for fallback.
+fn run_direct(home: &Path, args: &AddArgs, canonical_url: String) -> anyhow::Result<ExitCode> {
+    let mut store = Store::open(&paths::database_path(home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let now = SystemClock.now();
@@ -85,7 +123,7 @@ pub fn run(args: &AddArgs) -> anyhow::Result<ExitCode> {
         None => None,
     };
 
-    let title = args.title.clone().unwrap_or(canonical.url);
+    let title = args.title.clone().unwrap_or(canonical_url);
     let medium = args.medium.map_or(Medium::Article, medium_of);
 
     let item = Item::new(

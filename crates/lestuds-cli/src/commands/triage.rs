@@ -1,10 +1,13 @@
 //! The `triage` subcommand: move an inbox item into a section lane.
 
+use std::path::Path;
+use std::process::ExitCode;
+
 use anyhow::Context;
 use lestuds_core::{Clock, SystemClock, UuidGen};
 use lestuds_store::{Store, StoreError};
-use std::process::ExitCode;
 
+use crate::api_client::{ApiClient, CliTransport};
 use crate::paths;
 
 /// Arguments for `lestuds triage`.
@@ -31,7 +34,29 @@ pub struct TriageArgs {
 /// sectioning or saving.
 pub fn run(args: &TriageArgs) -> anyhow::Result<ExitCode> {
     let home = paths::resolve_home()?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    match CliTransport::select(&home)? {
+        CliTransport::Http(client) => run_http(&client, args),
+        CliTransport::Direct => run_direct(&home, args),
+    }
+}
+
+/// Triage through the running API, printing the returned item and the section name.
+fn run_http(client: &ApiClient, args: &TriageArgs) -> anyhow::Result<ExitCode> {
+    let item = client
+        .triage(&args.id, &args.section, args.est)
+        .context(format!("triage item {}", args.id))?;
+
+    match args.est {
+        Some(minutes) => println!("triaged {} -> {} (est {minutes}m)", item.id, args.section),
+        None => println!("triaged {} -> {}", item.id, args.section),
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The original direct-SQLite triage path, unchanged for fallback.
+fn run_direct(home: &Path, args: &TriageArgs) -> anyhow::Result<ExitCode> {
+    let mut store = Store::open(&paths::database_path(home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let (id, section) = store

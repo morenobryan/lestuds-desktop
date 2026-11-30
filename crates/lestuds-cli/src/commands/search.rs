@@ -1,10 +1,12 @@
 //! The `search` subcommand: full-text search over titles and extracted bodies.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context;
 use lestuds_store::Store;
 
+use crate::api_client::{ApiClient, CliTransport};
 use crate::commands::id_prefix;
 use crate::paths;
 
@@ -30,7 +32,32 @@ pub struct SearchArgs {
 /// searching. An empty result set is not an error: it prints `no matches`.
 pub fn run(args: &SearchArgs) -> anyhow::Result<ExitCode> {
     let home = paths::resolve_home()?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    match CliTransport::select(&home)? {
+        CliTransport::Http(client) => run_http(&client, args),
+        CliTransport::Direct => run_direct(&home, args),
+    }
+}
+
+/// Search through the running API, printing the documented hit shape.
+fn run_http(client: &ApiClient, args: &SearchArgs) -> anyhow::Result<ExitCode> {
+    let hits = client.search(&args.query, args.limit).context("search")?;
+
+    if hits.is_empty() {
+        println!("no matches");
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    for hit in &hits {
+        println!("{}  {}", id_prefix(&hit.item.id), hit.item.title);
+        println!("  {}", hit.snippet);
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The original direct-SQLite search, unchanged for fallback.
+fn run_direct(home: &Path, args: &SearchArgs) -> anyhow::Result<ExitCode> {
+    let mut store = Store::open(&paths::database_path(home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let hits = store.search(&args.query, args.limit).context("search")?;
