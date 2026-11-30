@@ -1,0 +1,196 @@
+//! Shared server state, startup and the shutdown handle.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    path::PathBuf,
+    sync::Arc,
+    thread::JoinHandle,
+};
+
+use lestuds_store::{
+    config::{Config, Token},
+    Store,
+};
+use thiserror::Error;
+use tokio::sync::{broadcast, oneshot, RwLock};
+
+use crate::events::ChangeEvent;
+
+/// How the API is being hosted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiMode {
+    /// Hosted by the desktop app; the approval prompt is available.
+    Desktop,
+    /// Headless `lestuds serve`; pairing is unavailable.
+    Headless,
+}
+
+/// Everything [`start`] needs to bind and serve the API.
+pub struct ApiConfig {
+    /// The lestuds data directory.
+    pub home: PathBuf,
+    /// The shared store handle used by route handlers.
+    pub store: Arc<Store>,
+    /// Requested loopback port; `0` asks the OS for an ephemeral port.
+    pub port: u16,
+    /// The live bearer token, swappable by token rotation.
+    pub token: Arc<RwLock<Token>>,
+    /// The live configuration, including paired origins.
+    pub config: Arc<RwLock<Config>>,
+    /// Change-event broadcast bus shared with the app.
+    pub events: broadcast::Sender<ChangeEvent>,
+    /// Whether this process hosts the desktop approval prompt.
+    pub mode: ApiMode,
+}
+
+/// State cloned into middleware and route handlers.
+///
+/// Some fields are consumed by routes added in later M3 tasks; they live here from the
+/// first skeleton so the shared shape does not change underneath those routes.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub struct AppState {
+    pub home: PathBuf,
+    pub store: Arc<Store>,
+    pub token: Arc<RwLock<Token>>,
+    pub config: Arc<RwLock<Config>>,
+    pub events: broadcast::Sender<ChangeEvent>,
+    pub mode: ApiMode,
+}
+
+/// A running loopback API server.
+pub struct ApiHandle {
+    /// The bound loopback address, including the OS-assigned port when `0` was asked.
+    pub addr: SocketAddr,
+    /// The live bearer token.
+    pub token: Arc<RwLock<Token>>,
+    /// The live configuration.
+    pub config: Arc<RwLock<Config>>,
+    /// The change-event broadcast bus.
+    pub events: broadcast::Sender<ChangeEvent>,
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ApiHandle {
+    /// Stop the server and wait for its thread to finish.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        if let Some(sender) = self.shutdown.take() {
+            let _ = sender.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for ApiHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Errors that prevent the API from starting.
+#[derive(Debug, Error)]
+pub enum StartError {
+    /// The loopback port could not be bound.
+    #[error("could not bind the API to 127.0.0.1:{port}: {source}")]
+    Bind {
+        /// The requested port (`0` when an ephemeral port was asked for).
+        port: u16,
+        /// The underlying bind error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The bound listener could not be configured for the async runtime.
+    #[error("could not prepare the API listener: {0}")]
+    Listener(#[source] io::Error),
+
+    /// The background Tokio runtime could not be created.
+    #[error("could not start the API runtime: {0}")]
+    Runtime(#[source] io::Error),
+
+    /// The server thread could not be spawned.
+    #[error("could not spawn the API thread: {0}")]
+    Thread(#[source] io::Error),
+}
+
+/// Bind `127.0.0.1` and serve the API on a background thread.
+///
+/// The listener is bound before this function returns, so `addr` is valid immediately
+/// and a bind conflict is reported as [`StartError::Bind`] rather than asynchronously.
+///
+/// # Errors
+///
+/// Returns [`StartError::Bind`] when the loopback port is unavailable,
+/// [`StartError::Listener`] when the listener cannot be configured,
+/// [`StartError::Runtime`] when the background runtime cannot be built, and
+/// [`StartError::Thread`] when its thread cannot be spawned.
+pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).map_err(|source| {
+        StartError::Bind {
+            port: config.port,
+            source,
+        }
+    })?;
+    listener
+        .set_nonblocking(true)
+        .map_err(StartError::Listener)?;
+    let addr = listener.local_addr().map_err(StartError::Listener)?;
+
+    let ApiConfig {
+        home,
+        store,
+        token,
+        config,
+        events,
+        mode,
+        ..
+    } = config;
+    let state = AppState {
+        home,
+        store,
+        token: Arc::clone(&token),
+        config: Arc::clone(&config),
+        events: events.clone(),
+        mode,
+    };
+
+    let router = crate::router(state);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(StartError::Runtime)?;
+    let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+
+    let thread = std::thread::Builder::new()
+        .name("lestuds-api".to_string())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                    return;
+                };
+                let _served = axum::serve(listener, router)
+                    .with_graceful_shutdown(async move {
+                        let _ = shutdown_receiver.await;
+                    })
+                    .await;
+            });
+        })
+        .map_err(StartError::Thread)?;
+
+    Ok(ApiHandle {
+        addr,
+        token,
+        config,
+        events,
+        shutdown: Some(shutdown_sender),
+        thread: Some(thread),
+    })
+}

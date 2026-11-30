@@ -1,0 +1,48 @@
+//! The lestuds local API: a loopback HTTP contract over the shared store.
+//!
+//! The server binds `127.0.0.1` only and serves versioned JSON under `/api/v1`. Only
+//! `GET /api/v1/health` is public; every other route requires a bearer token. CORS is
+//! restricted to paired `chrome-extension://` origins, so a normal web page cannot read
+//! or mutate the API even though it can reach loopback.
+//!
+//! [`start`] binds the listener before returning, runs the server on a background
+//! runtime, and yields an [`ApiHandle`] whose [`ApiHandle::shutdown`] stops it cleanly.
+//! The skeleton in this task exposes health, bearer auth, CORS and the shared change
+//! event bus; data routes arrive in later tasks.
+
+use axum::{middleware, routing::get, Router};
+
+mod auth;
+mod cors;
+mod error;
+mod events;
+mod routes;
+mod state;
+
+pub use error::ApiError;
+pub use events::{ChangeEvent, ChangeKind};
+pub use state::{start, ApiConfig, ApiHandle, ApiMode, StartError};
+
+/// The single unauthenticated route.
+const HEALTH_PATH: &str = "/api/v1/health";
+
+/// Whether `path` may be served without a bearer token.
+///
+/// Task 5 adds the pair routes here, before they are mounted outside bearer auth.
+pub(crate) fn is_public_path(path: &str) -> bool {
+    path == HEALTH_PATH
+}
+
+fn router(state: state::AppState) -> Router {
+    Router::new()
+        .route(HEALTH_PATH, get(routes::health::health))
+        .fallback(routes::health::not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_bearer,
+        ))
+        // Added last so origin rejection runs before bearer auth: a web page must get
+        // `403` without learning whether a token would have been accepted.
+        .layer(middleware::from_fn_with_state(state.clone(), cors::cors))
+        .with_state(state)
+}

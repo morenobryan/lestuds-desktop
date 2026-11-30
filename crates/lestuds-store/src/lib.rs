@@ -13,6 +13,7 @@
     )
 )]
 
+pub mod config;
 mod content;
 mod error;
 mod items;
@@ -20,6 +21,7 @@ mod jobs;
 pub mod paths;
 mod sections;
 
+pub use config::{Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
 pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
