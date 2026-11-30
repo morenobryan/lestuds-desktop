@@ -1020,7 +1020,11 @@ fn every_reader_exit_target_flushes_the_latest_fraction() {
             now,
         )
         .unwrap();
-        controller.apply_close_reader_commit(controller.refresh_generation(), refresh, target);
+        let ticket = controller.begin_action();
+        assert!(
+            controller.apply_close_reader_commit(ticket, refresh, target),
+            "the close-reader action snapshot must apply"
+        );
         assert_eq!(controller.view(), target);
         let persisted = Store::open(&home.join("lestuds.db"))
             .unwrap()
@@ -1030,43 +1034,6 @@ fn every_reader_exit_target_flushes_the_latest_fraction() {
             .progress;
         assert!((persisted - fraction).abs() < f64::EPSILON, "{persisted}");
     }
-}
-
-#[test]
-fn stale_action_snapshot_is_discarded_after_a_filter_change() {
-    let dir = tempdir().unwrap();
-    let home = dir.path().join("home");
-    let now = OffsetDateTime::now_utc();
-    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
-    store.migrate().unwrap();
-    let lane = section("Study", 0);
-    store.insert_section(&lane).unwrap();
-    let five = queued_item("five", &lane, 5, 1.0, now);
-    let thirty = queued_item("thirty", &lane, 30, 2.0, now);
-    for item in [&five, &thirty] {
-        store.insert_item(item).unwrap();
-    }
-
-    let mut controller = Controller::open(&home).unwrap();
-    let old_generation = controller.begin_action();
-    controller.set_minutes(Some(30));
-    let new_generation = controller.begin_refresh();
-    let service = DesktopService::open(&home).unwrap();
-    let stale = background::collect(
-        &service,
-        &Moment {
-            minutes: Some(15),
-            place: Place::Desk,
-            section: None,
-        },
-        now,
-    )
-    .unwrap();
-    let fresh = background::collect(&service, &controller.moment(), now).unwrap();
-    assert!(controller.apply_refresh_generation(new_generation, fresh));
-    assert_eq!(entry_ids(&controller), vec![five.id, thirty.id]);
-    assert!(!controller.apply_complete_commit(old_generation, stale, Some(0)));
-    assert_eq!(entry_ids(&controller), vec![five.id, thirty.id]);
 }
 
 #[test]
@@ -1109,6 +1076,103 @@ fn an_event_refresh_does_not_invalidate_an_in_flight_action() {
 }
 
 #[test]
+fn a_newer_action_retires_an_older_action_snapshot() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    for item in [&first, &second] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+    let older = controller.begin_action();
+    let older_refresh =
+        background::complete(&service, first.id, None, &controller.moment(), now).unwrap();
+    let newer = controller.begin_action();
+    let newer_refresh =
+        background::complete(&service, second.id, None, &controller.moment(), now).unwrap();
+
+    assert!(controller.apply_complete_commit(newer, newer_refresh, Some(0)));
+    assert!(
+        !controller.apply_complete_commit(older, older_refresh, Some(0)),
+        "starting a newer action must retire the older ticket"
+    );
+    assert_eq!(
+        controller.bench_item_state(second.id),
+        None,
+        "the retired older snapshot must not resurrect the second item"
+    );
+    assert_eq!(
+        controller.bench_item_state(first.id),
+        None,
+        "both completions are reflected by the newer snapshot"
+    );
+}
+
+#[test]
+fn an_older_extraction_snapshot_cannot_reverse_a_newer_completion() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("extract", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+    let extraction = controller.begin_action();
+    let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    let completion = controller.begin_action();
+    let completion_refresh =
+        background::complete(&service, item.id, None, &controller.moment(), now).unwrap();
+    assert!(controller.apply_complete_commit(completion, completion_refresh, Some(0)));
+
+    assert!(
+        !controller.apply_extraction_commit(
+            extraction,
+            &Ok(WorkerReport::default()),
+            Ok(extraction_snapshot),
+        ),
+        "an extraction snapshot collected before the completion must be retired"
+    );
+    assert_eq!(controller.bench_item_state(item.id), None);
+}
+
+#[test]
+fn a_stale_action_error_cannot_overwrite_a_newer_success() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("error", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+    let stale = controller.begin_action();
+    let newer = controller.begin_action();
+    let refresh = background::complete(&service, item.id, None, &controller.moment(), now).unwrap();
+    assert!(controller.apply_complete_commit(newer, refresh, Some(0)));
+    controller.clear_error();
+
+    assert!(!controller.report_error_generation(stale, &DesktopError::NoSelection));
+    assert!(controller.error().is_none());
+}
+
+#[test]
 fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
@@ -1122,10 +1186,11 @@ fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
 
     let mut controller = Controller::open(&home).unwrap();
     controller.set_minutes(Some(5));
-    refresh_moment(&mut controller, now);
     let action_generation = controller.begin_action();
+    // No refresh starts between the ticket and the commit: only the filter
+    // generation can reject this snapshot. A commit that compared the refresh
+    // generation instead would incorrectly accept it.
     controller.set_minutes(Some(30));
-    refresh_moment(&mut controller, now);
 
     let service = DesktopService::open(&home).unwrap();
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();

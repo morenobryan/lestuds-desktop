@@ -42,6 +42,17 @@ pub enum View {
     Reader,
 }
 
+/// A ticket identifying one action attempt.
+///
+/// An action snapshot is accepted only while both its monotonic action ticket
+/// and the moment/filter generation it started under are current. Starting a
+/// newer action retires an older one even when the filters did not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionTicket {
+    action: u64,
+    filter: u64,
+}
+
 /// Modifier state for one key press.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyModifiers {
@@ -164,6 +175,7 @@ pub struct Controller {
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
     filter_generation: u64,
+    action_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
@@ -205,6 +217,7 @@ impl Controller {
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
             filter_generation: 0,
+            action_generation: 0,
             retired_progress: None,
         };
         controller.refresh(now)?;
@@ -392,9 +405,9 @@ impl Controller {
         self.error = Some(error.to_string());
     }
 
-    /// Report an action error only if the moment/filter is still current.
-    pub fn report_error_generation(&mut self, generation: u64, error: &DesktopError) -> bool {
-        if generation != self.filter_generation {
+    /// Report an action error only if its action ticket and filter are current.
+    pub fn report_error_generation(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
+        if !self.action_is_current(ticket) {
             return false;
         }
         self.report_error(error);
@@ -426,13 +439,17 @@ impl Controller {
         true
     }
 
-    /// Capture the moment/filter generation for an action.
+    /// Start an action and return its ticket.
     ///
-    /// Action snapshots are rejected only when the filters change, never because
-    /// an event-driven refresh began.
+    /// A newer action retires every older one even when the filters did not
+    /// change. Event-driven refreshes never invalidate an action.
     #[must_use]
-    pub const fn begin_action(&self) -> u64 {
-        self.filter_generation
+    pub const fn begin_action(&mut self) -> ActionTicket {
+        self.action_generation = self.action_generation.wrapping_add(1);
+        ActionTicket {
+            action: self.action_generation,
+            filter: self.filter_generation,
+        }
     }
 
     /// Drain forwarded change events and begin a refresh when one is due.
@@ -444,12 +461,19 @@ impl Controller {
         true
     }
 
-    /// Apply an action snapshot if the moment/filter is unchanged.
+    /// Whether `ticket` is the newest action under the current filters.
+    const fn action_is_current(&self, ticket: ActionTicket) -> bool {
+        ticket.action == self.action_generation && ticket.filter == self.filter_generation
+    }
+
+    /// Apply an action snapshot if its ticket and moment/filter are current.
     ///
-    /// Applying an action also retires any background refresh that started
-    /// before it, so an older event snapshot cannot overwrite the newer action.
-    fn apply_action_refresh(&mut self, generation: u64, refresh: Refresh) -> bool {
-        if generation != self.filter_generation {
+    /// An accepted action always wins over background refreshes that started
+    /// before it: raising `refresh_generation` makes their late snapshots stale.
+    /// Background refreshes that begin after the action are unaffected and read
+    /// the post-action database, so they may apply normally.
+    fn apply_action_refresh(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
+        if !self.action_is_current(ticket) {
             return false;
         }
         self.refresh_generation = self.refresh_generation.wrapping_add(1);
@@ -558,14 +582,14 @@ impl Controller {
         self.apply_capture_commit(generation, outcome, refresh);
     }
 
-    /// Apply a capture only if its moment/filter generation is still current.
+    /// Apply a capture only if its ticket and moment/filter are still current.
     pub fn apply_capture_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         outcome: InsertOutcome,
         refresh: Refresh,
     ) -> bool {
-        let current = self.apply_action_refresh(generation, refresh);
+        let current = self.apply_action_refresh(ticket, refresh);
         self.capture_in_flight = false;
         self.url_input.clear();
         self.url_editing = false;
@@ -602,23 +626,23 @@ impl Controller {
         self.apply_extraction_commit(generation, report, refresh);
     }
 
-    /// Apply an extraction result only if its moment/filter generation is current.
+    /// Apply an extraction result only if its ticket and moment/filter are current.
     ///
     /// Notices always describe the pass that just finished. Snapshot changes and
-    /// errors are discarded only when the filters changed or a newer action won;
+    /// errors are discarded only when the filters changed or a newer action started;
     /// an event-driven refresh beginning mid-pass does not discard this result.
     pub fn apply_extraction_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
         self.extraction_running = false;
-        let current = generation == self.filter_generation;
+        let current = self.action_is_current(ticket);
         let refresh_failed = match refresh {
             Ok(refresh) => {
                 if current {
-                    self.apply_action_refresh(generation, refresh);
+                    self.apply_action_refresh(ticket, refresh);
                 }
                 false
             }
@@ -705,15 +729,15 @@ impl Controller {
         self.apply_triage_commit(generation, refresh, removed);
     }
 
-    /// Apply a triage only if its moment/filter generation is still current.
+    /// Apply a triage only if its ticket and moment/filter are still current.
     pub fn apply_triage_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         removed: ItemId,
     ) -> bool {
         let old_index = self.inbox_index(removed);
-        if !self.apply_action_refresh(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_inbox_successor(old_index);
@@ -818,14 +842,14 @@ impl Controller {
         self.apply_open_commit(generation, snapshot, refresh);
     }
 
-    /// Apply an open only if its moment/filter generation is still current.
+    /// Apply an open only if its ticket and moment/filter are still current.
     pub fn apply_open_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         snapshot: ReaderSnapshot,
         refresh: Refresh,
     ) -> bool {
-        if !self.apply_action_refresh(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.reader = Some(ReaderState::new(snapshot));
@@ -971,14 +995,14 @@ impl Controller {
         }
     }
 
-    /// Apply a reader close snapshot only if its moment/filter generation is current.
+    /// Apply a reader close snapshot only if its ticket and moment/filter are current.
     pub fn apply_close_reader_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         target: View,
     ) -> bool {
-        if !self.apply_action_refresh(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.view = target;
@@ -1103,14 +1127,14 @@ impl Controller {
         self.apply_complete_commit(generation, refresh, old_index);
     }
 
-    /// Apply a completion only if its moment/filter generation is still current.
+    /// Apply a completion only if its ticket and moment/filter are still current.
     pub fn apply_complete_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_action_refresh(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);
@@ -1179,14 +1203,14 @@ impl Controller {
         self.apply_snooze_commit(generation, refresh, old_index);
     }
 
-    /// Apply a snooze only if its moment/filter generation is still current.
+    /// Apply a snooze only if its ticket and moment/filter are still current.
     pub fn apply_snooze_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_action_refresh(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);

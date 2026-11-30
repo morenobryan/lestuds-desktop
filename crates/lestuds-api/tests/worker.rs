@@ -7,8 +7,8 @@
     clippy::indexing_slicing
 )]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -96,8 +96,52 @@ struct ArticleServer {
     thread: Option<thread::JoinHandle<()>>,
 }
 
+/// Holds the first request open until the test releases it.
+struct RequestLatch {
+    arrived: AtomicBool,
+    released: Mutex<bool>,
+    condvar: Condvar,
+}
+
+impl RequestLatch {
+    const fn new() -> Self {
+        Self {
+            arrived: AtomicBool::new(false),
+            released: Mutex::new(false),
+            condvar: Condvar::new(),
+        }
+    }
+
+    fn arrive_and_wait(&self) {
+        self.arrived.store(true, Ordering::SeqCst);
+        let mut released = self.released.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*released {
+            released = self
+                .condvar
+                .wait(released)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(released);
+    }
+
+    fn has_arrived(&self) -> bool {
+        self.arrived.load(Ordering::SeqCst)
+    }
+
+    fn release(&self) {
+        let mut released = self.released.lock().unwrap_or_else(PoisonError::into_inner);
+        *released = true;
+        drop(released);
+        self.condvar.notify_all();
+    }
+}
+
 impl ArticleServer {
     fn start(delay: Duration) -> Self {
+        Self::start_with_latch(delay, None)
+    }
+
+    fn start_with_latch(delay: Duration, latch: Option<Arc<RequestLatch>>) -> Self {
         let server = Arc::new(Server::http("127.0.0.1:0").expect("loopback server"));
         let url = format!("http://{}", server.server_addr());
         let hits = Arc::new(AtomicUsize::new(0));
@@ -112,11 +156,15 @@ impl ArticleServer {
                 let request_hits = Arc::clone(&thread_hits);
                 let request_max = Arc::clone(&thread_max);
                 let request_in_flight = Arc::clone(&thread_in_flight);
+                let request_latch = latch.clone();
                 // One thread per request so concurrent passes can actually overlap.
                 thread::spawn(move || {
                     let current = request_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                     request_max.fetch_max(current, Ordering::SeqCst);
                     request_hits.fetch_add(1, Ordering::SeqCst);
+                    if let Some(latch) = &request_latch {
+                        latch.arrive_and_wait();
+                    }
                     thread::sleep(delay);
                     request_in_flight.fetch_sub(1, Ordering::SeqCst);
                     let content_type =
@@ -292,19 +340,13 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
     )
     .expect("start worker");
 
-    assert!(
-        wait_until(
-            || ok_count(&fixture.store, &ids) == 1,
-            Duration::from_secs(5),
-        ),
-        "the loop must process one due job"
-    );
-    let event = wait_event(&mut events, Duration::from_secs(2)).expect("first Extracted event");
+    // Read the event first: it must already describe completed work.
+    let event = wait_event(&mut events, Duration::from_secs(5)).expect("first Extracted event");
     assert_eq!(event.kind, ChangeKind::Extracted);
     assert_eq!(
         ok_count(&fixture.store, &ids),
         1,
-        "the event is emitted after the first job is stored, not before"
+        "the item must already be Ok when the event is observed"
     );
     assert_eq!(article.hits.load(Ordering::SeqCst), 1);
     let remaining = ids
@@ -325,20 +367,20 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
 
     let triggered = Instant::now();
     fixture.notify.notify_one();
-    assert!(
-        wait_until(
-            || extraction_status(&fixture.store, remaining) == lestuds_core::ExtractionStatus::Ok,
-            Duration::from_secs(2),
-        ),
-        "a trigger must wake the loop; a 10s poll would not finish in 2s"
-    );
+    // The event is the wake/completion signal: a pure 10s poll cannot produce it
+    // within two seconds.
+    let event = wait_event(&mut events, Duration::from_secs(2)).expect("second Extracted event");
+    assert_eq!(event.kind, ChangeKind::Extracted);
     assert!(
         triggered.elapsed() < Duration::from_secs(2),
         "the trigger wake must beat the polling interval, elapsed {:?}",
         triggered.elapsed()
     );
-    let event = wait_event(&mut events, Duration::from_secs(2)).expect("second Extracted event");
-    assert_eq!(event.kind, ChangeKind::Extracted);
+    assert_eq!(
+        extraction_status(&fixture.store, remaining),
+        lestuds_core::ExtractionStatus::Ok,
+        "the item must already be Ok when the second event is observed"
+    );
     assert_eq!(ok_count(&fixture.store, &ids), 2);
     assert_eq!(article.hits.load(Ordering::SeqCst), 2);
     worker.shutdown();
@@ -347,9 +389,9 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
 #[test]
 fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     let fixture = Fixture::new();
-    // The multi-threaded server holds each request long enough for a second
-    // ungated pass to overlap observable in max_concurrent.
-    let article = ArticleServer::start(Duration::from_millis(400));
+    let latch = Arc::new(RequestLatch::new());
+    let article =
+        ArticleServer::start_with_latch(Duration::from_millis(0), Some(Arc::clone(&latch)));
     let first = fixture.capture(&format!("{}/gated-one", article.url));
     let second = fixture.capture(&format!("{}/gated-two", article.url));
     let ids = [first, second];
@@ -361,18 +403,24 @@ fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     .expect("start worker");
 
     assert!(
-        wait_until(
-            || article.hits.load(Ordering::SeqCst) == 1,
-            Duration::from_secs(5),
-        ),
-        "the loop must be fetching the first job"
+        wait_until(|| latch.has_arrived(), Duration::from_secs(5)),
+        "the loop must be inside its first fetch before the manual pass starts"
     );
 
-    // The loop's fetch is in flight; a manual gated pass must wait for the gate
-    // instead of claiming the second job concurrently.
+    // The loop is provably blocked in the handler. An ungated manual pass would
+    // claim the second job and send a second request; the shared gate keeps the
+    // hit count at one until the first pass releases.
     let gate = Arc::clone(&fixture.gate);
     let store = Arc::clone(&fixture.store);
     let manual = thread::spawn(move || lestuds_api::run_worker_gated(&store, 1, &gate));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        article.hits.load(Ordering::SeqCst),
+        1,
+        "the manual pass must wait on the gate while the loop is fetching"
+    );
+    latch.release();
+
     let report = manual.join().expect("manual pass").expect("manual report");
     assert_eq!(report.processed, 1, "the manual pass handles the other job");
 

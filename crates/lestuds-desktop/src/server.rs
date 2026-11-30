@@ -140,9 +140,12 @@ impl HostedApi {
         }
     }
 
-    /// Record a worker-start failure for the shell banner.
+    /// Inject a worker-start failure to test the banner composition.
+    ///
+    /// The real failure path is in [`HostedApi::start`]; forcing a runtime or
+    /// thread-spawn failure without a test-only seam is not portable.
     #[cfg(test)]
-    fn record_worker_error(&mut self, error: &WorkerStartError) {
+    fn inject_worker_error_for_test(&mut self, error: &WorkerStartError) {
         self.worker_error = Some(format!("API worker unavailable ({error})"));
     }
 
@@ -329,7 +332,9 @@ mod tests {
         store.migrate().expect("migrate");
         let mut hosted = HostedApi::start(home.path(), Arc::new(store));
 
-        hosted.record_worker_error(&WorkerStartError::Thread(io::Error::other("worker boom")));
+        hosted.inject_worker_error_for_test(&WorkerStartError::Thread(io::Error::other(
+            "worker boom",
+        )));
         hosted.report_change_inbox_error(&io::Error::other("inbox boom"));
         let message = hosted.status_message().expect("banner message");
         assert!(message.contains("worker boom"), "message: {message}");

@@ -82,8 +82,8 @@ use gpui::{
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, ChangeInbox, Controller, DesktopError, DesktopService, HostedApi, KeyAction,
-    KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    background, ActionTicket, ChangeInbox, Controller, DesktopError, DesktopService, HostedApi,
+    KeyAction, KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
     SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
@@ -298,7 +298,7 @@ impl Shell {
         Self::apply_extraction_task(cx, task, generation);
     }
 
-    fn apply_extraction_task(cx: &Context<Self>, task: ExtractionTask, generation: u64) {
+    fn apply_extraction_task(cx: &Context<Self>, task: ExtractionTask, generation: ActionTicket) {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
