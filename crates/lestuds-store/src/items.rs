@@ -361,8 +361,8 @@ impl Store {
     ///
     /// Returns [`StoreError::NotFound`] if the item is missing,
     /// [`StoreError::InvalidProgress`] if `fraction` is not finite,
-    /// [`StoreError::ProgressNotAllowed`] if the item is done or archived, or
-    /// [`StoreError::Sqlite`] if the transaction fails.
+    /// [`StoreError::ProgressNotAllowed`] if the item is not currently reading,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn set_progress(
         &self,
@@ -622,7 +622,7 @@ fn set_progress_on(
         return Err(StoreError::InvalidProgress);
     }
     let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
-    if matches!(item.state, ItemState::Done | ItemState::Archived) {
+    if item.state != ItemState::Reading {
         return Err(StoreError::ProgressNotAllowed(item.state));
     }
 

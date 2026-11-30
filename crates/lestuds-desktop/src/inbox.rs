@@ -2,10 +2,13 @@
 
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
-use lestuds_core::Item;
+use lestuds_core::{ExtractionStatus, Item};
 
 use crate::{action_button, Shell};
 
+// Inbox rendering is one declarative list/control layout; splitting it would
+// scatter the row and triage wiring without a reusable abstraction.
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let selected = shell.controller.selected_inbox_id();
     let sections: Vec<String> = if shell.controller.sections().is_empty() {
@@ -34,7 +37,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         let estimate = item.est_minutes;
         let estimate_label =
             estimate.map_or_else(|| "no estimate".to_owned(), |m| format!("{m} min"));
-        let status = format!("{:?}", item.extraction_status);
+        let view = shell.controller.inbox_extraction(item.id);
+        let status = match view.map(|view| (view.status, view.retrying)) {
+            Some((ExtractionStatus::Pending, true)) => "retrying",
+            Some((ExtractionStatus::Pending, false)) => "extracting",
+            Some((ExtractionStatus::Failed, _)) => "failed",
+            Some((ExtractionStatus::Manual, _)) => "manual",
+            Some((ExtractionStatus::Ok, _)) => "ok",
+            None => "unknown",
+        };
         let url = item.url.clone().unwrap_or_else(|| "no URL".to_owned());
         let mut controls = div().flex().flex_row().gap_2();
         for name in &sections {
@@ -90,11 +101,13 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     }
 
     div()
+        .id("inbox-scroll")
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
         .flex_1()
+        .overflow_y_scroll()
         .child(
             div()
                 .flex()

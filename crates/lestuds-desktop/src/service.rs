@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use lestuds_core::{
-    canonicalize, compose, Bench, Item, ItemError, ItemId, ItemState, Medium, Moment, NewItem,
-    PlacePolicy, Section, SectionId, UrlError, UuidGen,
+    canonicalize, compose, Bench, ExtractionStatus, Item, ItemError, ItemId, ItemState, Medium,
+    Moment, NewItem, PlacePolicy, Section, SectionId, UrlError, UuidGen,
 };
 use lestuds_store::{paths, InsertOutcome, ItemFilter, Store, StoreError};
 use thiserror::Error;
@@ -59,6 +61,15 @@ pub struct ReaderSnapshot {
     pub has_content: bool,
 }
 
+/// Per-item extraction state for row badges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractionView {
+    /// Persisted extraction status.
+    pub status: ExtractionStatus,
+    /// Whether a delayed retry is pending after an attempt.
+    pub retrying: bool,
+}
+
 /// The display fields for one item on the bench.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchRow {
@@ -76,6 +87,8 @@ pub struct BenchRow {
     pub position_hint: Option<String>,
     /// Current lifecycle state.
     pub state: ItemState,
+    /// Extraction status and retry state for the row badge.
+    pub extraction: ExtractionView,
 }
 
 /// The ranked bench plus display rows for its entries.
@@ -153,6 +166,31 @@ impl DesktopService {
         Ok(self.store.list_sections()?)
     }
 
+    /// Read one item's extraction status and retry state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item does not exist or cannot be read.
+    pub fn extraction_view(&self, id: ItemId) -> Result<ExtractionView, DesktopError> {
+        let (status, retrying) = self.store.extraction_state(id)?;
+        Ok(ExtractionView { status, retrying })
+    }
+
+    /// Re-arm failed or dead inbox extractions so Extract can run them again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the inbox or a write cannot be read or updated.
+    pub fn rearm_failed_extractions(&self, now: OffsetDateTime) -> Result<usize, DesktopError> {
+        let mut rearmed = 0;
+        for item in self.inbox()? {
+            if self.store.rearm_extraction(item.id, now)? {
+                rearmed += 1;
+            }
+        }
+        Ok(rearmed)
+    }
+
     /// The underlying store, for callers in this crate that run the worker.
     pub(crate) const fn store(&self) -> &Store {
         &self.store
@@ -192,6 +230,13 @@ impl DesktopService {
                     .section_id
                     .and_then(|id| section_names.get(&id))
                     .map(|name| (*name).to_owned());
+                let extraction = self.store.extraction_state(item.id).map_or_else(
+                    |_| ExtractionView {
+                        status: item.extraction_status,
+                        retrying: false,
+                    },
+                    |(status, retrying)| ExtractionView { status, retrying },
+                );
                 Some((
                     entry.item_id,
                     BenchRow {
@@ -202,6 +247,7 @@ impl DesktopService {
                         progress: item.progress,
                         position_hint: item.position_hint.clone(),
                         state: item.state,
+                        extraction,
                     },
                 ))
             })
@@ -327,7 +373,7 @@ impl DesktopService {
     /// cannot restore an older fraction after a newer flush, and a close flush
     /// persists the final value even when the debounce never fired.
     #[must_use]
-    pub const fn progress_recorder(&self, id: ItemId) -> ProgressRecorder<'_> {
+    pub fn progress_recorder(&self, id: ItemId) -> ProgressRecorder<'_> {
         ProgressRecorder {
             service: self,
             id,
@@ -377,21 +423,38 @@ impl DesktopService {
 /// debounce timer can therefore fire late without writing an older value over a
 /// newer flush, and the reader can flush once when it closes to persist a final
 /// scroll event whose debounce never ran.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ProgressBuffer {
     latest: Option<f64>,
+    latest_sequence: u64,
     flushed: Option<f64>,
-    inflight: Option<f64>,
+    flushed_sequence: u64,
+    inflight: Option<(u64, f64)>,
+    sequence: u64,
     closed: bool,
+    write_lock: Arc<Mutex<()>>,
+    committed_sequence: Arc<AtomicU64>,
+}
+
+impl Default for ProgressBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ProgressBuffer {
-    pub const fn new() -> Self {
+    #[must_use]
+    pub fn new() -> Self {
         Self {
             latest: None,
+            latest_sequence: 0,
             flushed: None,
+            flushed_sequence: 0,
             inflight: None,
+            sequence: 0,
             closed: false,
+            write_lock: Arc::new(Mutex::new(())),
+            committed_sequence: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -402,7 +465,9 @@ impl ProgressBuffer {
         if !fraction.is_finite() {
             return Err(DesktopError::InvalidProgress);
         }
+        self.sequence = self.sequence.wrapping_add(1);
         self.latest = Some(fraction.clamp(0.0, 1.0));
+        self.latest_sequence = self.sequence;
         Ok(())
     }
 
@@ -414,32 +479,68 @@ impl ProgressBuffer {
         self.latest
     }
 
+    /// Clone the write lock shared by this reader's background writes.
+    #[must_use]
+    pub fn write_lock(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.write_lock)
+    }
+
+    /// Whether a write is currently in flight.
+    #[must_use]
+    pub const fn has_inflight(&self) -> bool {
+        self.inflight.is_some()
+    }
+
+    /// Shared marker of the newest sequence that reached the database.
+    #[must_use]
+    pub fn committed_sequence(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.committed_sequence)
+    }
+
     /// Take the newest unpersisted fraction for a background write.
     ///
-    /// The fraction is marked in flight so a second tick cannot start an
-    /// overlapping write with the same value.
-    pub fn take_due(&mut self) -> Option<f64> {
-        let fraction = self.latest?;
-        if self.flushed == Some(fraction) || self.inflight == Some(fraction) {
+    /// Writes are single-flight: while one is in flight no second write is
+    /// emitted, even when a newer fraction has been recorded. The sequence number
+    /// identifies the exact value being written.
+    pub fn take_due(&mut self) -> Option<(u64, f64)> {
+        if self.inflight.is_some() {
             return None;
         }
-        self.inflight = Some(fraction);
-        Some(fraction)
+        let fraction = self.latest?;
+        if self.latest_sequence <= self.flushed_sequence {
+            return None;
+        }
+        self.inflight = Some((self.latest_sequence, fraction));
+        Some((self.latest_sequence, fraction))
     }
 
-    pub fn confirm(&mut self, fraction: f64) {
+    /// Confirm a completed write. Stale confirmations are ignored.
+    pub fn confirm(&mut self, sequence: u64) -> bool {
+        let Some((inflight_sequence, fraction)) = self.inflight else {
+            return false;
+        };
+        if inflight_sequence != sequence {
+            return false;
+        }
         self.flushed = Some(fraction);
-        if self.inflight == Some(fraction) {
+        self.flushed_sequence = inflight_sequence;
+        self.committed_sequence
+            .fetch_max(inflight_sequence, Ordering::AcqRel);
+        self.inflight = None;
+        true
+    }
+
+    /// Put a failed write back in the pending set.
+    pub fn cancel(&mut self, sequence: u64) {
+        if self
+            .inflight
+            .is_some_and(|(inflight, _)| inflight == sequence)
+        {
             self.inflight = None;
         }
     }
 
-    pub fn cancel(&mut self, fraction: f64) {
-        if self.inflight == Some(fraction) {
-            self.inflight = None;
-        }
-    }
-
+    /// Synchronously flush the newest fraction, waiting for any in-flight writer.
     pub fn flush(
         &mut self,
         service: &DesktopService,
@@ -449,14 +550,20 @@ impl ProgressBuffer {
         let Some(fraction) = self.latest else {
             return Ok(());
         };
-        if self.flushed == Some(fraction) {
+        if self.latest_sequence <= self.flushed_sequence {
             return Ok(());
         }
+        let guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         service.save_progress(id, fraction, now)?;
+        drop(guard);
         self.flushed = Some(fraction);
-        if self.inflight == Some(fraction) {
-            self.inflight = None;
-        }
+        self.flushed_sequence = self.latest_sequence;
+        self.committed_sequence
+            .fetch_max(self.latest_sequence, Ordering::AcqRel);
+        self.inflight = None;
         Ok(())
     }
 }

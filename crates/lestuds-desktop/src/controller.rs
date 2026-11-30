@@ -7,6 +7,8 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
 
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
@@ -14,7 +16,9 @@ use lestuds_store::InsertOutcome;
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
-use crate::service::{BenchSnapshot, DesktopError, DesktopService, ProgressBuffer, ReaderSnapshot};
+use crate::service::{
+    BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
+};
 
 /// Maximum number of due extraction jobs one bounded worker pass may claim.
 pub const MAX_EXTRACTION_JOBS: usize = 4;
@@ -36,6 +40,25 @@ pub enum View {
     Reader,
 }
 
+/// Modifier state for one key press.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    /// Command on macOS.
+    pub command: bool,
+    /// Control on any platform.
+    pub control: bool,
+    /// Option/Alt.
+    pub alt: bool,
+}
+
+impl KeyModifiers {
+    /// Whether any shortcut modifier is active.
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.command || self.control || self.alt
+    }
+}
+
 /// What a key press asks the native shell to do off the UI thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -51,8 +74,10 @@ pub enum KeyAction {
     CompleteSelected,
     /// Snooze the selected bench or reader item.
     SnoozeSelected,
-    /// Flush and close the reader.
+    /// Flush and close the reader back to the bench.
     CloseReader,
+    /// Flush and close the reader straight to the inbox.
+    CloseReaderToInbox,
     /// Focus the inline URL field.
     BeginUrlEdit,
     /// Blur/clear the inline URL field.
@@ -68,17 +93,25 @@ pub struct Refresh {
     pub inbox: Vec<Item>,
     /// Every section, in display order.
     pub sections: Vec<Section>,
+    /// Extraction status for each inbox row.
+    pub inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
 }
 
 /// One reading-progress write prepared for a background task.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ProgressWrite {
     /// The article being read.
     pub id: ItemId,
+    /// The recorded sequence this write represents.
+    pub sequence: u64,
     /// The fraction to persist.
     pub fraction: f64,
     /// The timestamp to record as the write time.
     pub at: OffsetDateTime,
+    /// Serializes writes for this reader, including the teardown write.
+    pub lock: Arc<Mutex<()>>,
+    /// Newest sequence already committed for this reader.
+    pub committed_sequence: Arc<AtomicU64>,
 }
 
 struct ReaderState {
@@ -88,7 +121,7 @@ struct ReaderState {
 }
 
 impl ReaderState {
-    const fn new(snapshot: ReaderSnapshot) -> Self {
+    fn new(snapshot: ReaderSnapshot) -> Self {
         Self {
             snapshot,
             progress: ProgressBuffer::new(),
@@ -102,6 +135,8 @@ impl ReaderState {
 /// Actions are synchronous so tests can drive them directly. The native views
 /// run the service-facing work they call on a background executor and apply the
 /// returned [`Refresh`] on the UI thread.
+// The session has independent lifecycle booleans for capture, extraction,
+// URL editing and pass state; grouping them into enums would obscure the actions.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Controller {
     home: PathBuf,
@@ -110,6 +145,7 @@ pub struct Controller {
     bench: BenchSnapshot,
     inbox: Vec<Item>,
     sections: Vec<Section>,
+    inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
     bench_selection: Option<ItemId>,
     inbox_selection: Option<ItemId>,
     view: View,
@@ -120,9 +156,11 @@ pub struct Controller {
     extraction_pending: bool,
     extraction_failed: bool,
     capture_in_flight: bool,
+    extraction_running: bool,
     notice: Option<String>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
+    retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
 impl Controller {
@@ -133,6 +171,8 @@ impl Controller {
     /// Returns an error if the database cannot be opened, migrated or read.
     pub fn open(home: &Path) -> Result<Self, DesktopError> {
         let service = DesktopService::open(home)?;
+        let now = OffsetDateTime::now_utc();
+        service.rearm_failed_extractions(now)?;
         let mut controller = Self {
             home: home.to_path_buf(),
             service,
@@ -144,6 +184,7 @@ impl Controller {
             bench: empty_bench(),
             inbox: Vec::new(),
             sections: Vec::new(),
+            inbox_extraction: std::collections::HashMap::new(),
             bench_selection: None,
             inbox_selection: None,
             view: View::Bench,
@@ -154,11 +195,13 @@ impl Controller {
             extraction_pending: false,
             extraction_failed: false,
             capture_in_flight: false,
+            extraction_running: false,
             notice: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
+            retired_progress: None,
         };
-        controller.refresh(OffsetDateTime::now_utc())?;
+        controller.refresh(now)?;
         Ok(controller)
     }
 
@@ -217,6 +260,12 @@ impl Controller {
         &self.sections
     }
 
+    /// Extraction state for an inbox row.
+    #[must_use]
+    pub fn inbox_extraction(&self, id: ItemId) -> Option<ExtractionView> {
+        self.inbox_extraction.get(&id).copied()
+    }
+
     /// The current primary screen.
     #[must_use]
     pub const fn view(&self) -> View {
@@ -271,6 +320,22 @@ impl Controller {
         self.extraction_pending
     }
 
+    /// Whether an extraction pass is actually running now.
+    #[must_use]
+    pub const fn extraction_running(&self) -> bool {
+        self.extraction_running
+    }
+
+    /// Mark the start of one background extraction pass.
+    pub const fn begin_extraction_pass(&mut self) {
+        self.extraction_running = true;
+    }
+
+    /// Mark the running extraction pass finished even when setup failed.
+    pub const fn finish_extraction_pass(&mut self) {
+        self.extraction_running = false;
+    }
+
     /// Whether any inbox capture failed extraction.
     #[must_use]
     pub const fn extraction_failed(&self) -> bool {
@@ -316,6 +381,21 @@ impl Controller {
         self.error = Some(error.to_string());
     }
 
+    /// Report an error only if its snapshot generation is still current.
+    pub fn report_error_generation(&mut self, generation: u64, error: &DesktopError) -> bool {
+        if generation != self.refresh_generation {
+            return false;
+        }
+        self.report_error(error);
+        true
+    }
+
+    /// The newest refresh generation.
+    #[must_use]
+    pub const fn refresh_generation(&self) -> u64 {
+        self.refresh_generation
+    }
+
     /// Begin a refresh and return its generation.
     ///
     /// Only the newest generation may replace the displayed snapshot.
@@ -338,6 +418,7 @@ impl Controller {
         self.bench = refresh.bench;
         self.inbox = refresh.inbox;
         self.sections = refresh.sections;
+        self.inbox_extraction = refresh.inbox_extraction;
         self.ensure_selections();
         self.update_extraction_flags();
     }
@@ -394,7 +475,7 @@ impl Controller {
         let result = background::capture(&self.service, url, &self.moment, now);
         match result {
             Ok((outcome, refresh)) => {
-                self.apply_capture(refresh);
+                self.apply_capture(outcome, refresh);
                 Ok(outcome)
             }
             Err(error) => {
@@ -416,7 +497,7 @@ impl Controller {
             return false;
         }
         self.capture_in_flight = true;
-        self.notice = None;
+        self.notice = Some("capturing…".to_owned());
         self.error = None;
         true
     }
@@ -428,13 +509,30 @@ impl Controller {
     }
 
     /// Apply a capture performed by a background task.
-    pub fn apply_capture(&mut self, refresh: Refresh) {
+    pub fn apply_capture(&mut self, outcome: InsertOutcome, refresh: Refresh) {
+        let generation = self.refresh_generation;
+        self.apply_capture_commit(generation, outcome, refresh);
+    }
+
+    /// Apply a capture only if its snapshot generation is still current.
+    pub fn apply_capture_commit(
+        &mut self,
+        generation: u64,
+        outcome: InsertOutcome,
+        refresh: Refresh,
+    ) -> bool {
+        let current = self.apply_refresh_generation(generation, refresh);
         self.capture_in_flight = false;
         self.url_input.clear();
         self.url_editing = false;
-        self.notice = None;
-        self.error = None;
-        self.apply_refresh(refresh);
+        self.notice = Some(match outcome {
+            InsertOutcome::Created => "Saved".to_owned(),
+            InsertOutcome::Duplicate(_) => "Already saved".to_owned(),
+        });
+        if current {
+            self.error = None;
+        }
+        current
     }
 
     /// Record a failed capture and recompute extraction flags.
@@ -456,36 +554,57 @@ impl Controller {
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) {
+        let generation = self.refresh_generation;
+        self.apply_extraction_commit(generation, report, refresh);
+    }
+
+    /// Apply an extraction result only if its snapshot generation is current.
+    ///
+    /// Notices always describe the pass that just finished. Snapshot changes and
+    /// errors are discarded when a newer filter/refresh has started.
+    pub fn apply_extraction_commit(
+        &mut self,
+        generation: u64,
+        report: &Result<WorkerReport, DesktopError>,
+        refresh: Result<Refresh, DesktopError>,
+    ) -> bool {
+        self.extraction_running = false;
+        let current = generation == self.refresh_generation;
         let refresh_failed = match refresh {
             Ok(refresh) => {
-                self.apply_refresh(refresh);
+                if current {
+                    self.apply_refresh(refresh);
+                }
                 false
             }
             Err(error) => {
-                self.report_error(&error);
+                if current {
+                    self.report_error(&error);
+                }
                 true
             }
         };
 
         match report {
             Ok(report) => {
-                if report.dead > 0 || self.extraction_failed {
+                if report.dead > 0 {
                     self.notice = Some("extraction failed".to_owned());
-                } else if report.retried > 0 || self.extraction_pending {
+                } else if report.retried > 0 {
                     self.notice = Some("extraction retrying".to_owned());
                 } else {
                     self.notice = None;
                 }
-                if !refresh_failed {
+                if current && !refresh_failed {
                     self.error = None;
                 }
             }
             Err(error) => {
-                if !refresh_failed {
+                if current && !refresh_failed {
                     self.report_error(error);
                 }
             }
         }
+        current
     }
 
     /// Run one bounded extraction pass and refresh the session.
@@ -494,6 +613,7 @@ impl Controller {
     ///
     /// Returns a worker, storage or refresh error.
     pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
+        self.begin_extraction_pass();
         let (report, refresh) =
             background::extract_and_refresh(&self.service, &self.moment, now, MAX_EXTRACTION_JOBS);
         self.apply_extraction(&report, refresh);
@@ -531,10 +651,24 @@ impl Controller {
 
     /// Apply a triage performed by a background task.
     pub fn apply_triage(&mut self, refresh: Refresh, removed: ItemId) {
+        let generation = self.refresh_generation;
+        self.apply_triage_commit(generation, refresh, removed);
+    }
+
+    /// Apply a triage only if its snapshot generation is still current.
+    pub fn apply_triage_commit(
+        &mut self,
+        generation: u64,
+        refresh: Refresh,
+        removed: ItemId,
+    ) -> bool {
         let old_index = self.inbox_index(removed);
-        self.apply_refresh(refresh);
+        if !self.apply_refresh_generation(generation, refresh) {
+            return false;
+        }
         self.select_inbox_successor(old_index);
         self.error = None;
+        true
     }
 
     /// Change the available-minutes filter without touching the database.
@@ -621,10 +755,24 @@ impl Controller {
 
     /// Apply an article opened by a background task.
     pub fn apply_open(&mut self, snapshot: ReaderSnapshot, refresh: Refresh) {
+        let generation = self.refresh_generation;
+        self.apply_open_commit(generation, snapshot, refresh);
+    }
+
+    /// Apply an open only if its snapshot generation is still current.
+    pub fn apply_open_commit(
+        &mut self,
+        generation: u64,
+        snapshot: ReaderSnapshot,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_refresh_generation(generation, refresh) {
+            return false;
+        }
         self.reader = Some(ReaderState::new(snapshot));
         self.view = View::Reader;
-        self.apply_refresh(refresh);
         self.error = None;
+        true
     }
 
     /// Record the newest scroll fraction without writing it yet.
@@ -687,28 +835,55 @@ impl Controller {
             return None;
         }
         reader.last_recorded_at = None;
-        let fraction = reader.progress.take_due()?;
+        let (sequence, fraction) = reader.progress.take_due()?;
         Some(ProgressWrite {
             id: reader.snapshot.item.id,
+            sequence,
             fraction,
             at: now,
+            lock: reader.progress.write_lock(),
+            committed_sequence: reader.progress.committed_sequence(),
         })
     }
 
-    /// Confirm that a background progress write succeeded.
-    pub fn confirm_progress(&mut self, write: &ProgressWrite) {
+    /// Confirm a background progress write and emit the next newer value.
+    ///
+    /// Stale confirmations are discarded. When the reader closed while a write
+    /// was in flight, its buffer is retained until every newer value is flushed.
+    pub fn confirm_progress(
+        &mut self,
+        write: &ProgressWrite,
+        now: OffsetDateTime,
+    ) -> Option<ProgressWrite> {
         if let Some(reader) = self.reader.as_mut() {
             if reader.snapshot.item.id == write.id {
-                reader.progress.confirm(write.fraction);
+                if !reader.progress.confirm(write.sequence) {
+                    return None;
+                }
+                return next_progress_write(reader.snapshot.item.id, &mut reader.progress, now);
             }
         }
+        let (id, buffer) = self.retired_progress.as_mut()?;
+        if *id != write.id || !buffer.confirm(write.sequence) {
+            return None;
+        }
+        let next = next_progress_write(*id, buffer, now);
+        if next.is_none() && !buffer.has_inflight() {
+            self.retired_progress = None;
+        }
+        next
     }
 
     /// Put a failed background progress write back in the pending set.
     pub fn cancel_progress(&mut self, write: &ProgressWrite) {
         if let Some(reader) = self.reader.as_mut() {
             if reader.snapshot.item.id == write.id {
-                reader.progress.cancel(write.fraction);
+                reader.progress.cancel(write.sequence);
+            }
+        }
+        if let Some((id, buffer)) = self.retired_progress.as_mut() {
+            if *id == write.id {
+                buffer.cancel(write.sequence);
             }
         }
     }
@@ -737,6 +912,21 @@ impl Controller {
         }
     }
 
+    /// Apply a reader close snapshot only if its generation is current.
+    pub fn apply_close_reader_commit(
+        &mut self,
+        generation: u64,
+        refresh: Refresh,
+        target: View,
+    ) -> bool {
+        if !self.apply_refresh_generation(generation, refresh) {
+            return false;
+        }
+        self.view = target;
+        self.error = None;
+        true
+    }
+
     /// Flush the reader's newest progress during window teardown.
     ///
     /// This is the single acknowledged synchronous write on the teardown path:
@@ -758,19 +948,40 @@ impl Controller {
         result
     }
 
-    /// Close the reader and return any final progress write for a background task.
+    /// Close the reader to `target` and return any write for a background task.
+    ///
+    /// If a write is already in flight the buffer is retained; its confirmation
+    /// emits the newer value instead of starting an overlapping write.
     #[must_use]
-    pub fn begin_close_reader(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
+    pub fn begin_close_reader_to(
+        &mut self,
+        target: View,
+        now: OffsetDateTime,
+    ) -> Option<ProgressWrite> {
         let mut reader = self.reader.take()?;
         reader.progress.close();
-        self.view = View::Bench;
-        let latest = reader.progress.latest()?;
-        reader.progress.take_due()?;
-        Some(ProgressWrite {
-            id: reader.snapshot.item.id,
-            fraction: latest,
-            at: now,
-        })
+        self.view = target;
+        let id = reader.snapshot.item.id;
+        if let Some((sequence, fraction)) = reader.progress.take_due() {
+            return Some(ProgressWrite {
+                id,
+                sequence,
+                fraction,
+                at: now,
+                lock: reader.progress.write_lock(),
+                committed_sequence: reader.progress.committed_sequence(),
+            });
+        }
+        if reader.progress.has_inflight() {
+            self.retired_progress = Some((id, reader.progress));
+        }
+        None
+    }
+
+    /// Close the reader to the bench and return any write for a background task.
+    #[must_use]
+    pub fn begin_close_reader(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
+        self.begin_close_reader_to(View::Bench, now)
     }
 
     /// Mark the selected bench or reader item done.
@@ -829,9 +1040,23 @@ impl Controller {
 
     /// Apply a completion performed by a background task.
     pub fn apply_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        self.apply_refresh(refresh);
+        let generation = self.refresh_generation;
+        self.apply_complete_commit(generation, refresh, old_index);
+    }
+
+    /// Apply a completion only if its snapshot generation is still current.
+    pub fn apply_complete_commit(
+        &mut self,
+        generation: u64,
+        refresh: Refresh,
+        old_index: Option<usize>,
+    ) -> bool {
+        if !self.apply_refresh_generation(generation, refresh) {
+            return false;
+        }
         self.select_bench_successor(old_index);
         self.error = None;
+        true
     }
 
     /// Hide the selected bench or reader item for a day.
@@ -891,9 +1116,23 @@ impl Controller {
 
     /// Apply a snooze performed by a background task.
     pub fn apply_snooze(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        self.apply_refresh(refresh);
+        let generation = self.refresh_generation;
+        self.apply_snooze_commit(generation, refresh, old_index);
+    }
+
+    /// Apply a snooze only if its snapshot generation is still current.
+    pub fn apply_snooze_commit(
+        &mut self,
+        generation: u64,
+        refresh: Refresh,
+        old_index: Option<usize>,
+    ) -> bool {
+        if !self.apply_refresh_generation(generation, refresh) {
+            return false;
+        }
         self.select_bench_successor(old_index);
         self.error = None;
+        true
     }
 
     /// Switch screens without touching the database.
@@ -945,11 +1184,32 @@ impl Controller {
     /// Editing suppresses every bench shortcut: printable keys edit the URL,
     /// backspace deletes, Enter requests a capture and Escape cancels. Non-edit
     /// keys update session state and return the background work they require.
-    pub fn handle_key(&mut self, key: &str, editing: bool) -> KeyAction {
+    pub fn handle_key(
+        &mut self,
+        key: &str,
+        editing: bool,
+        modifiers: KeyModifiers,
+        repeat: bool,
+    ) -> KeyAction {
+        // Command/Control/Alt combinations are never session shortcuts. Paste is
+        // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
+        // and friends inert, and stops modified characters entering the URL.
+        if modifiers.any() {
+            return KeyAction::None;
+        }
         if editing {
             return self.edit_key(key);
         }
-        self.shortcut_key(key)
+        self.shortcut_key(key, repeat)
+    }
+
+    /// Append pasted text to the inline URL field, dropping control characters.
+    pub fn append_url_text(&mut self, text: &str) {
+        for character in text.chars() {
+            if !character.is_control() {
+                self.url_input.push(character);
+            }
+        }
     }
 
     fn edit_key(&mut self, key: &str) -> KeyAction {
@@ -983,8 +1243,12 @@ impl Controller {
         }
     }
 
-    fn shortcut_key(&mut self, key: &str) -> KeyAction {
-        match normalized_key(key).to_ascii_lowercase().as_str() {
+    fn shortcut_key(&mut self, key: &str, repeat: bool) -> KeyAction {
+        let normalized = normalized_key(key).to_ascii_lowercase();
+        if repeat && matches!(normalized.as_str(), "x" | "s" | "enter") {
+            return KeyAction::None;
+        }
+        match normalized.as_str() {
             "1" => {
                 self.set_minutes(Some(5));
                 KeyAction::RefreshMoment
@@ -1047,8 +1311,12 @@ impl Controller {
                 KeyAction::RefreshMoment
             }
             "i" => {
-                self.set_view(View::Inbox);
-                KeyAction::None
+                if self.view == View::Reader {
+                    KeyAction::CloseReaderToInbox
+                } else {
+                    self.set_view(View::Inbox);
+                    KeyAction::None
+                }
             }
             "u" => {
                 self.begin_url_edit();
@@ -1183,6 +1451,22 @@ fn normalized_key(key: &str) -> &str {
         "\u{7f}" => "backspace",
         other => other,
     }
+}
+
+fn next_progress_write(
+    id: ItemId,
+    buffer: &mut ProgressBuffer,
+    now: OffsetDateTime,
+) -> Option<ProgressWrite> {
+    let (sequence, fraction) = buffer.take_due()?;
+    Some(ProgressWrite {
+        id,
+        sequence,
+        fraction,
+        at: now,
+        lock: buffer.write_lock(),
+        committed_sequence: buffer.committed_sequence(),
+    })
 }
 
 fn empty_bench() -> BenchSnapshot {

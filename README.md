@@ -62,11 +62,13 @@ The window opens on the bench. Use:
 | `u` | Focus the inline **Add URL** field |
 | `Esc` | Return to the bench, or close the reader |
 
-Press `u` or click the **Add URL** field to type a URL; basic characters, backspace, `Enter`
-to capture and `Esc` to cancel are supported. This field intentionally makes no
-IME or paste claims. Capture runs extraction on a background executor and never
-blocks the render loop. **Extract** retries pending jobs, **Refresh** re-reads
-the shared database.
+Press `u` or click the **Add URL** field to type a URL; basic characters, backspace,
+`Cmd+V` paste (appended at the end), `Enter` to capture and `Esc` to cancel are
+supported. There is no IME composition, text selection, or cursor movement in this
+field. Capture runs extraction on a background executor and never blocks the render
+loop. **Extract** re-arms failed/dead inbox extraction and runs
+pending/retry jobs; **Refresh** re-reads the shared database. CLI captures made
+while the window is open need **Refresh** (or a moment change) before they appear.
 
 Opening an article uses only stored HTML/text, so it works with no network. While
 the reader is open, scroll progress is written 500 ms after the last scroll event;

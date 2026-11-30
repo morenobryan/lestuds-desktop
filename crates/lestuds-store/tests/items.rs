@@ -902,7 +902,7 @@ fn set_progress_clamps_and_rejects_non_finite_values() {
 }
 
 #[test]
-fn set_progress_rejects_unknown_done_and_archived_items() {
+fn set_progress_rejects_unknown_non_reading_items() {
     let (_dir, store) = migrated_store();
     let sec = SectionId::new();
     insert_section(&store, sec, "Lane", 0);
@@ -913,16 +913,27 @@ fn set_progress_rejects_unknown_done_and_archived_items() {
         Err(StoreError::NotFound)
     ));
 
-    for state in [ItemState::Done, ItemState::Archived] {
+    for state in [
+        ItemState::Inbox,
+        ItemState::Queued,
+        ItemState::Done,
+        ItemState::Archived,
+    ] {
         let mut item = make_item(ItemId::new(), base);
-        item.section_id = Some(sec);
+        if state == ItemState::Inbox {
+            item.section_id = None;
+        } else {
+            item.section_id = Some(sec);
+        }
         item.state = state;
+        if state == ItemState::Queued {
+            // A queued item is a legal stored row but not a reading session.
+            item.section_id = Some(sec);
+        }
         store.insert_item(&item).expect("insert");
         assert!(matches!(
             store.set_progress(item.id, 0.5, base),
-            Err(StoreError::ProgressNotAllowed(
-                ItemState::Done | ItemState::Archived
-            ))
+            Err(StoreError::ProgressNotAllowed(_))
         ));
     }
 }

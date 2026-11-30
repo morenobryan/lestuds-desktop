@@ -77,11 +77,22 @@ use gpui::{
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, Controller, DesktopError, DesktopService, KeyAction, ProgressWrite, View,
-    MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, ProgressWrite,
+    Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
+
+/// One extraction task result plus the snapshots it refreshed.
+type ExtractionTask = Task<
+    Result<
+        (
+            Result<lestuds_extract::WorkerReport, DesktopError>,
+            Result<Refresh, DesktopError>,
+        ),
+        DesktopError,
+    >,
+>;
 
 /// The native window's view over the GPUI-free controller.
 #[cfg(target_os = "macos")]
@@ -122,7 +133,10 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok(value) => apply(this, value),
-                    Err(error) => this.controller.report_error(&error),
+                    Err(error) => {
+                        this.controller.report_error(&error);
+                        this.controller.finish_extraction_pass();
+                    }
                 }
                 cx.notify();
             })
@@ -159,22 +173,30 @@ impl Shell {
         if !self.controller.begin_capture() {
             return;
         }
+        let generation = self.controller.begin_refresh();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             background::capture(&service, &url, &moment, now)
+                .map(|(outcome, refresh)| (outcome, refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok((_outcome, refresh)) => {
-                        this.controller.apply_capture(refresh);
+                    Ok((outcome, refresh, generation)) => {
+                        this.controller
+                            .apply_capture_commit(generation, outcome, refresh);
                         this.extract_after_capture(cx);
                     }
-                    Err(error) => this.controller.fail_capture(&error),
+                    Err(error) => {
+                        this.controller.fail_capture(&error);
+                        if !this.controller.report_error_generation(generation, &error) {
+                            this.controller.clear_error();
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -183,7 +205,9 @@ impl Shell {
         .detach();
     }
 
-    fn extract_after_capture(&self, cx: &Context<Self>) {
+    fn extract_after_capture(&mut self, cx: &Context<Self>) {
+        self.controller.begin_extraction_pass();
+        let generation = self.controller.begin_refresh();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -196,12 +220,12 @@ impl Shell {
                 MAX_EXTRACTION_JOBS,
             ))
         });
-        Self::apply_background(cx, task, |this, (report, refresh)| {
-            this.controller.apply_extraction(&report, refresh);
-        });
+        Self::apply_extraction_task(cx, task, generation);
     }
 
-    pub(crate) fn extract_async(&self, cx: &Context<Self>) {
+    pub(crate) fn extract_async(&mut self, cx: &Context<Self>) {
+        self.controller.begin_extraction_pass();
+        let generation = self.controller.begin_refresh();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -214,9 +238,28 @@ impl Shell {
                 MAX_EXTRACTION_JOBS,
             ))
         });
-        Self::apply_background(cx, task, |this, (report, refresh)| {
-            this.controller.apply_extraction(&report, refresh);
-        });
+        Self::apply_extraction_task(cx, task, generation);
+    }
+
+    fn apply_extraction_task(cx: &Context<Self>, task: ExtractionTask, generation: u64) {
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((report, refresh)) => {
+                        this.controller
+                            .apply_extraction_commit(generation, &report, refresh);
+                    }
+                    Err(error) => {
+                        this.controller.finish_extraction_pass();
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn triage_async(
@@ -229,19 +272,25 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
+        let generation = self.controller.begin_refresh();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             background::triage(&service, id, &section, estimate, &moment, now)
+                .map(|refresh| (refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok(refresh) => this.controller.apply_triage(refresh, id),
-                    Err(error) => this.controller.report_error(&error),
+                    Ok((refresh, generation)) => {
+                        this.controller.apply_triage_commit(generation, refresh, id);
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
                 }
                 this.controller.finish_item_action(id);
                 cx.notify();
@@ -258,25 +307,33 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
+        let generation = self.controller.begin_refresh();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             background::open(&service, id, &moment, now)
+                .map(|(snapshot, refresh)| (snapshot, refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok((snapshot, refresh)) => {
+                    Ok((snapshot, refresh, generation)) => {
                         let open_id = snapshot.item.id;
                         let progress = snapshot.progress;
-                        this.controller.apply_open(snapshot, refresh);
-                        this.scroll.set_offset(point(px(0.0), px(0.0)));
-                        this.restore_for = Some((open_id, progress));
+                        if this
+                            .controller
+                            .apply_open_commit(generation, snapshot, refresh)
+                        {
+                            this.scroll.set_offset(point(px(0.0), px(0.0)));
+                            this.restore_for = Some((open_id, progress));
+                        }
                     }
-                    Err(error) => this.controller.report_error(&error),
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
                 }
                 this.controller.finish_item_action(id);
                 cx.notify();
@@ -297,6 +354,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
+        let generation = self.controller.begin_refresh();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let write = if view == View::Reader {
@@ -310,17 +368,23 @@ impl Shell {
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             let refresh = background::complete(&service, id, write, &moment, now)?;
-            Ok((refresh, old_index))
+            Ok((refresh, old_index, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok((refresh, old_index)) => {
-                        this.controller.apply_complete(refresh, old_index);
-                        this.restore_for = None;
+                    Ok((refresh, old_index, generation)) => {
+                        if this
+                            .controller
+                            .apply_complete_commit(generation, refresh, old_index)
+                        {
+                            this.restore_for = None;
+                        }
                     }
-                    Err(error) => this.controller.report_error(&error),
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
                 }
                 this.controller.finish_item_action(id);
                 cx.notify();
@@ -341,6 +405,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
+        let generation = self.controller.begin_refresh();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let until = now + SNOOZE_WINDOW;
@@ -355,17 +420,23 @@ impl Shell {
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             let refresh = background::snooze(&service, id, until, write, &moment, now)?;
-            Ok((refresh, old_index))
+            Ok((refresh, old_index, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok((refresh, old_index)) => {
-                        this.controller.apply_snooze(refresh, old_index);
-                        this.restore_for = None;
+                    Ok((refresh, old_index, generation)) => {
+                        if this
+                            .controller
+                            .apply_snooze_commit(generation, refresh, old_index)
+                        {
+                            this.restore_for = None;
+                        }
                     }
-                    Err(error) => this.controller.report_error(&error),
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
                 }
                 this.controller.finish_item_action(id);
                 cx.notify();
@@ -375,34 +446,69 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn close_reader_async(&mut self, cx: &Context<Self>) {
+    pub(crate) fn exit_reader_async(&mut self, target: View, cx: &mut Context<Self>) {
+        if self.controller.view() != View::Reader {
+            self.controller.set_view(target);
+            cx.notify();
+            return;
+        }
+        let generation = self.controller.begin_refresh();
         let now = OffsetDateTime::now_utc();
         self.record_scroll_now();
-        let write = self.controller.begin_close_reader(now);
+        let write = self.controller.begin_close_reader_to(target, now);
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
             background::close_reader(&service, write, &moment, now)
-        });
-        Self::apply_background(cx, task, |this, refresh| {
-            this.controller.apply_refresh(refresh);
-            this.controller.clear_error();
-            this.restore_for = None;
-        });
-    }
-
-    fn flush_progress_async(&self, write: ProgressWrite, cx: &Context<Self>) {
-        let home = self.controller.home().to_path_buf();
-        let task = cx.background_executor().spawn(async move {
-            let service = DesktopService::open(&home)?;
-            background::save_progress(&service, Some(write))
+                .map(|refresh| (refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => this.controller.confirm_progress(&write),
+                    Ok((refresh, generation)) => {
+                        if this
+                            .controller
+                            .apply_close_reader_commit(generation, refresh, target)
+                        {
+                            this.restore_for = None;
+                        }
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn close_reader_async(&mut self, cx: &mut Context<Self>) {
+        self.exit_reader_async(View::Bench, cx);
+    }
+
+    fn flush_progress_async(&self, write: ProgressWrite, cx: &Context<Self>) {
+        let home = self.controller.home().to_path_buf();
+        let task_write = write.clone();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::save_progress(&service, Some(task_write))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        let next = this
+                            .controller
+                            .confirm_progress(&write, OffsetDateTime::now_utc());
+                        if let Some(next) = next {
+                            this.flush_progress_async(next, cx);
+                        }
+                    }
                     Err(error) => {
                         this.controller.cancel_progress(&write);
                         this.controller.report_error(&error);
@@ -479,6 +585,8 @@ impl Shell {
         }
         let max = self.scroll.max_offset().height;
         if max > px(0.0) {
+            // Scroll offsets are f32 pixels; the persisted fraction is bounded
+            // to [0, 1], so this narrowing cannot lose meaningful precision.
             #[allow(clippy::cast_possible_truncation)]
             let fraction = progress.clamp(0.0, 1.0) as f32;
             self.scroll.set_offset(point(px(0.0), -(max * fraction)));
@@ -520,8 +628,20 @@ impl Shell {
             .key_char
             .clone()
             .unwrap_or_else(|| event.keystroke.key.clone());
+        let modifiers = KeyModifiers {
+            command: event.keystroke.modifiers.platform,
+            control: event.keystroke.modifiers.control,
+            alt: event.keystroke.modifiers.alt,
+        };
+        if modifiers.command && key.eq_ignore_ascii_case("v") {
+            self.paste_url(window, cx);
+            return;
+        }
         let editing = self.controller.url_editing();
-        match self.controller.handle_key(&key, editing) {
+        match self
+            .controller
+            .handle_key(&key, editing, modifiers, event.is_held)
+        {
             KeyAction::None => {}
             KeyAction::RefreshMoment => self.refresh_async(cx),
             KeyAction::CaptureUrl => self.capture_async(cx),
@@ -529,6 +649,7 @@ impl Shell {
             KeyAction::CompleteSelected => self.complete_async(cx),
             KeyAction::SnoozeSelected => self.snooze_async(cx),
             KeyAction::CloseReader => self.close_reader_async(cx),
+            KeyAction::CloseReaderToInbox => self.exit_reader_async(View::Inbox, cx),
             KeyAction::BeginUrlEdit => {
                 window.focus(&self.url_focus);
             }
@@ -540,15 +661,28 @@ impl Shell {
         cx.notify();
     }
 
+    fn paste_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.controller.url_editing() {
+            self.controller.begin_url_edit();
+            window.focus(&self.url_focus);
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.controller.append_url_text(&text);
+        }
+        cx.notify();
+    }
+
+    // The header is one declarative bar; splitting it would scatter the control
+    // layout without creating a reusable abstraction.
     #[allow(clippy::too_many_lines)]
     fn header(&self, cx: &Context<Self>) -> AnyElement {
         let view = self.controller.view();
         let url = self.controller.url_input().to_owned();
         let editing = self.controller.url_editing();
-        let pending = self.controller.extraction_pending();
-        let failed = self.controller.extraction_failed();
+        let running = self.controller.extraction_running();
         let error = self.controller.error().map(str::to_owned);
         let notice = self.controller.notice().map(str::to_owned);
+        let inbox_label = format!("Inbox ({})", self.controller.inbox().len());
         let moment = self.controller.moment();
         let section = moment
             .section
@@ -585,13 +719,16 @@ impl Shell {
                     .child("lestuds"),
             )
             .child(nav_button("Bench", view == View::Bench, cx, |this, cx| {
-                this.controller.set_view(View::Bench);
-                cx.notify();
+                this.exit_reader_async(View::Bench, cx);
             }))
-            .child(nav_button("Inbox", view == View::Inbox, cx, |this, cx| {
-                this.controller.set_view(View::Inbox);
-                cx.notify();
-            }))
+            .child(nav_button(
+                inbox_label,
+                view == View::Inbox,
+                cx,
+                |this, cx| {
+                    this.exit_reader_async(View::Inbox, cx);
+                },
+            ))
             .child(
                 div()
                     .id("url-field")
@@ -640,19 +777,12 @@ impl Shell {
                     )),
             );
 
-        if pending {
+        if running {
             bar = bar.child(
                 div()
                     .text_sm()
                     .text_color(rgb(0xf0_c674))
                     .child("extracting…"),
-            );
-        } else if failed {
-            bar = bar.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0xf0_8080))
-                    .child("extraction failed"),
             );
         }
 
@@ -747,12 +877,18 @@ where
 }
 
 #[cfg(target_os = "macos")]
-fn nav_button<F>(label: &'static str, active: bool, cx: &Context<Shell>, handler: F) -> AnyElement
+fn nav_button<F>(
+    label: impl Into<gpui::SharedString>,
+    active: bool,
+    cx: &Context<Shell>,
+    handler: F,
+) -> AnyElement
 where
     F: Fn(&mut Shell, &mut Context<Shell>) + 'static,
 {
+    let label = label.into();
     div()
-        .id(label)
+        .id(label.clone())
         .px_2()
         .py_1()
         .rounded_md()

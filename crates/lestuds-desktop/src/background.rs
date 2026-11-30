@@ -22,10 +22,16 @@ pub fn collect(
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<Refresh, DesktopError> {
+    let inbox = service.inbox()?;
+    let mut inbox_extraction = std::collections::HashMap::new();
+    for item in &inbox {
+        inbox_extraction.insert(item.id, service.extraction_view(item.id)?);
+    }
     Ok(Refresh {
         bench: service.bench(moment, now)?,
-        inbox: service.inbox()?,
+        inbox,
         sections: service.sections()?,
+        inbox_extraction,
     })
 }
 
@@ -75,7 +81,9 @@ pub fn extract_and_refresh(
     Result<WorkerReport, DesktopError>,
     Result<Refresh, DesktopError>,
 ) {
-    let report = extract_worker(service, max_jobs);
+    let report = service
+        .rearm_failed_extractions(now)
+        .and_then(|_| extract_worker(service, max_jobs));
     let refresh = collect(service, moment, now);
     (report, refresh)
 }
@@ -158,7 +166,26 @@ pub fn save_progress(
     write: Option<ProgressWrite>,
 ) -> Result<(), DesktopError> {
     if let Some(write) = write {
+        if write.sequence
+            < write
+                .committed_sequence
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        let guard = write
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if write.sequence
+            < write
+                .committed_sequence
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
         service.save_progress(write.id, write.fraction, write.at)?;
+        drop(guard);
     }
     Ok(())
 }

@@ -12,10 +12,10 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
     let title = snapshot.item.title.clone();
     let medium = format!("{:?}", snapshot.item.medium);
-    let estimate = snapshot.item.est_minutes.map_or_else(
-        || "no estimate".to_owned(),
-        |minutes| format!("{minutes} min"),
-    );
+    let estimate = snapshot
+        .item
+        .est_minutes
+        .map_or_else(|| "~".to_owned(), |minutes| format!("{minutes} min"));
     let blocks = snapshot.document.blocks.clone();
     let has_content = snapshot.has_content;
     let progress = shell

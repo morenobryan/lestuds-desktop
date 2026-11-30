@@ -23,7 +23,7 @@ mod sections;
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
 pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
-pub use jobs::{Job, JobKind, JobOutcome};
+pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

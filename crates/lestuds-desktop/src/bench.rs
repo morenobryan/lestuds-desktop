@@ -2,10 +2,13 @@
 
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
+use lestuds_core::ExtractionStatus;
 use lestuds_desktop::BenchRow;
 
 use crate::{action_button, Shell};
 
+// Rendering the bench is a single declarative view; splitting it would scatter
+// the row/toolbar layout without adding a reusable abstraction.
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let selected = shell.controller.selected_bench_id();
@@ -42,8 +45,14 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .est_minutes
             .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
         let section = row.section_name.unwrap_or_else(|| "—".to_owned());
+        let extraction = match (row.extraction.status, row.extraction.retrying) {
+            (ExtractionStatus::Pending, true) => " · retrying",
+            (ExtractionStatus::Pending, false) => " · extracting",
+            (ExtractionStatus::Failed, _) => " · failed",
+            _ => "",
+        };
         let meta = format!(
-            "{:?} · {estimate} · {settled} · {progress}",
+            "{:?} · {estimate} · {settled} · {progress}{extraction}",
             row.medium,
             settled = section,
         );
