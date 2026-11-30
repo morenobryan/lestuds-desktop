@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "lestuds",
+  "version": "0.1.0",
+  "description": "Save the page you are reading to your local lestuds library.",
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "action": {
+    "default_title": "Save to lestuds",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "save-page": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Save the current page to lestuds"
+    }
+  }
+}

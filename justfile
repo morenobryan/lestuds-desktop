@@ -13,6 +13,10 @@ test:
 deny:
     cargo deny check
 
+# Chrome extension units; pure modules with Node's built-in test runner.
+extension-test:
+    node --test extension/tests
+
 # The acceptance path through the real binary over a loopback server.
 e2e:
     cargo test -p lestuds-cli --test e2e
@@ -25,5 +29,5 @@ machete:
 coverage:
     cargo llvm-cov -p lestuds-core --fail-under-lines 90
 
-# The milestone bar: formatting, lints, tests, deny, acceptance, coverage, machete.
-gate: check e2e coverage machete
+# The milestone bar: formatting, lints, tests, deny, extension units, acceptance, coverage, machete.
+gate: check extension-test e2e coverage machete

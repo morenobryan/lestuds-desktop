@@ -14,7 +14,8 @@ background, triage it from the inbox, pick it on the moment-aware bench, read it
 offline, save progress and finish it. Section focus controls, full lane
 management and reordering, batch triage, the search palette, richer reader
 settings, and the book/video/paper/project desktop interfaces belong to M2's
-second slice. The API, extension and AI commands remain out of scope.
+second slice. M3 adds the local API and the Chrome extension; AI commands remain
+out of scope.
 
 
 ## Build and install
@@ -81,6 +82,49 @@ The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
 
 
+## Chrome extension (M3)
+
+The extension saves the page you are looking at into the same local library. It
+uses only the loopback API, never syncs over the network, and never extracts or
+stores article text; it sends the canonical URL, title, byline/site and a video
+duration when the page provides one.
+
+Install it unpacked:
+
+1. Run `just gate` (or at least `just extension-test`) once so the extension
+   tests are green.
+2. Open `chrome://extensions`, enable **Developer mode**, choose **Load
+   unpacked**, and select the repository's `extension/` directory.
+3. Pin **lestuds** to the toolbar.
+
+Pair and save:
+
+1. Start the desktop app (`cargo run --locked -p lestuds-desktop`) so its local
+   API and approval prompt are running. Pairing is only available while the app
+   is open; headless `lestuds serve` serves existing clients but cannot approve a
+   new one.
+2. Click the lestuds toolbar button, leave the port at `8765` unless you changed
+   it in the app's Settings, and choose **Connect**.
+3. Approve the exact `chrome-extension://…` origin in the app prompt.
+4. On a page, use **Save to Inbox**, pick a section in the dropdown to file
+   directly, or press `Cmd+Shift+L` on macOS (`Ctrl+Shift+L` elsewhere) without
+   opening the popup. Right-click a link and choose **Save link to lestuds** to
+   save the link target.
+5. A duplicate keeps the existing item and shows its id; the shortcut reports
+   success/failure with the toolbar badge.
+
+The port note: the API always binds `127.0.0.1` (never a LAN interface). The
+manifest grants host access to `http://127.0.0.1/*` and `http://localhost/*` so a
+non-default port still works; the paired `api_url` stores the actual port. If the
+port changes, pair again.
+
+Rotating or revoking access: **Settings → Connection** can rotate the token or
+remove a paired origin. Rotation invalidates every client, and removing the
+Chrome origin makes its requests fail with `403` until it pairs again. The
+extension stores the token and `api_url` only in `chrome.storage.local`; a
+rejected token clears them and the popup shows **Re-pair**.
+
+
 ## Command surface
 
 | Command | What it does |
@@ -117,7 +161,8 @@ holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
 ## Quality gate
 
 The milestone bar is `just gate`, which runs formatting, clippy, the full test
-suite, `cargo deny`, the end-to-end acceptance test, core coverage (≥ 90% lines
+suite, `cargo deny`, the Chrome extension units (`just extension-test`),
+the end-to-end acceptance test, core coverage (≥ 90% lines
 for `lestuds-core`), and `cargo machete`:
 
 ```console
