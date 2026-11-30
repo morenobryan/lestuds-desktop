@@ -37,7 +37,7 @@ struct CreatePairResponse {
     status: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct PollPairResponse {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,7 +136,7 @@ fn pairing_unavailable() -> Response {
 fn origin_not_allowed() -> Response {
     ApiError::forbidden(
         "origin_not_allowed",
-        "origin is not a paired chrome extension",
+        "origin must be a chrome-extension:// origin",
     )
     .into_response()
 }

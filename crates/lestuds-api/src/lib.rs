@@ -1,9 +1,11 @@
 //! The lestuds local API: a loopback HTTP contract over the shared store.
 //!
-//! The server binds `127.0.0.1` only and serves versioned JSON under `/api/v1`. Only
-//! `GET /api/v1/health` is public; every other route requires a bearer token. CORS is
-//! restricted to paired `chrome-extension://` origins, so a normal web page cannot read
-//! or mutate the API even though it can reach loopback.
+//! The server binds `127.0.0.1` only and serves versioned JSON under `/api/v1`. Health
+//! and the pairing routes are outside bearer auth; the pairing routes additionally
+//! require an exact `chrome-extension://` origin and JSON. Every other route requires a
+//! bearer token. CORS is restricted to paired `chrome-extension://` origins, except for
+//! the two pairing routes, so a normal web page cannot read or mutate the API even
+//! though it can reach loopback.
 //!
 //! [`start`] binds the listener before returning, runs the server on a background
 //! runtime, and yields an [`ApiHandle`] whose [`ApiHandle::shutdown`] stops it cleanly.
@@ -56,15 +58,20 @@ const HEALTH_PATH: &str = "/api/v1/health";
 /// The pairing request collection.
 pub(crate) const PAIR_REQUESTS_PATH: &str = "/api/v1/pair/requests";
 
-/// Prefix shared by pairing routes, including polling one request.
-pub(crate) const PAIR_PREFIX: &str = "/api/v1/pair/";
+/// Prefix shared by the poll route, including its single id segment.
+pub(crate) const PAIR_REQUEST_PREFIX: &str = "/api/v1/pair/requests/";
 
-/// Whether `path` is a pairing route.
+/// Whether `path` is one of the two exact pairing routes.
 ///
 /// These routes are outside bearer auth and get their own CORS rule: any valid
-/// extension origin may reach them, while normal routes stay paired-only.
+/// extension origin may reach them, while normal routes stay paired-only. The
+/// exemption deliberately does not cover unknown paths under the pair prefix.
 pub(crate) fn is_pair_path(path: &str) -> bool {
-    path == PAIR_REQUESTS_PATH || path.starts_with(PAIR_PREFIX)
+    if path == PAIR_REQUESTS_PATH {
+        return true;
+    }
+    path.strip_prefix(PAIR_REQUEST_PREFIX)
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// Whether `path` may be served without a bearer token.

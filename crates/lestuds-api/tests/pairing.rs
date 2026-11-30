@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lestuds_api::{
-    start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, PairPrompt, PairingManager,
+    start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, PairPrompt, PairingError, PairingManager,
 };
 use lestuds_store::config::{Config, Token};
 use lestuds_store::Store;
@@ -65,6 +65,10 @@ impl TestApi {
 }
 
 fn start_api(mode: ApiMode) -> TestApi {
+    start_api_with_window(mode, None)
+}
+
+fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
     let home = tempfile::tempdir().expect("tempdir");
     let config = Config::load(home.path()).expect("config");
     let token = Token::load_or_create(home.path()).expect("token");
@@ -77,11 +81,24 @@ fn start_api(mode: ApiMode) -> TestApi {
     let token = Arc::new(RwLock::new(token));
 
     let pairing = match mode {
-        ApiMode::Desktop => Some(PairingManager::new(
-            home.path().to_path_buf(),
-            Arc::clone(&config),
-            Arc::clone(&token),
-            "http://127.0.0.1:0",
+        ApiMode::Desktop => Some(window.map_or_else(
+            || {
+                PairingManager::new(
+                    home.path().to_path_buf(),
+                    Arc::clone(&config),
+                    Arc::clone(&token),
+                    "http://127.0.0.1:0",
+                )
+            },
+            |window| {
+                PairingManager::with_window(
+                    home.path().to_path_buf(),
+                    Arc::clone(&config),
+                    Arc::clone(&token),
+                    "http://127.0.0.1:0",
+                    window,
+                )
+            },
         )),
         ApiMode::Headless => None,
     };
@@ -330,6 +347,51 @@ fn pair_route_preflight_is_exempt_but_normal_routes_stay_paired_only() {
 }
 
 #[test]
+fn only_the_exact_pair_paths_are_exempt_from_paired_cors() {
+    let api = start_api(ApiMode::Desktop);
+    let extra = format!("http://{}{PAIR_REQUESTS}/one/extra", api.handle.addr);
+    let response = agent()
+        .options(&extra)
+        .header("Origin", EXTENSION_A)
+        .header("Access-Control-Request-Method", "GET")
+        .call()
+        .expect("non-pair preflight");
+    assert_eq!(
+        response.status().as_u16(),
+        403,
+        "only the two contract paths may use the pair CORS exemption"
+    );
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+}
+
+#[test]
+fn pair_route_rejection_copy_names_the_required_scheme() {
+    let api = start_api(ApiMode::Desktop);
+    let response = agent()
+        .post(format!("http://{}{PAIR_REQUESTS}", api.handle.addr))
+        .header("Origin", WEB_ORIGIN)
+        .header("Content-Type", "application/json")
+        .send(serde_json::json!({ "client_name": CLIENT_NAME }).to_string())
+        .expect("web pair request");
+    let body = read_json(response);
+    let message = body
+        .pointer("/error/message")
+        .and_then(serde_json::Value::as_str)
+        .expect("error message");
+    assert!(
+        message.contains("chrome-extension://"),
+        "the rejection must name the required origin scheme: {message}"
+    );
+    assert!(
+        !message.contains("paired chrome extension"),
+        "pair routes are for unpaired extensions too: {message}"
+    );
+}
+
+#[test]
 fn a_second_request_inside_the_cooldown_is_rate_limited() {
     let api = start_api(ApiMode::Desktop);
     create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
@@ -356,7 +418,7 @@ fn polling_from_a_different_origin_is_not_found() {
 }
 
 #[test]
-fn approval_persists_the_origin_and_delivers_the_token_once() {
+fn approval_persists_the_origin_and_redelivers_the_token() {
     let api = start_api(ApiMode::Desktop);
     let mut updates = api.pairing().subscribe();
     let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
@@ -405,11 +467,33 @@ fn approval_persists_the_origin_and_delivers_the_token_once() {
 
     let response = poll_pair(&api.handle, EXTENSION_A, &id);
     let again = read_json(response);
-    assert_eq!(again["status"], "approved");
-    assert!(
-        again.get("token").is_none(),
-        "the token may only be delivered once"
+    assert_eq!(
+        again,
+        serde_json::json!({
+            "status": "approved",
+            "token": api.token,
+            "api_url": api.base(),
+        }),
+        "an approved poll is idempotent inside the 120 s window"
     );
+}
+
+#[test]
+fn an_expired_request_polls_410_and_approval_leaves_no_origin() {
+    let api = start_api_with_window(ApiMode::Desktop, Some(Duration::from_millis(200)));
+    let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
+    let id = created["id"].as_str().expect("request id");
+    std::thread::sleep(Duration::from_millis(350));
+
+    let response = poll_pair(&api.handle, EXTENSION_A, id);
+    assert_eq!(response.status().as_u16(), 410);
+    assert_eq!(error_code(&read_json(response)), "pair_expired");
+
+    let error = block_on(api.pairing().approve(id, OffsetDateTime::now_utc()))
+        .expect_err("an expired request cannot be approved");
+    assert!(matches!(error, PairingError::Expired), "error: {error:?}");
+    let stored = Config::load(api.home.path()).expect("reload config");
+    assert_eq!(stored.paired_origins, Vec::<String>::new());
 }
 
 #[test]
@@ -506,6 +590,16 @@ fn client_names_are_length_capped_and_never_echoed_with_a_token() {
         "client name length must be capped: {}",
         pending[0].client_name.len()
     );
+}
+
+#[test]
+fn client_names_strip_control_and_bidi_characters() {
+    let api = start_api(ApiMode::Desktop);
+    create_pair(&api.handle, EXTENSION_A, " \u{202e}Chrome\u{200b}\n");
+
+    let pending = api.pairing().pending();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].client_name, "Chrome");
 }
 
 #[test]

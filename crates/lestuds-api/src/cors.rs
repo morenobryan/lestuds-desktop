@@ -42,7 +42,7 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
         } else {
             ApiError::forbidden(
                 "origin_not_allowed",
-                "origin is not a paired chrome extension",
+                "origin must be a chrome-extension:// origin",
             )
             .into_response()
         };

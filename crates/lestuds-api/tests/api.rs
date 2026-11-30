@@ -581,19 +581,18 @@ fn paired_origin_keeps_cors_headers_on_auth_errors() {
 }
 
 #[test]
-fn pair_routes_are_outside_bearer_auth() {
-    let (_home, handle, token) = start_api();
+fn pair_routes_bypass_bearer_auth_in_a_no_pairing_fixture() {
+    let (_home, handle, _token) = start_api();
     let response = agent()
         .post(format!("{}/api/v1/pair/requests", base(&handle)))
         .header("Origin", PAIRED_ORIGIN)
         .header("Content-Type", "application/json")
-        .header("Authorization", bearer(&token))
         .send(serde_json::json!({ "client_name": "lestuds for Chrome" }).to_string())
         .expect("pair request");
     assert_eq!(
         response.status(),
         503,
-        "this fixture hosts the API without a pairing manager"
+        "a token-free pair request must reach the route, not fail auth"
     );
     assert_eq!(error_code(&read_json(response)), "pairing_unavailable");
 }

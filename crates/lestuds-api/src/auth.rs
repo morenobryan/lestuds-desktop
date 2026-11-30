@@ -1,4 +1,4 @@
-//! Bearer-token authentication for every route except the public health probe.
+//! Bearer-token authentication for every route except health and pairing.
 
 use axum::{
     extract::{Request, State},
@@ -11,9 +11,10 @@ use crate::{error::ApiError, is_public_path, state::AppState};
 
 /// Require `Authorization: Bearer <token>` for non-public routes.
 ///
-/// A missing or malformed credential is `401`; a well-formed but wrong token is `403`.
-/// The comparison itself is constant-time and reads the live shared token so rotation
-/// takes effect on the next request.
+/// Health and the exact pairing routes bypass this middleware; pair handlers enforce
+/// the extension origin themselves. A missing or malformed credential is `401`; a
+/// well-formed but wrong token is `403`. The comparison itself is constant-time and
+/// reads the live shared token so rotation takes effect on the next request.
 pub async fn require_bearer(
     State(state): State<AppState>,
     request: Request,

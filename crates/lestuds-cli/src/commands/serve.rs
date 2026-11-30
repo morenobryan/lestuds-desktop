@@ -53,6 +53,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         "lestuds serve listening on http://{} (token in the data directory)",
         api.addr
     );
+    println!("pairing is unavailable in serve mode; start the lestuds app to pair an extension");
 
     let worker = ExtractionWorker::start(
         store,

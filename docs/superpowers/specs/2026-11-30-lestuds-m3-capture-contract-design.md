@@ -91,7 +91,10 @@ request and it cannot be forged by a web page.
    prompt shows the origin; approval is explicit.
 4. Allow adds the origin to `paired_origins`, marks the request `approved`, and the
    extension’s poll (`GET /api/v1/pair/requests/{id}`, same Origin) returns
-   `{"status":"approved","token":…,"api_url":…}`. Deny and expiry return their status.
+   `{"status":"approved","token":…,"api_url":…}`. Approved polling is idempotent: every
+   poll from the same Origin inside the request’s 120-second lifetime re-delivers the token
+   and `api_url`, so a lost response does not force re-pairing. The request expires after
+   120 seconds. Deny and expiry return their status.
 5. The extension stores the token in `chrome.storage.local` (never sync). The app’s settings
    list paired origins with a Remove action; removing an origin makes its requests 403 until
    it pairs again. Token rotation invalidates every client.
@@ -105,6 +108,7 @@ Pairing responses are explicit so the popup can name the next action:
 - `503 pairing_unavailable` — lestuds is running headless; start the app.
 - `200 {"status":"pending"}` — waiting for the approval prompt.
 - `200 {"status":"approved","token":…,"api_url":…}` — approved; the extension stores both.
+  Repeated polls inside the 120 s window return the same values.
 - `200 {"status":"denied"}` — the user declined; show Re-pair, do not retry automatically.
 - `410 pair_expired` — the 120 s window elapsed; start a new request.
 - `404` — unknown id or a different Origin; treat as unpaired.

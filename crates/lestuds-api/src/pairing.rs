@@ -37,6 +37,9 @@ pub const MAX_CLIENT_NAME_BYTES: usize = 64;
 /// How long decided or expired requests remain pollable before being forgotten.
 const DECIDED_RETENTION: Duration = Duration::from_secs(600);
 
+/// How long an approval may stay in flight before it is offered again.
+const APPROVING_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The only origin scheme a browser extension may pair from.
 const EXTENSION_PREFIX: &str = "chrome-extension://";
 
@@ -81,15 +84,16 @@ pub struct PairRequestCreated {
 
 /// The externally visible result of polling a pairing request.
 ///
-/// The token is only present on the first successful poll after approval, and the
-/// type deliberately does not implement `Debug` so it cannot be logged accidentally.
+/// The token is re-delivered on every poll while the approved request remains inside
+/// its pairing window, so a lost poll response does not force the user to pair again.
+/// The type deliberately does not implement `Debug` so it cannot be logged accidentally.
 #[derive(Clone, PartialEq, Eq)]
 pub enum PairPoll {
     /// Waiting for the user to decide.
     Pending,
-    /// Approved; `token` is `Some` only on the first delivery.
+    /// Approved; the token is valid until the request expires.
     Approved {
-        /// The bearer token, delivered exactly once.
+        /// The bearer token, re-delivered idempotently during the window.
         token: Option<String>,
         /// The base URL the extension should store.
         api_url: String,
@@ -117,6 +121,7 @@ struct RequestRecord {
     expires_at: OffsetDateTime,
     status: RequestStatus,
     token: Option<String>,
+    approving_since: Option<OffsetDateTime>,
 }
 
 struct Inner {
@@ -166,6 +171,8 @@ pub struct PairingManager {
     token: Arc<RwLock<Token>>,
     api_url: Arc<Mutex<String>>,
     updates: watch::Sender<u64>,
+    config_lock: Arc<tokio::sync::Mutex<()>>,
+    window: Duration,
 }
 
 impl PairingManager {
@@ -176,6 +183,21 @@ impl PairingManager {
         config: Arc<RwLock<Config>>,
         token: Arc<RwLock<Token>>,
         api_url: impl Into<String>,
+    ) -> Self {
+        Self::with_window(home, config, token, api_url, PAIRING_WINDOW)
+    }
+
+    /// Create a manager with a custom request lifetime.
+    ///
+    /// Production uses [`PAIRING_WINDOW`]; tests use a short window to exercise the
+    /// `410 pair_expired` HTTP path without sleeping for two minutes.
+    #[must_use]
+    pub fn with_window(
+        home: PathBuf,
+        config: Arc<RwLock<Config>>,
+        token: Arc<RwLock<Token>>,
+        api_url: impl Into<String>,
+        window: Duration,
     ) -> Self {
         let (updates, _receiver) = watch::channel(0);
         Self {
@@ -189,7 +211,18 @@ impl PairingManager {
             token,
             api_url: Arc::new(Mutex::new(api_url.into())),
             updates,
+            config_lock: Arc::new(tokio::sync::Mutex::new(())),
+            window,
         }
+    }
+
+    /// The lock that serializes read-modify-write changes to the shared configuration.
+    ///
+    /// Pairing holds it across its config read, save and live commit. Future settings
+    /// edits must take the same lock so concurrent approvals cannot be lost.
+    #[must_use]
+    pub fn config_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.config_lock)
     }
 
     /// Replace the advertised base URL after the listener has bound its real port.
@@ -265,7 +298,7 @@ impl PairingManager {
             }
 
             let id = JobId::new().to_string();
-            let expires_at = now + PAIRING_WINDOW;
+            let expires_at = now + self.window;
             inner.requests.push(RequestRecord {
                 id: id.clone(),
                 origin: origin.to_owned(),
@@ -274,6 +307,7 @@ impl PairingManager {
                 expires_at,
                 status: RequestStatus::Pending,
                 token: None,
+                approving_since: None,
             });
             inner.last_request.insert(origin.to_owned(), now);
             drop(inner);
@@ -317,10 +351,18 @@ impl PairingManager {
                 }
             }
             RequestStatus::Approving => Ok(PairPoll::Pending),
-            RequestStatus::Approved => Ok(PairPoll::Approved {
-                token: request.token.take(),
-                api_url,
-            }),
+            RequestStatus::Approved => {
+                if now >= request.expires_at {
+                    request.status = RequestStatus::Expired;
+                    request.token = None;
+                    Ok(PairPoll::Expired)
+                } else {
+                    Ok(PairPoll::Approved {
+                        token: request.token.clone(),
+                        api_url,
+                    })
+                }
+            }
             RequestStatus::Denied => Ok(PairPoll::Denied),
             RequestStatus::Expired => Ok(PairPoll::Expired),
         };
@@ -348,9 +390,11 @@ impl PairingManager {
                     if now >= request.expires_at {
                         request.status = RequestStatus::Expired;
                         request.token = None;
+                        request.approving_since = None;
                         return Err(PairingError::Expired);
                     }
                     request.status = RequestStatus::Approving;
+                    request.approving_since = Some(now);
                     request.origin.clone()
                 }
                 RequestStatus::Expired => return Err(PairingError::Expired),
@@ -362,6 +406,7 @@ impl PairingManager {
             origin
         };
 
+        let config_guard = self.config_lock.lock().await;
         let mut updated = self.config.read().await.clone();
         if !updated
             .paired_origins
@@ -371,11 +416,13 @@ impl PairingManager {
             updated.paired_origins.push(origin);
         }
         if let Err(error) = updated.save(&self.home) {
+            drop(config_guard);
             self.restore_pending(id);
             self.bump();
             return Err(PairingError::Save(error));
         }
         *self.config.write().await = updated;
+        drop(config_guard);
 
         let token = self.token.read().await.expose().to_owned();
         {
@@ -384,6 +431,7 @@ impl PairingManager {
                 if request.status == RequestStatus::Approving {
                     request.status = RequestStatus::Approved;
                     request.token = Some(token);
+                    request.approving_since = None;
                 }
             }
             drop(inner);
@@ -410,10 +458,12 @@ impl PairingManager {
                     if now >= request.expires_at {
                         request.status = RequestStatus::Expired;
                         request.token = None;
+                        request.approving_since = None;
                         return Err(PairingError::Expired);
                     }
                     request.status = RequestStatus::Denied;
                     request.token = None;
+                    request.approving_since = None;
                 }
                 RequestStatus::Expired => return Err(PairingError::Expired),
                 RequestStatus::Approving | RequestStatus::Approved | RequestStatus::Denied => {
@@ -431,6 +481,7 @@ impl PairingManager {
         if let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) {
             if request.status == RequestStatus::Approving {
                 request.status = RequestStatus::Pending;
+                request.approving_since = None;
             }
         }
         drop(inner);
@@ -452,9 +503,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn cleanup(inner: &mut Inner, now: OffsetDateTime) {
     for request in &mut inner.requests {
-        if request.status == RequestStatus::Pending && now >= request.expires_at {
+        let expired = now >= request.expires_at;
+        if expired
+            && matches!(
+                request.status,
+                RequestStatus::Pending | RequestStatus::Approved
+            )
+        {
             request.status = RequestStatus::Expired;
             request.token = None;
+            request.approving_since = None;
+        }
+        if request.status == RequestStatus::Approving {
+            if let Some(since) = request.approving_since {
+                if now >= since + APPROVING_TIMEOUT {
+                    request.status = if expired {
+                        RequestStatus::Expired
+                    } else {
+                        RequestStatus::Pending
+                    };
+                    request.token = None;
+                    request.approving_since = None;
+                }
+            }
         }
     }
     inner.retain_recent(now);
@@ -471,7 +542,11 @@ impl Inner {
 }
 
 fn capped_client_name(client_name: &str) -> String {
-    let trimmed = client_name.trim();
+    let filtered: String = client_name
+        .chars()
+        .filter(|character| !is_disallowed_name_char(*character))
+        .collect();
+    let trimmed = filtered.trim();
     let chosen = if trimmed.is_empty() {
         "Chrome extension"
     } else {
@@ -485,6 +560,20 @@ fn capped_client_name(client_name: &str) -> String {
         end -= 1;
     }
     chosen.get(..end).unwrap_or_default().to_owned()
+}
+
+/// Strip control characters, bidi overrides, zero-width joiners and BOMs so a client
+/// name cannot visually reorder or hide the origin shown next to it.
+const fn is_disallowed_name_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+        )
 }
 
 #[cfg(test)]
@@ -504,12 +593,14 @@ mod tests {
         home: tempfile::TempDir,
         manager: PairingManager,
         config: Arc<RwLock<Config>>,
+        token: String,
     }
 
     fn fixture() -> Fixture {
         let home = tempfile::tempdir().expect("tempdir");
         let config = Config::load(home.path()).expect("config");
         let token = Token::load_or_create(home.path()).expect("token");
+        let token_value = token.expose().to_string();
         let config = Arc::new(RwLock::new(config));
         let manager = PairingManager::new(
             home.path().to_path_buf(),
@@ -521,6 +612,7 @@ mod tests {
             home,
             manager,
             config,
+            token: token_value,
         }
     }
 
@@ -702,5 +794,168 @@ mod tests {
         let debug = format!("{pending:?}");
         assert!(!debug.contains("token"));
         assert!(created.expires_at > now);
+    }
+
+    #[tokio::test]
+    async fn approved_polls_redeliver_the_token_until_the_request_expires() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+        fixture
+            .manager
+            .approve(&created.id, now)
+            .await
+            .expect("approve");
+
+        for offset in [60, 119] {
+            match fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(offset))
+                .expect("approved poll")
+            {
+                PairPoll::Approved {
+                    token: Some(token),
+                    api_url,
+                } => {
+                    assert_eq!(token, fixture.token, "the token must be re-delivered");
+                    assert_eq!(api_url, "http://127.0.0.1:8765");
+                }
+                _ => panic!("approved poll at {offset}s must carry the token"),
+            }
+        }
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(121))
+                .expect("expired poll"),
+            PairPoll::Expired
+        ));
+    }
+
+    #[tokio::test]
+    async fn approve_after_expiry_returns_expired_and_leaves_no_origin() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+
+        let error = fixture
+            .manager
+            .approve(&created.id, now + Duration::from_secs(121))
+            .await
+            .expect_err("expired approval");
+        assert!(matches!(error, PairingError::Expired));
+        assert_eq!(
+            fixture.config.try_read().expect("config").paired_origins,
+            Vec::<String>::new()
+        );
+        let stored = Config::load(fixture.home.path()).expect("reload config");
+        assert_eq!(stored.paired_origins, Vec::<String>::new());
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(122))
+                .expect("expired poll"),
+            PairPoll::Expired
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_already_decided_request_cannot_be_approved_again() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let denied = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create denied");
+        fixture.manager.deny(&denied.id, now).expect("deny");
+        assert!(matches!(
+            fixture.manager.approve(&denied.id, now).await,
+            Err(PairingError::NotPending)
+        ));
+
+        let approved = fixture
+            .manager
+            .request(OTHER, "Chrome", now)
+            .expect("create approved");
+        fixture
+            .manager
+            .approve(&approved.id, now)
+            .await
+            .expect("approve");
+        assert!(matches!(
+            fixture.manager.approve(&approved.id, now).await,
+            Err(PairingError::NotPending)
+        ));
+    }
+
+    #[tokio::test]
+    async fn concurrent_approvals_keep_both_origins_in_the_live_and_saved_config() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let first = fixture
+            .manager
+            .request(ORIGIN, "First", now)
+            .expect("first request");
+        let second = fixture
+            .manager
+            .request(OTHER, "Second", now)
+            .expect("second request");
+
+        let (first_result, second_result) = tokio::join!(
+            fixture.manager.approve(&first.id, now),
+            fixture.manager.approve(&second.id, now),
+        );
+        first_result.expect("first approval");
+        second_result.expect("second approval");
+
+        let live = fixture
+            .config
+            .try_read()
+            .expect("config")
+            .paired_origins
+            .clone();
+        assert!(live.iter().any(|origin| origin == ORIGIN), "live: {live:?}");
+        assert!(live.iter().any(|origin| origin == OTHER), "live: {live:?}");
+        let stored = Config::load(fixture.home.path()).expect("reload config");
+        assert!(
+            stored.paired_origins.iter().any(|origin| origin == ORIGIN),
+            "saved: {:?}",
+            stored.paired_origins
+        );
+        assert!(
+            stored.paired_origins.iter().any(|origin| origin == OTHER),
+            "saved: {:?}",
+            stored.paired_origins
+        );
+    }
+
+    #[test]
+    fn a_stuck_approving_request_returns_to_pending() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let id = "stuck-request";
+        {
+            let mut inner = lock(&fixture.manager.inner);
+            inner.requests.push(RequestRecord {
+                id: id.to_owned(),
+                origin: ORIGIN.to_owned(),
+                client_name: "Chrome".to_owned(),
+                created_at: now,
+                expires_at: now + PAIRING_WINDOW,
+                status: RequestStatus::Approving,
+                token: None,
+                approving_since: Some(now - APPROVING_TIMEOUT - Duration::from_secs(1)),
+            });
+        }
+
+        let pending = fixture.manager.pending();
+        assert_eq!(pending.len(), 1, "a stalled approval must be retryable");
+        assert_eq!(pending[0].id, id);
     }
 }
