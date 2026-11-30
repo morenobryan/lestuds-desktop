@@ -9,7 +9,7 @@
 )]
 
 use lestuds_core::{
-    ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind,
+    ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind, UuidGen,
 };
 use lestuds_store::{InsertOutcome, ItemFilter, Store, StoreError};
 use rusqlite::Connection;
@@ -95,6 +95,50 @@ fn duplicate_url_key_returns_existing_id() {
     // Only one row was ever written.
     let listed = store.list_items(&ItemFilter::default()).expect("list");
     assert_eq!(listed.items.len(), 1);
+}
+
+#[test]
+fn named_capture_creates_the_section_only_after_a_successful_insert() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    let mut item = make_item(ItemId::new(), now);
+    item.url = Some("https://example.com/named".to_string());
+    item.medium = Medium::Article;
+    let (outcome, section) = store
+        .insert_capture_in_named_section(&item, "Named", false, &UuidGen, now)
+        .expect("named capture");
+    assert_eq!(outcome, InsertOutcome::Created);
+    let section = section.expect("created section");
+    assert_eq!(section.name, "Named");
+    let saved = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(saved.section_id, Some(section.id));
+    assert_eq!(saved.state, ItemState::Queued);
+
+    let mut duplicate = make_item(ItemId::new(), now);
+    duplicate.url = Some("https://example.com/named?utm_source=mail".to_string());
+    duplicate.medium = Medium::Article;
+    let (outcome, section) = store
+        .insert_capture_in_named_section(&duplicate, "Never", true, &UuidGen, now)
+        .expect("duplicate");
+    assert_eq!(outcome, InsertOutcome::Duplicate(item.id));
+    assert!(section.is_none());
+    let sections = store.list_sections().expect("sections");
+    assert_eq!(sections.len(), 1, "a duplicate creates no section");
+    assert_eq!(sections[0].name, "Named");
+
+    let mut invalid = make_item(ItemId::new(), now);
+    invalid.url = Some("not a url".to_string());
+    invalid.medium = Medium::Article;
+    let error = store
+        .insert_capture_in_named_section(&invalid, "Also Never", false, &UuidGen, now)
+        .expect_err("invalid url");
+    assert!(matches!(error, StoreError::InvalidUrl(_)));
+    assert_eq!(
+        store.list_sections().expect("sections").len(),
+        1,
+        "an invalid URL creates no section"
+    );
 }
 
 #[test]

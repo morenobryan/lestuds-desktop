@@ -192,6 +192,39 @@ fn section_id_of(body: &serde_json::Value) -> SectionId {
         .expect("section id uuid")
 }
 
+fn section_count(handle: &ApiHandle, token: &str) -> usize {
+    read_json(authorized_get(handle, token, "/api/v1/sections"))
+        .as_array()
+        .expect("sections array")
+        .len()
+}
+
+fn assert_no_event(receiver: &mut broadcast::Receiver<ChangeEvent>) {
+    assert!(
+        matches!(
+            receiver.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ),
+        "the failed capture must not emit a change event"
+    );
+}
+
+fn authorized_post_raw(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    content_type: Option<&str>,
+    body: &str,
+) -> ureq::http::Response<ureq::Body> {
+    let mut request = agent()
+        .post(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token));
+    if let Some(content_type) = content_type {
+        request = request.header("Content-Type", content_type);
+    }
+    request.send(body).expect("authorized raw post")
+}
+
 #[test]
 fn binds_an_ephemeral_loopback_address() {
     let (_home, handle, _token) = start_api();
@@ -929,6 +962,105 @@ fn capture_persists_metadata_and_files_at_the_lane_tail() {
 }
 
 #[test]
+fn invalid_named_capture_creates_no_section_and_emits_nothing() {
+    let (_home, handle, token) = start_api();
+    let mut receiver = handle.events.subscribe();
+
+    let (status, error) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "not a url",
+            "title": "Bad URL",
+            "section_name": "Never Created",
+        }),
+    );
+
+    assert_eq!(status, 400);
+    assert_eq!(error_code(&error), "invalid_url");
+    assert_eq!(
+        section_count(&handle, &token),
+        0,
+        "validation failure must not create the named section"
+    );
+    assert_no_event(&mut receiver);
+}
+
+#[test]
+fn duplicate_named_capture_creates_no_section_and_emits_nothing() {
+    let (_home, handle, token) = start_api();
+    let (status, _first) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/named-duplicate",
+            "title": "Original",
+        }),
+    );
+    assert_eq!(status, 201);
+    let mut receiver = handle.events.subscribe();
+    let before = section_count(&handle, &token);
+
+    let (status, error) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://Example.com/named-duplicate/?utm_source=mail#top",
+            "title": "Duplicate",
+            "section_name": "Never Created",
+        }),
+    );
+
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&error), "duplicate");
+    assert_eq!(
+        section_count(&handle, &token),
+        before,
+        "a duplicate must not create the named section"
+    );
+    assert_no_event(&mut receiver);
+}
+
+#[test]
+fn successful_named_capture_creates_one_section_and_emits_capture() {
+    let (_home, handle, token) = start_api();
+    let mut receiver = handle.events.subscribe();
+
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/named-success",
+            "title": "Named success",
+            "section_name": "Named Lane",
+        }),
+    );
+
+    assert_eq!(status, 201);
+    assert_eq!(item["state"], "queued");
+    assert_eq!(
+        section_count(&handle, &token),
+        1,
+        "the successful capture creates exactly one section"
+    );
+    let created = item["section_id"].as_str().expect("section id");
+    let listed = read_json(authorized_get(&handle, &token, "/api/v1/sections"));
+    assert!(listed
+        .as_array()
+        .expect("sections")
+        .iter()
+        .any(|section| section["name"] == "Named Lane" && section["id"] == created));
+
+    let event = receiver.blocking_recv().expect("capture event");
+    assert_eq!(event.kind, ChangeKind::Captured);
+    assert_eq!(event.item_id, Some(item_id_of(&item)));
+}
+
+#[test]
 fn captures_land_in_the_inbox_unless_auto_file_defaults_apply() {
     let (_home, handle, token) = start_api();
     let (status, item) = capture_item(
@@ -992,6 +1124,84 @@ fn captures_land_in_the_inbox_unless_auto_file_defaults_apply() {
         reloaded.default_section_id, None,
         "a stale default is cleared"
     );
+}
+
+#[test]
+fn explicit_capture_updates_the_auto_file_default_for_later_captures() {
+    let (home, handle, token) = start_api_custom(|config, _store| {
+        config.auto_file_captures = true;
+    });
+
+    let (status, first) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/explicit-default",
+            "title": "Explicit lane",
+            "section_name": "Last Used",
+        }),
+    );
+    assert_eq!(status, 201);
+    let section: SectionId = first["section_id"]
+        .as_str()
+        .expect("section id")
+        .parse()
+        .expect("section uuid");
+    let saved = Config::load(home.path()).expect("config");
+    assert_eq!(
+        saved.default_section_id,
+        Some(section),
+        "a successful explicit lane assignment becomes the last-used default"
+    );
+
+    let (status, later) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/auto-after-explicit",
+            "title": "Auto filed",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(later["state"], "queued");
+    assert_eq!(
+        later["section_id"],
+        section.to_string(),
+        "auto-file uses the lane remembered from the explicit capture"
+    );
+}
+
+#[test]
+fn auto_file_off_ignores_a_configured_default_section() {
+    let lane = Section {
+        id: SectionId::new(),
+        name: "Configured".to_string(),
+        kind: SectionKind::Evergreen,
+        position: 0,
+        is_focus: false,
+    };
+    let expected = lane.id;
+    let (_home, handle, token) = start_api_custom(move |config, store| {
+        store.insert_section(&lane).expect("lane");
+        config.auto_file_captures = false;
+        config.default_section_id = Some(expected);
+    });
+
+    let (status, item) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/auto-off",
+            "title": "Stays in inbox",
+        }),
+    );
+
+    assert_eq!(status, 201);
+    assert_eq!(item["state"], "inbox");
+    assert_eq!(item["section_id"], serde_json::Value::Null);
 }
 
 #[test]
@@ -1130,6 +1340,9 @@ fn force_capture_returns_the_existing_item_and_rearms_a_dead_job() {
     let (state, _) = store.extraction_state(id).expect("state");
     assert_eq!(state, ExtractionStatus::Failed);
 
+    let mut receiver = handle.events.subscribe();
+    let sections_before = section_count(&handle, &token);
+
     let (status, forced) = capture_item(
         &handle,
         &token,
@@ -1137,11 +1350,21 @@ fn force_capture_returns_the_existing_item_and_rearms_a_dead_job() {
         &serde_json::json!({
             "url": "https://example.com/rearm",
             "title": "Rearm me",
+            "section_name": "Never Created",
         }),
     );
     assert_eq!(status, 200);
     assert_eq!(item_id_of(&forced), id);
     assert_eq!(forced["title"], "Rearm me");
+    assert_eq!(forced["section_id"], serde_json::Value::Null);
+    assert_eq!(
+        section_count(&handle, &token),
+        sections_before,
+        "a forced duplicate must not create the named section"
+    );
+    let event = receiver.blocking_recv().expect("forced capture event");
+    assert_eq!(event.kind, ChangeKind::Captured);
+    assert_eq!(event.item_id, Some(id));
     let (state, _) = store.extraction_state(id).expect("state after force");
     assert_eq!(state, ExtractionStatus::Pending);
     let rearmed = store
@@ -1153,8 +1376,8 @@ fn force_capture_returns_the_existing_item_and_rearms_a_dead_job() {
 }
 
 #[test]
-fn concurrent_captures_of_one_url_create_one_row() {
-    let (_home, handle, token) = start_api();
+fn concurrent_captures_of_one_url_create_one_row_and_one_job() {
+    let (home, handle, token) = start_api();
     let url = format!("{}/api/v1/items", base(&handle));
     let body = serde_json::json!({
         "url": "https://example.com/race",
@@ -1192,7 +1415,101 @@ fn concurrent_captures_of_one_url_create_one_row() {
     sorted.sort_unstable();
     assert_eq!(sorted, [201, 409, 409, 409]);
     let page = read_json(authorized_get(&handle, &token, "/api/v1/items"));
-    assert_eq!(page["items"].as_array().expect("items").len(), 1);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    let id = item_id_of(&items[0]);
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let live_jobs: i64 = store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM jobs WHERE item_id = ?1 AND kind = 'extract' \
+                 AND run_after != ?2",
+                [id.to_string(), lestuds_store::DEAD_RUN_AFTER.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .expect("count live extract jobs");
+    assert_eq!(live_jobs, 1, "exactly one live extraction job");
+}
+
+#[test]
+fn malformed_json_and_missing_bodies_use_the_error_envelope() {
+    let (_home, handle, token) = start_api();
+
+    for (path, content_type, body) in [
+        ("/api/v1/items", Some("application/json"), "{"),
+        ("/api/v1/items", Some("application/json"), ""),
+        ("/api/v1/items", None, ""),
+        ("/api/v1/sections", Some("application/json"), "{\"name\":"),
+    ] {
+        let response = authorized_post_raw(&handle, &token, path, content_type, body);
+        assert_eq!(
+            response.status(),
+            400,
+            "body rejection must be a 400 for {path} {content_type:?} {body:?}"
+        );
+        let error = read_json(response);
+        let keys: BTreeSet<&str> = error
+            .as_object()
+            .expect("error envelope")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, BTreeSet::from(["error"]));
+        assert_eq!(error_code(&error), "invalid_json");
+        assert!(error["error"]["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()));
+    }
+}
+
+#[test]
+fn unknown_enum_values_are_400_envelope_errors() {
+    let (_home, handle, token) = start_api();
+
+    let medium = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/unknown-medium",
+            "title": "Unknown medium",
+            "medium": "podcast",
+        }),
+    );
+    assert_eq!(medium.status(), 400);
+    assert_eq!(error_code(&read_json(medium)), "invalid_json");
+
+    let kind = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/sections",
+        &serde_json::json!({ "name": "Weekly", "kind": "weekly" }),
+    );
+    assert_eq!(kind.status(), 400);
+    assert_eq!(error_code(&read_json(kind)), "invalid_json");
+}
+
+#[test]
+fn invalid_query_values_are_400_invalid_query_errors() {
+    let (_home, handle, token) = start_api();
+
+    let limit = authorized_get(&handle, &token, "/api/v1/items?limit=abc");
+    assert_eq!(limit.status(), 400);
+    assert_eq!(error_code(&read_json(limit)), "invalid_query");
+
+    let force = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items?force=maybe",
+        &serde_json::json!({
+            "url": "https://example.com/force-maybe",
+            "title": "Force",
+        }),
+    );
+    assert_eq!(force.status(), 400);
+    assert_eq!(error_code(&read_json(force)), "invalid_query");
 }
 
 #[test]

@@ -7,6 +7,7 @@ use crate::{
     dto::CreateSectionRequest,
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
+    extract::ApiJson,
     state::AppState,
 };
 
@@ -21,7 +22,7 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<Section>>, A
 #[allow(clippy::unused_async)]
 pub async fn create(
     State(state): State<AppState>,
-    Json(request): Json<CreateSectionRequest>,
+    ApiJson(request): ApiJson<CreateSectionRequest>,
 ) -> Result<(StatusCode, Json<Section>), ApiError> {
     let kind = request.kind.unwrap_or(SectionKind::Evergreen);
     let ids = UuidGen;

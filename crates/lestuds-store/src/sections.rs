@@ -175,6 +175,9 @@ pub fn ensure_section_on(
     ids: &dyn IdGen,
 ) -> Result<Section, StoreError> {
     let name_key = section_name_key(name)?;
+    // DEFERRED(M4): archived rows keep their `name_key`, so an archived name is
+    // returned here rather than recreated. M3 has no section archive surface;
+    // revisit name reuse when archiving lands.
     if let Some(existing) = conn
         .query_row(
             "SELECT id, name, kind, position, is_focus \

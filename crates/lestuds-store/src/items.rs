@@ -39,10 +39,24 @@ pub enum InsertOutcome {
     Duplicate(ItemId),
 }
 
+/// How an insert should treat duplicates, lane ordering and named sections.
 #[derive(Clone, Copy)]
-enum InsertMode {
-    Item,
-    Capture { recover_duplicate: bool },
+struct InsertOptions<'a> {
+    /// Captures append at a lane tail and enqueue extraction.
+    capture: bool,
+    /// Re-arm a duplicate's extraction when it has no live job.
+    recover_duplicate: bool,
+    /// When set, find or create the section inside this transaction.
+    named_section: Option<(&'a str, &'a dyn IdGen)>,
+    /// The request instant, used for the extraction job and section creation.
+    now: OffsetDateTime,
+}
+
+/// The internal result of an insert, including a section created in the same
+/// transaction.
+struct InsertResult {
+    outcome: InsertOutcome,
+    section: Option<Section>,
 }
 
 /// An opaque pagination cursor produced by [`Store::list_items`].
@@ -123,7 +137,16 @@ impl Store {
     /// [`StoreError::Sqlite`] if the insert fails (for example when a non-inbox
     /// item has no section, violating the schema's CHECK).
     pub fn insert_item(&self, item: &Item) -> Result<InsertOutcome, StoreError> {
-        self.insert_with_mode(item, InsertMode::Item)
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: false,
+                recover_duplicate: false,
+                named_section: None,
+                now: item.added_at,
+            },
+        )?;
+        Ok(result.outcome)
     }
 
     /// Save a capture at the queued lane tail (if applicable) and enqueue extraction
@@ -138,12 +161,58 @@ impl Store {
         item: &Item,
         recover_duplicate: bool,
     ) -> Result<InsertOutcome, StoreError> {
-        self.insert_with_mode(item, InsertMode::Capture { recover_duplicate })
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: true,
+                recover_duplicate,
+                named_section: None,
+                now: item.added_at,
+            },
+        )?;
+        Ok(result.outcome)
     }
 
-    // The writer lock spans the duplicate check, lane allocation and insert.
+    /// Save a capture into the named section, creating that section only after the
+    /// duplicate check succeeds.
+    ///
+    /// Everything runs in the same immediate capture transaction: a canonical-URL
+    /// duplicate (or an invalid section name) leaves the section list untouched.
+    /// On [`InsertOutcome::Created`] the returned section is the lane that was found
+    /// or created; on a duplicate it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
     #[allow(clippy::significant_drop_tightening)]
-    fn insert_with_mode(&self, item: &Item, mode: InsertMode) -> Result<InsertOutcome, StoreError> {
+    pub fn insert_capture_in_named_section(
+        &self,
+        item: &Item,
+        section_name: &str,
+        recover_duplicate: bool,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(InsertOutcome, Option<Section>), StoreError> {
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: true,
+                recover_duplicate,
+                named_section: Some((section_name, ids)),
+                now,
+            },
+        )?;
+        Ok((result.outcome, result.section))
+    }
+
+    // The writer lock spans the duplicate check, section creation, lane allocation
+    // and insert, so a failed or duplicate capture cannot leave a new section.
+    #[allow(clippy::significant_drop_tightening)]
+    fn insert_with_options(
+        &self,
+        item: &Item,
+        options: InsertOptions<'_>,
+    ) -> Result<InsertResult, StoreError> {
         let canonical = item
             .url
             .as_deref()
@@ -155,23 +224,33 @@ impl Store {
 
         if let Some(url) = &canonical {
             if let Some(existing) = find_id_by_url_key(&tx, &url.key)? {
-                if matches!(
-                    mode,
-                    InsertMode::Capture {
-                        recover_duplicate: true
-                    }
-                ) {
+                if options.recover_duplicate {
                     recover_extraction(&tx, existing, item.added_at)?;
                 }
                 tx.commit()?;
-                return Ok(InsertOutcome::Duplicate(existing));
+                return Ok(InsertResult {
+                    outcome: InsertOutcome::Duplicate(existing),
+                    section: None,
+                });
             }
         }
 
-        let priority = match (mode, item.state, item.section_id) {
-            (InsertMode::Capture { .. }, ItemState::Queued, Some(section)) => {
-                append_priority(&tx, section)?
+        // Only a transaction that has passed the duplicate check may create a
+        // section. If this fails, the transaction is dropped without committing.
+        let mut item = item.clone();
+        let section = if let Some((section_name, ids)) = options.named_section {
+            let section = ensure_section_on(&tx, section_name, ids)?;
+            item.section_id = Some(section.id);
+            if item.state == ItemState::Inbox {
+                item.state = ItemState::Queued;
             }
+            Some(section)
+        } else {
+            None
+        };
+
+        let priority = match (options.capture, item.state, item.section_id) {
+            (true, ItemState::Queued, Some(section)) => append_priority(&tx, section)?,
             _ => item.priority,
         };
 
@@ -214,15 +293,18 @@ impl Store {
         // search works before any content is extracted.
         tx.execute(
             "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![item.id.to_string(), item.title.clone()],
+            params![item.id.to_string(), item.title],
         )?;
 
-        if let InsertMode::Capture { .. } = mode {
-            enqueue_job_on(&tx, JobKind::Extract, item.id, item.added_at)?;
+        if options.capture {
+            enqueue_job_on(&tx, JobKind::Extract, item.id, options.now)?;
         }
 
         tx.commit()?;
-        Ok(InsertOutcome::Created)
+        Ok(InsertResult {
+            outcome: InsertOutcome::Created,
+            section,
+        })
     }
 
     /// Return persisted extraction status and whether an extraction retry is pending.

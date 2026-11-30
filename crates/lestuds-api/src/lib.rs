@@ -28,6 +28,7 @@ mod cors;
 mod dto;
 mod error;
 mod events;
+mod extract;
 mod routes;
 mod state;
 

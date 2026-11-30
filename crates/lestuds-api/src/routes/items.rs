@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -20,6 +20,7 @@ use crate::{
     dto::{CaptureRequest, ContentResponse, ForceQuery, ItemPage, SearchHitDto, SearchPage},
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
+    extract::{ApiJson, ApiQuery},
     state::AppState,
 };
 
@@ -44,7 +45,7 @@ pub struct ItemQuery {
 #[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
-    Query(query): Query<ItemQuery>,
+    ApiQuery(query): ApiQuery<ItemQuery>,
 ) -> Result<Response, ApiError> {
     let filter_state = query.state.as_deref().map(parse_state).transpose()?;
     let filter_section = query.section.as_deref().map(parse_section).transpose()?;
@@ -97,6 +98,9 @@ fn search_page(
     filter_section: Option<SectionId>,
     limit: u32,
 ) -> Result<SearchPage, ApiError> {
+    // DEFERRED(M4): filters run over at most MAX_LIMIT bm25 hits, so a filtered
+    // result beyond the first 500 matches can miss hits. A filtered store search
+    // can replace this if search volumes grow.
     let filtered = filter_state.is_some() || filter_section.is_some();
     let fetch_limit = if filtered { MAX_LIMIT } else { limit };
     let hits = state
@@ -133,38 +137,85 @@ fn search_page(
 }
 
 /// `POST /api/v1/items` — capture a URL or create a manual book/project.
-#[allow(clippy::too_many_lines)]
 pub async fn capture(
     State(state): State<AppState>,
-    Query(force): Query<ForceQuery>,
-    Json(request): Json<CaptureRequest>,
+    ApiQuery(force): ApiQuery<ForceQuery>,
+    ApiJson(request): ApiJson<CaptureRequest>,
 ) -> Result<(StatusCode, Json<Item>), ApiError> {
     let now = SystemClock.now();
     let ids = UuidGen;
+    if request.section_id.is_some() && request.section_name.is_some() {
+        return Err(ApiError::bad_request(
+            "invalid_section",
+            "supply either section_id or section_name, not both",
+        ));
+    }
     let explicit_section = request.section_id.is_some() || request.section_name.is_some();
-    let section_id = choose_section(&state, &request, now).await?;
-    let item = build_item(&request, &ids, section_id, now)?;
 
-    match state
+    if let Some(section_name) = request.section_name.as_deref() {
+        // Build without a section so an invalid URL/title/medium fails before the
+        // store opens a transaction. The store checks duplicates and only then
+        // finds or creates the named section.
+        let item = build_item(&request, &ids, None, now)?;
+        let (outcome, section) = state
+            .store
+            .insert_capture_in_named_section(&item, section_name, force.force, &ids, now)
+            .map_err(ApiError::from_store)?;
+        return finish_capture(
+            &state,
+            item.id,
+            outcome,
+            section.map(|s| s.id),
+            explicit_section,
+            force.force,
+        )
+        .await;
+    }
+
+    let section_id = choose_section(&state, &request).await?;
+    let item = build_item(&request, &ids, section_id, now)?;
+    let outcome = state
         .store
         .insert_capture(&item, force.force)
-        .map_err(ApiError::from_store)?
-    {
+        .map_err(ApiError::from_store)?;
+    finish_capture(
+        &state,
+        item.id,
+        outcome,
+        section_id,
+        explicit_section,
+        force.force,
+    )
+    .await
+}
+
+/// Turn an insert outcome into the capture response, emitting only on success.
+async fn finish_capture(
+    state: &AppState,
+    item_id: ItemId,
+    outcome: lestuds_store::InsertOutcome,
+    section_id: Option<SectionId>,
+    explicit_section: bool,
+    force: bool,
+) -> Result<(StatusCode, Json<Item>), ApiError> {
+    match outcome {
         lestuds_store::InsertOutcome::Created => {
             let stored = state
                 .store
-                .get_item(item.id)
+                .get_item(item_id)
                 .map_err(ApiError::from_store)?
                 .ok_or_else(|| ApiError::internal("internal", "captured item disappeared"))?;
             if let (true, Some(section)) = (explicit_section, section_id) {
-                remember_default_section(&state, section).await;
+                remember_default_section(state, section).await;
             }
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));
             Ok((StatusCode::CREATED, Json(stored)))
         }
-        lestuds_store::InsertOutcome::Duplicate(existing) if force.force => {
+        lestuds_store::InsertOutcome::Duplicate(existing) if force => {
+            // A forced duplicate returns the existing item and re-arms extraction;
+            // it never creates a section or changes the last-used default.
             let stored = state
                 .store
                 .get_item(existing)
@@ -219,21 +270,16 @@ pub async fn content(
     Ok(Json(ContentResponse::from(content)))
 }
 
-/// Resolve an explicit section, create one by name, or apply the auto-file default.
+/// Resolve an explicit section id, or apply the auto-file default.
+///
+/// Named sections do not go through here: they are created inside the capture
+/// transaction so a failed or duplicate insert leaves no section behind.
 async fn choose_section(
     state: &AppState,
     request: &CaptureRequest,
-    now: OffsetDateTime,
 ) -> Result<Option<SectionId>, ApiError> {
-    match (
-        request.section_id.as_deref(),
-        request.section_name.as_deref(),
-    ) {
-        (Some(_), Some(_)) => Err(ApiError::bad_request(
-            "invalid_section",
-            "supply either section_id or section_name, not both",
-        )),
-        (Some(raw), None) => {
+    match request.section_id.as_deref() {
+        Some(raw) => {
             let id = SectionId::from_str(raw).map_err(|_| {
                 ApiError::bad_request("invalid_section", "section id must be a UUID")
             })?;
@@ -247,15 +293,7 @@ async fn choose_section(
             }
             Ok(Some(id))
         }
-        (None, Some(name)) => {
-            let mut ids = UuidGen;
-            let section = state
-                .store
-                .ensure_section(name, &mut ids, now)
-                .map_err(ApiError::from_store)?;
-            Ok(Some(section.id))
-        }
-        (None, None) => auto_file_section(state).await,
+        None => auto_file_section(state).await,
     }
 }
 
@@ -293,6 +331,8 @@ async fn clear_default_section(state: &AppState, expected: SectionId) {
         config.default_section_id = None;
         config.clone()
     };
+    // Best effort: a config write failure must not turn a capture into an error.
+    // DEFERRED(M3): log the failure once the app has a logging surface.
     let _ = snapshot.save(&state.home);
 }
 
@@ -306,6 +346,8 @@ async fn remember_default_section(state: &AppState, section: SectionId) {
         config.default_section_id = Some(section);
         config.clone()
     };
+    // Best effort: the capture already succeeded, so a config write failure is
+    // ignored. DEFERRED(M3): log it once the app has a logging surface.
     let _ = snapshot.save(&state.home);
 }
 
