@@ -205,6 +205,32 @@ fn bench_filters_by_five_fifteen_thirty_and_sixty_plus() {
 }
 
 #[test]
+fn bench_sixty_plus_includes_items_longer_than_sixty_minutes() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+    let ninety = queued(&lane, "ninety", Some(90), 1.0, NOW);
+    cli.insert_item(&ninety).unwrap();
+
+    let bench = |minutes: Option<u32>| {
+        desktop
+            .bench(
+                &Moment {
+                    minutes,
+                    place: Place::Desk,
+                    section: None,
+                },
+                NOW,
+            )
+            .unwrap()
+    };
+
+    assert_eq!(entry_ids(&bench(Some(60))), Vec::<ItemId>::new());
+    assert_eq!(entry_ids(&bench(None)), vec![ninety.id]);
+}
+
+#[test]
 fn bench_honours_the_moment_section_filter() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();

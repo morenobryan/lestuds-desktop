@@ -3,7 +3,7 @@ use std::path::Path;
 
 use lestuds_core::{
     canonicalize, compose, Bench, Item, ItemError, ItemId, ItemState, Medium, Moment, NewItem,
-    PlacePolicy, SectionId, UrlError, UuidGen,
+    PlacePolicy, Section, SectionId, UrlError, UuidGen,
 };
 use lestuds_store::{paths, InsertOutcome, ItemFilter, Store, StoreError};
 use thiserror::Error;
@@ -17,6 +17,12 @@ pub enum DesktopError {
     /// The capture URL is invalid or unsupported.
     #[error(transparent)]
     Url(#[from] UrlError),
+    /// The background extraction worker failed.
+    #[error(transparent)]
+    Worker(#[from] lestuds_extract::WorkerError),
+    /// The action needs a selected item, but none is selected.
+    #[error("no item is selected")]
+    NoSelection,
     /// The capture could not be constructed.
     #[error(transparent)]
     Item(#[from] ItemError),
@@ -136,6 +142,20 @@ impl DesktopService {
     /// Returns an error if the inbox cannot be read.
     pub fn inbox(&self) -> Result<Vec<Item>, DesktopError> {
         self.items_in_state(ItemState::Inbox)
+    }
+
+    /// List every section in display order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sections cannot be read.
+    pub fn sections(&self) -> Result<Vec<Section>, DesktopError> {
+        Ok(self.store.list_sections()?)
+    }
+
+    /// The underlying store, for callers in this crate that run the worker.
+    pub(crate) const fn store(&self) -> &Store {
+        &self.store
     }
 
     /// Compose the bench for `moment` from every queued and reading item.
@@ -311,9 +331,7 @@ impl DesktopService {
         ProgressRecorder {
             service: self,
             id,
-            latest: None,
-            flushed: None,
-            closed: false,
+            buffer: ProgressBuffer::new(),
         }
     }
 
@@ -352,6 +370,97 @@ impl DesktopService {
     }
 }
 
+/// Shared state for debounced reading-progress writes.
+///
+/// The buffer distinguishes the newest emitted fraction from the fraction last
+/// persisted and the fraction currently being written by a background task. A
+/// debounce timer can therefore fire late without writing an older value over a
+/// newer flush, and the reader can flush once when it closes to persist a final
+/// scroll event whose debounce never ran.
+#[derive(Debug, Default)]
+pub struct ProgressBuffer {
+    latest: Option<f64>,
+    flushed: Option<f64>,
+    inflight: Option<f64>,
+    closed: bool,
+}
+
+impl ProgressBuffer {
+    pub const fn new() -> Self {
+        Self {
+            latest: None,
+            flushed: None,
+            inflight: None,
+            closed: false,
+        }
+    }
+
+    pub const fn record(&mut self, fraction: f64) -> Result<(), DesktopError> {
+        if self.closed {
+            return Ok(());
+        }
+        if !fraction.is_finite() {
+            return Err(DesktopError::InvalidProgress);
+        }
+        self.latest = Some(fraction.clamp(0.0, 1.0));
+        Ok(())
+    }
+
+    pub const fn close(&mut self) {
+        self.closed = true;
+    }
+
+    pub const fn latest(&self) -> Option<f64> {
+        self.latest
+    }
+
+    /// Take the newest unpersisted fraction for a background write.
+    ///
+    /// The fraction is marked in flight so a second tick cannot start an
+    /// overlapping write with the same value.
+    pub fn take_due(&mut self) -> Option<f64> {
+        let fraction = self.latest?;
+        if self.flushed == Some(fraction) || self.inflight == Some(fraction) {
+            return None;
+        }
+        self.inflight = Some(fraction);
+        Some(fraction)
+    }
+
+    pub fn confirm(&mut self, fraction: f64) {
+        self.flushed = Some(fraction);
+        if self.inflight == Some(fraction) {
+            self.inflight = None;
+        }
+    }
+
+    pub fn cancel(&mut self, fraction: f64) {
+        if self.inflight == Some(fraction) {
+            self.inflight = None;
+        }
+    }
+
+    pub fn flush(
+        &mut self,
+        service: &DesktopService,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        let Some(fraction) = self.latest else {
+            return Ok(());
+        };
+        if self.flushed == Some(fraction) {
+            return Ok(());
+        }
+        service.save_progress(id, fraction, now)?;
+        self.flushed = Some(fraction);
+        if self.inflight == Some(fraction) {
+            self.inflight = None;
+        }
+        Ok(())
+    }
+}
+
 /// A session-scoped buffer for debounced reading-progress writes.
 ///
 /// The recorder distinguishes the newest emitted fraction from the fraction
@@ -361,18 +470,16 @@ impl DesktopService {
 pub struct ProgressRecorder<'a> {
     service: &'a DesktopService,
     id: ItemId,
-    latest: Option<f64>,
-    flushed: Option<f64>,
-    closed: bool,
+    buffer: ProgressBuffer,
 }
 
 impl std::fmt::Debug for ProgressRecorder<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProgressRecorder")
             .field("id", &self.id)
-            .field("latest", &self.latest)
-            .field("flushed", &self.flushed)
-            .field("closed", &self.closed)
+            .field("latest", &self.buffer.latest)
+            .field("flushed", &self.buffer.flushed)
+            .field("closed", &self.buffer.closed)
             .finish_non_exhaustive()
     }
 }
@@ -390,14 +497,7 @@ impl ProgressRecorder<'_> {
     /// Returns [`DesktopError::InvalidProgress`] when `fraction` is NaN or
     /// infinite.
     pub const fn record(&mut self, fraction: f64) -> Result<(), DesktopError> {
-        if self.closed {
-            return Ok(());
-        }
-        if !fraction.is_finite() {
-            return Err(DesktopError::InvalidProgress);
-        }
-        self.latest = Some(fraction.clamp(0.0, 1.0));
-        Ok(())
+        self.buffer.record(fraction)
     }
 
     /// Mark the read session closed.
@@ -407,7 +507,7 @@ impl ProgressRecorder<'_> {
     /// before the close (for example when the close path flushes a pending
     /// scroll event).
     pub const fn close(&mut self) {
-        self.closed = true;
+        self.buffer.close();
     }
 
     /// Persist the newest recorded fraction, if it has not been persisted yet.
@@ -419,14 +519,6 @@ impl ProgressRecorder<'_> {
     ///
     /// Returns the same errors as [`DesktopService::save_progress`].
     pub fn flush(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
-        let Some(fraction) = self.latest else {
-            return Ok(());
-        };
-        if self.flushed == Some(fraction) {
-            return Ok(());
-        }
-        self.service.save_progress(self.id, fraction, now)?;
-        self.flushed = Some(fraction);
-        Ok(())
+        self.buffer.flush(self.service, self.id, now)
     }
 }
