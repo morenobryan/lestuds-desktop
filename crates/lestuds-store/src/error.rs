@@ -78,6 +78,10 @@ pub enum StoreError {
     #[error("reading progress must be finite")]
     InvalidProgress,
 
+    /// A metadata priority was not a finite number.
+    #[error("priority must be finite")]
+    InvalidPriority,
+
     /// The lane still has no allocatable priority after renumbering.
     #[error("could not allocate a queued priority")]
     PriorityExhausted,

@@ -120,6 +120,9 @@ impl ApiError {
             StoreError::InvalidProgress => {
                 Self::bad_request("invalid_progress", "reading progress must be finite")
             }
+            StoreError::InvalidPriority => {
+                Self::bad_request("invalid_priority", "priority must be finite")
+            }
             StoreError::AmbiguousItemId => Self::bad_request(
                 "ambiguous_item_id",
                 "item id prefix matches more than one item",
@@ -137,16 +140,16 @@ impl ApiError {
                 Self::conflict("duplicate", "an item with this URL already exists")
             }
             StoreError::Transition(error) => Self::conflict("conflict", error.to_string()),
-            StoreError::SnoozeNotAllowed(state) => Self::bad_request(
-                "invalid_state",
+            StoreError::SnoozeNotAllowed(state) => Self::conflict(
+                "snooze_not_allowed",
                 format!("cannot snooze an item in the {state:?} state"),
             ),
             StoreError::OpenNotAllowed(state) => Self::bad_request(
                 "invalid_state",
                 format!("cannot open an item in the {state:?} state"),
             ),
-            StoreError::ProgressNotAllowed(state) => Self::bad_request(
-                "invalid_state",
+            StoreError::ProgressNotAllowed(state) => Self::conflict(
+                "progress_not_allowed",
                 format!("cannot save progress for an item in the {state:?} state"),
             ),
             StoreError::PriorityExhausted => {

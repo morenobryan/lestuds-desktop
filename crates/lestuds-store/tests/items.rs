@@ -11,7 +11,7 @@
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind, UuidGen,
 };
-use lestuds_store::{InsertOutcome, ItemFilter, Store, StoreError};
+use lestuds_store::{InsertOutcome, ItemFilter, MetadataPatch, Store, StoreError};
 use rusqlite::Connection;
 use time::OffsetDateTime;
 
@@ -1021,4 +1021,132 @@ fn set_progress_rejects_unknown_non_reading_items() {
             Err(StoreError::ProgressNotAllowed(_))
         ));
     }
+}
+
+#[test]
+fn update_metadata_writes_only_provided_columns_and_syncs_fts() {
+    let (dir, store) = migrated_store();
+    let path = dir.path().join("t.db");
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let later = ts(1_700_000_100);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.title = "old title".to_string();
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.priority = 2.0;
+    item.est_minutes = Some(30);
+    item.notes = Some("old notes".to_string());
+    store.insert_item(&item).expect("insert");
+
+    let updated = store
+        .update_metadata(
+            item.id,
+            &MetadataPatch {
+                title: Some("new title".to_string()),
+                priority: Some(5.5),
+                est_minutes: Some(None),
+                notes: Some(Some("new notes".to_string())),
+            },
+            later,
+        )
+        .expect("update metadata");
+
+    assert_eq!(updated.title, "new title");
+    assert_eq!(updated.priority, 5.5);
+    assert_eq!(updated.est_minutes, None);
+    assert_eq!(updated.notes.as_deref(), Some("new notes"));
+    // Unrelated columns keep their values.
+    assert_eq!(updated.state, ItemState::Queued);
+    assert_eq!(updated.section_id, Some(sec));
+    assert_eq!(updated.updated_at, later);
+
+    let fts_title: String = store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT title FROM item_fts WHERE item_id = ?1",
+                [item.id.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .expect("fts title");
+    assert_eq!(fts_title, "new title");
+
+    // The on-disk database also serves a fresh handle opened after the update.
+    let reread = Store::open(&path).expect("reopen");
+    let stored = reread.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.title, "new title");
+}
+
+#[test]
+fn update_metadata_preserves_concurrent_edits_and_a_newer_timestamp() {
+    let (dir, store) = migrated_store();
+    let path = dir.path().join("t.db");
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let newer = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.priority = 3.0;
+    store.insert_item(&item).expect("insert");
+
+    // Another handle completes the item between the metadata read and write.
+    // `update_metadata` must not restore the old row wholesale.
+    let second = Store::open(&path).expect("second handle");
+    second.complete_item(item.id, newer).expect("complete");
+
+    let updated = store
+        .update_metadata(
+            item.id,
+            &MetadataPatch {
+                title: Some("edited concurrently".to_string()),
+                ..MetadataPatch::default()
+            },
+            base,
+        )
+        .expect("update metadata");
+
+    assert_eq!(updated.title, "edited concurrently");
+    assert_eq!(updated.state, ItemState::Done);
+    assert_eq!(updated.finished_at, Some(newer));
+    assert_eq!(updated.priority, 3.0);
+    assert_eq!(updated.updated_at, newer);
+}
+
+#[test]
+fn update_metadata_rejects_missing_items_and_non_finite_priorities() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+
+    assert!(matches!(
+        store.update_metadata(ItemId::new(), &MetadataPatch::default(), now),
+        Err(StoreError::NotFound)
+    ));
+
+    let item = make_item(ItemId::new(), now);
+    store.insert_item(&item).expect("insert");
+    assert!(matches!(
+        store.update_metadata(
+            item.id,
+            &MetadataPatch {
+                priority: Some(f64::NAN),
+                ..MetadataPatch::default()
+            },
+            now,
+        ),
+        Err(StoreError::InvalidPriority)
+    ));
+
+    // An empty patch is a read-only no-op: it neither moves `updated_at` nor
+    // requires an FTS row update.
+    let updated = store
+        .update_metadata(item.id, &MetadataPatch::default(), ts(1_700_003_600))
+        .expect("empty patch");
+    assert_eq!(updated.updated_at, now);
+    assert_eq!(updated.title, item.title);
 }

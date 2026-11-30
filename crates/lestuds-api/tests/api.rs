@@ -16,11 +16,12 @@ use std::time::Duration;
 
 use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ChangeKind};
 use lestuds_core::{
-    Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, Section, SectionId, SectionKind,
-    SystemClock,
+    Clock, ExtractionStatus, Item, ItemId, ItemState, Medium, NewItem, Section, SectionId,
+    SectionKind, SystemClock,
 };
 use lestuds_store::config::{Config, Token};
 use lestuds_store::{Content, JobOutcome, Store};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::sync::{broadcast, RwLock};
 
 const PAIRED_ORIGIN: &str = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -223,6 +224,55 @@ fn authorized_post_raw(
         request = request.header("Content-Type", content_type);
     }
     request.send(body).expect("authorized raw post")
+}
+
+fn authorized_patch_json(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> ureq::http::Response<ureq::Body> {
+    agent()
+        .patch(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .expect("authorized patch")
+}
+
+fn authorized_patch_raw(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    body: &str,
+) -> ureq::http::Response<ureq::Body> {
+    agent()
+        .patch(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(body)
+        .expect("authorized raw patch")
+}
+
+/// Capture a URL through the API and return the created item body.
+fn capture_with(handle: &ApiHandle, token: &str, body: &serde_json::Value) -> serde_json::Value {
+    let (status, item) = capture_item(handle, token, "/api/v1/items", body);
+    assert_eq!(status, 201, "capture {body}");
+    item
+}
+
+fn parse_timestamp(value: &serde_json::Value) -> OffsetDateTime {
+    OffsetDateTime::parse(value.as_str().expect("timestamp string"), &Rfc3339).expect("rfc3339")
+}
+
+fn assert_event(receiver: &mut broadcast::Receiver<ChangeEvent>, kind: ChangeKind, item: ItemId) {
+    match receiver.try_recv() {
+        Ok(event) => {
+            assert_eq!(event.kind, kind, "expected a {kind:?} event");
+            assert_eq!(event.item_id, Some(item), "event must target the item");
+        }
+        Err(error) => panic!("expected a {kind:?} event, got {error}"),
+    }
 }
 
 #[test]
@@ -1610,4 +1660,733 @@ fn unknown_and_ambiguous_item_ids_map_to_the_contract_errors() {
     );
     assert_eq!(prefix.status(), 200);
     assert_eq!(item_id_of(&read_json(prefix)), second);
+}
+
+#[test]
+fn patch_updates_metadata_partially_and_clears_nullable_fields() {
+    let (_home, handle, token) = start_api();
+    let item = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/patch-metadata",
+            "title": "Original title",
+            "section_name": "Patch Lane",
+        }),
+    );
+    let id = item_id_of(&item);
+    let path = format!("/api/v1/items/{id}");
+
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({
+            "title": "  Better title  ",
+            "priority": 3.5,
+            "est_minutes": 12,
+            "notes": "first note",
+        }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(item_id_of(&body), id);
+    assert_eq!(body["title"], "Better title");
+    assert_eq!(body["priority"], 3.5);
+    assert_eq!(body["est_minutes"], 12);
+    assert_eq!(body["notes"], "first note");
+    // PATCH must never change the lifecycle or snooze fields.
+    assert_eq!(body["state"], "queued");
+    assert!(body["snoozed_until"].is_null());
+
+    // Absent fields are unchanged.
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "priority": 4.25 }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(body["title"], "Better title");
+    assert_eq!(body["priority"], 4.25);
+    assert_eq!(body["est_minutes"], 12);
+    assert_eq!(body["notes"], "first note");
+    assert_eq!(body["state"], "queued");
+
+    // Explicit null clears only the nullable columns.
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "est_minutes": null, "notes": null }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert!(body["est_minutes"].is_null());
+    assert!(body["notes"].is_null());
+    assert_eq!(body["title"], "Better title");
+    assert_eq!(body["priority"], 4.25);
+
+    let fetched = read_json(authorized_get(&handle, &token, &path));
+    assert!(fetched["est_minutes"].is_null());
+    assert!(fetched["notes"].is_null());
+    assert_eq!(fetched["title"], "Better title");
+}
+
+#[test]
+fn patch_rejects_invalid_fields_and_accepts_a_prefix_id() {
+    let (_home, handle, token) = start_api();
+    let item = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/patch-invalid",
+            "title": "Invalid patch target",
+        }),
+    );
+    let id = item_id_of(&item);
+    let path = format!("/api/v1/items/{id}");
+
+    let blank = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "title": "   " }),
+    );
+    assert_eq!(blank.status(), 400);
+    assert_eq!(error_code(&read_json(blank)), "invalid_title");
+
+    let null_title = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "title": null }),
+    );
+    assert_eq!(null_title.status(), 400);
+    assert_eq!(error_code(&read_json(null_title)), "invalid_title");
+
+    // serde_json rejects an overflowing float literal before the handler sees
+    // it; either way a non-finite priority is a 400, never a write.
+    let huge_priority = authorized_patch_raw(&handle, &token, &path, r#"{"priority":1e999}"#);
+    assert_eq!(huge_priority.status(), 400);
+    let huge_body = read_json(huge_priority);
+    assert!(matches!(
+        error_code(&huge_body),
+        "invalid_json" | "invalid_priority"
+    ));
+
+    let state = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "state": "done" }),
+    );
+    assert_eq!(state.status(), 400);
+    assert_eq!(error_code(&read_json(state)), "invalid_json");
+
+    let snooze = authorized_patch_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "snoozed_until": "2030-01-01T00:00:00Z" }),
+    );
+    assert_eq!(snooze.status(), 400);
+    assert_eq!(error_code(&read_json(snooze)), "invalid_json");
+
+    let unknown = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}", ItemId::new()),
+        &serde_json::json!({ "title": "Nobody" }),
+    );
+    assert_eq!(unknown.status(), 404);
+    assert_eq!(error_code(&read_json(unknown)), "not_found");
+
+    let prefix = format!("/api/v1/items/{}", &id.to_string()[..8]);
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &prefix,
+        &serde_json::json!({ "title": "Patched by prefix" }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(item_id_of(&body), id);
+    assert_eq!(body["title"], "Patched by prefix");
+}
+
+#[test]
+fn patch_preserves_concurrent_edits_and_a_newer_timestamp() {
+    let (home, handle, token) = start_api();
+    let item = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/patch-concurrent",
+            "title": "Concurrent target",
+            "section_name": "Concurrent Lane",
+        }),
+    );
+    let id = item_id_of(&item);
+
+    // A second handle completes the item with a future instant while the API
+    // still holds its own store handle. The metadata patch must not restore the
+    // old state or move `updated_at` backwards.
+    let future = SystemClock.now() + time::Duration::hours(1);
+    let second = Store::open(&home.path().join("lestuds.db")).expect("second store");
+    second.complete_item(id, future).expect("complete");
+
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{id}"),
+        &serde_json::json!({ "title": "Concurrent patch", "notes": "patched" }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(body["title"], "Concurrent patch");
+    assert_eq!(body["notes"], "patched");
+    assert_eq!(body["state"], "done");
+    assert_eq!(parse_timestamp(&body["finished_at"]), future);
+    assert!(parse_timestamp(&body["updated_at"]) >= future);
+}
+
+#[test]
+fn patch_syncs_the_full_text_title() {
+    let (_home, handle, token) = start_api();
+    let item = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/patch-fts",
+            "title": "Quokkaoriginal marker",
+        }),
+    );
+    let id = item_id_of(&item);
+
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{id}"),
+        &serde_json::json!({ "title": "Pangolinreplacement marker" }),
+    );
+    assert_eq!(response.status(), 200);
+
+    let new_hits = read_json(authorized_get(
+        &handle,
+        &token,
+        "/api/v1/items?q=Pangolinreplacement",
+    ));
+    let hits = new_hits["items"].as_array().expect("hits array");
+    assert_eq!(hits.len(), 1, "the new title must be searchable");
+    assert_eq!(item_id_of(&hits[0]["item"]), id);
+
+    let old_hits = read_json(authorized_get(
+        &handle,
+        &token,
+        "/api/v1/items?q=Quokkaoriginal",
+    ));
+    assert!(
+        old_hits["items"].as_array().expect("hits array").is_empty(),
+        "the old title must no longer match"
+    );
+}
+
+#[test]
+fn triage_files_by_name_and_id_at_the_lane_tail() {
+    let (home, handle, token) = start_api();
+    let first = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-lane-head",
+            "title": "Lane head",
+            "section_name": "Study Lane",
+            "est_minutes": 10,
+        }),
+    );
+    let lane = first["section_id"].clone();
+
+    // By name: an inbox item lands at the lane tail.
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-by-name",
+            "title": "Triage by name",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/triage"),
+        &serde_json::json!({ "section_name": "Study Lane", "est_minutes": 25 }),
+    );
+    assert_eq!(response.status(), 200);
+    let triaged = read_json(response);
+    assert_eq!(triaged["state"], "queued");
+    assert_eq!(triaged["section_id"], lane);
+    assert_eq!(triaged["est_minutes"], 25);
+    assert!(
+        triaged["priority"].as_f64().expect("priority")
+            > first["priority"].as_f64().expect("priority"),
+        "triage appends at the lane tail"
+    );
+
+    let section_id: SectionId = lane.as_str().expect("section id").parse().expect("uuid");
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let lane_items = store.lane_items(section_id).expect("lane items");
+    assert_eq!(
+        lane_items.last().map(|item| item.id),
+        Some(inbox_id),
+        "the triaged item is last in lane order"
+    );
+
+    // By id: a new lane is created through the sections route.
+    let section = create_section(&handle, &token, "Id Lane", None);
+    let section_id = section_id_of(&section);
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-by-id",
+            "title": "Triage by id",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/triage"),
+        &serde_json::json!({ "section_id": section_id.to_string() }),
+    );
+    assert_eq!(response.status(), 200);
+    let triaged = read_json(response);
+    assert_eq!(triaged["section_id"], section_id.to_string());
+    assert_eq!(triaged["state"], "queued");
+}
+
+#[test]
+fn triage_rejects_non_inbox_items_and_invalid_selectors() {
+    let (_home, handle, token) = start_api();
+    let queued = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-non-inbox",
+            "title": "Already filed",
+            "section_name": "Study Lane",
+        }),
+    );
+    let queued_id = item_id_of(&queued);
+    let section = create_section(&handle, &token, "Id Lane", None);
+    let section_id = section_id_of(&section);
+
+    let non_inbox = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/triage"),
+        &serde_json::json!({ "section_name": "Study Lane" }),
+    );
+    assert_eq!(non_inbox.status(), 409);
+    assert_eq!(error_code(&read_json(non_inbox)), "conflict");
+
+    // Exactly one selector is required.
+    let neither = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/triage"),
+        &serde_json::json!({ "est_minutes": 5 }),
+    );
+    assert_eq!(neither.status(), 400);
+    assert_eq!(error_code(&read_json(neither)), "invalid_section");
+
+    let both = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/triage"),
+        &serde_json::json!({
+            "section_id": section_id.to_string(),
+            "section_name": "Study Lane",
+        }),
+    );
+    assert_eq!(both.status(), 400);
+    assert_eq!(error_code(&read_json(both)), "invalid_section");
+
+    let unknown_item = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/triage", ItemId::new()),
+        &serde_json::json!({ "section_name": "Study Lane" }),
+    );
+    assert_eq!(unknown_item.status(), 404);
+    assert_eq!(error_code(&read_json(unknown_item)), "not_found");
+
+    let unknown_section = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/triage", ItemId::new()),
+        &serde_json::json!({ "section_id": SectionId::new().to_string() }),
+    );
+    assert_eq!(unknown_section.status(), 404);
+}
+
+#[test]
+fn complete_marks_an_item_done_and_rejects_inbox_items() {
+    let (_home, handle, token) = start_api();
+    let queued = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/complete-queued",
+            "title": "Complete me",
+            "section_name": "Complete Lane",
+        }),
+    );
+    let id = item_id_of(&queued);
+
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{id}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(body["state"], "done");
+    assert!(!body["finished_at"].is_null());
+
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/complete-inbox",
+            "title": "Inbox item",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(&read_json(response)), "conflict");
+
+    let unknown = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/complete", ItemId::new()),
+        &serde_json::json!({}),
+    );
+    assert_eq!(unknown.status(), 404);
+    assert_eq!(error_code(&read_json(unknown)), "not_found");
+
+    let malformed = authorized_post_json(
+        &handle,
+        &token,
+        "/api/v1/items/not-a-uuid/complete",
+        &serde_json::json!({}),
+    );
+    assert_eq!(malformed.status(), 404);
+    assert_eq!(error_code(&read_json(malformed)), "invalid_item_id");
+}
+
+#[test]
+fn snooze_accepts_the_boundary_as_given() {
+    let (_home, handle, token) = start_api();
+    let queued = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/snooze-queued",
+            "title": "Snooze me",
+            "section_name": "Snooze Lane",
+        }),
+    );
+    let id = item_id_of(&queued);
+
+    // A past instant is stored exactly as supplied: the API adds no future-only
+    // validation of its own.
+    let past = SystemClock.now() - time::Duration::hours(1);
+    let until = past.format(&Rfc3339).expect("format until");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(response.status(), 200);
+    let body = read_json(response);
+    assert_eq!(parse_timestamp(&body["snoozed_until"]), past);
+    assert_eq!(body["state"], "queued");
+}
+
+#[test]
+fn snooze_rejects_inbox_done_and_archived_items() {
+    let (home, handle, token) = start_api();
+    let until = (SystemClock.now() + time::Duration::hours(2))
+        .format(&Rfc3339)
+        .expect("format until");
+
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/snooze-inbox",
+            "title": "Inbox snooze",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(&read_json(response)), "snooze_not_allowed");
+
+    let done = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/snooze-done",
+            "title": "Done snooze",
+            "section_name": "Snooze Lane",
+        }),
+    );
+    let done_id = item_id_of(&done);
+    let completed = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{done_id}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(completed.status(), 200);
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{done_id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(&read_json(response)), "snooze_not_allowed");
+
+    let archived = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/snooze-archived",
+            "title": "Archived snooze",
+            "section_name": "Snooze Lane",
+        }),
+    );
+    let archived_id = item_id_of(&archived);
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let mut stored = store.get_item(archived_id).expect("get").expect("item");
+    stored.state = ItemState::Archived;
+    store.update_item(&stored).expect("archive");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{archived_id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(response.status(), 409);
+    assert_eq!(error_code(&read_json(response)), "snooze_not_allowed");
+
+    let invalid = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/snooze"),
+        &serde_json::json!({ "until": "tomorrow" }),
+    );
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(error_code(&read_json(invalid)), "invalid_until");
+
+    let unknown = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/snooze", ItemId::new()),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(unknown.status(), 404);
+}
+
+#[test]
+fn progress_validates_and_persists_for_reading_items() {
+    let (home, handle, token) = start_api();
+    let queued = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/progress-reading",
+            "title": "Progress item",
+            "section_name": "Progress Lane",
+        }),
+    );
+    let id = item_id_of(&queued);
+    let path = format!("/api/v1/items/{id}/progress");
+
+    let not_reading = authorized_post_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "fraction": 0.5 }),
+    );
+    assert_eq!(not_reading.status(), 409);
+    assert_eq!(error_code(&read_json(not_reading)), "progress_not_allowed");
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store.open_item(id, SystemClock.now()).expect("open");
+
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "fraction": 0.5 }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_eq!(read_json(response)["progress"], 0.5);
+
+    // Finite out-of-range values are clamped by the store.
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "fraction": 1.4 }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_eq!(read_json(response)["progress"], 1.0);
+
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &path,
+        &serde_json::json!({ "fraction": -0.2 }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_eq!(read_json(response)["progress"], 0.0);
+
+    let huge = authorized_post_raw(
+        &handle,
+        &token,
+        &path,
+        Some("application/json"),
+        r#"{"fraction":1e999}"#,
+    );
+    assert_eq!(huge.status(), 400);
+    let huge_body = read_json(huge);
+    assert!(matches!(
+        error_code(&huge_body),
+        "invalid_json" | "invalid_progress"
+    ));
+
+    let unknown = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/progress", ItemId::new()),
+        &serde_json::json!({ "fraction": 0.5 }),
+    );
+    assert_eq!(unknown.status(), 404);
+}
+
+#[test]
+fn successful_actions_emit_change_events_and_failures_do_not() {
+    let (home, handle, token) = start_api();
+    let queued = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-queued",
+            "title": "Event queued",
+            "section_name": "Event Lane",
+        }),
+    );
+    let queued_id = item_id_of(&queued);
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-inbox",
+            "title": "Event inbox",
+        }),
+    );
+    let inbox_id = item_id_of(&inbox);
+    let failed = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/events-failed",
+            "title": "Event failure",
+        }),
+    );
+    let failed_id = item_id_of(&failed);
+    let mut events = handle.events.subscribe();
+
+    let patched = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}"),
+        &serde_json::json!({ "title": "Event queued patched" }),
+    );
+    assert_eq!(patched.status(), 200);
+    assert_event(&mut events, ChangeKind::MetadataUpdated, queued_id);
+
+    let triaged = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/triage"),
+        &serde_json::json!({ "section_name": "Event Lane" }),
+    );
+    assert_eq!(triaged.status(), 200);
+    assert_event(&mut events, ChangeKind::Triaged, inbox_id);
+
+    let completed = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox_id}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(completed.status(), 200);
+    assert_event(&mut events, ChangeKind::Completed, inbox_id);
+
+    let until = (SystemClock.now() + time::Duration::hours(2))
+        .format(&Rfc3339)
+        .expect("format until");
+    let snoozed = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/snooze"),
+        &serde_json::json!({ "until": until }),
+    );
+    assert_eq!(snoozed.status(), 200);
+    assert_event(&mut events, ChangeKind::Snoozed, queued_id);
+
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store
+        .open_item(queued_id, SystemClock.now())
+        .expect("open item");
+    let progressed = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{queued_id}/progress"),
+        &serde_json::json!({ "fraction": 0.25 }),
+    );
+    assert_eq!(progressed.status(), 200);
+    assert_event(&mut events, ChangeKind::Progressed, queued_id);
+
+    // A rejected action must not announce a change.
+    let rejected = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{failed_id}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(rejected.status(), 409);
+    assert_no_event(&mut events);
 }

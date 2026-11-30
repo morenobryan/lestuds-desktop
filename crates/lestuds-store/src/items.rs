@@ -121,6 +121,34 @@ pub struct Page {
     pub next: Option<Cursor>,
 }
 
+/// A partial metadata edit for [`Store::update_metadata`].
+///
+/// Only the fields set here are written. An `Option<Option<T>>` distinguishes an
+/// absent field (`None`, leave unchanged) from an explicit `null`
+/// (`Some(None)`, clear the column).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MetadataPatch {
+    /// Replacement title; must be non-empty (validated by the caller).
+    pub title: Option<String>,
+    /// Replacement priority multiplier.
+    pub priority: Option<f64>,
+    /// Replacement estimate; `Some(None)` clears it.
+    pub est_minutes: Option<Option<u32>>,
+    /// Replacement notes; `Some(None)` clears them.
+    pub notes: Option<Option<String>>,
+}
+
+impl MetadataPatch {
+    /// Whether the patch would write no columns.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.priority.is_none()
+            && self.est_minutes.is_none()
+            && self.notes.is_none()
+    }
+}
+
 impl Store {
     /// Insert a new item.
     ///
@@ -586,6 +614,104 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+
+    /// Apply a partial metadata edit and return the updated item.
+    ///
+    /// Only the columns named by `patch` are written. Every other field keeps
+    /// whatever another writer stored, and `updated_at` is set to
+    /// `MAX(updated_at, now)` so a newer timestamp is never moved backwards.
+    /// Changing the title also refreshes the item's full-text title in the same
+    /// transaction.
+    ///
+    /// An empty patch is a no-op that returns the current item (or
+    /// [`StoreError::NotFound`] when the item is missing).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::InvalidPriority`] if `patch.priority` is not finite, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn update_metadata(
+        &self,
+        id: ItemId,
+        patch: &MetadataPatch,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = update_metadata_on(&tx, id, patch, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+}
+
+fn update_metadata_on(
+    conn: &Connection,
+    id: ItemId,
+    patch: &MetadataPatch,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    if patch.priority.is_some_and(|priority| !priority.is_finite()) {
+        return Err(StoreError::InvalidPriority);
+    }
+    let Some(existing) = get_item_on(conn, id)? else {
+        return Err(StoreError::NotFound);
+    };
+    if patch.is_empty() {
+        return Ok(existing);
+    }
+
+    let mut assignments: Vec<String> = Vec::with_capacity(4);
+    let mut values: Vec<Value> = Vec::with_capacity(6);
+    if let Some(title) = &patch.title {
+        assignments.push("title = ?".to_string());
+        values.push(Value::Text(title.clone()));
+    }
+    if let Some(priority) = patch.priority {
+        assignments.push("priority = ?".to_string());
+        values.push(Value::Real(priority));
+    }
+    if let Some(est_minutes) = patch.est_minutes {
+        assignments.push("est_minutes = ?".to_string());
+        values.push(est_minutes.map_or(Value::Null, |minutes| Value::Integer(i64::from(minutes))));
+    }
+    if let Some(notes) = &patch.notes {
+        assignments.push("notes = ?".to_string());
+        values.push(notes.clone().map_or(Value::Null, Value::Text));
+    }
+    values.push(Value::Text(ts_to_text(now)));
+    values.push(Value::Text(id.to_string()));
+
+    let sql = format!(
+        "UPDATE items SET {}, updated_at = MAX(updated_at, ?) WHERE id = ?",
+        assignments.join(", ")
+    );
+    let changed = conn.execute(&sql, params_from_iter(values.iter()))?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+
+    if let Some(title) = &patch.title {
+        sync_fts_title_on(conn, id, title)?;
+    }
+
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
+/// Keep the full-text title in sync, seeding an empty-body row when none exists.
+fn sync_fts_title_on(conn: &Connection, id: ItemId, title: &str) -> Result<(), StoreError> {
+    let changed = conn.execute(
+        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
+        params![title, id.to_string()],
+    )?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+            params![id.to_string(), title],
+        )?;
+    }
+    Ok(())
 }
 
 fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
@@ -626,17 +752,8 @@ fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     }
 
     // Keep the full-text title in sync. If content extraction has not run
-    // yet there is no FTS row, so insert a fresh one carrying an empty body.
-    let changed = conn.execute(
-        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
-        params![item.title.clone(), item.id.to_string()],
-    )?;
-    if changed == 0 {
-        conn.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![item.id.to_string(), item.title.clone()],
-        )?;
-    }
+    // yet there is no FTS row, so a fresh one carrying an empty body is inserted.
+    sync_fts_title_on(conn, item.id, &item.title)?;
 
     Ok(())
 }

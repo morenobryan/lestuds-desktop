@@ -21,7 +21,11 @@
     )
 )]
 
-use axum::{middleware, routing::get, Router};
+use axum::{
+    middleware,
+    routing::{get, post},
+    Router,
+};
 
 mod auth;
 mod cors;
@@ -57,7 +61,20 @@ fn router(state: state::AppState) -> Router {
             "/api/v1/items",
             get(routes::items::list).post(routes::items::capture),
         )
-        .route("/api/v1/items/{id}", get(routes::items::get))
+        .route(
+            "/api/v1/items/{id}",
+            get(routes::items::get).patch(routes::actions::patch),
+        )
+        .route("/api/v1/items/{id}/triage", post(routes::actions::triage))
+        .route(
+            "/api/v1/items/{id}/complete",
+            post(routes::actions::complete),
+        )
+        .route("/api/v1/items/{id}/snooze", post(routes::actions::snooze))
+        .route(
+            "/api/v1/items/{id}/progress",
+            post(routes::actions::progress),
+        )
         .route("/api/v1/items/{id}/content", get(routes::items::content))
         .fallback(routes::health::not_found)
         .layer(middleware::from_fn_with_state(

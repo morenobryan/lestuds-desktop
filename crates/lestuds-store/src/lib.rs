@@ -24,7 +24,7 @@ mod sections;
 pub use config::{Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
-pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
+pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
 use std::path::Path;
