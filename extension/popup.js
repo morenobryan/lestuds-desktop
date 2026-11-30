@@ -1,6 +1,6 @@
 //! Popup controller: pairing, health, sections and save feedback.
 
-import { apiUrlForPort, createClient } from "./api.js";
+import { apiUrlForPort, createClientResult } from "./api.js";
 import {
   isSavableUrl,
   saveErrorMessage,
@@ -185,7 +185,18 @@ async function enterConnected() {
     await chrome.storage.local.set({ pairing_port: String(port) });
   }
 
-  apiClient = createClient({ baseUrl: stored.apiUrl, token: stored.token });
+  const connection = createClientResult({ baseUrl: stored.apiUrl, token: stored.token });
+  if (!connection.client) {
+    await handleAuthFailure(
+      connection.error ?? {
+        status: 0,
+        code: "invalid_base_url",
+        message: "the saved lestuds URL is invalid",
+      },
+    );
+    return;
+  }
+  apiClient = connection.client;
   renderConnected(stored);
 
   const health = await apiClient.health();
@@ -353,13 +364,31 @@ async function connect() {
   await forgetPendingRequest();
   pairBaseUrl = apiUrlForPort(port);
   pairCreatedAt = Date.now();
+  const connection = createClientResult({ baseUrl: pairBaseUrl });
+  if (!connection.client) {
+    await tokenStore.clear();
+    renderPairing({ status: "idle", origin: ORIGIN, needsRepair: true });
+    return;
+  }
   pairing = createPairing({
-    client: createClient({ baseUrl: pairBaseUrl }),
+    client: connection.client,
     store: tokenStore,
     origin: ORIGIN,
     onChange: onPairingChange,
   });
   await pairing.start();
+}
+
+/** Build a pairing controller, or `null` when the stored URL cannot form a client. */
+function pairingFor(baseUrl) {
+  const connection = createClientResult({ baseUrl });
+  if (!connection.client) return null;
+  return createPairing({
+    client: connection.client,
+    store: tokenStore,
+    origin: ORIGIN,
+    onChange: onPairingChange,
+  });
 }
 
 async function init() {
@@ -383,12 +412,14 @@ async function init() {
   if (mode.mode === "connected") {
     await forgetPendingRequest();
     await chrome.storage.local.remove("needs_repair");
-    pairing = createPairing({
-      client: createClient({ baseUrl: stored.apiUrl }),
-      store: tokenStore,
-      origin: ORIGIN,
-      onChange: onPairingChange,
-    });
+    pairing = pairingFor(stored.apiUrl);
+    if (!pairing) {
+      // A stored URL that cannot form a client is a rejected connection: clear
+      // the token and open the Re-pair prompt instead of throwing during init.
+      await tokenStore.clear();
+      renderPairing({ status: "idle", origin: ORIGIN, needsRepair: true });
+      return;
+    }
     await pairing.start();
     return;
   }
@@ -398,23 +429,22 @@ async function init() {
     pairCreatedAt = pendingRequest.createdAt;
     const pendingPort = portFromApiUrl(pendingRequest.apiUrl);
     if (pendingPort) el.port.value = String(pendingPort);
-    pairing = createPairing({
-      client: createClient({ baseUrl: pendingRequest.apiUrl }),
-      store: tokenStore,
-      origin: ORIGIN,
-      onChange: onPairingChange,
-    });
+    pairing = pairingFor(pendingRequest.apiUrl);
+    if (!pairing) {
+      await forgetPendingRequest();
+      renderPairing({ status: "idle", origin: ORIGIN, needsRepair: true });
+      return;
+    }
     await pairing.resume(pendingRequest.id);
     return;
   }
 
   if (pendingRequest) await forgetPendingRequest();
-  pairing = createPairing({
-    client: createClient({ baseUrl: apiUrlForPort(el.port.value) }),
-    store: tokenStore,
-    origin: ORIGIN,
-    onChange: onPairingChange,
-  });
+  pairing = pairingFor(apiUrlForPort(el.port.value));
+  if (!pairing) {
+    renderPairing({ status: "idle", origin: ORIGIN, needsRepair: true });
+    return;
+  }
   renderPairing({ ...pairing.getState(), needsRepair: mode.needsRepair });
 }
 

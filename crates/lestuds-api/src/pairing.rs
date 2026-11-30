@@ -106,6 +106,15 @@ pub enum PairPoll {
     Expired,
 }
 
+/// Why an approval did or did not attach the token after the config write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AttachOutcome {
+    Attached,
+    Expired,
+    NotPending,
+    NotFound,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestStatus {
     Pending,
@@ -382,6 +391,7 @@ impl PairingManager {
     /// for an elapsed request, [`PairingError::NotPending`] when it was already decided,
     /// and [`PairingError::Save`] when the configuration could not be persisted. On a
     /// save failure the request stays pending and the origin is not added.
+    #[allow(clippy::too_many_lines)]
     pub async fn approve(&self, id: &str, now: OffsetDateTime) -> Result<(), PairingError> {
         let origin = {
             let mut inner = lock(&self.inner);
@@ -411,14 +421,51 @@ impl PairingManager {
         };
 
         let config_guard = self.config_lock.lock().await;
+
+        // Waiting for the config lock can outlive the 120-second window or let a
+        // deny land. Re-check immediately before touching the origin: an expired
+        // or already-decided request must never be persisted.
+        let recheck = {
+            let mut inner = lock(&self.inner);
+            let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) else {
+                drop(inner);
+                drop(config_guard);
+                return Err(PairingError::NotFound);
+            };
+            if request.status != RequestStatus::Approving {
+                let error = if request.status == RequestStatus::Expired || now >= request.expires_at
+                {
+                    PairingError::Expired
+                } else {
+                    PairingError::NotPending
+                };
+                drop(inner);
+                drop(config_guard);
+                self.bump();
+                return Err(error);
+            }
+            if now >= request.expires_at {
+                request.status = RequestStatus::Expired;
+                request.token = None;
+                request.approving_since = None;
+                drop(inner);
+                drop(config_guard);
+                self.bump();
+                return Err(PairingError::Expired);
+            }
+            drop(inner);
+            Ok(())
+        };
+        recheck?;
+
         let mut updated = self.config.read().await.clone();
         crate::config_store::run_config_read_hook();
-        if !updated
+        let added_origin = !updated
             .paired_origins
             .iter()
-            .any(|paired| paired == &origin)
-        {
-            updated.paired_origins.push(origin);
+            .any(|paired| paired == &origin);
+        if added_origin {
+            updated.paired_origins.push(origin.clone());
         }
         if let Err(error) = updated.save(&self.home) {
             drop(config_guard);
@@ -429,21 +476,61 @@ impl PairingManager {
         // Read the token while still holding the mutation lock so rotation cannot
         // slip between persisting the origin and delivering the credential.
         let token = self.token.read().await.expose().to_owned();
+
+        // Attach only to a still-Approving, unexpired request. If a deny or expiry
+        // won the race after the re-check, remove the origin we just added so a
+        // decided request never leaves a pairing grant behind.
+        let attach = {
+            let mut inner = lock(&self.inner);
+            inner
+                .requests
+                .iter_mut()
+                .find(|request| request.id == id)
+                .map_or(AttachOutcome::NotFound, |request| {
+                    if request.status == RequestStatus::Approving && now < request.expires_at {
+                        request.status = RequestStatus::Approved;
+                        request.token = Some(token);
+                        request.approving_since = None;
+                        AttachOutcome::Attached
+                    } else if request.status == RequestStatus::Expired || now >= request.expires_at
+                    {
+                        if request.status == RequestStatus::Approving {
+                            request.status = RequestStatus::Expired;
+                            request.token = None;
+                            request.approving_since = None;
+                        }
+                        AttachOutcome::Expired
+                    } else {
+                        AttachOutcome::NotPending
+                    }
+                })
+        };
+
+        if attach == AttachOutcome::Attached {
+            *self.config.write().await = updated;
+            drop(config_guard);
+            self.bump();
+            return Ok(());
+        }
+
+        let rollback_error = if added_origin {
+            updated.paired_origins.retain(|paired| paired != &origin);
+            Some(updated.save(&self.home))
+        } else {
+            None
+        };
         *self.config.write().await = updated;
         drop(config_guard);
-        {
-            let mut inner = lock(&self.inner);
-            if let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) {
-                if request.status == RequestStatus::Approving {
-                    request.status = RequestStatus::Approved;
-                    request.token = Some(token);
-                    request.approving_since = None;
-                }
-            }
-            drop(inner);
-        }
         self.bump();
-        Ok(())
+        if let Some(Err(error)) = rollback_error {
+            return Err(PairingError::Save(error));
+        }
+        match attach {
+            AttachOutcome::NotFound => Err(PairingError::NotFound),
+            AttachOutcome::Expired => Err(PairingError::Expired),
+            AttachOutcome::NotPending => Err(PairingError::NotPending),
+            AttachOutcome::Attached => unreachable!("handled above"),
+        }
     }
 
     /// Deny a pending request. No origin is written and no token is retained.
@@ -945,6 +1032,120 @@ mod tests {
             "saved: {:?}",
             stored.paired_origins
         );
+    }
+
+    async fn wait_for_status(manager: &PairingManager, id: &str, expected: RequestStatus) {
+        for _ in 0..200 {
+            let status = {
+                let inner = lock(&manager.inner);
+                inner
+                    .requests
+                    .iter()
+                    .find(|request| request.id == id)
+                    .map(|request| request.status)
+            };
+            if status == Some(expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("request never reached {expected:?}");
+    }
+
+    #[tokio::test]
+    async fn approval_rechecks_expiry_after_waiting_for_the_config_lock() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+
+        // Hold the shared config lock so approval stalls after its first check.
+        let guard = fixture.manager.config_lock.lock().await;
+        let manager = fixture.manager.clone();
+        let id = created.id.clone();
+        let approval = tokio::spawn(async move { manager.approve(&id, now).await });
+        wait_for_status(&fixture.manager, &created.id, RequestStatus::Approving).await;
+
+        // The request expires while approval waits for the lock.
+        {
+            let mut inner = lock(&fixture.manager.inner);
+            {
+                let request = inner
+                    .requests
+                    .iter_mut()
+                    .find(|request| request.id == created.id)
+                    .expect("request");
+                request.expires_at = now;
+            }
+            drop(inner);
+        }
+        drop(guard);
+
+        let error = approval
+            .await
+            .expect("approval task")
+            .expect_err("expired approval");
+        assert!(matches!(error, PairingError::Expired));
+        assert_eq!(
+            fixture.config.try_read().expect("config").paired_origins,
+            Vec::<String>::new(),
+            "an expired approval must not persist the origin"
+        );
+        let stored = Config::load(fixture.home.path()).expect("reload config");
+        assert_eq!(stored.paired_origins, Vec::<String>::new());
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now)
+                .expect("poll"),
+            PairPoll::Expired
+        ));
+    }
+
+    #[tokio::test]
+    async fn approval_rechecks_a_decision_after_waiting_for_the_config_lock() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+
+        let guard = fixture.manager.config_lock.lock().await;
+        let manager = fixture.manager.clone();
+        let id = created.id.clone();
+        let approval = tokio::spawn(async move { manager.approve(&id, now).await });
+        wait_for_status(&fixture.manager, &created.id, RequestStatus::Approving).await;
+
+        // Another surface denies while approval waits for the lock.
+        {
+            let mut inner = lock(&fixture.manager.inner);
+            {
+                let request = inner
+                    .requests
+                    .iter_mut()
+                    .find(|request| request.id == created.id)
+                    .expect("request");
+                request.status = RequestStatus::Denied;
+                request.approving_since = None;
+            }
+            drop(inner);
+        }
+        drop(guard);
+
+        let error = approval
+            .await
+            .expect("approval task")
+            .expect_err("decided approval");
+        assert!(matches!(error, PairingError::NotPending));
+        assert_eq!(
+            fixture.config.try_read().expect("config").paired_origins,
+            Vec::<String>::new()
+        );
+        let stored = Config::load(fixture.home.path()).expect("reload config");
+        assert_eq!(stored.paired_origins, Vec::<String>::new());
     }
 
     #[test]

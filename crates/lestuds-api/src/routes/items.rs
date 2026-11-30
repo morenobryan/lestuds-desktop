@@ -52,12 +52,17 @@ pub async fn list(
     let filter_section = query.section.as_deref().map(parse_section).transpose()?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
-    if let Some(query_text) = query
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
+    if let Some(raw_query) = query.q.as_deref() {
+        let query_text = raw_query.trim();
+        // A present-but-empty `q` still uses the documented search hit shape; it
+        // never silently switches to an unfiltered item page.
+        if query_text.is_empty() {
+            return Ok(Json(SearchPage {
+                items: Vec::new(),
+                next: None,
+            })
+            .into_response());
+        }
         return Ok(Json(search_page(
             &state,
             query_text,
@@ -301,27 +306,18 @@ async fn choose_section(
 }
 
 /// Use the configured default lane when auto-file is on, or fall back to the inbox.
+///
+/// Routing is resolved by the store-level [`Config::capture_destination`] helper so
+/// the app and the CLI's direct path apply the same rules.
 async fn auto_file_section(state: &AppState) -> Result<Option<SectionId>, ApiError> {
-    let config = state.config.read().await;
-    if !config.auto_file_captures {
-        return Ok(None);
+    let config = state.config.read().await.clone();
+    let destination = config
+        .capture_destination(&state.store)
+        .map_err(ApiError::from_store)?;
+    if let Some(stale) = destination.stale_default {
+        clear_default_section(state, stale).await;
     }
-    let Some(default_section) = config.default_section_id else {
-        return Ok(None);
-    };
-    drop(config);
-
-    if state
-        .store
-        .get_section(default_section)
-        .map_err(ApiError::from_store)?
-        .is_some()
-    {
-        Ok(Some(default_section))
-    } else {
-        clear_default_section(state, default_section).await;
-        Ok(None)
-    }
+    Ok(destination.section_id)
 }
 
 /// Clear a default section that is missing or archived, persisting the change.

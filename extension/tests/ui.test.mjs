@@ -117,6 +117,17 @@ test("save failures keep actionable copy", () => {
   });
 });
 
+test("popup catches client construction failures into the Re-pair view", () => {
+  const popup = readFileSync(new URL("../popup.js", import.meta.url), "utf8");
+  assert.match(popup, /createClientResult/);
+  assert.doesNotMatch(
+    popup,
+    /\bcreateClient\(/,
+    "the popup must not call the throwing constructor directly",
+  );
+  assert.match(popup, /needsRepair: true/, "a failed client opens Re-pair");
+});
+
 test("disabled select styling is present", () => {
   const css = readFileSync(new URL("../popup.css", import.meta.url), "utf8");
   assert.match(css, /select:disabled\s*\{/);

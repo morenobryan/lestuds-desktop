@@ -525,6 +525,51 @@ fn extract_job_rows(store: &Store, item_id: ItemId) -> i64 {
         .unwrap()
 }
 
+#[test]
+fn desktop_capture_honours_auto_file_and_the_inbox_fallback() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&store, "Study", 0);
+
+    let mut config = lestuds_store::Config::load(home.path()).unwrap();
+    config.auto_file_captures = true;
+    config.default_section_id = Some(lane.id);
+    config.save(home.path()).unwrap();
+
+    assert_eq!(
+        desktop
+            .capture("https://example.test/auto-filed", NOW)
+            .unwrap(),
+        InsertOutcome::Created
+    );
+    let filed = store
+        .list_items(&lestuds_store::ItemFilter::default())
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|item| item.url.as_deref() == Some("https://example.test/auto-filed"))
+        .expect("auto-filed capture");
+    assert_eq!(filed.state, ItemState::Queued);
+    assert_eq!(filed.section_id, Some(lane.id));
+
+    config.auto_file_captures = false;
+    config.save(home.path()).unwrap();
+    assert_eq!(
+        desktop.capture("https://example.test/inbox", NOW).unwrap(),
+        InsertOutcome::Created
+    );
+    let inbox = store
+        .list_items(&lestuds_store::ItemFilter::default())
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|item| item.url.as_deref() == Some("https://example.test/inbox"))
+        .expect("inbox capture");
+    assert_eq!(inbox.state, ItemState::Inbox);
+    assert_eq!(inbox.section_id, None);
+}
+
 fn article(url: &str) -> Item {
     Item::new(
         ItemId::new(),

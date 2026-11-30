@@ -19,6 +19,7 @@ use time::OffsetDateTime;
 
 use crate::{
     error::ApiError,
+    extract::ApiJson,
     pairing::{is_valid_extension_origin, PairPoll, PairingError},
     state::{ApiMode, AppState},
 };
@@ -50,7 +51,7 @@ struct PollPairResponse {
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(request): Json<CreatePairRequest>,
+    ApiJson(request): ApiJson<CreatePairRequest>,
 ) -> Response {
     let Some(pairing) = pairing_manager(&state) else {
         return pairing_unavailable();

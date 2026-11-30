@@ -1436,6 +1436,83 @@ fn a_newer_extraction_pass_retires_an_older_one() {
 }
 
 #[test]
+fn a_failed_background_refresh_does_not_clear_the_extraction_indicator() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    let _extraction = controller.begin_extraction();
+    assert!(controller.extraction_running());
+
+    controller.report_background_error(&DesktopError::NoSelection);
+    assert!(
+        controller.extraction_running(),
+        "only the extraction ticket owner may clear the running indicator"
+    );
+    assert_eq!(controller.error(), Some("no item is selected"));
+}
+
+#[test]
+fn a_filter_retired_extraction_still_clears_the_running_indicator() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let extraction = controller.begin_extraction();
+    controller.set_minutes(Some(30));
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+
+    assert!(!controller.apply_extraction_result(
+        extraction,
+        &Ok(WorkerReport::default()),
+        Ok(snapshot),
+    ));
+    assert!(
+        !controller.extraction_running(),
+        "the newest pass must clear the running indicator even when its snapshot is retired"
+    );
+}
+
+#[test]
+fn an_action_retired_extraction_still_clears_the_running_indicator() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let extraction = controller.begin_extraction();
+    let action = controller.begin_action();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_capture_commit(action, InsertOutcome::Created, snapshot));
+
+    let stale = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(
+        !controller.apply_extraction_result(extraction, &Ok(WorkerReport::default()), Ok(stale)),
+        "a committed action retires the extraction result"
+    );
+    assert!(
+        !controller.extraction_running(),
+        "the newest pass must clear the running indicator even when an action retired it"
+    );
+}
+
+#[test]
+fn a_filter_retired_setup_failure_still_clears_the_running_indicator() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    let extraction = controller.begin_extraction();
+    controller.set_minutes(Some(30));
+
+    assert!(!controller.report_extraction_error(extraction, &DesktopError::NoSelection));
+    assert!(!controller.extraction_running());
+    assert!(
+        controller.error().is_none(),
+        "a retired pass must not publish an error banner"
+    );
+}
+
+#[test]
 fn an_event_refresh_after_a_failed_extraction_refresh_still_applies() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");

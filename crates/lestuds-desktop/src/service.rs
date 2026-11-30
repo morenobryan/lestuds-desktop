@@ -7,7 +7,10 @@ use lestuds_core::{
     canonicalize, compose, Bench, ExtractionStatus, Item, ItemError, ItemId, ItemState, Medium,
     Moment, NewItem, PlacePolicy, Section, SectionId, UrlError, UuidGen,
 };
-use lestuds_store::{paths, InsertOutcome, ItemFilter, Store, StoreError};
+use lestuds_store::{
+    config::{Config, ConfigError},
+    paths, InsertOutcome, ItemFilter, Store, StoreError,
+};
 use thiserror::Error;
 use time::OffsetDateTime;
 
@@ -31,6 +34,9 @@ pub enum DesktopError {
     /// The action could not be completed in the shared database.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The shared configuration could not be read.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
     /// The requested item does not exist.
     #[error("item not found")]
     ItemNotFound,
@@ -112,6 +118,7 @@ impl BenchSnapshot {
 ///
 /// These methods are synchronous and should be called off the UI thread.
 pub struct DesktopService {
+    home: std::path::PathBuf,
     store: Arc<Store>,
 }
 
@@ -125,24 +132,33 @@ impl DesktopService {
         let mut store = Store::open(&paths::database_path(home))?;
         store.migrate()?;
         Ok(Self {
+            home: home.to_path_buf(),
             store: Arc::new(store),
         })
     }
 
-    /// Save an article to the inbox and enqueue extraction without running it.
+    /// Save an article, honouring the shared auto-file settings, and enqueue
+    /// extraction without running it.
+    ///
+    /// The destination is resolved by [`Config::capture_destination`], the same
+    /// helper the HTTP API uses, so an enabled auto-file default lands the capture
+    /// at that lane's tail and everything else lands in the inbox.
     ///
     /// # Errors
     ///
-    /// Returns an error if the URL is unsupported or the capture cannot be saved.
+    /// Returns an error if the URL is unsupported, the configuration cannot be
+    /// read, or the capture cannot be saved.
     pub fn capture(&self, url: &str, now: OffsetDateTime) -> Result<InsertOutcome, DesktopError> {
         let canonical = canonicalize(url)?;
+        let config = Config::load(&self.home)?;
+        let destination = config.capture_destination(&self.store)?;
         let item = Item::new(
             ItemId::new(),
             NewItem {
                 url: Some(url.to_owned()),
                 title: canonical.url,
                 medium: Medium::Article,
-                section_id: None,
+                section_id: destination.section_id,
                 est_minutes: None,
             },
             now,

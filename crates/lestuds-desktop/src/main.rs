@@ -201,8 +201,17 @@ impl Shell {
                             .take_pending()
                             .is_some_and(|pending| this.pairing_ui.sync(&pending))
                     });
+                    // The worker publishes pass failures on a watch channel; surface
+                    // a changed status in the same banner without waiting for a reset.
+                    let latest_status = this.hosted.status_message();
+                    let status_changed = latest_status != this.api_unavailable;
+                    if status_changed {
+                        this.api_unavailable = latest_status;
+                    }
                     if due {
                         this.refresh_async(cx);
+                        cx.notify();
+                    } else if status_changed {
                         cx.notify();
                     }
                     if prompt_changed {
@@ -313,15 +322,11 @@ impl Shell {
             cx.notify();
             return;
         };
+        let notice = lestuds_desktop::settings::rotate_success_notice(self.hosted.addr().is_some());
         let task = cx
             .background_executor()
             .spawn(async move { settings.rotate_token(true).await });
-        Self::apply_settings_task(
-            cx,
-            task,
-            SettingsAction::Rotate,
-            Some("Token rotated. Extensions using the old token must pair again."),
-        );
+        Self::apply_settings_task(cx, task, SettingsAction::Rotate, Some(notice));
     }
 
     pub(crate) fn settings_remove_origin_async(&mut self, origin: String, cx: &mut Context<Self>) {
@@ -330,15 +335,12 @@ impl Shell {
             cx.notify();
             return;
         };
+        let notice =
+            lestuds_desktop::settings::remove_origin_success_notice(self.hosted.addr().is_some());
         let task = cx
             .background_executor()
             .spawn(async move { settings.remove_origin(&origin).await });
-        Self::apply_settings_task(
-            cx,
-            task,
-            SettingsAction::RemoveOrigin,
-            Some("Browser access removed."),
-        );
+        Self::apply_settings_task(cx, task, SettingsAction::RemoveOrigin, Some(notice));
     }
 
     pub(crate) fn settings_toggle_auto_file(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -390,10 +392,7 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok(value) => apply(this, value),
-                    Err(error) => {
-                        this.controller.report_error(&error);
-                        this.controller.finish_extraction_pass();
-                    }
+                    Err(error) => this.controller.report_background_error(&error),
                 }
                 cx.notify();
             })

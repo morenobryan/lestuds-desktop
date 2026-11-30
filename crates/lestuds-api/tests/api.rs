@@ -617,6 +617,19 @@ fn pair_routes_bypass_bearer_auth_in_a_no_pairing_fixture() {
 }
 
 #[test]
+fn malformed_pair_json_uses_the_api_error_envelope() {
+    let (_home, handle, _token) = start_api();
+    let response = agent()
+        .post(format!("{}/api/v1/pair/requests", base(&handle)))
+        .header("Origin", PAIRED_ORIGIN)
+        .header("Content-Type", "application/json")
+        .send("{".to_string())
+        .expect("pair request");
+    assert_eq!(response.status(), 400);
+    assert_eq!(error_code(&read_json(response)), "invalid_json");
+}
+
+#[test]
 fn bind_conflict_returns_a_clear_error() {
     let home = tempfile::tempdir().expect("tempdir");
     let blocker = TcpListener::bind(("127.0.0.1", 0)).expect("blocker");
@@ -987,14 +1000,16 @@ fn search_returns_hits_with_filters_and_ignores_cursor() {
     let blank = read_json(blank);
     let keys: BTreeSet<&str> = blank
         .as_object()
-        .expect("page object")
+        .expect("search page")
         .keys()
         .map(String::as_str)
         .collect();
     assert_eq!(keys, BTreeSet::from(["items", "next"]));
-    let first = &blank["items"].as_array().expect("items")[0];
-    assert!(first.get("id").is_some(), "empty q returns ordinary items");
-    assert!(first.get("snippet").is_none());
+    assert!(
+        blank["items"].as_array().expect("items").is_empty(),
+        "a present-but-empty q returns the hit shape with no hits"
+    );
+    assert_eq!(blank["next"], serde_json::Value::Null);
 }
 
 #[test]

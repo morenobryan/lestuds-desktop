@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use lestuds_api::{install_config_read_hook, ConfigLock};
 use lestuds_desktop::settings::{
-    offline_settings_warning, port_note, port_saved_notice, PortKeyAction, PortNote,
-    SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
+    offline_settings_warning, port_note, port_saved_notice, remove_origin_help,
+    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, PortKeyAction,
+    PortNote, SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
 };
 use lestuds_desktop::{Controller, HostedApi};
 use lestuds_store::config::{init, Config, Token};
@@ -392,6 +393,22 @@ fn port_messaging_distinguishes_running_conflict_and_unavailable() {
     let warning = offline_settings_warning(false).expect("offline warning");
     assert!(warning.contains("lestuds serve"));
     assert!(warning.contains("token"));
+    assert!(warning.contains("origins"));
+    assert!(warning.contains("config.json"));
+}
+
+#[test]
+fn offline_copy_scopes_rotate_and_remove_to_this_process() {
+    assert!(!rotate_confirmation(true).contains("separate"));
+    assert!(rotate_confirmation(false).contains("separate"));
+    assert!(rotate_confirmation(false).contains("restarts"));
+    assert!(!remove_origin_help(true).contains("disk"));
+    assert!(remove_origin_help(false).contains("disk"));
+    assert!(remove_origin_help(false).contains("restarts"));
+    assert!(rotate_success_notice(false).contains("keeps its old token"));
+    assert!(!rotate_success_notice(true).contains("keeps its old token"));
+    assert!(remove_origin_success_notice(false).contains("keeps its old origins"));
+    assert!(!remove_origin_success_notice(true).contains("keeps its old origins"));
 }
 
 #[test]

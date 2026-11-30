@@ -270,8 +270,52 @@ pub const fn offline_settings_warning(serving: bool) -> Option<&'static str> {
         None
     } else {
         Some(
-            "This app is not serving the API. A separately running `lestuds serve` keeps its own live token until it restarts; changes here apply to this process.",
+            "This app is not serving the API. Settings writes (port, auto-file, Rotate, Remove origin) only change this process's config; a separately running `lestuds serve` keeps its old token, origins and capture settings until it restarts. M3 assumes one process writes config.json.",
         )
+    }
+}
+
+/// The confirmation copy for token rotation in the current process state.
+#[must_use]
+pub const fn rotate_confirmation(serving: bool) -> &'static str {
+    if serving {
+        "Rotate the token? Extensions using the old token must pair again."
+    } else {
+        "Rotate this process's token? A separate `lestuds serve` keeps the old token until it \
+         restarts; extensions re-pair only after that server sees the new token."
+    }
+}
+
+/// The help copy beside the paired-origin list.
+#[must_use]
+pub const fn remove_origin_help(serving: bool) -> &'static str {
+    if serving {
+        "Remove an origin to revoke its access in this running app."
+    } else {
+        "Remove an origin here only changes the config on disk; a separate `lestuds serve` keeps \
+         its old origins until it restarts."
+    }
+}
+
+/// The success notice after rotation, scoped to this process when not serving.
+#[must_use]
+pub const fn rotate_success_notice(serving: bool) -> &'static str {
+    if serving {
+        "Token rotated. Extensions using the old token must pair again."
+    } else {
+        "Token rotated for this process. A separate `lestuds serve` keeps its old token until it \
+         restarts."
+    }
+}
+
+/// The success notice after removing an origin, scoped to this process when not serving.
+#[must_use]
+pub const fn remove_origin_success_notice(serving: bool) -> &'static str {
+    if serving {
+        "Browser access removed from this running app."
+    } else {
+        "Origin removed from the config. A separate `lestuds serve` keeps its old origins until \
+         it restarts."
     }
 }
 

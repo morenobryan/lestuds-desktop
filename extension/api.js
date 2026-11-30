@@ -111,6 +111,23 @@ function errorFromResponse({ status, data }, token) {
  * @param {typeof fetch} [options.fetchImpl] injectable fetch (tests)
  * @param {number} [options.timeoutMs] per-request deadline
  */
+/**
+ * Build a client without throwing at a UI boundary.
+ *
+ * A stored `api_url` can become invalid after an import or a manual edit; the
+ * popup treats a construction failure as a rejected connection and offers Re-pair.
+ *
+ * @param {Parameters<typeof createClient>[0]} [options]
+ * @returns {{client: ReturnType<typeof createClient>, error: null} | {client: null, error: ApiError}}
+ */
+export function createClientResult(options = {}) {
+  try {
+    return { client: createClient(options), error: null };
+  } catch (error) {
+    return { client: null, error };
+  }
+}
+
 export function createClient({
   baseUrl = apiUrlForPort(DEFAULT_PORT),
   token = "",

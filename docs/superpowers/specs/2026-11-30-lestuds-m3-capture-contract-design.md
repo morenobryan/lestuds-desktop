@@ -1,6 +1,6 @@
 # lestuds M3 — Capture and Contract Design
 
-**Status:** awaiting approval
+**Status:** accepted and implemented (M3 final fix wave)
 **Date:** 2026-11-30
 **Owner:** Bryan
 

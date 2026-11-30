@@ -431,6 +431,14 @@ impl Controller {
         self.error = Some(error.to_string());
     }
 
+    /// Record a background (non-extraction) failure without touching extraction state.
+    ///
+    /// A failed refresh or read must not clear a concurrently running extraction
+    /// indicator; only the extraction ticket owner may do that.
+    pub fn report_background_error(&mut self, error: &DesktopError) {
+        self.report_error(error);
+    }
+
     /// Report an action error only if its action ticket and filter are current.
     pub fn report_error_generation(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
         if !self.action_is_current(ticket) {
@@ -678,10 +686,16 @@ impl Controller {
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
-        if !self.extraction_is_current(ticket) {
+        // The newest pass by number owns the running indicator even when a filter
+        // change or a committed action retired its snapshot. An older pass must
+        // leave a newer pass's indicator alone.
+        if ticket.pass != self.extraction_generation {
             return false;
         }
         self.extraction_running = false;
+        if !self.extraction_is_current(ticket) {
+            return false;
+        }
 
         let refresh_failed = match refresh {
             Ok(refresh) => {
@@ -726,10 +740,13 @@ impl Controller {
         ticket: ExtractionTicket,
         error: &DesktopError,
     ) -> bool {
-        if !self.extraction_is_current(ticket) {
+        if ticket.pass != self.extraction_generation {
             return false;
         }
         self.extraction_running = false;
+        if !self.extraction_is_current(ticket) {
+            return false;
+        }
         self.report_error(error);
         true
     }

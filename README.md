@@ -118,14 +118,19 @@ non-default port still works; the paired `api_url` stores the actual port. If th
 port changes, pair again.
 
 Rotating or revoking access: **Settings → Connection** can rotate the token or
-remove a paired origin. Rotation from the app takes effect on the next request,
-so every client, including the extension, immediately gets `403` with the old
-token and must be given the new one (re-pair from the extension; the CLI reads
-the token file). A headless `lestuds serve` reads the token at startup, so after
-rotating the file restart it before expecting the new value. Removing the Chrome
-origin makes its requests fail with `403` until it pairs again. The extension
-stores the token and `api_url` only in `chrome.storage.local`; a rejected token
-clears them and the popup shows **Re-pair**.
+remove a paired origin. While the app is serving the API, rotation takes effect on
+the next request, so every client, including the extension, immediately gets
+`403` with the old token and must be given the new one (re-pair from the
+extension; the CLI reads the token file). Removing the Chrome origin likewise
+revokes it for the running app.
+
+When the app is **not** serving, Rotate and Remove origin are process-only edits:
+they update `config.json` (and this process's in-memory copy), but a separate
+`lestuds serve` keeps its own live token and origin list until it restarts. M3
+has no OS lockfile and assumes one process writes `config.json`; see
+**Single-process configuration** below. The extension stores the token and
+`api_url` only in `chrome.storage.local`; a rejected token clears them and the
+popup shows **Re-pair**.
 
 ### Headless server
 
@@ -143,6 +148,20 @@ extension) and extracts captures in the background. It cannot approve a new
 pairing request, so start the desktop app first if the extension is not paired
 yet. A second process on the same port fails with a clear bind error; it never
 attaches to the first server. Stop it with `Ctrl-C` (SIGINT) or SIGTERM.
+
+`--port` is a one-shot bind override, but CLI commands choose the API from
+`config.json`. `lestuds serve --port N` therefore persists the effective port (and
+prints a note), so later `add`/`list`/`search`/`triage` calls reach the listener.
+
+### Single-process configuration
+
+M3 has **one writer** for `config.json` and the token file: no OS lockfile is
+taken. Run either the desktop app or `lestuds serve`, not both as independent
+config editors. The CLI prefers HTTP and only writes the config directly when no
+API answers; when a server is reachable, it uses the server's settings. If the app
+is not serving, rotating the token or removing an origin updates the file but a
+separate `lestuds serve` keeps its old live token/origins until restarted. The
+settings screen states this whenever the app is not serving.
 
 ### M3 limits
 

@@ -70,9 +70,8 @@ export function createBackground({
       badgeTimer = null;
     }
     try {
-      await chromeApi.action.setBadgeBackgroundColor({
-        color: text === "✓" ? "#2e7d32" : "#b3261e",
-      });
+      const color = text === "✓" ? "#2e7d32" : text === "•" ? "#5f6368" : "#b3261e";
+      await chromeApi.action.setBadgeBackgroundColor({ color });
       await chromeApi.action.setBadgeText({ text });
       badgeTimer = timers.setTimeout(() => {
         if (generation !== badgeGeneration) return;
@@ -250,6 +249,19 @@ export function createBackground({
 
   async function handleCommand(command) {
     if (command !== "save-page") return undefined;
+    // Check auth before injecting the content script: an unpaired shortcut must
+    // not script the current page or race a pairing prompt.
+    const auth = await storedAuth();
+    if (!auth) {
+      const result = {
+        ok: false,
+        status: 0,
+        code: "unpaired",
+        message: "Connect the extension in the lestuds popup.",
+      };
+      await flashBadge(result);
+      return result;
+    }
     return saveActiveTab();
   }
 

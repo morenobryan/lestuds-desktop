@@ -21,7 +21,7 @@ mod jobs;
 pub mod paths;
 mod sections;
 
-pub use config::{Config, ConfigError, Token};
+pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
 pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};

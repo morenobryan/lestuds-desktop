@@ -51,6 +51,7 @@ function fakeChrome({
 } = {}) {
   const data = { ...storage };
   const badgeCalls = [];
+  const scriptCalls = [];
   let badgeText = "";
   const listeners = {};
   const event = (name) => ({
@@ -105,7 +106,9 @@ function fakeChrome({
       },
     },
     scripting: {
-      async executeScript() {},
+      async executeScript(details) {
+        scriptCalls.push(details);
+      },
     },
     action: {
       async setBadgeBackgroundColor() {},
@@ -120,6 +123,7 @@ function fakeChrome({
     chromeApi,
     data,
     badgeCalls,
+    scriptCalls,
     getBadgeText: () => badgeText,
     listeners,
   };
@@ -197,6 +201,49 @@ test("the shortcut handler saves the active tab", async () => {
   const payload = JSON.parse(calls[0].init.body);
   assert.equal(payload.url, "https://example.com/post");
   assert.equal("section_id" in payload, false);
+});
+
+test("the shortcut checks auth before injecting the content script", async () => {
+  const calls = [];
+  const fake = fakeChrome({
+    storage: {},
+    tabs: [{ id: 7, url: "https://example.com/post", title: "Tab title" }],
+    metadata: METADATA,
+  });
+  const background = createBackground({
+    chromeApi: fake.chromeApi,
+    fetchImpl: createdFetch(calls),
+    timers: fakeTimers(),
+  });
+
+  const result = await background.handleCommand("save-page");
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "unpaired");
+  assert.equal(calls.length, 0, "an unpaired shortcut must not call the API");
+  assert.equal(fake.scriptCalls.length, 0, "an unpaired shortcut must not inject the content script");
+  assert.equal(fake.getBadgeText(), "!");
+});
+
+test("a duplicate save uses a neutral badge instead of a failure", async () => {
+  const fake = fakeChrome({ storage: AUTH });
+  const background = createBackground({
+    chromeApi: fake.chromeApi,
+    fetchImpl: async () =>
+      jsonResponse(409, {
+        error: {
+          code: "duplicate",
+          message: "an item with this URL already exists",
+          details: { existing_item_id: "existing-id" },
+        },
+      }),
+    timers: fakeTimers(),
+  });
+
+  const result = await background.savePayload({ url: "https://example.com/post" });
+  assert.equal(result.ok, true);
+  assert.equal(result.kind, "duplicate");
+  assert.equal(fake.getBadgeText(), "•");
 });
 
 test("the context menu saves an http link and rejects non-http links", async () => {

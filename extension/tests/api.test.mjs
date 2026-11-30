@@ -5,6 +5,7 @@ import {
   ApiError,
   apiUrlForPort,
   createClient,
+  createClientResult,
 } from "../api.js";
 
 function jsonResponse(status, body) {
@@ -27,6 +28,20 @@ test("apiUrlForPort uses loopback and the default port", () => {
   assert.equal(apiUrlForPort(0), "http://127.0.0.1:8765");
   assert.equal(apiUrlForPort(70000), "http://127.0.0.1:8765");
   assert.equal(apiUrlForPort("nope"), "http://127.0.0.1:8765");
+});
+
+test("an invalid stored URL is caught for the Re-pair path instead of throwing", () => {
+  const broken = createClientResult({ baseUrl: "   " });
+  assert.equal(broken.client, null);
+  assert.ok(broken.error instanceof ApiError);
+  assert.equal(broken.error.code, "invalid_base_url");
+
+  const valid = createClientResult({
+    baseUrl: "http://127.0.0.1:8765",
+    fetchImpl: async () => jsonResponse(200, { status: "ok" }),
+  });
+  assert.ok(valid.client);
+  assert.equal(valid.error, null);
 });
 
 test("health is unauthenticated and reports an unreachable app without throwing", async () => {

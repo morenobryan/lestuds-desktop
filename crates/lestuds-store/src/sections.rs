@@ -174,7 +174,8 @@ pub fn ensure_section_on(
     name: &str,
     ids: &dyn IdGen,
 ) -> Result<Section, StoreError> {
-    let name_key = section_name_key(name)?;
+    let trimmed = name.trim();
+    let name_key = section_name_key(trimmed)?;
     // DEFERRED(M4): archived rows keep their `name_key`, so an archived name is
     // returned here rather than recreated. M3 has no section archive surface;
     // revisit name reuse when archiving lands.
@@ -193,7 +194,8 @@ pub fn ensure_section_on(
 
     let section = Section {
         id: SectionId::from(ids.new_id()),
-        name: name.to_string(),
+        // Store the canonical trimmed name; the lookup key stays case-insensitive.
+        name: trimmed.to_string(),
         kind: SectionKind::Evergreen,
         position: next_position(conn)?,
         is_focus: false,

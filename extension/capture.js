@@ -72,9 +72,15 @@ export function describeSaveResult(result) {
   return "Saved";
 }
 
-/** The action badge: a check for a new capture, otherwise the attention mark. */
+/**
+ * The action badge: a check for a new capture, a neutral dot for a duplicate,
+ * and the attention mark only for a real failure.
+ */
 export function badgeForResult(result) {
-  return result?.kind === "created" && result?.ok !== false ? "✓" : "!";
+  if (result?.ok === false) return "!";
+  if (result?.kind === "duplicate") return "•";
+  if (result?.kind === "created") return "✓";
+  return "!";
 }
 
 /** Short, actionable copy for a failed save. */

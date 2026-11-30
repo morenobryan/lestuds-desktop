@@ -257,9 +257,10 @@ fn pair_requests_require_a_json_content_type() {
         .expect("pair request");
     assert_eq!(
         response.status().as_u16(),
-        415,
-        "pair requests must require application/json"
+        400,
+        "a non-JSON pair body uses the v1 400 envelope"
     );
+    assert_eq!(error_code(&read_json(response)), "invalid_json");
 }
 
 #[test]

@@ -17,6 +17,8 @@ use lestuds_core::SectionId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::{Store, StoreError};
+
 /// Name of the configuration file inside the data directory.
 const CONFIG_FILE: &str = "config.json";
 
@@ -61,6 +63,22 @@ pub enum ConfigError {
     /// The data directory path had no parent directory.
     #[error("the data directory has no parent")]
     MissingParent,
+}
+
+/// The lane an implicit capture should land in under the shared settings.
+///
+/// The app, the HTTP API and the CLI's direct path all resolve capture routing
+/// through [`Config::capture_destination`], so auto-file semantics cannot drift
+/// between entry points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureDestination {
+    /// The lane to file into, or `None` for the inbox.
+    pub section_id: Option<SectionId>,
+    /// A configured default that no longer names a live section.
+    ///
+    /// Callers that own the shared configuration clear it; every caller ignores
+    /// it and captures into the inbox.
+    pub stale_default: Option<SectionId>,
 }
 
 /// User-visible configuration shared by the desktop app, API and CLI.
@@ -131,6 +149,43 @@ impl Config {
     pub fn save(&self, home: &Path) -> Result<(), ConfigError> {
         let bytes = serde_json::to_vec_pretty(self)?;
         write_atomic(&Self::path(home), &bytes, 0o600)
+    }
+
+    /// Resolve where an implicit capture belongs.
+    ///
+    /// Auto-file is honoured only when it is enabled *and* the remembered lane
+    /// still exists. With auto-file off, or no default lane, the capture lands in
+    /// the inbox. A remembered lane that has disappeared is reported as
+    /// [`CaptureDestination::stale_default`] so the owner of the configuration can
+    /// clear it without changing the capture's destination.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the section lookup fails.
+    pub fn capture_destination(&self, store: &Store) -> Result<CaptureDestination, StoreError> {
+        if !self.auto_file_captures {
+            return Ok(CaptureDestination {
+                section_id: None,
+                stale_default: None,
+            });
+        }
+        let Some(default_section) = self.default_section_id else {
+            return Ok(CaptureDestination {
+                section_id: None,
+                stale_default: None,
+            });
+        };
+        if store.get_section(default_section)?.is_some() {
+            Ok(CaptureDestination {
+                section_id: Some(default_section),
+                stale_default: None,
+            })
+        } else {
+            Ok(CaptureDestination {
+                section_id: None,
+                stale_default: Some(default_section),
+            })
+        }
     }
 }
 

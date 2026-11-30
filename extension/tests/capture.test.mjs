@@ -87,10 +87,11 @@ test("saved copy names the target only when it is known", () => {
   );
 });
 
-test("badge shows success only for a new capture", () => {
+test("badge is success for a new capture, neutral for a duplicate and only failure for errors", () => {
   assert.equal(badgeForResult({ kind: "created" }), "✓");
-  assert.equal(badgeForResult({ kind: "duplicate", existingItemId: "id" }), "!");
+  assert.equal(badgeForResult({ kind: "duplicate", existingItemId: "id", ok: true }), "•");
   assert.equal(badgeForResult({ ok: false, code: "unavailable" }), "!");
+  assert.equal(badgeForResult({ ok: false, kind: "duplicate" }), "!");
 });
 
 test("only http and https pages are savable", () => {

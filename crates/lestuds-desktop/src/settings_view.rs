@@ -7,7 +7,9 @@
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement};
 
-use lestuds_desktop::settings::{offline_settings_warning, port_note, PortNote};
+use lestuds_desktop::settings::{
+    offline_settings_warning, port_note, remove_origin_help, rotate_confirmation, PortNote,
+};
 
 use crate::{action_button, Shell};
 
@@ -45,7 +47,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             "The API is not serving. Fix the configured port, then restart lestuds."
         }
     };
-    let warning = offline_settings_warning(bound_port.is_some());
+    let serving = bound_port.is_some();
+    let warning = offline_settings_warning(serving);
     let default_section = state.default_section.map_or_else(
         || "Inbox (no lane remembered)".to_owned(),
         |id| {
@@ -120,7 +123,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 div()
                     .text_sm()
                     .text_color(rgb(0xf0_c0c0))
-                    .child("Rotate the token? Extensions using the old token must pair again."),
+                    .child(rotate_confirmation(serving)),
             )
             .child(
                 div()
@@ -275,7 +278,10 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                     div()
                         .text_sm()
                         .text_color(rgb(0x8a_8a8a))
-                        .child("Copy only into the paired extension. The full token never appears here."),
+                        .child(
+                            "Copy only for a trusted paired extension or CLI client. \
+                             The full token never appears here.",
+                        ),
                 )
                 .child(rotation),
         )
@@ -285,7 +291,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                     div()
                         .text_sm()
                         .text_color(rgb(0x8a_8a8a))
-                        .child("Remove an origin to revoke its access immediately."),
+                        .child(remove_origin_help(serving)),
                 )
                 .child(origins),
         )

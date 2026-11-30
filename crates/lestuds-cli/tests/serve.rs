@@ -199,6 +199,36 @@ fn serve_starts_health_extracts_and_shuts_down_on_sigint() {
 }
 
 #[test]
+fn serve_port_is_persisted_so_cli_transport_uses_the_effective_port() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let port = free_port();
+    let mut child = spawn_serve(home.path(), port);
+    assert!(
+        wait_for_health(port, Duration::from_secs(10)),
+        "serve must answer /health"
+    );
+
+    let stored = lestuds_store::Config::load(home.path()).expect("config");
+    assert_eq!(
+        stored.port, port,
+        "serve --port must persist the effective port for the CLI transport probe"
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_lestuds"))
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/cli-port"])
+        .env("LESTUDS_HOME", home.path())
+        .output()
+        .expect("run CLI add");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    stop_child(&mut child, "-INT");
+}
+
+#[test]
 fn serve_shuts_down_on_sigterm_and_closes_the_listener() {
     let home = tempfile::tempdir().expect("tempdir");
     let port = free_port();

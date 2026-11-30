@@ -24,11 +24,12 @@ use std::{
 #[cfg(test)]
 use lestuds_api::WorkerStartError;
 use lestuds_api::{
-    start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ConfigLock, ExtractionGate,
-    ExtractionWorker, PairPrompt, PairingManager, StartError, WorkerTrigger, WORKER_INTERVAL,
+    start, worker_status_channel, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ConfigLock,
+    ExtractionGate, ExtractionWorker, PairPrompt, PairingManager, StartError, WorkerTrigger,
+    WORKER_INTERVAL,
 };
 use lestuds_store::{config, Store};
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, watch, Notify};
 
 use crate::settings::SettingsService;
 
@@ -60,6 +61,7 @@ pub struct HostedApi {
     pairing: Option<PairingManager>,
     settings: Option<SettingsService>,
     config_lock: ConfigLock,
+    worker_status: watch::Sender<Option<String>>,
     worker_error: Option<String>,
     change_inbox_error: Option<String>,
     pairing_inbox_error: Option<String>,
@@ -77,6 +79,7 @@ impl HostedApi {
         let (events, _receiver) = broadcast::channel(EVENT_CAPACITY);
         let gate = ExtractionGate::default();
         let notify = Arc::new(Notify::new());
+        let (worker_status, _worker_status_receiver) = worker_status_channel();
         let config_lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
         let mut settings = None;
 
@@ -126,7 +129,12 @@ impl HostedApi {
         let worker = ExtractionWorker::start(
             store,
             WORKER_INTERVAL,
-            WorkerTrigger::new(Arc::clone(&gate), events.clone(), Arc::clone(&notify)),
+            WorkerTrigger::with_status(
+                Arc::clone(&gate),
+                events.clone(),
+                Arc::clone(&notify),
+                worker_status.clone(),
+            ),
         );
         let mut worker_error = None;
         let worker = match worker {
@@ -146,6 +154,7 @@ impl HostedApi {
             pairing,
             settings,
             config_lock,
+            worker_status,
             worker_error,
             change_inbox_error: None,
             pairing_inbox_error: None,
@@ -168,6 +177,10 @@ impl HostedApi {
         if let Some(error) = &self.worker_error {
             parts.push(error.clone());
         }
+        let pass_error = self.worker_status.borrow().clone();
+        if let Some(error) = pass_error {
+            parts.push(error);
+        }
         if let Some(error) = &self.change_inbox_error {
             parts.push(error.clone());
         }
@@ -188,6 +201,12 @@ impl HostedApi {
     #[cfg(test)]
     fn inject_worker_error_for_test(&mut self, error: &WorkerStartError) {
         self.worker_error = Some(format!("API worker unavailable ({error})"));
+    }
+
+    /// Inject a pass failure to test the shell banner composition.
+    #[cfg(test)]
+    fn inject_worker_pass_error_for_test(&self, message: &str) {
+        let _ = self.worker_status.send_replace(Some(message.to_owned()));
     }
 
     /// Surface a change-inbox forwarding failure in the shell banner.
@@ -505,5 +524,25 @@ mod tests {
         let message = hosted.status_message().expect("banner message");
         assert!(message.contains("worker boom"), "message: {message}");
         assert!(message.contains("inbox boom"), "message: {message}");
+    }
+
+    #[test]
+    fn a_worker_pass_failure_appears_in_the_banner_until_a_clean_pass() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
+        store.migrate().expect("migrate");
+        let hosted = HostedApi::start(home.path(), Arc::new(store));
+
+        hosted.inject_worker_pass_error_for_test("extraction pass failed: disk full");
+        let message = hosted.status_message().expect("banner message");
+        assert!(message.contains("disk full"), "message: {message}");
+
+        let _ = hosted.worker_status.send_replace(None);
+        assert!(
+            hosted
+                .status_message()
+                .is_none_or(|message| !message.contains("disk full")),
+            "a clean pass clears the pass error"
+        );
     }
 }

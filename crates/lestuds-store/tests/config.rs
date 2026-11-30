@@ -12,8 +12,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Barrier};
 
 use base64::Engine as _;
-use lestuds_core::SectionId;
+use lestuds_core::{Clock, Section, SectionId, SectionKind, SystemClock, UuidGen};
 use lestuds_store::config::{init, Config, ConfigError, Token};
+use lestuds_store::Store;
 
 #[test]
 fn first_init_creates_defaults_and_a_private_token() {
@@ -210,6 +211,85 @@ fn rotate_replaces_the_token_and_the_file() {
     let reloaded = Token::load_or_create(home).expect("reload token");
     assert!(!reloaded.verify(&old_value));
     assert!(reloaded.verify(rotated.expose()));
+}
+
+#[test]
+fn capture_destination_applies_auto_file_and_reports_a_stale_default() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    let mut store = Store::open(&home.join("lestuds.db")).expect("store");
+    store.migrate().expect("migrate");
+
+    let lane = Section {
+        id: SectionId::new(),
+        name: "Study".to_owned(),
+        kind: SectionKind::Evergreen,
+        position: 0,
+        is_focus: false,
+    };
+    store.insert_section(&lane).expect("lane");
+
+    let mut config = Config::default();
+    assert_eq!(
+        config.capture_destination(&store).expect("destination"),
+        lestuds_store::CaptureDestination {
+            section_id: None,
+            stale_default: None,
+        }
+    );
+
+    config.auto_file_captures = true;
+    config.default_section_id = Some(lane.id);
+    assert_eq!(
+        config
+            .capture_destination(&store)
+            .expect("auto-file destination"),
+        lestuds_store::CaptureDestination {
+            section_id: Some(lane.id),
+            stale_default: None,
+        }
+    );
+
+    config.auto_file_captures = false;
+    assert_eq!(
+        config.capture_destination(&store).expect("off destination"),
+        lestuds_store::CaptureDestination {
+            section_id: None,
+            stale_default: None,
+        },
+        "auto-file off ignores a configured default"
+    );
+
+    let stale = SectionId::new();
+    config.auto_file_captures = true;
+    config.default_section_id = Some(stale);
+    assert_eq!(
+        config
+            .capture_destination(&store)
+            .expect("stale destination"),
+        lestuds_store::CaptureDestination {
+            section_id: None,
+            stale_default: Some(stale),
+        }
+    );
+}
+
+#[test]
+fn ensure_section_stores_the_trimmed_display_name() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&directory.path().join("lestuds.db")).expect("store");
+    store.migrate().expect("migrate");
+
+    let section = store
+        .ensure_section("  AI fundamentals  ", &mut UuidGen, SystemClock.now())
+        .expect("ensure section");
+    assert_eq!(section.name, "AI fundamentals");
+
+    let again = store
+        .ensure_section("ai FUNDAMENTALS", &mut UuidGen, SystemClock.now())
+        .expect("case-insensitive lookup");
+    assert_eq!(again.id, section.id);
+    assert_eq!(again.name, "AI fundamentals");
 }
 
 fn token_mode(path: &std::path::Path) -> u32 {

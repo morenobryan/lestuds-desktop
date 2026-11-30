@@ -19,6 +19,7 @@ pub use service::{
     ReaderSnapshot,
 };
 pub use settings::{
-    offline_settings_warning, port_note, port_saved_notice, PortKeyAction, PortNote,
-    SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
+    offline_settings_warning, port_note, port_saved_notice, remove_origin_help,
+    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, PortKeyAction,
+    PortNote, SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
 };

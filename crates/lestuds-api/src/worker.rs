@@ -36,27 +36,65 @@ pub const WORKER_INTERVAL: Duration = Duration::from_secs(2);
 /// outside the async runtime.
 pub type ExtractionGate = Arc<Mutex<()>>;
 
+/// The most recent extraction-pass failure, or `None` after a clean pass.
+///
+/// The watch channel is the app banner's and `lestuds serve`'s signal. Only a
+/// change is published, so a loop that keeps failing without recovering does not
+/// spam the banner or the terminal.
+#[must_use]
+pub fn worker_status_channel() -> (
+    watch::Sender<Option<String>>,
+    watch::Receiver<Option<String>>,
+) {
+    watch::channel(None)
+}
+
 /// The handle used to wake a worker loop and publish its change events.
 #[derive(Clone)]
 pub struct WorkerTrigger {
     notify: Arc<Notify>,
     events: broadcast::Sender<ChangeEvent>,
     gate: ExtractionGate,
+    status: watch::Sender<Option<String>>,
 }
 
 impl WorkerTrigger {
     /// Build a trigger around an existing gate, event bus and wake signal.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         gate: ExtractionGate,
         events: broadcast::Sender<ChangeEvent>,
         notify: Arc<Notify>,
+    ) -> Self {
+        let (status, _receiver) = worker_status_channel();
+        Self {
+            notify,
+            events,
+            gate,
+            status,
+        }
+    }
+
+    /// Build a trigger that publishes pass failures on a caller-owned channel.
+    #[must_use]
+    pub const fn with_status(
+        gate: ExtractionGate,
+        events: broadcast::Sender<ChangeEvent>,
+        notify: Arc<Notify>,
+        status: watch::Sender<Option<String>>,
     ) -> Self {
         Self {
             notify,
             events,
             gate,
+            status,
         }
+    }
+
+    /// Subscribe to the latest pass failure; `None` means the last pass was clean.
+    #[must_use]
+    pub fn subscribe_status(&self) -> watch::Receiver<Option<String>> {
+        self.status.subscribe()
     }
 
     /// Wake the loop for an immediate pass.
@@ -109,12 +147,26 @@ pub fn run_worker_loop(
                 tokio::task::spawn_blocking(move || run_worker_gated(&pass_store, 1, &pass_gate))
                     .await;
 
-            // DEFERRED: a storage error aborts only this pass and is not surfaced.
-            // ChangeEvent carries no error text, so the app has no banner channel
-            // for worker-pass failures yet; the next pass retries normally.
-            if let Ok(Ok(report)) = pass {
-                if report.processed > 0 {
-                    let _ = trigger.events.send(ChangeEvent::new(ChangeKind::Extracted));
+            match pass {
+                Ok(Ok(report)) => {
+                    publish_pass_status(&trigger.status, None);
+                    if report.processed > 0 {
+                        let _ = trigger.events.send(ChangeEvent::new(ChangeKind::Extracted));
+                    }
+                }
+                Ok(Err(error)) => {
+                    publish_pass_status(
+                        &trigger.status,
+                        Some(format!("extraction pass failed: {error}")),
+                    );
+                }
+                Err(join) => {
+                    let message = if join.is_panic() {
+                        "extraction pass panicked".to_owned()
+                    } else {
+                        "extraction pass was cancelled".to_owned()
+                    };
+                    publish_pass_status(&trigger.status, Some(message));
                 }
             }
 
@@ -195,6 +247,12 @@ impl ExtractionWorker {
         &self.trigger
     }
 
+    /// Subscribe to the latest pass failure for a banner or a terminal message.
+    #[must_use]
+    pub fn subscribe_status(&self) -> watch::Receiver<Option<String>> {
+        self.trigger.subscribe_status()
+    }
+
     /// Stop the loop and wait for its thread to finish.
     pub fn shutdown(mut self) {
         self.stop();
@@ -217,6 +275,21 @@ impl Drop for ExtractionWorker {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Publish a pass outcome only when it differs from the previous one.
+///
+/// A loop that keeps failing with the same message therefore wakes the banner or
+/// terminal listener once, not on every interval.
+fn publish_pass_status(status: &watch::Sender<Option<String>>, next: Option<String>) -> bool {
+    status.send_if_modified(|current| {
+        if *current == next {
+            false
+        } else {
+            *current = next;
+            true
+        }
+    })
 }
 
 fn lock_gate(gate: &ExtractionGate) -> MutexGuard<'_, ()> {

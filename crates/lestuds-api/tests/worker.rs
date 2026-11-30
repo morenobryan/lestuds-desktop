@@ -13,7 +13,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lestuds_api::{
-    ChangeEvent, ChangeKind, ExtractionGate, ExtractionWorker, WorkerTrigger, WORKER_INTERVAL,
+    run_worker_loop, ChangeEvent, ChangeKind, ExtractionGate, ExtractionWorker, WorkerTrigger,
+    WORKER_INTERVAL,
 };
 use lestuds_core::{Clock, Item, ItemId, Medium, NewItem, SystemClock};
 use lestuds_store::Store;
@@ -236,6 +237,42 @@ fn wait_event(
         }
     }
     None
+}
+
+#[tokio::test]
+async fn a_failing_pass_surfaces_once_without_spamming() {
+    let home = tempfile::tempdir().expect("tempdir");
+    // Deliberately never migrated: every claim fails with a store error.
+    let store = Arc::new(Store::open(&home.path().join("lestuds.db")).expect("store"));
+    let (events, _receiver) = broadcast::channel(4);
+    let trigger = WorkerTrigger::new(ExtractionGate::default(), events, Arc::new(Notify::new()));
+    let mut status = trigger.subscribe_status();
+    let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
+    let task = run_worker_loop(store, Duration::from_millis(20), shutdown_receiver, trigger);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && status.borrow().is_none() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let message = status
+        .borrow()
+        .clone()
+        .expect("a failing pass must publish an error");
+    assert!(
+        message.contains("extraction pass failed"),
+        "message: {message}"
+    );
+
+    // Mark the first notification seen; identical failures must not republish.
+    status.borrow_and_update();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        !status.has_changed().expect("status channel stays open"),
+        "repeated identical failures must not spam the banner"
+    );
+
+    shutdown_sender.send(true).expect("request shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
 }
 
 #[test]

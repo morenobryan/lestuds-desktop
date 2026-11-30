@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use lestuds_core::{Clock, SystemClock, UuidGen};
-use lestuds_store::{Store, StoreError};
+use lestuds_store::{config::Config, Store, StoreError};
 
 use crate::api_client::{ApiClient, CliTransport};
 use crate::paths;
@@ -76,6 +76,7 @@ fn run_direct(home: &Path, args: &TriageArgs) -> anyhow::Result<ExitCode> {
             _ => anyhow::Error::new(error).context(format!("triage item {}", args.id)),
         })?;
     let name = section.name;
+    remember_default_section(home, section.id);
 
     match args.est {
         Some(minutes) => println!("triaged {id} -> {name} (est {minutes}m)"),
@@ -83,4 +84,16 @@ fn run_direct(home: &Path, args: &TriageArgs) -> anyhow::Result<ExitCode> {
     }
 
     Ok(ExitCode::SUCCESS)
+}
+
+/// Record a successful lane assignment for later direct auto-file captures.
+///
+/// Direct mode only runs when no API answers, so no other process owns the
+/// shared config; M3 has no OS lockfile.
+fn remember_default_section(home: &Path, section: lestuds_core::SectionId) {
+    let Ok(mut config) = Config::load(home) else {
+        return;
+    };
+    config.default_section_id = Some(section);
+    let _ = config.save(home);
 }
