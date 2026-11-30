@@ -40,6 +40,8 @@ pub enum View {
     Inbox,
     /// One article in the offline reader.
     Reader,
+    /// Connection, token and capture settings.
+    Settings,
 }
 
 /// A ticket identifying one action attempt.
@@ -330,6 +332,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
+            View::Settings => None,
         }
     }
 
@@ -1170,7 +1173,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox => Ok(()),
+            View::Inbox | View::Settings => Ok(()),
         }
     }
 
@@ -1246,7 +1249,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox => Ok(()),
+            View::Inbox | View::Settings => Ok(()),
         }
     }
 
@@ -1331,6 +1334,12 @@ impl Controller {
         // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
         // and friends inert, and stops modified characters entering the URL.
         if modifiers.any() {
+            return KeyAction::None;
+        }
+        if self.view == View::Settings && !editing {
+            if normalized_key(key).eq_ignore_ascii_case("escape") {
+                self.set_view(View::Bench);
+            }
             return KeyAction::None;
         }
         if editing {
@@ -1480,7 +1489,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
-            View::Reader => Vec::new(),
+            View::Reader | View::Settings => Vec::new(),
         }
     }
 
@@ -1488,7 +1497,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
-            View::Reader => {}
+            View::Reader | View::Settings => {}
         }
     }
 

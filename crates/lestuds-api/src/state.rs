@@ -9,13 +9,14 @@ use std::{
 };
 
 use lestuds_store::{
-    config::{Config, Token},
+    config::{Config, ConfigError, Token},
     Store,
 };
 use thiserror::Error;
 use tokio::sync::{broadcast, oneshot, Notify, RwLock};
 
 use crate::{
+    config_store::{rotate_token, ConfigLock},
     events::ChangeEvent,
     pairing::PairingManager,
     worker::{ExtractionGate, WorkerTrigger},
@@ -42,6 +43,8 @@ pub struct ApiConfig {
     pub token: Arc<RwLock<Token>>,
     /// The live configuration, including paired origins.
     pub config: Arc<RwLock<Config>>,
+    /// Serializes read-modify-write changes to the shared configuration.
+    pub config_lock: ConfigLock,
     /// Change-event broadcast bus shared with the app.
     pub events: broadcast::Sender<ChangeEvent>,
     /// The process-wide extraction gate shared with the app's manual Extract.
@@ -61,6 +64,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub token: Arc<RwLock<Token>>,
     pub config: Arc<RwLock<Config>>,
+    pub config_lock: ConfigLock,
     pub events: broadcast::Sender<ChangeEvent>,
     pub extraction_trigger: Arc<Notify>,
     pub mode: ApiMode,
@@ -74,6 +78,7 @@ impl AppState {
             store: Arc::clone(&config.store),
             token: Arc::clone(&config.token),
             config: Arc::clone(&config.config),
+            config_lock: Arc::clone(&config.config_lock),
             events: config.events.clone(),
             extraction_trigger: Arc::clone(&config.extraction_trigger),
             mode: config.mode,
@@ -90,8 +95,12 @@ pub struct ApiHandle {
     pub token: Arc<RwLock<Token>>,
     /// The live configuration.
     pub config: Arc<RwLock<Config>>,
+    /// Serializes read-modify-write changes to the shared configuration.
+    pub config_lock: ConfigLock,
     /// The change-event broadcast bus.
     pub events: broadcast::Sender<ChangeEvent>,
+    /// The data directory holding `config.json` and the token file.
+    home: PathBuf,
     /// The process-wide extraction gate shared with manual Extract.
     pub extraction_gate: ExtractionGate,
     /// The in-memory pairing service; `None` in headless mode.
@@ -110,6 +119,18 @@ impl ApiHandle {
     /// Ask the extraction loop for an immediate pass.
     pub fn trigger_extraction(&self) {
         self.extraction_trigger.notify_one();
+    }
+
+    /// Replace the live bearer token with a fresh `0600` one.
+    ///
+    /// Requests already in flight may finish with the old token; the next request
+    /// is checked against the new value. Paired origins are not changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`Token::rotate`] random or filesystem failures.
+    pub async fn rotate_token(&self) -> Result<Token, ConfigError> {
+        rotate_token(&self.home, &self.token, &self.config_lock).await
     }
 
     /// Build the loop trigger that shares this handle's gate and event bus.
@@ -192,8 +213,10 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         pairing.set_api_url(format!("http://{addr}"));
     }
     let ApiConfig {
+        home,
         token,
         config,
+        config_lock,
         events,
         extraction_gate,
         extraction_trigger,
@@ -228,7 +251,9 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         addr,
         token,
         config,
+        config_lock,
         events,
+        home,
         extraction_gate,
         pairing,
         extraction_trigger,
@@ -257,6 +282,7 @@ mod tests {
             port: 0,
             token: Arc::new(RwLock::new(token)),
             config: Arc::new(RwLock::new(config)),
+            config_lock: Arc::new(tokio::sync::Mutex::new(())),
             events: events.clone(),
             extraction_gate: ExtractionGate::default(),
             extraction_trigger: Arc::new(Notify::new()),

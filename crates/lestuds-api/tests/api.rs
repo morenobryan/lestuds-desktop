@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ChangeKind};
+use lestuds_api::{set_auto_file, start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ChangeKind};
 use lestuds_core::{
     Clock, ExtractionStatus, Item, ItemId, ItemState, Medium, NewItem, Section, SectionId,
     SectionKind, SystemClock,
@@ -87,6 +87,7 @@ fn api_config_with(
         port,
         token: Arc::new(RwLock::new(token)),
         config: Arc::new(RwLock::new(config)),
+        config_lock: Arc::new(tokio::sync::Mutex::new(())),
         events,
         extraction_gate: lestuds_api::ExtractionGate::default(),
         extraction_trigger: Arc::new(tokio::sync::Notify::new()),
@@ -178,6 +179,24 @@ fn capture_item(
     let response = authorized_post_json(handle, token, path, body);
     let status = response.status().as_u16();
     (status, read_json(response))
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(future)
+}
+
+fn toggle_auto_file(home: &Path, handle: &ApiHandle, enabled: bool) {
+    block_on(set_auto_file(
+        home,
+        &handle.config,
+        &handle.config_lock,
+        enabled,
+    ))
+    .expect("set auto-file");
 }
 
 fn item_id_of(body: &serde_json::Value) -> ItemId {
@@ -1283,6 +1302,60 @@ fn auto_file_off_ignores_a_configured_default_section() {
     assert_eq!(status, 201);
     assert_eq!(item["state"], "inbox");
     assert_eq!(item["section_id"], serde_json::Value::Null);
+}
+
+#[test]
+fn toggling_auto_file_changes_capture_routing_and_persists() {
+    let (home, handle, token) = start_api_custom(|config, _store| {
+        config.auto_file_captures = false;
+    });
+
+    let (status, first) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/toggle-explicit",
+            "title": "Explicit",
+            "section_name": "Toggle Lane",
+        }),
+    );
+    assert_eq!(status, 201);
+    let section = first["section_id"]
+        .as_str()
+        .expect("section id")
+        .to_string();
+
+    toggle_auto_file(home.path(), &handle, true);
+    let (status, auto) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/toggle-auto",
+            "title": "Auto",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(auto["state"], "queued");
+    assert_eq!(auto["section_id"], section);
+
+    toggle_auto_file(home.path(), &handle, false);
+    let (status, inbox) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": "https://example.com/toggle-inbox",
+            "title": "Inbox",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(inbox["state"], "inbox");
+    assert_eq!(inbox["section_id"], serde_json::Value::Null);
+
+    let stored = Config::load(home.path()).expect("reload config");
+    assert!(!stored.auto_file_captures);
 }
 
 #[test]

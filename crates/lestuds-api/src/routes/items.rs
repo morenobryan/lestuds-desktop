@@ -17,6 +17,7 @@ use serde::Deserialize;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
+    config_store::update_config,
     dto::{CaptureRequest, ContentResponse, ForceQuery, ItemPage, SearchHitDto, SearchPage},
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
@@ -325,32 +326,24 @@ async fn auto_file_section(state: &AppState) -> Result<Option<SectionId>, ApiErr
 
 /// Clear a default section that is missing or archived, persisting the change.
 async fn clear_default_section(state: &AppState, expected: SectionId) {
-    let snapshot = {
-        let mut config = state.config.write().await;
-        if config.default_section_id != Some(expected) {
-            return;
-        }
-        config.default_section_id = None;
-        config.clone()
-    };
     // Best effort: a config write failure must not turn a capture into an error.
     // DEFERRED(M3): log the failure once the app has a logging surface.
-    let _ = snapshot.save(&state.home);
+    let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {
+        if config.default_section_id == Some(expected) {
+            config.default_section_id = None;
+        }
+    })
+    .await;
 }
 
 /// Remember the last explicitly chosen lane, as the settings contract requires.
 async fn remember_default_section(state: &AppState, section: SectionId) {
-    let snapshot = {
-        let mut config = state.config.write().await;
-        if config.default_section_id == Some(section) {
-            return;
-        }
-        config.default_section_id = Some(section);
-        config.clone()
-    };
     // Best effort: the capture already succeeded, so a config write failure is
     // ignored. DEFERRED(M3): log it once the app has a logging surface.
-    let _ = snapshot.save(&state.home);
+    let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {
+        config.default_section_id = Some(section);
+    })
+    .await;
 }
 
 /// Build the core item from the capture payload, canonicalizing any URL.

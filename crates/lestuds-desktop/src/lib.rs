@@ -6,6 +6,7 @@ pub mod pairing_ui;
 pub mod reader_document;
 pub mod server;
 mod service;
+pub mod settings;
 
 pub use controller::{
     ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
@@ -17,3 +18,4 @@ pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,
     ReaderSnapshot,
 };
+pub use settings::{SettingsError, SettingsService, SettingsState};

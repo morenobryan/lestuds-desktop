@@ -24,11 +24,13 @@ use std::{
 #[cfg(test)]
 use lestuds_api::WorkerStartError;
 use lestuds_api::{
-    start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ExtractionGate, ExtractionWorker,
-    PairPrompt, PairingManager, StartError, WorkerTrigger, WORKER_INTERVAL,
+    start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ConfigLock, ExtractionGate,
+    ExtractionWorker, PairPrompt, PairingManager, StartError, WorkerTrigger, WORKER_INTERVAL,
 };
 use lestuds_store::{config, Store};
 use tokio::sync::{broadcast, Notify};
+
+use crate::settings::SettingsService;
 
 /// How often the forwarding thread polls the broadcast or watch receiver.
 const FORWARD_POLL: Duration = Duration::from_millis(25);
@@ -43,7 +45,7 @@ const EVENT_CAPACITY: usize = 64;
 /// Whether the app hosts a live API or is running without one.
 pub enum ServerState {
     /// The loopback API is bound and serving.
-    Running(ApiHandle),
+    Running(Box<ApiHandle>),
     /// The API could not start; the message is safe to show in the shell.
     Unavailable(String),
 }
@@ -56,6 +58,8 @@ pub struct HostedApi {
     gate: ExtractionGate,
     notify: Arc<Notify>,
     pairing: Option<PairingManager>,
+    settings: Option<SettingsService>,
+    config_lock: ConfigLock,
     worker_error: Option<String>,
     change_inbox_error: Option<String>,
     pairing_inbox_error: Option<String>,
@@ -73,17 +77,26 @@ impl HostedApi {
         let (events, _receiver) = broadcast::channel(EVENT_CAPACITY);
         let gate = ExtractionGate::default();
         let notify = Arc::new(Notify::new());
+        let config_lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
+        let mut settings = None;
 
         let (state, pairing) = match config::init(home) {
             Ok((config, token)) => {
                 let port = config.port;
                 let config = Arc::new(tokio::sync::RwLock::new(config));
                 let token = Arc::new(tokio::sync::RwLock::new(token));
+                settings = Some(SettingsService::new(
+                    home.to_path_buf(),
+                    Arc::clone(&config),
+                    Arc::clone(&token),
+                    Arc::clone(&config_lock),
+                ));
                 let pairing = PairingManager::new(
                     home.to_path_buf(),
                     Arc::clone(&config),
                     Arc::clone(&token),
                     format!("http://127.0.0.1:{port}"),
+                    Arc::clone(&config_lock),
                 );
                 let api_config = ApiConfig {
                     home: home.to_path_buf(),
@@ -91,6 +104,7 @@ impl HostedApi {
                     port,
                     token,
                     config,
+                    config_lock: Arc::clone(&config_lock),
                     events: events.clone(),
                     extraction_gate: Arc::clone(&gate),
                     extraction_trigger: Arc::clone(&notify),
@@ -98,7 +112,7 @@ impl HostedApi {
                     pairing: Some(pairing.clone()),
                 };
                 let state = match start(api_config) {
-                    Ok(handle) => ServerState::Running(handle),
+                    Ok(handle) => ServerState::Running(Box::new(handle)),
                     Err(error) => ServerState::Unavailable(unavailable_for_start_error(error)),
                 };
                 (state, Some(pairing))
@@ -130,6 +144,8 @@ impl HostedApi {
             gate,
             notify,
             pairing,
+            settings,
+            config_lock,
             worker_error,
             change_inbox_error: None,
             pairing_inbox_error: None,
@@ -188,6 +204,21 @@ impl HostedApi {
     #[must_use]
     pub const fn pairing(&self) -> Option<&PairingManager> {
         self.pairing.as_ref()
+    }
+
+    /// The connection and capture settings service.
+    ///
+    /// Available even when the API could not bind, so the port can be fixed and
+    /// retried after a restart. `None` only when config initialization failed.
+    #[must_use]
+    pub const fn settings(&self) -> Option<&SettingsService> {
+        self.settings.as_ref()
+    }
+
+    /// The shared config mutation lock used by pairing, capture defaults and settings.
+    #[must_use]
+    pub fn config_lock(&self) -> ConfigLock {
+        Arc::clone(&self.config_lock)
     }
 
     /// The bound address while the API is running.

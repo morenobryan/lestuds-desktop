@@ -30,6 +30,7 @@ use axum::{
 };
 
 mod auth;
+mod config_store;
 mod cors;
 mod dto;
 mod error;
@@ -40,6 +41,9 @@ mod routes;
 mod state;
 mod worker;
 
+pub use config_store::{
+    remove_paired_origin, rotate_token, set_auto_file, set_port, update_config, ConfigLock,
+};
 pub use error::ApiError;
 pub use events::{ChangeEvent, ChangeKind};
 pub use pairing::{

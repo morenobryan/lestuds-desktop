@@ -7,7 +7,7 @@ use lestuds_api::{
     start, ApiConfig, ApiMode, ExtractionGate, ExtractionWorker, WorkerTrigger, WORKER_INTERVAL,
 };
 use lestuds_store::{config, paths, Store};
-use tokio::sync::{broadcast, Notify, RwLock};
+use tokio::sync::{broadcast, Mutex, Notify, RwLock};
 
 /// Arguments for `lestuds serve`.
 #[derive(Debug, clap::Args)]
@@ -41,6 +41,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         port,
         token: Arc::new(RwLock::new(token)),
         config: Arc::new(RwLock::new(config)),
+        config_lock: Arc::new(Mutex::new(())),
         events: events.clone(),
         extraction_gate: Arc::clone(&extraction_gate),
         extraction_trigger: Arc::clone(&extraction_trigger),

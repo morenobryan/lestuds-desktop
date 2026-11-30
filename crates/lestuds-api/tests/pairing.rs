@@ -8,11 +8,13 @@
     clippy::indexing_slicing
 )]
 
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use lestuds_api::{
-    start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, PairPrompt, PairingError, PairingManager,
+    remove_paired_origin, start, update_config, ApiConfig, ApiHandle, ApiMode, ExtractionGate,
+    PairPrompt, PairingError, PairingManager,
 };
 use lestuds_store::config::{Config, Token};
 use lestuds_store::Store;
@@ -79,6 +81,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
     let (events, _receiver) = broadcast::channel(16);
     let config = Arc::new(RwLock::new(config));
     let token = Arc::new(RwLock::new(token));
+    let config_lock = Arc::new(tokio::sync::Mutex::new(()));
 
     let pairing = match mode {
         ApiMode::Desktop => Some(window.map_or_else(
@@ -88,6 +91,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
                     Arc::clone(&config),
                     Arc::clone(&token),
                     "http://127.0.0.1:0",
+                    Arc::clone(&config_lock),
                 )
             },
             |window| {
@@ -96,6 +100,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
                     Arc::clone(&config),
                     Arc::clone(&token),
                     "http://127.0.0.1:0",
+                    Arc::clone(&config_lock),
                     window,
                 )
             },
@@ -109,6 +114,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
         port: 0,
         token,
         config,
+        config_lock,
         events,
         extraction_gate: ExtractionGate::default(),
         extraction_trigger: Arc::new(Notify::new()),
@@ -534,11 +540,13 @@ fn the_approved_origin_is_accepted_and_removal_revokes_it() {
         Some(EXTENSION_A)
     );
 
-    block_on(async {
-        let mut config = api.handle.config.write().await;
-        config.paired_origins.retain(|origin| origin != EXTENSION_A);
-        config.save(api.home.path()).expect("save config");
-    });
+    block_on(remove_paired_origin(
+        api.home.path(),
+        &api.handle.config,
+        &api.handle.config_lock,
+        EXTENSION_A,
+    ))
+    .expect("remove paired origin");
 
     let response = authorized_items(&api.handle, &api.token, EXTENSION_A);
     assert_eq!(
@@ -551,6 +559,140 @@ fn the_approved_origin_is_accepted_and_removal_revokes_it() {
         .get("access-control-allow-origin")
         .is_none());
     assert_eq!(error_code(&read_json(response)), "origin_not_allowed");
+
+    let stored = Config::load(api.home.path()).expect("reload config");
+    assert!(
+        !stored
+            .paired_origins
+            .iter()
+            .any(|origin| origin == EXTENSION_A),
+        "removal must persist"
+    );
+}
+
+#[test]
+fn rotating_the_token_rejects_the_old_one_and_accepts_a_repaired_extension() {
+    let api = start_api(ApiMode::Desktop);
+    let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
+    let id = created["id"].as_str().expect("request id");
+    approve(&api.handle, id);
+
+    let old = api.token.clone();
+    let response = authorized_items(&api.handle, &old, EXTENSION_A);
+    assert_eq!(response.status().as_u16(), 200);
+
+    let rotated = block_on(api.handle.rotate_token()).expect("rotate token");
+    let new = rotated.expose().to_string();
+    assert_ne!(new, old);
+
+    let response = authorized_items(&api.handle, &old, EXTENSION_A);
+    assert_eq!(
+        response.status().as_u16(),
+        403,
+        "the old token must stop working immediately"
+    );
+    assert_eq!(error_code(&read_json(response)), "invalid_token");
+
+    let response = authorized_items(&api.handle, &new, EXTENSION_A);
+    assert_eq!(
+        response.status().as_u16(),
+        200,
+        "the new token must be accepted without re-pairing the token"
+    );
+
+    let stored = Config::load(api.home.path()).expect("reload config");
+    assert!(
+        stored
+            .paired_origins
+            .iter()
+            .any(|origin| origin == EXTENSION_A),
+        "rotation must retain paired origins"
+    );
+    let mode = std::fs::metadata(Token::path(api.home.path()))
+        .expect("token metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "the rotated token must stay private");
+    let on_disk = std::fs::read_to_string(Token::path(api.home.path())).expect("token file");
+    assert_eq!(on_disk, new);
+
+    // The extension that kept the old token is unauthorized until it pairs again.
+    let repaired = create_pair(&api.handle, EXTENSION_B, CLIENT_NAME);
+    let repaired_id = repaired["id"].as_str().expect("request id");
+    approve(&api.handle, repaired_id);
+    let polled = read_json(poll_pair(&api.handle, EXTENSION_B, repaired_id));
+    assert_eq!(polled["status"], "approved");
+    assert_eq!(polled["token"], new);
+    let response = authorized_items(&api.handle, &new, EXTENSION_B);
+    assert_eq!(response.status().as_u16(), 200);
+}
+
+#[test]
+fn concurrent_approval_capture_default_and_settings_write_preserve_every_field() {
+    let api = start_api(ApiMode::Desktop);
+    let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
+    let id = created["id"].as_str().expect("request id").to_string();
+    let manager = api.pairing().clone();
+    let addr = api.handle.addr;
+    let token = api.token.clone();
+    let home = api.home.path().to_path_buf();
+    let config = Arc::clone(&api.handle.config);
+    let lock = Arc::clone(&api.handle.config_lock);
+
+    std::thread::scope(|scope| {
+        let approval = {
+            let manager = manager.clone();
+            scope.spawn(move || {
+                block_on(manager.approve(&id, OffsetDateTime::now_utc())).expect("approve");
+            })
+        };
+        let capture = scope.spawn(move || {
+            let response = agent()
+                .post(format!("http://{addr}/api/v1/items"))
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .send(
+                    serde_json::json!({
+                        "url": "https://example.com/concurrent",
+                        "title": "Concurrent",
+                        "section_name": "Concurrent Lane",
+                    })
+                    .to_string(),
+                )
+                .expect("capture");
+            assert_eq!(response.status().as_u16(), 201);
+        });
+        let settings = scope.spawn(move || {
+            block_on(update_config(&home, &config, &lock, |live| {
+                live.port = 19123;
+                live.auto_file_captures = true;
+            }))
+            .expect("settings write");
+        });
+
+        approval.join().expect("approval thread");
+        capture.join().expect("capture thread");
+        settings.join().expect("settings thread");
+    });
+
+    let stored = Config::load(api.home.path()).expect("reload config");
+    assert_eq!(stored.port, 19123, "settings port must survive");
+    assert!(stored.auto_file_captures, "settings toggle must survive");
+    assert!(
+        stored
+            .paired_origins
+            .iter()
+            .any(|origin| origin == EXTENSION_A),
+        "approval must survive"
+    );
+    assert!(
+        stored.default_section_id.is_some(),
+        "the capture's last-used lane must survive"
+    );
+
+    let live = block_on(api.handle.config.read()).clone();
+    assert_eq!(live, stored, "live and saved config must agree");
 }
 
 #[test]

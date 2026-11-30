@@ -310,6 +310,7 @@ impl ApiServer {
             port: 0,
             token: Arc::new(RwLock::new(token)),
             config: Arc::new(RwLock::new(config)),
+            config_lock: Arc::new(tokio::sync::Mutex::new(())),
             events,
             extraction_gate: ExtractionGate::default(),
             extraction_trigger: Arc::new(Notify::new()),

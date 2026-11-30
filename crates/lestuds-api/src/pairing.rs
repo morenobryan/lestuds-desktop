@@ -22,6 +22,8 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use tokio::sync::{watch, RwLock};
 
+use crate::config_store::ConfigLock;
+
 /// How long a pairing request stays pending before it expires.
 pub const PAIRING_WINDOW: Duration = Duration::from_secs(120);
 
@@ -171,7 +173,7 @@ pub struct PairingManager {
     token: Arc<RwLock<Token>>,
     api_url: Arc<Mutex<String>>,
     updates: watch::Sender<u64>,
-    config_lock: Arc<tokio::sync::Mutex<()>>,
+    config_lock: ConfigLock,
     window: Duration,
 }
 
@@ -183,8 +185,9 @@ impl PairingManager {
         config: Arc<RwLock<Config>>,
         token: Arc<RwLock<Token>>,
         api_url: impl Into<String>,
+        config_lock: ConfigLock,
     ) -> Self {
-        Self::with_window(home, config, token, api_url, PAIRING_WINDOW)
+        Self::with_window(home, config, token, api_url, config_lock, PAIRING_WINDOW)
     }
 
     /// Create a manager with a custom request lifetime.
@@ -197,6 +200,7 @@ impl PairingManager {
         config: Arc<RwLock<Config>>,
         token: Arc<RwLock<Token>>,
         api_url: impl Into<String>,
+        config_lock: ConfigLock,
         window: Duration,
     ) -> Self {
         let (updates, _receiver) = watch::channel(0);
@@ -211,17 +215,17 @@ impl PairingManager {
             token,
             api_url: Arc::new(Mutex::new(api_url.into())),
             updates,
-            config_lock: Arc::new(tokio::sync::Mutex::new(())),
+            config_lock,
             window,
         }
     }
 
     /// The lock that serializes read-modify-write changes to the shared configuration.
     ///
-    /// Pairing holds it across its config read, save and live commit. Future settings
-    /// edits must take the same lock so concurrent approvals cannot be lost.
+    /// Pairing holds it across its config read, save and live commit. Settings edits
+    /// take the same lock so concurrent approvals cannot be lost.
     #[must_use]
-    pub fn config_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+    pub fn config_lock(&self) -> ConfigLock {
         Arc::clone(&self.config_lock)
     }
 
@@ -421,10 +425,11 @@ impl PairingManager {
             self.bump();
             return Err(PairingError::Save(error));
         }
+        // Read the token while still holding the mutation lock so rotation cannot
+        // slip between persisting the origin and delivering the credential.
+        let token = self.token.read().await.expose().to_owned();
         *self.config.write().await = updated;
         drop(config_guard);
-
-        let token = self.token.read().await.expose().to_owned();
         {
             let mut inner = lock(&self.inner);
             if let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) {
@@ -596,6 +601,10 @@ mod tests {
         token: String,
     }
 
+    fn config_lock() -> ConfigLock {
+        Arc::new(tokio::sync::Mutex::new(()))
+    }
+
     fn fixture() -> Fixture {
         let home = tempfile::tempdir().expect("tempdir");
         let config = Config::load(home.path()).expect("config");
@@ -607,6 +616,7 @@ mod tests {
             Arc::clone(&config),
             Arc::new(RwLock::new(token)),
             "http://127.0.0.1:8765",
+            config_lock(),
         );
         Fixture {
             home,
@@ -763,6 +773,7 @@ mod tests {
                 Token::load_or_create(fixture.home.path()).expect("token"),
             )),
             "http://127.0.0.1:8765",
+            config_lock(),
         );
         let now = OffsetDateTime::now_utc();
         let created = manager.request(ORIGIN, "Chrome", now).expect("create");
