@@ -66,6 +66,18 @@ pub enum StoreError {
     #[error("cannot snooze an item in the {0:?} state")]
     SnoozeNotAllowed(ItemState),
 
+    /// The item cannot be opened for reading in its current state.
+    #[error("cannot open an item in the {0:?} state")]
+    OpenNotAllowed(ItemState),
+
+    /// Reading progress cannot be written in the item's current state.
+    #[error("cannot save progress for an item in the {0:?} state")]
+    ProgressNotAllowed(ItemState),
+
+    /// Reading progress was not a finite number.
+    #[error("reading progress must be finite")]
+    InvalidProgress,
+
     /// The lane still has no allocatable priority after renumbering.
     #[error("could not allocate a queued priority")]
     PriorityExhausted,

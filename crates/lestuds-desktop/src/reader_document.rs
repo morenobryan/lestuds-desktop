@@ -1,0 +1,418 @@
+//! Convert stored article HTML into an inert, GPUI-free reader document.
+//!
+//! The document keeps only structural text: scripts and styles are dropped,
+//! link actions are limited to absolute HTTP(S) targets, and images are
+//! represented by placeholders whose sources are never fetched. Plain text is
+//! retained as data, so markup in the source can never execute in the reader.
+
+use scraper::{ElementRef, Html, Node, Selector};
+
+/// A complete reader document: an ordered list of blocks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReaderDocument {
+    /// The document's top-level blocks.
+    pub blocks: Vec<Block>,
+}
+
+impl ReaderDocument {
+    /// Build a native document from stored extracted HTML.
+    ///
+    /// When the HTML has no readable blocks, `fallback_text` is split into
+    /// paragraphs of inert text. Empty input on both sides yields an empty
+    /// document.
+    #[must_use]
+    pub fn from_stored_html(html: &str, fallback_text: &str) -> Self {
+        let mut blocks = parse_document(html);
+        if blocks.is_empty() {
+            blocks = fallback_blocks(fallback_text);
+        }
+        Self { blocks }
+    }
+
+    /// Whether the document has no blocks at all.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+}
+
+/// One block-level element of a reader document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    /// A paragraph of inline content.
+    Paragraph(Vec<Inline>),
+    /// A section heading with its level in `1..=6`.
+    Heading {
+        /// Heading level, where `1` is the top level.
+        level: u8,
+        /// The heading's inline content.
+        children: Vec<Inline>,
+    },
+    /// An ordered or unordered list.
+    List {
+        /// Whether the list was ordered (`<ol>`).
+        ordered: bool,
+        /// Each item's block content, including nested lists.
+        items: Vec<Vec<Self>>,
+    },
+    /// Quoted block content.
+    Blockquote(Vec<Self>),
+    /// A preformatted code block.
+    CodeBlock {
+        /// A language hint from a `language-*` class, if present.
+        language: Option<String>,
+        /// The literal code text, with formatting preserved.
+        text: String,
+    },
+    /// A standalone image placeholder.
+    Image {
+        /// The image source, only when it is an absolute HTTP(S) URL.
+        src: Option<String>,
+        /// Alternative text supplied by the source.
+        alt: String,
+    },
+    /// A horizontal rule.
+    Rule,
+}
+
+/// One inline element of a paragraph or heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inline {
+    /// Inert text.
+    Text(String),
+    /// Emphasised content.
+    Emphasis(Vec<Self>),
+    /// Strongly emphasised content.
+    Strong(Vec<Self>),
+    /// Inline code.
+    Code(String),
+    /// A link whose target is only retained for absolute HTTP(S) URLs.
+    Link {
+        /// The visible link content.
+        children: Vec<Self>,
+        /// The validated HTTP(S) target.
+        href: String,
+    },
+    /// An inline image placeholder.
+    Image {
+        /// The image source, only when it is an absolute HTTP(S) URL.
+        src: Option<String>,
+        /// Alternative text supplied by the source.
+        alt: String,
+    },
+}
+
+/// Elements whose content is never rendered or executed.
+const SKIPPED_TAGS: &[&str] = &[
+    "script", "style", "noscript", "template", "head", "title", "meta", "link", "base",
+];
+
+/// Tags that start a new block.
+const BLOCK_TAGS: &[&str] = &[
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "hr",
+    "img",
+    "figure",
+    "figcaption",
+    "div",
+    "section",
+    "article",
+    "main",
+    "header",
+    "footer",
+    "aside",
+    "nav",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "dl",
+    "dt",
+    "dd",
+    "body",
+    "html",
+    "form",
+    "fieldset",
+    "address",
+    "details",
+    "summary",
+    "center",
+];
+
+fn parse_document(html: &str) -> Vec<Block> {
+    let document = Html::parse_document(html);
+    let Ok(body) = Selector::parse("body") else {
+        return Vec::new();
+    };
+    document
+        .select(&body)
+        .next()
+        .map_or_default(blocks_from_children)
+}
+
+fn fallback_blocks(text: &str) -> Vec<Block> {
+    text.split("\n\n")
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty())
+        .map(|paragraph| {
+            Block::Paragraph(vec![Inline::Text(collapse_ws(paragraph).trim().to_owned())])
+        })
+        .collect()
+}
+
+/// Parse an element's children, grouping adjacent inline nodes into paragraphs.
+fn blocks_from_children(parent: ElementRef<'_>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut inline = Vec::new();
+
+    for child in parent.children() {
+        match child.value() {
+            Node::Text(text) => inline.push(Inline::Text(text.to_string())),
+            Node::Element(value) => {
+                if is_skipped(value.name()) {
+                    continue;
+                }
+                let Some(element) = ElementRef::wrap(child) else {
+                    continue;
+                };
+                if is_block(value.name()) {
+                    flush_paragraph(&mut inline, &mut blocks);
+                    blocks.extend(block_from_element(element));
+                } else {
+                    inline.extend(inline_from_element(element));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    flush_paragraph(&mut inline, &mut blocks);
+    blocks
+}
+
+fn flush_paragraph(inline: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
+    if inline.is_empty() {
+        return;
+    }
+    let content = trim_inline_edges(finish_inlines(std::mem::take(inline)));
+    if !content.is_empty() {
+        blocks.push(Block::Paragraph(content));
+    }
+}
+
+fn block_from_element(element: ElementRef<'_>) -> Vec<Block> {
+    let name = element.value().name();
+    match name {
+        "p" | "figcaption" => vec![Block::Paragraph(trim_inline_edges(inline_nodes(element)))],
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let level = name
+                .strip_prefix('h')
+                .and_then(|digits| digits.parse::<u8>().ok())
+                .unwrap_or(1);
+            vec![Block::Heading {
+                level,
+                children: trim_inline_edges(inline_nodes(element)),
+            }]
+        }
+        "ul" | "ol" => vec![Block::List {
+            ordered: name == "ol",
+            items: element
+                .children()
+                .filter_map(ElementRef::wrap)
+                .filter(|child| child.value().name() == "li")
+                .map(blocks_from_children)
+                .collect(),
+        }],
+        "blockquote" => vec![Block::Blockquote(blocks_from_children(element))],
+        "pre" => vec![code_block(element)],
+        "hr" => vec![Block::Rule],
+        "img" => vec![image_block(element)],
+        "li" => blocks_from_children(element),
+        name if is_skipped(name) => Vec::new(),
+        _ => blocks_from_children(element),
+    }
+}
+
+fn code_block(element: ElementRef<'_>) -> Block {
+    let language = element
+        .value()
+        .classes()
+        .find_map(|class| class.strip_prefix("language-").map(str::to_owned))
+        .or_else(|| {
+            let selector = Selector::parse("code").ok()?;
+            let code = element.select(&selector).next()?;
+            code.value()
+                .classes()
+                .find_map(|class| class.strip_prefix("language-").map(str::to_owned))
+        });
+
+    Block::CodeBlock {
+        language,
+        text: raw_text(element),
+    }
+}
+
+fn image_block(element: ElementRef<'_>) -> Block {
+    let value = element.value();
+    Block::Image {
+        src: http_target(value.attr("src")),
+        alt: value.attr("alt").unwrap_or_default().trim().to_owned(),
+    }
+}
+
+/// Collect the inline content of an element's children.
+fn inline_nodes(element: ElementRef<'_>) -> Vec<Inline> {
+    let mut inline = Vec::new();
+    for child in element.children() {
+        match child.value() {
+            Node::Text(text) => inline.push(Inline::Text(text.to_string())),
+            Node::Element(value) => {
+                if is_skipped(value.name()) {
+                    continue;
+                }
+                if let Some(child) = ElementRef::wrap(child) {
+                    inline.extend(inline_from_element(child));
+                }
+            }
+            _ => {}
+        }
+    }
+    finish_inlines(inline)
+}
+
+fn inline_from_element(element: ElementRef<'_>) -> Vec<Inline> {
+    let name = element.value().name();
+    match name {
+        "em" | "i" => vec![Inline::Emphasis(inline_nodes(element))],
+        "strong" | "b" => vec![Inline::Strong(inline_nodes(element))],
+        "code" => vec![Inline::Code(raw_text(element))],
+        "a" => {
+            let children = inline_nodes(element);
+            match http_target(element.value().attr("href")) {
+                Some(href) => vec![Inline::Link { children, href }],
+                None => children,
+            }
+        }
+        "img" => {
+            let value = element.value();
+            vec![Inline::Image {
+                src: http_target(value.attr("src")),
+                alt: value.attr("alt").unwrap_or_default().trim().to_owned(),
+            }]
+        }
+        "br" => vec![Inline::Text(" ".to_owned())],
+        name if is_skipped(name) => Vec::new(),
+        _ => inline_nodes(element),
+    }
+}
+
+/// Recursively collapse whitespace in every text node without trimming edges.
+fn finish_inlines(inline: Vec<Inline>) -> Vec<Inline> {
+    inline
+        .into_iter()
+        .map(|item| match item {
+            Inline::Text(text) => Inline::Text(collapse_ws(&text)),
+            Inline::Emphasis(children) => Inline::Emphasis(finish_inlines(children)),
+            Inline::Strong(children) => Inline::Strong(finish_inlines(children)),
+            Inline::Link { children, href } => Inline::Link {
+                children: finish_inlines(children),
+                href,
+            },
+            Inline::Code(text) => Inline::Code(text.trim().to_owned()),
+            Inline::Image { src, alt } => Inline::Image { src, alt },
+        })
+        .collect()
+}
+
+/// Trim leading and trailing whitespace text at the edges of a block.
+fn trim_inline_edges(mut inline: Vec<Inline>) -> Vec<Inline> {
+    if let Some(Inline::Text(text)) = inline.first_mut() {
+        *text = text.trim_start().to_owned();
+    }
+    if let Some(Inline::Text(text)) = inline.last_mut() {
+        *text = text.trim_end().to_owned();
+    }
+    inline.retain(|item| !matches!(item, Inline::Text(text) if text.is_empty()));
+    inline
+}
+
+/// Collapse runs of whitespace into one space, preserving single edge spaces.
+fn collapse_ws(text: &str) -> String {
+    let mut out = String::new();
+    let mut pending = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            pending = true;
+        } else {
+            if pending {
+                out.push(' ');
+                pending = false;
+            }
+            out.push(ch);
+        }
+    }
+    if pending {
+        out.push(' ');
+    }
+    out
+}
+
+/// Collect literal text, skipping non-content elements.
+fn raw_text(element: ElementRef<'_>) -> String {
+    let mut out = String::new();
+    collect_raw_text(element, &mut out);
+    out
+}
+
+fn collect_raw_text(element: ElementRef<'_>, out: &mut String) {
+    for child in element.children() {
+        match child.value() {
+            Node::Text(text) => out.push_str(text),
+            Node::Element(value) => {
+                if is_skipped(value.name()) {
+                    continue;
+                }
+                if let Some(child) = ElementRef::wrap(child) {
+                    collect_raw_text(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_block(name: &str) -> bool {
+    BLOCK_TAGS.contains(&name)
+}
+
+fn is_skipped(name: &str) -> bool {
+    SKIPPED_TAGS.contains(&name)
+}
+
+/// Accept only absolute HTTP(S) targets; everything else is inert text.
+fn http_target(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(value.to_owned())
+    } else {
+        None
+    }
+}

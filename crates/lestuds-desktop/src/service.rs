@@ -9,6 +9,8 @@ use lestuds_store::{paths, InsertOutcome, ItemFilter, Store, StoreError};
 use thiserror::Error;
 use time::OffsetDateTime;
 
+use crate::reader_document::ReaderDocument;
+
 /// A failure while opening the desktop store or applying an action.
 #[derive(Debug, Error)]
 pub enum DesktopError {
@@ -21,6 +23,34 @@ pub enum DesktopError {
     /// The action could not be completed in the shared database.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The requested item does not exist.
+    #[error("item not found")]
+    ItemNotFound,
+    /// The reader only renders articles.
+    #[error("cannot open a {0:?} item in the reader")]
+    UnsupportedMedium(Medium),
+    /// The item cannot be opened from its current lifecycle state.
+    #[error("cannot open an item in the {0:?} state")]
+    OpenNotAllowed(ItemState),
+    /// Reading progress was not a finite number.
+    #[error("reading progress must be finite")]
+    InvalidProgress,
+    /// Progress cannot be saved in the item's current lifecycle state.
+    #[error("cannot save progress for an item in the {0:?} state")]
+    ProgressNotAllowed(ItemState),
+}
+
+/// Everything the reader needs to display one article offline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReaderSnapshot {
+    /// The current item row after the open transition.
+    pub item: Item,
+    /// The inert native document converted from stored HTML.
+    pub document: ReaderDocument,
+    /// Persisted reading progress in `[0.0, 1.0]`.
+    pub progress: f64,
+    /// Whether the store had extracted HTML/text for this item.
+    pub has_content: bool,
 }
 
 /// The display fields for one item on the bench.
@@ -187,6 +217,105 @@ impl DesktopService {
         Ok(())
     }
 
+    /// Open a saved article for offline reading.
+    ///
+    /// Opening a queued article moves it to reading through the core state
+    /// rules; opening an already-reading article only refreshes its
+    /// last-opened time. The returned document is built from stored HTML, so no
+    /// network request or browser execution is involved. Missing content is
+    /// reported through [`ReaderSnapshot::has_content`] rather than failing the
+    /// open, so the reader can show that extraction is still pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::ItemNotFound`] if the item is missing,
+    /// [`DesktopError::UnsupportedMedium`] for anything but an article,
+    /// [`DesktopError::OpenNotAllowed`] for inbox, done or archived items, or a
+    /// store error if the item or content cannot be read or written.
+    pub fn open_article(
+        &self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<ReaderSnapshot, DesktopError> {
+        let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        if item.medium != Medium::Article {
+            return Err(DesktopError::UnsupportedMedium(item.medium));
+        }
+        if !matches!(item.state, ItemState::Queued | ItemState::Reading) {
+            return Err(DesktopError::OpenNotAllowed(item.state));
+        }
+
+        let item = self.store.open_item(id, now).map_err(|error| match error {
+            StoreError::NotFound => DesktopError::ItemNotFound,
+            StoreError::OpenNotAllowed(state) => DesktopError::OpenNotAllowed(state),
+            other => DesktopError::Store(other),
+        })?;
+
+        let content = self.store.get_content(id)?;
+        let (document, has_content) = match content {
+            Some(content) => (
+                ReaderDocument::from_stored_html(&content.html, &content.text),
+                true,
+            ),
+            None => (ReaderDocument::from_stored_html("", ""), false),
+        };
+
+        Ok(ReaderSnapshot {
+            progress: item.progress,
+            item,
+            document,
+            has_content,
+        })
+    }
+
+    /// Persist reading progress for an item.
+    ///
+    /// Non-finite input is rejected; finite input is clamped to `[0.0, 1.0]`.
+    /// Only the progress and update timestamp are written, so concurrent edits
+    /// to other fields survive. Done and archived items are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::InvalidProgress`] for non-finite input,
+    /// [`DesktopError::ItemNotFound`] if the item is missing,
+    /// [`DesktopError::ProgressNotAllowed`] for done or archived items, or a
+    /// store error if the write fails.
+    pub fn save_progress(
+        &self,
+        id: ItemId,
+        fraction: f64,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        if !fraction.is_finite() {
+            return Err(DesktopError::InvalidProgress);
+        }
+        self.store
+            .set_progress(id, fraction, now)
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                StoreError::InvalidProgress => DesktopError::InvalidProgress,
+                StoreError::ProgressNotAllowed(state) => DesktopError::ProgressNotAllowed(state),
+                other => DesktopError::Store(other),
+            })
+    }
+
+    /// Create a session-scoped recorder that batches scroll progress writes.
+    ///
+    /// [`ProgressRecorder::record`] keeps the newest emitted fraction without
+    /// touching the database; [`ProgressRecorder::flush`] persists it. Flushing
+    /// always writes the newest recorded value, so a late debounce callback
+    /// cannot restore an older fraction after a newer flush, and a close flush
+    /// persists the final value even when the debounce never fired.
+    #[must_use]
+    pub const fn progress_recorder(&self, id: ItemId) -> ProgressRecorder<'_> {
+        ProgressRecorder {
+            service: self,
+            id,
+            latest: None,
+            flushed: None,
+        }
+    }
+
     /// Move an inbox item to the tail of a section, creating the section if needed.
     ///
     /// # Errors
@@ -219,5 +348,67 @@ impl DesktopService {
             };
             filter.cursor = Some(next);
         }
+    }
+}
+
+/// A session-scoped buffer for debounced reading-progress writes.
+///
+/// The recorder distinguishes the newest emitted fraction from the fraction
+/// last persisted. A debounce timer can therefore fire late without writing an
+/// older value over a newer flush, and the reader can flush once when it closes
+/// to persist a final scroll event whose debounce never ran.
+pub struct ProgressRecorder<'a> {
+    service: &'a DesktopService,
+    id: ItemId,
+    latest: Option<f64>,
+    flushed: Option<f64>,
+}
+
+impl std::fmt::Debug for ProgressRecorder<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgressRecorder")
+            .field("id", &self.id)
+            .field("latest", &self.latest)
+            .field("flushed", &self.flushed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProgressRecorder<'_> {
+    /// Record the newest scroll position without writing it yet.
+    ///
+    /// Finite fractions are clamped to `[0.0, 1.0]`; non-finite values are
+    /// rejected and leave the previously recorded fraction untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::InvalidProgress`] when `fraction` is NaN or
+    /// infinite.
+    pub const fn record(&mut self, fraction: f64) -> Result<(), DesktopError> {
+        if !fraction.is_finite() {
+            return Err(DesktopError::InvalidProgress);
+        }
+        self.latest = Some(fraction.clamp(0.0, 1.0));
+        Ok(())
+    }
+
+    /// Persist the newest recorded fraction, if it has not been persisted yet.
+    ///
+    /// Calling this without a new record is a no-op, so an old debounce that
+    /// fires after a newer flush cannot write an older value back.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::save_progress`].
+    pub fn flush(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(fraction) = self.latest else {
+            return Ok(());
+        };
+        if self.flushed == Some(fraction) {
+            return Ok(());
+        }
+        self.service.save_progress(self.id, fraction, now)?;
+        self.flushed = Some(fraction);
+        Ok(())
     }
 }
