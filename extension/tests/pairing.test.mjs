@@ -38,6 +38,38 @@ const timers = {
   clearTimeout: () => {},
 };
 
+function controllableTimers() {
+  let next = 0;
+  const entries = new Map();
+  return {
+    setTimeout(callback, milliseconds) {
+      const id = ++next;
+      entries.set(id, { callback, milliseconds, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const entry = entries.get(id);
+      if (entry) entry.cleared = true;
+    },
+    run(id) {
+      const entry = entries.get(id);
+      if (!entry) throw new Error(`unknown timer ${id}`);
+      entry.cleared = true;
+      return entry.callback();
+    },
+    lastId() {
+      return Math.max(...entries.keys());
+    },
+    pending() {
+      return [...entries.values()].filter((entry) => !entry.cleared);
+    },
+  };
+}
+
+function tick() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 function machineFor(client, store, overrides = {}) {
   return createPairing({
     client,
@@ -246,7 +278,7 @@ test("expired is reached before approval and offers a re-pair", async () => {
   assert.equal(pairingCopy(machine.getState()).action, "Re-pair");
 });
 
-test("unavailable from a headless server says to start lestuds", async () => {
+test("unavailable from a headless server says pairing needs the desktop app", async () => {
   const machine = machineFor(
     fakeClient({
       request: async () => {
@@ -259,7 +291,8 @@ test("unavailable from a headless server says to start lestuds", async () => {
   await machine.start();
   assert.equal(machine.getState().status, "unavailable");
   const copy = pairingCopy(machine.getState());
-  assert.match(copy.detail, /Start lestuds/);
+  assert.match(copy.detail, /desktop app/);
+  assert.doesNotMatch(copy.detail, /serve/);
   assert.equal(copy.action, "Try again");
 });
 
@@ -352,4 +385,169 @@ test("a missing request with no stored token returns to idle", async () => {
 
   assert.equal(machine.getState().status, "idle");
   assert.equal(machine.getState().needsRepair, false);
+});
+
+test("a pending poll is scheduled with the configured backoff and runs once", async () => {
+  const fakeTimers = controllableTimers();
+  let polls = 0;
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async () => {
+        polls += 1;
+        return { status: "pending" };
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 250,
+  });
+
+  await machine.start();
+  assert.equal(fakeTimers.pending().length, 1);
+  assert.equal(fakeTimers.pending()[0].milliseconds, 250);
+
+  fakeTimers.run(fakeTimers.lastId());
+  await tick();
+  assert.equal(polls, 1);
+  assert.equal(fakeTimers.pending().length, 1);
+});
+
+test("stopping invalidates a scheduled poll generation", async () => {
+  const fakeTimers = controllableTimers();
+  let polls = 0;
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async () => {
+        polls += 1;
+        return { status: "pending" };
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 50,
+  });
+
+  await machine.start();
+  const timer = fakeTimers.lastId();
+  machine.stop();
+
+  fakeTimers.run(timer);
+  await tick();
+  assert.equal(polls, 0);
+  assert.equal(fakeTimers.pending().length, 0);
+});
+
+test("a scheduled poll does not duplicate one already in flight", async () => {
+  const fakeTimers = controllableTimers();
+  let polls = 0;
+  let release;
+  const inFlight = new Promise((resolve) => {
+    release = resolve;
+  });
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async () => {
+        polls += 1;
+        return inFlight;
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 50,
+  });
+
+  await machine.start();
+  const scheduled = fakeTimers.lastId();
+
+  const manual = machine.pollNow();
+  fakeTimers.run(scheduled);
+  await tick();
+  assert.equal(polls, 1);
+
+  release({ status: "pending" });
+  await manual;
+  await tick();
+  assert.equal(polls, 1);
+  assert.equal(fakeTimers.pending().length, 1);
+
+  fakeTimers.run(fakeTimers.lastId());
+  await tick();
+  assert.equal(polls, 2);
+});
+
+test("denied stops scheduling further polls", async () => {
+  const fakeTimers = controllableTimers();
+  let polls = 0;
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async () => {
+        polls += 1;
+        return { status: "denied" };
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 50,
+  });
+
+  await machine.start();
+  fakeTimers.run(fakeTimers.lastId());
+  await tick();
+
+  assert.equal(machine.getState().status, "denied");
+  assert.equal(polls, 1);
+  assert.equal(fakeTimers.pending().length, 0);
+});
+
+test("expired stops scheduling further polls", async () => {
+  const fakeTimers = controllableTimers();
+  let polls = 0;
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async () => {
+        polls += 1;
+        throw apiError(410, "pair_expired");
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 50,
+  });
+
+  await machine.start();
+  fakeTimers.run(fakeTimers.lastId());
+  await tick();
+
+  assert.equal(machine.getState().status, "expired");
+  assert.equal(polls, 1);
+  assert.equal(fakeTimers.pending().length, 0);
+});
+
+test("resuming a stored pending id schedules its first poll", async () => {
+  const fakeTimers = controllableTimers();
+  const polled = [];
+  const machine = createPairing({
+    client: fakeClient({
+      poll: async (id) => {
+        polled.push(id);
+        return { status: "pending" };
+      },
+    }),
+    store: memoryStore(),
+    origin: ORIGIN,
+    timers: fakeTimers,
+    pollIntervalMs: 50,
+  });
+
+  await machine.resume("stored-request");
+  assert.equal(fakeTimers.pending().length, 1);
+
+  fakeTimers.run(fakeTimers.lastId());
+  await tick();
+  assert.deepEqual(polled, ["stored-request"]);
 });

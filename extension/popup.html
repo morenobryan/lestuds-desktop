@@ -50,7 +50,7 @@
           </div>
         </div>
 
-        <button id="save-inbox" class="primary" type="button">Save to Inbox</button>
+        <button id="save-inbox" class="primary" type="button">Save page</button>
 
         <label class="field" for="section-select">
           <span>File into a section</span>
@@ -64,9 +64,13 @@
           <div id="duplicate-row" class="duplicate" hidden>
             <span>Existing item</span>
             <code id="existing-id"></code>
+            <span id="duplicate-note" class="duplicate-note" hidden></span>
           </div>
         </div>
 
+        <button id="change-connection" class="secondary" type="button" hidden>
+          Change connection / Re-pair
+        </button>
         <button id="retry-health" class="secondary" type="button" hidden>Retry connection</button>
       </section>
 

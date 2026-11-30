@@ -79,8 +79,8 @@ test("duplicate copy names the existing item id", () => {
   assert.match(message, /550e8400-e29b-41d4-a716-446655440000/);
 });
 
-test("saved copy names the target", () => {
-  assert.equal(describeSaveResult({ kind: "created" }), "Saved to Inbox");
+test("saved copy names the target only when it is known", () => {
+  assert.equal(describeSaveResult({ kind: "created" }), "Saved");
   assert.equal(
     describeSaveResult({ kind: "created", sectionName: "AI fundamentals" }),
     "Saved to AI fundamentals",

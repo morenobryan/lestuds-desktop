@@ -106,11 +106,12 @@ Pair and save:
 2. Click the lestuds toolbar button, leave the port at `8765` unless you changed
    it in the app's Settings, and choose **Connect**.
 3. Approve the exact `chrome-extension://…` origin in the app prompt.
-4. On a page, use **Save to Inbox**, pick a section in the dropdown to file
+4. On a page, use **Save page**, pick a section in the dropdown to file
    directly, or press `Cmd+Shift+L` on macOS (`Ctrl+Shift+L` elsewhere) without
    opening the popup. Right-click a link and choose **Save link to lestuds** to
    save the link target.
-5. A duplicate keeps the existing item and shows its id; the shortcut reports
+5. A duplicate keeps the existing item and shows its id; lestuds has no deep link
+   yet, so use that id to find the item in the app. The shortcut reports
    success/failure with the toolbar badge.
 
 The port note: the API always binds `127.0.0.1` (never a LAN interface). The

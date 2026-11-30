@@ -2,12 +2,22 @@
 
 import { apiUrlForPort, createClient } from "./api.js";
 import {
-  describeSaveResult,
   isSavableUrl,
   saveErrorMessage,
   sectionOptions,
 } from "./capture.js";
-import { createPairing, pairingCopy } from "./pairing.js";
+import { createPairing } from "./pairing.js";
+import {
+  PRIMARY_SAVE_LABEL,
+  SAVING_LABEL,
+  connectedViewState,
+  duplicateMessage,
+  pairingViewState,
+  saveFailureFeedback,
+  saveFeedback,
+  sectionChoice,
+  startupMode,
+} from "./ui.js";
 
 const ORIGIN = chrome.runtime.getURL("").replace(/\/$/, "");
 const PAIR_REQUEST_KEY = "pair_request";
@@ -20,9 +30,11 @@ const tokenStore = {
   },
   async setApproved({ token, apiUrl }) {
     await chrome.storage.local.set({ token, api_url: apiUrl });
+    await chrome.storage.local.remove("needs_repair");
   },
   async clear() {
     await chrome.storage.local.remove(["token", "api_url"]);
+    await chrome.storage.local.set({ needs_repair: true });
   },
 };
 
@@ -46,7 +58,9 @@ const el = {
   messageText: document.getElementById("message-text"),
   duplicateRow: document.getElementById("duplicate-row"),
   existingId: document.getElementById("existing-id"),
+  duplicateNote: document.getElementById("duplicate-note"),
   retryHealth: document.getElementById("retry-health"),
+  changeConnection: document.getElementById("change-connection"),
 };
 
 let pairing = null;
@@ -76,43 +90,39 @@ function resetSections() {
 
 function renderPairing(state) {
   setView("pairing");
-  const copy = pairingCopy(state);
-  el.pairingTitle.textContent = copy.title;
-  el.pairingDetail.textContent = copy.detail;
+  const view = pairingViewState(state);
+  el.pairingTitle.textContent = view.copy.title;
+  el.pairingDetail.textContent = view.copy.detail;
   el.pairingError.hidden = true;
 
-  const waiting = state.status === "requesting" || state.status === "pending";
-  el.pairingProgress.hidden = !waiting;
-  if (waiting) {
-    el.progressLabel.textContent =
-      state.status === "requesting" ? "Contacting lestuds…" : "Approve the request in lestuds…";
-  }
+  el.pairingProgress.hidden = !view.waiting;
+  if (view.waiting) el.progressLabel.textContent = view.progressLabel;
 
-  el.portRow.hidden = waiting;
-  el.pairingAction.hidden = waiting || !copy.action;
-  if (copy.action) el.pairingAction.textContent = copy.action;
+  el.portRow.hidden = !view.showPort;
+  el.pairingAction.hidden = !view.showAction;
+  if (view.showAction) el.pairingAction.textContent = view.actionLabel;
 
-  el.subtitle.textContent =
-    state.status === "pending"
-      ? "Waiting for approval"
-      : state.status === "requesting"
-        ? "Connecting…"
-        : "Capture to your local library";
-  setDot(waiting ? "waiting" : state.status === "approved" ? "on" : null);
+  el.subtitle.textContent = view.subtitle;
+  setDot(view.dot);
 }
 
 function renderConnected(stored) {
+  const view = connectedViewState(stored, { healthOk: true });
   setView("connected");
   setDot("on");
-  el.subtitle.textContent = "Connected to your local library";
-  el.connectionUrl.textContent = stored.apiUrl.replace(/^https?:\/\//, "");
+  el.subtitle.textContent = view.subtitle;
+  el.connectionUrl.textContent = view.connectionUrl;
   el.saveMessage.hidden = true;
   el.duplicateRow.hidden = true;
   el.existingId.textContent = "";
+  el.duplicateNote.hidden = true;
+  el.duplicateNote.textContent = "";
   el.retryHealth.hidden = true;
+  el.changeConnection.hidden = !view.showChangeConnection;
+  el.changeConnection.textContent = view.changeConnectionLabel;
   canSave = false;
   el.saveInbox.disabled = true;
-  el.saveInbox.textContent = "Save to Inbox";
+  el.saveInbox.textContent = PRIMARY_SAVE_LABEL;
   resetSections();
 }
 
@@ -181,14 +191,19 @@ async function enterConnected() {
   const health = await apiClient.health();
   if (generation !== connectedGeneration) return;
   if (!health.ok) {
+    const view = connectedViewState(stored, { healthOk: false });
+    el.subtitle.textContent = view.subtitle;
+    el.changeConnection.hidden = !view.showChangeConnection;
+    el.changeConnection.textContent = view.changeConnectionLabel;
     showMessage(
-      "lestuds isn't running. Start the desktop app or `lestuds serve`, then retry.",
+      "lestuds isn't running. Start the desktop app, then retry or change the connection.",
       true,
     );
     el.retryHealth.hidden = false;
     return;
   }
 
+  el.changeConnection.hidden = true;
   canSave = true;
   el.saveInbox.disabled = false;
   await loadSections(generation);
@@ -220,14 +235,19 @@ function showMessage(text, isError = false) {
   el.messageText.textContent = text;
   el.duplicateRow.hidden = true;
   el.existingId.textContent = "";
+  el.duplicateNote.hidden = true;
+  el.duplicateNote.textContent = "";
 }
 
 function showDuplicate(existingItemId) {
+  const duplicate = duplicateMessage(existingItemId);
   el.saveMessage.hidden = false;
   el.saveMessage.classList.remove("error-text");
-  el.messageText.textContent = "This page is already in lestuds.";
+  el.messageText.textContent = duplicate.text;
   el.duplicateRow.hidden = false;
-  el.existingId.textContent = existingItemId || "unknown id";
+  el.existingId.textContent = duplicate.id;
+  el.duplicateNote.hidden = false;
+  el.duplicateNote.textContent = duplicate.note;
 }
 
 async function saveTo(sectionId, sectionName) {
@@ -244,7 +264,7 @@ async function saveTo(sectionId, sectionName) {
   let saved = false;
   el.saveInbox.disabled = true;
   el.sectionSelect.disabled = true;
-  el.saveInbox.textContent = "Saving…";
+  el.saveInbox.textContent = SAVING_LABEL;
 
   try {
     const result = await chrome.runtime.sendMessage({
@@ -262,12 +282,10 @@ async function saveTo(sectionId, sectionName) {
       if (result.kind === "duplicate") {
         showDuplicate(result.existingItemId);
       } else {
-        showMessage(
-          describeSaveResult({
-            kind: "created",
-            sectionName: sectionId ? sectionName : "",
-          }),
-        );
+        const feedback = saveFeedback(result, {
+          sectionName: sectionId ? sectionName : "",
+        });
+        showMessage(feedback.text, feedback.isError);
       }
     } else if (result.code === "unauthorized" || result.code === "unpaired") {
       await handleAuthFailure({
@@ -276,15 +294,15 @@ async function saveTo(sectionId, sectionName) {
         message: result.message,
       });
     } else {
-      showMessage(saveErrorMessage(result), true);
+      showMessage(saveFailureFeedback(result).text, true);
     }
   } catch (error) {
-    showMessage(saveErrorMessage(error), true);
+    showMessage(saveFailureFeedback(error).text, true);
   } finally {
     saving = false;
     if (!el.connectedView.hidden) {
       el.saveInbox.disabled = !canSave;
-      el.saveInbox.textContent = "Save to Inbox";
+      el.saveInbox.textContent = PRIMARY_SAVE_LABEL;
       el.sectionSelect.disabled = !canSave || !sectionsReady || el.sectionSelect.options.length <= 1;
       if (saved) el.sectionSelect.value = "";
     }
@@ -345,16 +363,26 @@ async function connect() {
 }
 
 async function init() {
-  const { pairing_port, [PAIR_REQUEST_KEY]: pendingRequest } =
-    await chrome.storage.local.get(["pairing_port", PAIR_REQUEST_KEY]);
+  const {
+    pairing_port,
+    [PAIR_REQUEST_KEY]: pendingRequest,
+    needs_repair: needsRepair,
+  } = await chrome.storage.local.get(["pairing_port", PAIR_REQUEST_KEY, "needs_repair"]);
   const savedPort = Number(pairing_port);
   if (Number.isInteger(savedPort) && savedPort >= 1 && savedPort <= 65535) {
     el.port.value = String(savedPort);
   }
 
   const stored = await tokenStore.get();
-  if (stored?.token) {
+  const mode = startupMode({
+    storedToken: Boolean(stored?.token),
+    freshPending: isFreshPairRequest(pendingRequest),
+    needsRepair: Boolean(needsRepair),
+  });
+
+  if (mode.mode === "connected") {
     await forgetPendingRequest();
+    await chrome.storage.local.remove("needs_repair");
     pairing = createPairing({
       client: createClient({ baseUrl: stored.apiUrl }),
       store: tokenStore,
@@ -365,7 +393,7 @@ async function init() {
     return;
   }
 
-  if (isFreshPairRequest(pendingRequest)) {
+  if (mode.mode === "pending") {
     pairBaseUrl = pendingRequest.apiUrl;
     pairCreatedAt = pendingRequest.createdAt;
     const pendingPort = portFromApiUrl(pendingRequest.apiUrl);
@@ -387,7 +415,15 @@ async function init() {
     origin: ORIGIN,
     onChange: onPairingChange,
   });
-  renderPairing(pairing.getState());
+  renderPairing({ ...pairing.getState(), needsRepair: mode.needsRepair });
+}
+
+async function beginChangeConnection() {
+  await handleAuthFailure({
+    status: 0,
+    code: "manual_repair",
+    message: "Change the connection and pair again.",
+  });
 }
 
 el.pairingAction.addEventListener("click", () => {
@@ -399,14 +435,17 @@ el.saveInbox.addEventListener("click", () => {
 });
 
 el.sectionSelect.addEventListener("change", () => {
-  const id = el.sectionSelect.value;
-  if (!id) return;
-  const name = el.sectionSelect.options[el.sectionSelect.selectedIndex]?.textContent ?? "";
-  void saveTo(id, name);
+  const choice = sectionChoice(el.sectionSelect.options, el.sectionSelect.selectedIndex);
+  if (!choice) return;
+  void saveTo(choice.id, choice.name);
 });
 
 el.retryHealth.addEventListener("click", () => {
   void enterConnected();
+});
+
+el.changeConnection.addEventListener("click", () => {
+  void beginChangeConnection();
 });
 
 el.port.addEventListener("keydown", (event) => {

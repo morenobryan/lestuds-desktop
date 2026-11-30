@@ -310,7 +310,7 @@ export function pairingCopy(state = {}) {
     case "unavailable":
       return {
         title: "lestuds is not running",
-        detail: "Start lestuds (or `lestuds serve`) and try again.",
+        detail: "Pairing needs the lestuds desktop app. Start it, then try again.",
         action: "Try again",
       };
     case "rate_limited":

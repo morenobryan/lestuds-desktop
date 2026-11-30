@@ -67,7 +67,7 @@ export function describeSaveResult(result) {
     return `Already in lestuds · ${id}`;
   }
   if (result?.kind === "created") {
-    return result.sectionName ? `Saved to ${result.sectionName}` : "Saved to Inbox";
+    return result.sectionName ? `Saved to ${result.sectionName}` : "Saved";
   }
   return "Saved";
 }
