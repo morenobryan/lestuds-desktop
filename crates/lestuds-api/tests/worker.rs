@@ -390,8 +390,10 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
 fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     let fixture = Fixture::new();
     let latch = Arc::new(RequestLatch::new());
+    // The post-release delay keeps the loop's first pass in flight long enough
+    // for an ungated manual pass to overlap deterministically.
     let article =
-        ArticleServer::start_with_latch(Duration::from_millis(0), Some(Arc::clone(&latch)));
+        ArticleServer::start_with_latch(Duration::from_millis(300), Some(Arc::clone(&latch)));
     let first = fixture.capture(&format!("{}/gated-one", article.url));
     let second = fixture.capture(&format!("{}/gated-two", article.url));
     let ids = [first, second];
@@ -407,18 +409,23 @@ fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
         "the loop must be inside its first fetch before the manual pass starts"
     );
 
-    // The loop is provably blocked in the handler. An ungated manual pass would
-    // claim the second job and send a second request; the shared gate keeps the
-    // hit count at one until the first pass releases.
+    // The flag is set immediately before the gated call; release only after the
+    // manual thread signals, so there is no sleep-based heuristic.
+    let manual_started = Arc::new(AtomicBool::new(false));
     let gate = Arc::clone(&fixture.gate);
     let store = Arc::clone(&fixture.store);
-    let manual = thread::spawn(move || lestuds_api::run_worker_gated(&store, 1, &gate));
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(
-        article.hits.load(Ordering::SeqCst),
-        1,
-        "the manual pass must wait on the gate while the loop is fetching"
-    );
+    let signalled = Arc::clone(&manual_started);
+    let manual = thread::spawn(move || {
+        signalled.store(true, Ordering::SeqCst);
+        lestuds_api::run_worker_gated(&store, 1, &gate)
+    });
+    if !wait_until(
+        || manual_started.load(Ordering::SeqCst),
+        Duration::from_secs(5),
+    ) {
+        latch.release();
+        panic!("the manual pass did not reach its gated call");
+    }
     latch.release();
 
     let report = manual.join().expect("manual pass").expect("manual report");

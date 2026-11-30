@@ -329,6 +329,28 @@ fn section_filter_cycles_through_all_and_each_lane() {
 }
 
 #[test]
+fn a_stale_capture_failure_leaves_a_newer_action_banner_untouched() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    assert!(controller.begin_capture());
+    let stale = controller.begin_action();
+    let newer = controller.begin_action();
+    assert!(controller.report_error_generation(newer, &DesktopError::NoSelection));
+    let newer_error = controller.error().map(str::to_owned);
+    let newer_notice = controller.notice().map(str::to_owned);
+
+    controller.fail_capture(stale, &DesktopError::InvalidProgress);
+
+    assert!(
+        !controller.capture_in_flight(),
+        "the guard is always released"
+    );
+    assert_eq!(controller.error().map(str::to_owned), newer_error);
+    assert_eq!(controller.notice().map(str::to_owned), newer_notice);
+}
+
+#[test]
 fn background_flows_drive_the_same_state_as_the_native_shell() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
@@ -599,7 +621,8 @@ fn capture_guard_blocks_duplicates_and_success_clears_errors() {
     assert!(controller
         .notice()
         .is_some_and(|notice| notice.contains("capture in progress")));
-    controller.fail_capture(&DesktopError::NoSelection);
+    let ticket = controller.begin_action();
+    controller.fail_capture(ticket, &DesktopError::NoSelection);
     assert!(!controller.capture_in_flight());
     assert!(controller.error().is_some());
     controller.clear_error();
@@ -615,7 +638,8 @@ fn capture_guard_blocks_duplicates_and_success_clears_errors() {
         controller.begin_capture(),
         "pending extraction does not block a new capture"
     );
-    controller.fail_capture(&DesktopError::NoSelection);
+    let ticket = controller.begin_action();
+    controller.fail_capture(ticket, &DesktopError::NoSelection);
 
     controller
         .capture("https://example.test/ok", now)
@@ -1130,7 +1154,7 @@ fn an_older_extraction_snapshot_cannot_reverse_a_newer_completion() {
 
     let mut controller = Controller::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
-    let extraction = controller.begin_action();
+    let extraction = controller.begin_refresh();
     let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
     let completion = controller.begin_action();
     let completion_refresh =
@@ -1138,7 +1162,7 @@ fn an_older_extraction_snapshot_cannot_reverse_a_newer_completion() {
     assert!(controller.apply_complete_commit(completion, completion_refresh, Some(0)));
 
     assert!(
-        !controller.apply_extraction_commit(
+        !controller.apply_extraction_background(
             extraction,
             &Ok(WorkerReport::default()),
             Ok(extraction_snapshot),
@@ -1146,6 +1170,107 @@ fn an_older_extraction_snapshot_cannot_reverse_a_newer_completion() {
         "an extraction snapshot collected before the completion must be retired"
     );
     assert_eq!(controller.bench_item_state(item.id), None);
+}
+
+#[test]
+fn an_extraction_result_does_not_retire_a_user_action() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("race", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+    let extraction = controller.begin_refresh();
+    let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    let action = controller.begin_action();
+    let action_refresh =
+        background::complete(&service, item.id, None, &controller.moment(), now).unwrap();
+
+    // The extraction result lands first but must not consume the user's ticket.
+    assert!(controller.apply_extraction_background(
+        extraction,
+        &Ok(WorkerReport::default()),
+        Ok(extraction_snapshot),
+    ));
+    assert!(
+        controller.apply_complete_commit(action, action_refresh, Some(0)),
+        "the in-flight user action must still win after an extraction result"
+    );
+    assert_eq!(controller.bench_item_state(item.id), None);
+}
+
+#[test]
+fn a_retired_extraction_does_not_overwrite_a_newer_action_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let extraction = controller.begin_refresh();
+
+    let action = controller.begin_action();
+    let (outcome, refresh) = background::capture(
+        &service,
+        "https://example.test/notice",
+        &controller.moment(),
+        now,
+    )
+    .unwrap();
+    assert!(controller.apply_capture_commit(action, outcome, refresh));
+    assert_eq!(controller.notice(), Some("Saved"));
+
+    let stale_report = Ok(WorkerReport {
+        processed: 1,
+        dead: 1,
+        ..WorkerReport::default()
+    });
+    let stale_refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(!controller.apply_extraction_background(extraction, &stale_report, Ok(stale_refresh),));
+    assert_eq!(
+        controller.notice(),
+        Some("Saved"),
+        "a retired extraction must not overwrite the newer action notice"
+    );
+}
+
+#[test]
+fn a_background_refresh_after_an_accepted_action_applies_normally() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    for item in [&first, &second] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+    let action = controller.begin_action();
+    let action_refresh =
+        background::complete(&service, first.id, None, &controller.moment(), now).unwrap();
+    assert!(controller.apply_complete_commit(action, action_refresh, Some(0)));
+
+    // A refresh that begins after the action commits reads the new state and
+    // may apply normally.
+    let generation = controller.begin_refresh();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_refresh_generation(generation, snapshot));
+    assert_eq!(
+        controller.bench_item_state(second.id),
+        Some(ItemState::Queued)
+    );
+    assert_eq!(controller.bench_item_state(first.id), None);
 }
 
 #[test]
