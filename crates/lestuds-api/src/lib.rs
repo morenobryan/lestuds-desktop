@@ -33,31 +33,50 @@ mod dto;
 mod error;
 mod events;
 mod extract;
+mod pairing;
 mod routes;
 mod state;
 mod worker;
 
 pub use error::ApiError;
 pub use events::{ChangeEvent, ChangeKind};
+pub use pairing::{
+    is_valid_extension_origin, PairPoll, PairPrompt, PairRequestCreated, PairingError,
+    PairingManager, MAX_CLIENT_NAME_BYTES, MAX_PENDING_REQUESTS, PAIRING_WINDOW, RATE_LIMIT_WINDOW,
+};
 pub use state::{start, ApiConfig, ApiHandle, ApiMode, StartError};
 pub use worker::{
     run_worker_gated, run_worker_loop, ExtractionGate, ExtractionWorker, WorkerStartError,
     WorkerTrigger, WORKER_INTERVAL,
 };
 
-/// The single unauthenticated route.
+/// The single unauthenticated route besides pairing.
 const HEALTH_PATH: &str = "/api/v1/health";
 
-/// Whether `path` may be served without a bearer token.
+/// The pairing request collection.
+pub(crate) const PAIR_REQUESTS_PATH: &str = "/api/v1/pair/requests";
+
+/// Prefix shared by pairing routes, including polling one request.
+pub(crate) const PAIR_PREFIX: &str = "/api/v1/pair/";
+
+/// Whether `path` is a pairing route.
 ///
-/// Task 5 adds the pair routes here, before they are mounted outside bearer auth.
+/// These routes are outside bearer auth and get their own CORS rule: any valid
+/// extension origin may reach them, while normal routes stay paired-only.
+pub(crate) fn is_pair_path(path: &str) -> bool {
+    path == PAIR_REQUESTS_PATH || path.starts_with(PAIR_PREFIX)
+}
+
+/// Whether `path` may be served without a bearer token.
 pub(crate) fn is_public_path(path: &str) -> bool {
-    path == HEALTH_PATH
+    path == HEALTH_PATH || is_pair_path(path)
 }
 
 fn router(state: state::AppState) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(routes::health::health))
+        .route(PAIR_REQUESTS_PATH, post(routes::pair::create))
+        .route("/api/v1/pair/requests/{id}", get(routes::pair::poll))
         .route(
             "/api/v1/sections",
             get(routes::sections::list).post(routes::sections::create),

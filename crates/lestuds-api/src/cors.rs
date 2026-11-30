@@ -13,18 +13,40 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{error::ApiError, is_public_path, state::AppState};
+use crate::{
+    error::ApiError, is_pair_path, is_public_path, pairing::is_valid_extension_origin,
+    state::AppState,
+};
 
 const ALLOW_METHODS: &str = "GET,POST,PATCH,OPTIONS";
 const ALLOW_HEADERS: &str = "Authorization,Content-Type";
-const EXTENSION_PREFIX: &str = "chrome-extension://";
 
 /// Apply the paired-origin CORS policy and answer allowed preflights with `204`.
+///
+/// Pairing routes are the one exception: any valid `chrome-extension://` origin may
+/// call them so an extension can ask to pair. Every other route still requires the
+/// origin to be in the shared paired list.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let Some(origin) = request.headers().get(header::ORIGIN).cloned() else {
         return next.run(request).await;
     };
     let preflight = request.method() == Method::OPTIONS;
+
+    if is_pair_path(request.uri().path()) {
+        return if is_extension_origin(&origin) {
+            if preflight {
+                with_cors(StatusCode::NO_CONTENT.into_response(), &origin)
+            } else {
+                with_cors(next.run(request).await, &origin)
+            }
+        } else {
+            ApiError::forbidden(
+                "origin_not_allowed",
+                "origin is not a paired chrome extension",
+            )
+            .into_response()
+        };
+    }
 
     if is_paired_extension_origin(&origin, &state).await {
         if preflight {
@@ -45,13 +67,17 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
     .into_response()
 }
 
+fn is_extension_origin(origin: &HeaderValue) -> bool {
+    origin.to_str().is_ok_and(is_valid_extension_origin)
+}
+
 async fn is_paired_extension_origin(origin: &HeaderValue, state: &AppState) -> bool {
+    if !is_extension_origin(origin) {
+        return false;
+    }
     let Ok(origin) = origin.to_str() else {
         return false;
     };
-    if !origin.starts_with(EXTENSION_PREFIX) || origin.len() == EXTENSION_PREFIX.len() {
-        return false;
-    }
     let config = state.config.read().await;
     config.paired_origins.iter().any(|paired| paired == origin)
 }

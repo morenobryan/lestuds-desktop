@@ -25,13 +25,17 @@ use std::{
 use lestuds_api::WorkerStartError;
 use lestuds_api::{
     start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ExtractionGate, ExtractionWorker,
-    StartError, WorkerTrigger, WORKER_INTERVAL,
+    PairPrompt, PairingManager, StartError, WorkerTrigger, WORKER_INTERVAL,
 };
 use lestuds_store::{config, Store};
 use tokio::sync::{broadcast, Notify};
 
-/// How often the forwarding thread polls the broadcast receiver.
+/// How often the forwarding thread polls the broadcast or watch receiver.
 const FORWARD_POLL: Duration = Duration::from_millis(25);
+
+/// How many forwarding ticks pass before the prompt snapshot is refreshed even
+/// without a watch notification, so expired requests leave the modal promptly.
+const PAIRING_REFRESH_TICKS: u32 = 4;
 
 /// The change-event bus capacity shared by the app host.
 const EVENT_CAPACITY: usize = 64;
@@ -51,8 +55,10 @@ pub struct HostedApi {
     events: broadcast::Sender<ChangeEvent>,
     gate: ExtractionGate,
     notify: Arc<Notify>,
+    pairing: Option<PairingManager>,
     worker_error: Option<String>,
     change_inbox_error: Option<String>,
+    pairing_inbox_error: Option<String>,
 }
 
 impl HostedApi {
@@ -68,25 +74,39 @@ impl HostedApi {
         let gate = ExtractionGate::default();
         let notify = Arc::new(Notify::new());
 
-        let state = match config::init(home) {
+        let (state, pairing) = match config::init(home) {
             Ok((config, token)) => {
+                let port = config.port;
+                let config = Arc::new(tokio::sync::RwLock::new(config));
+                let token = Arc::new(tokio::sync::RwLock::new(token));
+                let pairing = PairingManager::new(
+                    home.to_path_buf(),
+                    Arc::clone(&config),
+                    Arc::clone(&token),
+                    format!("http://127.0.0.1:{port}"),
+                );
                 let api_config = ApiConfig {
                     home: home.to_path_buf(),
                     store: Arc::clone(&store),
-                    port: config.port,
-                    token: Arc::new(tokio::sync::RwLock::new(token)),
-                    config: Arc::new(tokio::sync::RwLock::new(config)),
+                    port,
+                    token,
+                    config,
                     events: events.clone(),
                     extraction_gate: Arc::clone(&gate),
                     extraction_trigger: Arc::clone(&notify),
                     mode: ApiMode::Desktop,
+                    pairing: Some(pairing.clone()),
                 };
-                match start(api_config) {
+                let state = match start(api_config) {
                     Ok(handle) => ServerState::Running(handle),
                     Err(error) => ServerState::Unavailable(unavailable_for_start_error(error)),
-                }
+                };
+                (state, Some(pairing))
             }
-            Err(error) => ServerState::Unavailable(format!("API unavailable ({error})")),
+            Err(error) => (
+                ServerState::Unavailable(format!("API unavailable ({error})")),
+                None,
+            ),
         };
 
         let worker = ExtractionWorker::start(
@@ -109,8 +129,10 @@ impl HostedApi {
             events,
             gate,
             notify,
+            pairing,
             worker_error,
             change_inbox_error: None,
+            pairing_inbox_error: None,
         }
     }
 
@@ -133,6 +155,9 @@ impl HostedApi {
         if let Some(error) = &self.change_inbox_error {
             parts.push(error.clone());
         }
+        if let Some(error) = &self.pairing_inbox_error {
+            parts.push(error.clone());
+        }
         if parts.is_empty() {
             None
         } else {
@@ -152,6 +177,17 @@ impl HostedApi {
     /// Surface a change-inbox forwarding failure in the shell banner.
     pub fn report_change_inbox_error(&mut self, error: &io::Error) {
         self.change_inbox_error = Some(format!("live refresh unavailable ({error})"));
+    }
+
+    /// Surface a pairing-inbox forwarding failure in the shell banner.
+    pub fn report_pairing_inbox_error(&mut self, error: &io::Error) {
+        self.pairing_inbox_error = Some(format!("pairing unavailable ({error})"));
+    }
+
+    /// The pairing service while the app hosts it.
+    #[must_use]
+    pub const fn pairing(&self) -> Option<&PairingManager> {
+        self.pairing.as_ref()
     }
 
     /// The bound address while the API is running.
@@ -181,6 +217,20 @@ impl HostedApi {
     /// Returns the thread-spawn error when forwarding cannot start.
     pub fn change_inbox(&self) -> io::Result<ChangeInbox> {
         ChangeInbox::spawn(self.events.subscribe())
+    }
+
+    /// Subscribe a [`PairingInbox`] forwarding thread to pending pairing prompts.
+    ///
+    /// Returns `None` when config initialization failed and no pairing service exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when forwarding cannot start.
+    #[must_use]
+    pub fn pairing_inbox(&self) -> Option<io::Result<PairingInbox>> {
+        self.pairing
+            .as_ref()
+            .map(|pairing| PairingInbox::spawn(pairing.clone()))
     }
 
     /// Stop the worker and the API server.
@@ -278,6 +328,91 @@ impl ChangeInbox {
 }
 
 impl Drop for ChangeInbox {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let thread = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A debounced queue of pending pairing prompts for the app's timer.
+///
+/// The manager's watch generation wakes the forwarding thread immediately; a periodic
+/// refresh also lets expired requests disappear without any user action. The shell's
+/// timer drains the snapshot and presents one prompt at a time.
+pub struct PairingInbox {
+    pending: Arc<AtomicBool>,
+    latest: Arc<Mutex<Vec<PairPrompt>>>,
+    stop: Arc<AtomicBool>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl PairingInbox {
+    /// Start forwarding `manager`'s pending prompts into a debounced queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when the forwarding thread cannot start.
+    pub fn spawn(manager: PairingManager) -> io::Result<Self> {
+        let pending = Arc::new(AtomicBool::new(false));
+        let latest = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_pending = Arc::clone(&pending);
+        let thread_latest = Arc::clone(&latest);
+        let thread_stop = Arc::clone(&stop);
+        let mut updates = manager.subscribe();
+        let thread = thread::Builder::new()
+            .name("lestuds-pairing".to_owned())
+            .spawn(move || {
+                let mut ticks: u32 = 0;
+                let mut last: Vec<PairPrompt> = Vec::new();
+                while !thread_stop.load(Ordering::Acquire) {
+                    let notified = updates.has_changed().unwrap_or(false);
+                    if notified {
+                        let _ = updates.borrow_and_update();
+                    }
+                    ticks = ticks.wrapping_add(1);
+                    if notified || ticks.is_multiple_of(PAIRING_REFRESH_TICKS) {
+                        let current = manager.pending();
+                        if current != last {
+                            {
+                                let mut latest =
+                                    thread_latest.lock().unwrap_or_else(PoisonError::into_inner);
+                                latest.clone_from(&current);
+                            }
+                            thread_pending.store(true, Ordering::Release);
+                            last = current;
+                        }
+                    }
+                    thread::sleep(FORWARD_POLL);
+                }
+            })?;
+
+        Ok(Self {
+            pending,
+            latest,
+            stop,
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+
+    /// Drain the debounced snapshot, returning it only when it changed.
+    pub fn take_pending(&self) -> Option<Vec<PairPrompt>> {
+        if !self.pending.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(latest.clone())
+    }
+}
+
+impl Drop for PairingInbox {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         let thread = self

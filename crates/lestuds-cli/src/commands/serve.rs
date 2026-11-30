@@ -45,6 +45,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         extraction_gate: Arc::clone(&extraction_gate),
         extraction_trigger: Arc::clone(&extraction_trigger),
         mode: ApiMode::Headless,
+        pairing: None,
     })
     .context("start the API")?;
 

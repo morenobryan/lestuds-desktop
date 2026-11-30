@@ -91,6 +91,7 @@ fn api_config_with(
         extraction_gate: lestuds_api::ExtractionGate::default(),
         extraction_trigger: Arc::new(tokio::sync::Notify::new()),
         mode: ApiMode::Desktop,
+        pairing: None,
     };
     (config, exposed)
 }
@@ -580,16 +581,21 @@ fn paired_origin_keeps_cors_headers_on_auth_errors() {
 }
 
 #[test]
-fn pair_routes_are_not_mounted_yet() {
+fn pair_routes_are_outside_bearer_auth() {
     let (_home, handle, token) = start_api();
     let response = agent()
         .post(format!("{}/api/v1/pair/requests", base(&handle)))
         .header("Origin", PAIRED_ORIGIN)
+        .header("Content-Type", "application/json")
         .header("Authorization", bearer(&token))
-        .send_empty()
+        .send(serde_json::json!({ "client_name": "lestuds for Chrome" }).to_string())
         .expect("pair request");
-    assert_eq!(response.status(), 404);
-    assert_eq!(error_code(&read_json(response)), "not_found");
+    assert_eq!(
+        response.status(),
+        503,
+        "this fixture hosts the API without a pairing manager"
+    );
+    assert_eq!(error_code(&read_json(response)), "pairing_unavailable");
 }
 
 #[test]

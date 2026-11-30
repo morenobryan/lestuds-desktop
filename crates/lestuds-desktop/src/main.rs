@@ -75,16 +75,18 @@ mod reader;
 use gpui::prelude::*;
 #[cfg(target_os = "macos")]
 use gpui::{
-    div, point, px, rgb, AnyElement, Context, FocusHandle, IntoElement, KeyDownEvent, Render,
+    div, point, px, rgb, rgba, AnyElement, Context, FocusHandle, IntoElement, KeyDownEvent, Render,
     ScrollHandle, Task, Window,
 };
 #[cfg(target_os = "macos")]
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
+use lestuds_desktop::pairing_ui::PairingUi;
+#[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SNOOZE_WINDOW,
+    KeyAction, KeyModifiers, PairingInbox, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS,
+    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
@@ -112,7 +114,9 @@ pub(crate) struct Shell {
     restore_frames: u8,
     api_unavailable: Option<String>,
     change_inbox: Option<ChangeInbox>,
-    _hosted: HostedApi,
+    pairing_inbox: Option<PairingInbox>,
+    pairing_ui: PairingUi,
+    hosted: HostedApi,
 }
 
 #[cfg(target_os = "macos")]
@@ -137,6 +141,16 @@ impl Shell {
                 None
             }
         };
+        // TEST SEAM: see the change-inbox note above; the composition is covered by
+        // `server::tests::pairing_inbox_forwards_prompts_and_clears_after_denial`.
+        let pairing_inbox = match hosted.pairing_inbox() {
+            Some(Ok(inbox)) => Some(inbox),
+            Some(Err(error)) => {
+                hosted.report_pairing_inbox_error(&error);
+                None
+            }
+            None => None,
+        };
         let api_unavailable = hosted.status_message();
         let shell = Self {
             controller,
@@ -148,7 +162,9 @@ impl Shell {
             restore_frames: 0,
             api_unavailable,
             change_inbox,
-            _hosted: hosted,
+            pairing_inbox,
+            pairing_ui: PairingUi::default(),
+            hosted,
         };
         Self::start_change_poll(cx);
         shell
@@ -166,8 +182,16 @@ impl Shell {
                         Some(inbox) => this.controller.consume_change_refresh(inbox),
                         None => false,
                     };
+                    let prompt_changed = this.pairing_inbox.as_ref().is_some_and(|inbox| {
+                        inbox
+                            .take_pending()
+                            .is_some_and(|pending| this.pairing_ui.sync(&pending))
+                    });
                     if due {
                         this.refresh_async(cx);
+                        cx.notify();
+                    }
+                    if prompt_changed {
                         cx.notify();
                     }
                 })
@@ -680,12 +704,62 @@ impl Shell {
         cx.notify();
     }
 
+    fn allow_pairing_async(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.pairing_ui.approve() else {
+            return;
+        };
+        let Some(pairing) = self.hosted.pairing().cloned() else {
+            self.pairing_ui.fail("pairing is unavailable");
+            cx.notify();
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { pairing.approve(&prompt.id, OffsetDateTime::now_utc()).await });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.pairing_ui.finish(),
+                    Err(error) => this
+                        .pairing_ui
+                        .fail(format!("could not approve pairing ({error})")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn deny_pairing(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.pairing_ui.deny() else {
+            return;
+        };
+        let denied = match self.hosted.pairing() {
+            Some(pairing) => pairing.deny(&prompt.id, OffsetDateTime::now_utc()).is_ok(),
+            None => false,
+        };
+        if denied {
+            self.pairing_ui.finish();
+        } else {
+            self.pairing_ui.fail("could not deny pairing");
+        }
+        cx.notify();
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event
             .keystroke
             .key_char
             .clone()
             .unwrap_or_else(|| event.keystroke.key.clone());
+        if self.pairing_ui.visible().is_some() {
+            if key.eq_ignore_ascii_case("escape") {
+                self.deny_pairing(cx);
+            }
+            return;
+        }
         let modifiers = KeyModifiers {
             command: event.keystroke.modifiers.platform,
             control: event.keystroke.modifiers.control,
@@ -728,6 +802,98 @@ impl Shell {
             self.controller.append_url_text(&text);
         }
         cx.notify();
+    }
+
+    fn pairing_modal(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let prompt = self.pairing_ui.visible()?;
+        let busy = self.pairing_ui.is_busy();
+        let notice = self.pairing_ui.notice().map(str::to_owned);
+
+        let title_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Connect browser extension"),
+            )
+            .when(!busy, |row| {
+                row.child(action_button("×", "pair-close", cx, |this, cx| {
+                    this.deny_pairing(cx);
+                }))
+            });
+
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(540.0))
+            .p_6()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(0x3a_3a3a))
+            .bg(rgb(0x22_2222))
+            .child(title_row)
+            .child(div().text_base().text_color(rgb(0xee_eeee)).child(format!(
+                "{} wants to connect to lestuds.",
+                prompt.client_name
+            )))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x9a_9a9a))
+                    .child("Only allow this if you started the pairing from that extension."),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(0x15_1515))
+                    .text_sm()
+                    .text_color(rgb(0xf0_d080))
+                    .child(prompt.origin.clone()),
+            );
+
+        if let Some(notice) = notice {
+            card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(notice));
+        }
+
+        let actions = if busy {
+            div()
+                .text_sm()
+                .text_color(rgb(0x9a_9a9a))
+                .child("Waiting for lestuds…")
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(action_button("Deny", "pair-deny", cx, |this, cx| {
+                    this.deny_pairing(cx);
+                }))
+                .child(action_button("Allow", "pair-allow", cx, |this, cx| {
+                    this.allow_pairing_async(cx);
+                }))
+        };
+        card = card.child(actions);
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x0000_00cc))
+                .occlude()
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     // The header is one declarative bar; splitting it would scatter the control
@@ -905,17 +1071,23 @@ impl Render for Shell {
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
         };
-        div()
+        let modal = self.pairing_modal(cx);
+        let mut root = div()
             .id("shell")
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(0x15_1515))
             .text_color(rgb(0xe6_e6e6))
             .child(self.header(cx))
-            .child(body)
+            .child(body);
+        if let Some(modal) = modal {
+            root = root.child(modal);
+        }
+        root
     }
 }
 

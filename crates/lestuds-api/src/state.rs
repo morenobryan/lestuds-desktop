@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, oneshot, Notify, RwLock};
 
 use crate::{
     events::ChangeEvent,
+    pairing::PairingManager,
     worker::{ExtractionGate, WorkerTrigger},
 };
 
@@ -49,13 +50,11 @@ pub struct ApiConfig {
     pub extraction_trigger: Arc<Notify>,
     /// Whether this process hosts the desktop approval prompt.
     pub mode: ApiMode,
+    /// The in-memory pairing service; `None` in headless mode.
+    pub pairing: Option<PairingManager>,
 }
 
 /// State cloned into middleware and route handlers.
-///
-/// Some fields are consumed by routes added in later M3 tasks; they live here from the
-/// first skeleton so the shared shape does not change underneath those routes.
-#[expect(dead_code, reason = "consumed by later M3 tasks")]
 #[derive(Clone)]
 pub struct AppState {
     pub home: PathBuf,
@@ -63,9 +62,9 @@ pub struct AppState {
     pub token: Arc<RwLock<Token>>,
     pub config: Arc<RwLock<Config>>,
     pub events: broadcast::Sender<ChangeEvent>,
-    pub extraction_gate: ExtractionGate,
     pub extraction_trigger: Arc<Notify>,
     pub mode: ApiMode,
+    pub pairing: Option<PairingManager>,
 }
 
 impl AppState {
@@ -76,9 +75,9 @@ impl AppState {
             token: Arc::clone(&config.token),
             config: Arc::clone(&config.config),
             events: config.events.clone(),
-            extraction_gate: Arc::clone(&config.extraction_gate),
             extraction_trigger: Arc::clone(&config.extraction_trigger),
             mode: config.mode,
+            pairing: config.pairing.clone(),
         }
     }
 }
@@ -95,6 +94,8 @@ pub struct ApiHandle {
     pub events: broadcast::Sender<ChangeEvent>,
     /// The process-wide extraction gate shared with manual Extract.
     pub extraction_gate: ExtractionGate,
+    /// The in-memory pairing service; `None` in headless mode.
+    pub pairing: Option<PairingManager>,
     extraction_trigger: Arc<Notify>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -187,12 +188,16 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
     let state = AppState::from_config(&config);
+    if let Some(pairing) = state.pairing.as_ref() {
+        pairing.set_api_url(format!("http://{addr}"));
+    }
     let ApiConfig {
         token,
         config,
         events,
         extraction_gate,
         extraction_trigger,
+        pairing,
         ..
     } = config;
 
@@ -225,6 +230,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         config,
         events,
         extraction_gate,
+        pairing,
         extraction_trigger,
         shutdown: Some(shutdown_sender),
         thread: Some(thread),
@@ -255,6 +261,7 @@ mod tests {
             extraction_gate: ExtractionGate::default(),
             extraction_trigger: Arc::new(Notify::new()),
             mode: ApiMode::Desktop,
+            pairing: None,
         };
 
         let state = AppState::from_config(&api);

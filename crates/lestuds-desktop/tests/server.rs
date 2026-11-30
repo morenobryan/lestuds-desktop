@@ -140,6 +140,71 @@ fn change_events_schedule_controller_refresh_only_when_due() {
 }
 
 #[test]
+fn pairing_inbox_forwards_prompts_and_clears_after_denial() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let controller = Controller::open(home.path()).expect("controller opens");
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = 0;
+    config.save(home.path()).expect("save config");
+    let hosted = HostedApi::start(home.path(), controller.store());
+    let manager = hosted.pairing().expect("desktop pairing manager").clone();
+    let inbox = hosted
+        .pairing_inbox()
+        .expect("pairing inbox available")
+        .expect("pairing inbox spawns");
+
+    thread::sleep(Duration::from_millis(120));
+    assert!(
+        inbox.take_pending().is_none(),
+        "no request must mean no prompt"
+    );
+
+    let origin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let created = manager
+        .request(origin, "lestuds for Chrome", OffsetDateTime::now_utc())
+        .expect("pair request");
+    let mut prompts = None;
+    assert!(
+        wait_until(
+            || {
+                inbox.take_pending().is_some_and(|snapshot| {
+                    prompts = Some(snapshot);
+                    true
+                })
+            },
+            Duration::from_secs(2)
+        ),
+        "the pairing inbox must forward a new prompt"
+    );
+    let prompts = prompts.expect("prompt snapshot");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0].id, created.id);
+    assert_eq!(prompts[0].origin, origin);
+    assert_eq!(prompts[0].client_name, "lestuds for Chrome");
+
+    manager
+        .deny(&created.id, OffsetDateTime::now_utc())
+        .expect("deny");
+    let mut cleared = None;
+    assert!(
+        wait_until(
+            || {
+                inbox.take_pending().is_some_and(|snapshot| {
+                    cleared = Some(snapshot);
+                    true
+                })
+            },
+            Duration::from_secs(2)
+        ),
+        "a denial must clear the visible prompt"
+    );
+    assert_eq!(
+        cleared.expect("cleared snapshot"),
+        Vec::<lestuds_api::PairPrompt>::new()
+    );
+}
+
+#[test]
 fn occupied_port_reports_unavailable_and_leaves_the_controller_usable() {
     let home = tempfile::tempdir().expect("tempdir");
     let controller = Controller::open(home.path()).expect("controller opens");

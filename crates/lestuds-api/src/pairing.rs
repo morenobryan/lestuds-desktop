@@ -1,0 +1,706 @@
+//! In-memory browser-extension pairing requests and approval.
+//!
+//! The extension asks for a pairing request with its `chrome-extension://` origin. The
+//! desktop app watches [`PairingManager::subscribe`], shows the exact origin and client
+//! name, and either approves or denies. Approval is the only path that writes the origin
+//! to the shared [`Config`]; denial, expiry, rate limiting and headless mode never add an
+//! origin and never deliver the bearer token.
+//!
+//! Requests are ephemeral: they live in memory for [`PAIRING_WINDOW`], never touch the
+//! database, and are pruned lazily whenever the manager is used.
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use lestuds_core::JobId;
+use lestuds_store::config::{Config, ConfigError, Token};
+use thiserror::Error;
+use time::OffsetDateTime;
+use tokio::sync::{watch, RwLock};
+
+/// How long a pairing request stays pending before it expires.
+pub const PAIRING_WINDOW: Duration = Duration::from_secs(120);
+
+/// The minimum gap between two new requests from one origin.
+pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(5);
+
+/// The maximum number of pending requests one origin may hold.
+pub const MAX_PENDING_REQUESTS: usize = 3;
+
+/// The maximum display length of a client-provided name.
+pub const MAX_CLIENT_NAME_BYTES: usize = 64;
+
+/// How long decided or expired requests remain pollable before being forgotten.
+const DECIDED_RETENTION: Duration = Duration::from_secs(600);
+
+/// The only origin scheme a browser extension may pair from.
+const EXTENSION_PREFIX: &str = "chrome-extension://";
+
+/// The exact number of characters in a Chrome extension id (`a`–`p`).
+const EXTENSION_ID_CHARS: usize = 32;
+
+/// Whether `origin` is exactly `chrome-extension://<32 a-p characters>`.
+///
+/// A web page cannot forge this header, so accepting only this shape keeps the pair
+/// route out of reach of normal sites. The check is deliberately strict: no path,
+/// port, query, uppercase id or other extension scheme is accepted.
+#[must_use]
+pub fn is_valid_extension_origin(origin: &str) -> bool {
+    let Some(id) = origin.strip_prefix(EXTENSION_PREFIX) else {
+        return false;
+    };
+    id.len() == EXTENSION_ID_CHARS
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() && byte <= b'p')
+}
+
+/// One request the app may surface in its approval prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairPrompt {
+    /// Opaque request id the extension polls with.
+    pub id: String,
+    /// The exact `chrome-extension://` origin.
+    pub origin: String,
+    /// The client-provided display name, safely length-capped.
+    pub client_name: String,
+}
+
+/// A freshly created pairing request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairRequestCreated {
+    /// Opaque request id the extension polls with.
+    pub id: String,
+    /// When the request stops being pending.
+    pub expires_at: OffsetDateTime,
+}
+
+/// The externally visible result of polling a pairing request.
+///
+/// The token is only present on the first successful poll after approval, and the
+/// type deliberately does not implement `Debug` so it cannot be logged accidentally.
+#[derive(Clone, PartialEq, Eq)]
+pub enum PairPoll {
+    /// Waiting for the user to decide.
+    Pending,
+    /// Approved; `token` is `Some` only on the first delivery.
+    Approved {
+        /// The bearer token, delivered exactly once.
+        token: Option<String>,
+        /// The base URL the extension should store.
+        api_url: String,
+    },
+    /// The user declined.
+    Denied,
+    /// The 120-second window elapsed.
+    Expired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RequestStatus {
+    Pending,
+    Approving,
+    Approved,
+    Denied,
+    Expired,
+}
+
+struct RequestRecord {
+    id: String,
+    origin: String,
+    client_name: String,
+    created_at: OffsetDateTime,
+    expires_at: OffsetDateTime,
+    status: RequestStatus,
+    token: Option<String>,
+}
+
+struct Inner {
+    requests: Vec<RequestRecord>,
+    last_request: HashMap<String, OffsetDateTime>,
+    generation: u64,
+}
+
+/// Failures from creating, polling, approving or denying a pairing request.
+#[derive(Debug, Error)]
+pub enum PairingError {
+    /// The origin is not a valid Chrome extension origin.
+    #[error("origin is not a chrome extension")]
+    InvalidOrigin,
+
+    /// A request from this origin was made less than five seconds ago.
+    #[error("too many pairing requests")]
+    RateLimited,
+
+    /// This origin already has the maximum number of pending requests.
+    #[error("too many pending pairing requests")]
+    TooManyPending,
+
+    /// The request is unknown or belongs to a different origin.
+    #[error("pairing request not found")]
+    NotFound,
+
+    /// The request was already approved, denied or expired.
+    #[error("pairing request is no longer pending")]
+    NotPending,
+
+    /// The request expired before it could be approved.
+    #[error("pairing request expired")]
+    Expired,
+
+    /// Persisting the approved origin failed, so approval was not applied.
+    #[error("could not save the paired origin")]
+    Save(#[source] ConfigError),
+}
+
+/// The shared in-memory pairing service.
+#[derive(Clone)]
+pub struct PairingManager {
+    inner: Arc<Mutex<Inner>>,
+    home: PathBuf,
+    config: Arc<RwLock<Config>>,
+    token: Arc<RwLock<Token>>,
+    api_url: Arc<Mutex<String>>,
+    updates: watch::Sender<u64>,
+}
+
+impl PairingManager {
+    /// Create a manager over the live shared config and token.
+    #[must_use]
+    pub fn new(
+        home: PathBuf,
+        config: Arc<RwLock<Config>>,
+        token: Arc<RwLock<Token>>,
+        api_url: impl Into<String>,
+    ) -> Self {
+        let (updates, _receiver) = watch::channel(0);
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                requests: Vec::new(),
+                last_request: HashMap::new(),
+                generation: 0,
+            })),
+            home,
+            config,
+            token,
+            api_url: Arc::new(Mutex::new(api_url.into())),
+            updates,
+        }
+    }
+
+    /// Replace the advertised base URL after the listener has bound its real port.
+    pub fn set_api_url(&self, api_url: impl Into<String>) {
+        *lock(&self.api_url) = api_url.into();
+    }
+
+    /// Subscribe to a monotonic generation that changes whenever the prompt should be
+    /// re-read, including request creation, approval, denial and expiry.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.updates.subscribe()
+    }
+
+    /// The pending prompts in creation order, cleaning up expired requests first.
+    #[must_use]
+    pub fn pending(&self) -> Vec<PairPrompt> {
+        let now = OffsetDateTime::now_utc();
+        let mut inner = lock(&self.inner);
+        cleanup(&mut inner, now);
+        let mut requests: Vec<&RequestRecord> = inner
+            .requests
+            .iter()
+            .filter(|request| request.status == RequestStatus::Pending)
+            .collect();
+        requests.sort_by_key(|request| request.created_at);
+        let prompts = requests
+            .into_iter()
+            .map(|request| PairPrompt {
+                id: request.id.clone(),
+                origin: request.origin.clone(),
+                client_name: request.client_name.clone(),
+            })
+            .collect();
+        drop(inner);
+        prompts
+    }
+
+    /// Create a pending request for `origin`, enforcing the cooldown and pending cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PairingError::InvalidOrigin`] for anything but an exact extension
+    /// origin, [`PairingError::RateLimited`] inside the five-second cooldown, and
+    /// [`PairingError::TooManyPending`] once the origin holds three pending requests.
+    pub fn request(
+        &self,
+        origin: &str,
+        client_name: &str,
+        now: OffsetDateTime,
+    ) -> Result<PairRequestCreated, PairingError> {
+        if !is_valid_extension_origin(origin) {
+            return Err(PairingError::InvalidOrigin);
+        }
+
+        let created = {
+            let mut inner = lock(&self.inner);
+            cleanup(&mut inner, now);
+            if let Some(last) = inner.last_request.get(origin) {
+                if now < *last + RATE_LIMIT_WINDOW {
+                    return Err(PairingError::RateLimited);
+                }
+            }
+            let pending = inner
+                .requests
+                .iter()
+                .filter(|request| {
+                    request.status == RequestStatus::Pending && request.origin == origin
+                })
+                .count();
+            if pending >= MAX_PENDING_REQUESTS {
+                return Err(PairingError::TooManyPending);
+            }
+
+            let id = JobId::new().to_string();
+            let expires_at = now + PAIRING_WINDOW;
+            inner.requests.push(RequestRecord {
+                id: id.clone(),
+                origin: origin.to_owned(),
+                client_name: capped_client_name(client_name),
+                created_at: now,
+                expires_at,
+                status: RequestStatus::Pending,
+                token: None,
+            });
+            inner.last_request.insert(origin.to_owned(), now);
+            drop(inner);
+            PairRequestCreated { id, expires_at }
+        };
+        self.bump();
+        Ok(created)
+    }
+
+    /// Poll a request from the same origin it was created from.
+    ///
+    /// Unknown ids and requests created by another origin are indistinguishable
+    /// (`NotFound`) so the route cannot be used to probe other extensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PairingError::NotFound`] for an unknown id or a different origin.
+    pub fn poll(
+        &self,
+        id: &str,
+        origin: &str,
+        now: OffsetDateTime,
+    ) -> Result<PairPoll, PairingError> {
+        let api_url = lock(&self.api_url).clone();
+        let mut inner = lock(&self.inner);
+        cleanup(&mut inner, now);
+        let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) else {
+            return Err(PairingError::NotFound);
+        };
+        if request.origin != origin {
+            return Err(PairingError::NotFound);
+        }
+        let result = match request.status {
+            RequestStatus::Pending => {
+                if now >= request.expires_at {
+                    request.status = RequestStatus::Expired;
+                    request.token = None;
+                    Ok(PairPoll::Expired)
+                } else {
+                    Ok(PairPoll::Pending)
+                }
+            }
+            RequestStatus::Approving => Ok(PairPoll::Pending),
+            RequestStatus::Approved => Ok(PairPoll::Approved {
+                token: request.token.take(),
+                api_url,
+            }),
+            RequestStatus::Denied => Ok(PairPoll::Denied),
+            RequestStatus::Expired => Ok(PairPoll::Expired),
+        };
+        drop(inner);
+        result
+    }
+
+    /// Approve a request, persisting its origin before the token can be delivered.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PairingError::NotFound`] for an unknown id, [`PairingError::Expired`]
+    /// for an elapsed request, [`PairingError::NotPending`] when it was already decided,
+    /// and [`PairingError::Save`] when the configuration could not be persisted. On a
+    /// save failure the request stays pending and the origin is not added.
+    pub async fn approve(&self, id: &str, now: OffsetDateTime) -> Result<(), PairingError> {
+        let origin = {
+            let mut inner = lock(&self.inner);
+            cleanup(&mut inner, now);
+            let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) else {
+                return Err(PairingError::NotFound);
+            };
+            let origin = match request.status {
+                RequestStatus::Pending => {
+                    if now >= request.expires_at {
+                        request.status = RequestStatus::Expired;
+                        request.token = None;
+                        return Err(PairingError::Expired);
+                    }
+                    request.status = RequestStatus::Approving;
+                    request.origin.clone()
+                }
+                RequestStatus::Expired => return Err(PairingError::Expired),
+                RequestStatus::Approving | RequestStatus::Approved | RequestStatus::Denied => {
+                    return Err(PairingError::NotPending);
+                }
+            };
+            drop(inner);
+            origin
+        };
+
+        let mut updated = self.config.read().await.clone();
+        if !updated
+            .paired_origins
+            .iter()
+            .any(|paired| paired == &origin)
+        {
+            updated.paired_origins.push(origin);
+        }
+        if let Err(error) = updated.save(&self.home) {
+            self.restore_pending(id);
+            self.bump();
+            return Err(PairingError::Save(error));
+        }
+        *self.config.write().await = updated;
+
+        let token = self.token.read().await.expose().to_owned();
+        {
+            let mut inner = lock(&self.inner);
+            if let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) {
+                if request.status == RequestStatus::Approving {
+                    request.status = RequestStatus::Approved;
+                    request.token = Some(token);
+                }
+            }
+            drop(inner);
+        }
+        self.bump();
+        Ok(())
+    }
+
+    /// Deny a pending request. No origin is written and no token is retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PairingError::NotFound`] for an unknown id, [`PairingError::Expired`]
+    /// when the window elapsed, and [`PairingError::NotPending`] when already decided.
+    pub fn deny(&self, id: &str, now: OffsetDateTime) -> Result<(), PairingError> {
+        {
+            let mut inner = lock(&self.inner);
+            cleanup(&mut inner, now);
+            let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) else {
+                return Err(PairingError::NotFound);
+            };
+            match request.status {
+                RequestStatus::Pending => {
+                    if now >= request.expires_at {
+                        request.status = RequestStatus::Expired;
+                        request.token = None;
+                        return Err(PairingError::Expired);
+                    }
+                    request.status = RequestStatus::Denied;
+                    request.token = None;
+                }
+                RequestStatus::Expired => return Err(PairingError::Expired),
+                RequestStatus::Approving | RequestStatus::Approved | RequestStatus::Denied => {
+                    return Err(PairingError::NotPending);
+                }
+            }
+            drop(inner);
+        }
+        self.bump();
+        Ok(())
+    }
+
+    fn restore_pending(&self, id: &str) {
+        let mut inner = lock(&self.inner);
+        if let Some(request) = inner.requests.iter_mut().find(|request| request.id == id) {
+            if request.status == RequestStatus::Approving {
+                request.status = RequestStatus::Pending;
+            }
+        }
+        drop(inner);
+    }
+
+    fn bump(&self) {
+        let generation = {
+            let mut inner = lock(&self.inner);
+            inner.generation = inner.generation.wrapping_add(1);
+            inner.generation
+        };
+        self.updates.send_replace(generation);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn cleanup(inner: &mut Inner, now: OffsetDateTime) {
+    for request in &mut inner.requests {
+        if request.status == RequestStatus::Pending && now >= request.expires_at {
+            request.status = RequestStatus::Expired;
+            request.token = None;
+        }
+    }
+    inner.retain_recent(now);
+    inner
+        .last_request
+        .retain(|_, last| now < *last + RATE_LIMIT_WINDOW);
+}
+
+impl Inner {
+    fn retain_recent(&mut self, now: OffsetDateTime) {
+        self.requests
+            .retain(|request| now < request.created_at + DECIDED_RETENTION);
+    }
+}
+
+fn capped_client_name(client_name: &str) -> String {
+    let trimmed = client_name.trim();
+    let chosen = if trimmed.is_empty() {
+        "Chrome extension"
+    } else {
+        trimmed
+    };
+    if chosen.len() <= MAX_CLIENT_NAME_BYTES {
+        return chosen.to_owned();
+    }
+    let mut end = MAX_CLIENT_NAME_BYTES;
+    while end > 0 && !chosen.is_char_boundary(end) {
+        end -= 1;
+    }
+    chosen.get(..end).unwrap_or_default().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use lestuds_store::config::{Config, Token};
+    use time::OffsetDateTime;
+    use tokio::sync::RwLock;
+
+    use super::*;
+
+    const ORIGIN: &str = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OTHER: &str = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    struct Fixture {
+        home: tempfile::TempDir,
+        manager: PairingManager,
+        config: Arc<RwLock<Config>>,
+    }
+
+    fn fixture() -> Fixture {
+        let home = tempfile::tempdir().expect("tempdir");
+        let config = Config::load(home.path()).expect("config");
+        let token = Token::load_or_create(home.path()).expect("token");
+        let config = Arc::new(RwLock::new(config));
+        let manager = PairingManager::new(
+            home.path().to_path_buf(),
+            Arc::clone(&config),
+            Arc::new(RwLock::new(token)),
+            "http://127.0.0.1:8765",
+        );
+        Fixture {
+            home,
+            manager,
+            config,
+        }
+    }
+
+    #[test]
+    fn the_cooldown_is_exactly_five_seconds() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("first");
+        assert!(matches!(
+            fixture
+                .manager
+                .request(ORIGIN, "Chrome", now + Duration::from_millis(4_999)),
+            Err(PairingError::RateLimited)
+        ));
+        fixture
+            .manager
+            .request(ORIGIN, "Chrome", now + RATE_LIMIT_WINDOW)
+            .expect("exactly five seconds is allowed");
+    }
+
+    #[test]
+    fn one_origin_can_hold_at_most_three_pending_requests() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("first");
+        fixture
+            .manager
+            .request(ORIGIN, "Chrome", now + Duration::from_secs(6))
+            .expect("second");
+        fixture
+            .manager
+            .request(ORIGIN, "Chrome", now + Duration::from_secs(12))
+            .expect("third");
+        assert_eq!(fixture.manager.pending().len(), 3);
+        assert!(matches!(
+            fixture
+                .manager
+                .request(ORIGIN, "Chrome", now + Duration::from_secs(18)),
+            Err(PairingError::TooManyPending)
+        ));
+        assert!(fixture
+            .manager
+            .request(OTHER, "Other", now + Duration::from_secs(18))
+            .is_ok());
+    }
+
+    #[test]
+    fn a_request_expires_after_120_seconds_without_a_token() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(119))
+                .expect("within window"),
+            PairPoll::Pending
+        ));
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(121))
+                .expect("expired poll"),
+            PairPoll::Expired
+        ));
+        assert_eq!(fixture.manager.pending(), Vec::<PairPrompt>::new());
+        assert!(matches!(
+            fixture
+                .manager
+                .deny(&created.id, now + Duration::from_secs(122)),
+            Err(PairingError::Expired)
+        ));
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, now + Duration::from_secs(123))
+                .expect("still expired"),
+            PairPoll::Expired
+        ));
+    }
+
+    #[test]
+    fn an_expired_request_does_not_count_against_the_pending_cap() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        for offset in [0, 6, 12] {
+            fixture
+                .manager
+                .request(ORIGIN, "Chrome", now + Duration::from_secs(offset))
+                .expect("create pending");
+        }
+        let later = now + Duration::from_secs(200);
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", later)
+            .expect("expired requests were cleaned up");
+        assert!(matches!(
+            fixture
+                .manager
+                .poll(&created.id, ORIGIN, later)
+                .expect("new request is pending"),
+            PairPoll::Pending
+        ));
+        assert_eq!(fixture.manager.pending().len(), 1);
+    }
+
+    #[test]
+    fn deny_is_one_way_and_never_keeps_a_token() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+        fixture.manager.deny(&created.id, now).expect("deny");
+        assert!(matches!(
+            fixture.manager.deny(&created.id, now),
+            Err(PairingError::NotPending)
+        ));
+        assert!(matches!(
+            fixture.manager.poll(&created.id, ORIGIN, now),
+            Ok(PairPoll::Denied)
+        ));
+        assert_eq!(
+            fixture.config.try_read().expect("config").paired_origins,
+            Vec::<String>::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_config_save_failure_leaves_the_request_pending_and_unpaired() {
+        let fixture = fixture();
+        let blocked = fixture.home.path().join("blocked");
+        std::fs::write(&blocked, b"not a directory").expect("blocked file");
+        let manager = PairingManager::new(
+            blocked,
+            Arc::clone(&fixture.config),
+            Arc::new(RwLock::new(
+                Token::load_or_create(fixture.home.path()).expect("token"),
+            )),
+            "http://127.0.0.1:8765",
+        );
+        let now = OffsetDateTime::now_utc();
+        let created = manager.request(ORIGIN, "Chrome", now).expect("create");
+
+        let error = manager
+            .approve(&created.id, now)
+            .await
+            .expect_err("save fails");
+        assert!(matches!(error, PairingError::Save(_)));
+        assert!(matches!(
+            manager.poll(&created.id, ORIGIN, now),
+            Ok(PairPoll::Pending)
+        ));
+        assert_eq!(manager.pending().len(), 1);
+
+        let stored = Config::load(fixture.home.path()).expect("reload config");
+        assert_eq!(stored.paired_origins, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_prompt_never_carries_a_token_and_has_an_expiry() {
+        let fixture = fixture();
+        let now = OffsetDateTime::now_utc();
+        let created = fixture
+            .manager
+            .request(ORIGIN, "Chrome", now)
+            .expect("create");
+        let pending = fixture.manager.pending();
+        let debug = format!("{pending:?}");
+        assert!(!debug.contains("token"));
+        assert!(created.expires_at > now);
+    }
+}
