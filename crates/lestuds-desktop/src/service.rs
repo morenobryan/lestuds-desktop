@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use lestuds_core::{
-    canonicalize, Item, ItemError, ItemId, ItemState, Medium, NewItem, UrlError, UuidGen,
+    canonicalize, compose, Bench, Item, ItemError, ItemId, ItemState, Medium, Moment, NewItem,
+    PlacePolicy, SectionId, UrlError, UuidGen,
 };
 use lestuds_store::{paths, InsertOutcome, ItemFilter, Store, StoreError};
 use thiserror::Error;
@@ -19,6 +21,42 @@ pub enum DesktopError {
     /// The action could not be completed in the shared database.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// The display fields for one item on the bench.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BenchRow {
+    /// Display title.
+    pub title: String,
+    /// The item's medium.
+    pub medium: Medium,
+    /// The section name, when the section is still available.
+    pub section_name: Option<String>,
+    /// Estimated minutes, if known.
+    pub est_minutes: Option<u32>,
+    /// Reading progress in `[0.0, 1.0]`.
+    pub progress: f64,
+    /// A free-form position hint, such as a page number.
+    pub position_hint: Option<String>,
+    /// Current lifecycle state.
+    pub state: ItemState,
+}
+
+/// The ranked bench plus display rows for its entries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BenchSnapshot {
+    /// The core ranking result; `bench.entries` is the ordering authority.
+    pub bench: Bench,
+    /// Display rows keyed by item id.
+    pub rows: HashMap<ItemId, BenchRow>,
+}
+
+impl BenchSnapshot {
+    /// Return the display row for an item on the bench.
+    #[must_use]
+    pub fn row(&self, id: ItemId) -> Option<&BenchRow> {
+        self.rows.get(&id)
+    }
 }
 
 /// The desktop interface to the shared SQLite store.
@@ -67,19 +105,86 @@ impl DesktopService {
     ///
     /// Returns an error if the inbox cannot be read.
     pub fn inbox(&self) -> Result<Vec<Item>, DesktopError> {
-        let mut filter = ItemFilter {
-            state: Some(ItemState::Inbox),
-            ..ItemFilter::default()
-        };
-        let mut items = Vec::new();
-        loop {
-            let page = self.store.list_items(&filter)?;
-            items.extend(page.items);
-            let Some(next) = page.next else {
-                return Ok(items);
-            };
-            filter.cursor = Some(next);
-        }
+        self.items_in_state(ItemState::Inbox)
+    }
+
+    /// Compose the bench for `moment` from every queued and reading item.
+    ///
+    /// Ordering is delegated to [`lestuds_core::compose`]; this method only
+    /// loads the full eligible set and attaches display fields. Items are read
+    /// page by page so store pagination never truncates the ranking input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the items or sections cannot be read.
+    pub fn bench(
+        &self,
+        moment: &Moment,
+        now: OffsetDateTime,
+    ) -> Result<BenchSnapshot, DesktopError> {
+        let mut items = self.items_in_state(ItemState::Queued)?;
+        items.extend(self.items_in_state(ItemState::Reading)?);
+        let sections = self.store.list_sections()?;
+
+        let by_id: HashMap<ItemId, &Item> = items.iter().map(|item| (item.id, item)).collect();
+        let section_names: HashMap<SectionId, &str> = sections
+            .iter()
+            .map(|section| (section.id, section.name.as_str()))
+            .collect();
+        let bench = compose(&items, &sections, moment, now, &PlacePolicy::default());
+
+        let rows: HashMap<ItemId, BenchRow> = bench
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let item = by_id.get(&entry.item_id)?;
+                let section_name = item
+                    .section_id
+                    .and_then(|id| section_names.get(&id))
+                    .map(|name| (*name).to_owned());
+                Some((
+                    entry.item_id,
+                    BenchRow {
+                        title: item.title.clone(),
+                        medium: item.medium,
+                        section_name,
+                        est_minutes: item.est_minutes,
+                        progress: item.progress,
+                        position_hint: item.position_hint.clone(),
+                        state: item.state,
+                    },
+                ))
+            })
+            .collect();
+
+        Ok(BenchSnapshot { bench, rows })
+    }
+
+    /// Mark a queued or reading item complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item is missing, cannot be completed from its
+    /// current state, or cannot be written.
+    pub fn complete(&self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+        self.store.complete_item(id, now)?;
+        Ok(())
+    }
+
+    /// Hide a queued or reading item from the bench until `until`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item is missing, is not queued or reading, or
+    /// cannot be written.
+    pub fn snooze(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.snooze_item(id, until, now)?;
+        Ok(())
     }
 
     /// Move an inbox item to the tail of a section, creating the section if needed.
@@ -97,5 +202,22 @@ impl DesktopService {
         self.store
             .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
         Ok(())
+    }
+
+    /// Read every item in `state`, walking the store's keyset pages.
+    fn items_in_state(&self, state: ItemState) -> Result<Vec<Item>, DesktopError> {
+        let mut filter = ItemFilter {
+            state: Some(state),
+            ..ItemFilter::default()
+        };
+        let mut items = Vec::new();
+        loop {
+            let page = self.store.list_items(&filter)?;
+            items.extend(page.items);
+            let Some(next) = page.next else {
+                return Ok(items);
+            };
+            filter.cursor = Some(next);
+        }
     }
 }

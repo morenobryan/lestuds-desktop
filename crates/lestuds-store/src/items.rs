@@ -283,6 +283,51 @@ impl Store {
         Ok((id, section))
     }
 
+    /// Mark a queued or reading item complete using the core state rules.
+    ///
+    /// Only `state`, `finished_at` and `updated_at` are written, so edits to
+    /// unrelated fields made through another handle survive. `updated_at` keeps
+    /// whichever is later: its stored value or `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::Transition`] if the item cannot be completed from its
+    /// current state, or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn complete_item(&self, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        complete_item_on(&tx, id, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Snooze a queued or reading item until `until`.
+    ///
+    /// Only `snoozed_until` and `updated_at` are written, leaving other fields
+    /// untouched. `updated_at` keeps whichever is later: its stored value or
+    /// `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::SnoozeNotAllowed`] if the item is not queued or reading,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn snooze_item(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        snooze_item_on(&tx, id, until, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Return the item with this id, if it exists.
     ///
     /// # Errors
@@ -447,6 +492,42 @@ fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
         )?;
     }
 
+    Ok(())
+}
+
+fn complete_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+    let mut item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    apply(&mut item, ItemEvent::Complete, now)?;
+
+    let changed = conn.execute(
+        "UPDATE items SET state = ?2, finished_at = ?3, updated_at = MAX(updated_at, ?3) \
+         WHERE id = ?1",
+        params![id.to_string(), state_str(item.state), ts_to_text(now)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+fn snooze_item_on(
+    conn: &Connection,
+    id: ItemId,
+    until: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if !matches!(item.state, ItemState::Queued | ItemState::Reading) {
+        return Err(StoreError::SnoozeNotAllowed(item.state));
+    }
+
+    let changed = conn.execute(
+        "UPDATE items SET snoozed_until = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), ts_to_text(until), ts_to_text(now)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
     Ok(())
 }
 

@@ -2,4 +2,4 @@
 
 mod service;
 
-pub use service::{DesktopError, DesktopService};
+pub use service::{BenchRow, BenchSnapshot, DesktopError, DesktopService};

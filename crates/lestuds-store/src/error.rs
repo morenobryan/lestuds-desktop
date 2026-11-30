@@ -1,5 +1,6 @@
 //! Error types returned by the store.
 
+use lestuds_core::ItemState;
 use thiserror::Error;
 
 /// Errors that can occur while opening, migrating, or querying the store.
@@ -60,6 +61,10 @@ pub enum StoreError {
     /// The item state transition is not allowed.
     #[error("item transition: {0}")]
     Transition(#[from] lestuds_core::TransitionError),
+
+    /// The item cannot be snoozed in its current state.
+    #[error("cannot snooze an item in the {0:?} state")]
+    SnoozeNotAllowed(ItemState),
 
     /// The lane still has no allocatable priority after renumbering.
     #[error("could not allocate a queued priority")]
