@@ -64,6 +64,12 @@ fn concurrent_desktop_and_cli_capture_leave_one_canonical_item_and_extract_job()
         }
     }
 
+    assert_eq!(
+        extract_job_rows(&cli, item.id),
+        1,
+        "exactly one persisted extract job row for the captured item"
+    );
+
     let job = cli.claim_job(NOW).unwrap().expect("one due extract job");
     assert_eq!(job.item_id, Some(item.id));
     assert_eq!(job.kind, JobKind::Extract);
@@ -149,6 +155,20 @@ fn failed_triage_does_not_leave_a_section_or_move_the_inbox_item() {
 
     assert_eq!(cli.list_sections().unwrap(), Vec::<Section>::new());
     assert_eq!(desktop.inbox().unwrap(), before);
+}
+
+/// Count every persisted extract job row for an item, including delayed and dead rows
+/// that [`Store::claim_job`] cannot see at `NOW`.
+fn extract_job_rows(store: &Store, item_id: ItemId) -> i64 {
+    store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM jobs WHERE item_id = ?1 AND kind = 'extract'",
+                [item_id.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
 }
 
 fn article(url: &str) -> Item {
