@@ -17,6 +17,7 @@ use lestuds_store::{InsertOutcome, Store};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
+use crate::server::ChangeInbox;
 use crate::service::{
     BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
 };
@@ -162,6 +163,7 @@ pub struct Controller {
     notice: Option<String>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
+    filter_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
@@ -202,6 +204,7 @@ impl Controller {
             notice: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
+            filter_generation: 0,
             retired_progress: None,
         };
         controller.refresh(now)?;
@@ -219,18 +222,6 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Result<Refresh, DesktopError> {
         background::collect(service, moment, now)
-    }
-
-    /// Run one bounded extraction pass with the real fetcher and clock.
-    ///
-    /// # Errors
-    ///
-    /// Returns a worker or storage error if the pass cannot run.
-    pub fn extract_with(
-        service: &DesktopService,
-        max_jobs: usize,
-    ) -> Result<WorkerReport, DesktopError> {
-        background::extract_worker(service, max_jobs)
     }
 
     /// The home directory this session uses.
@@ -401,34 +392,67 @@ impl Controller {
         self.error = Some(error.to_string());
     }
 
-    /// Report an error only if its snapshot generation is still current.
+    /// Report an action error only if the moment/filter is still current.
     pub fn report_error_generation(&mut self, generation: u64, error: &DesktopError) -> bool {
-        if generation != self.refresh_generation {
+        if generation != self.filter_generation {
             return false;
         }
         self.report_error(error);
         true
     }
 
-    /// The newest refresh generation.
+    /// The newest background-refresh generation.
     #[must_use]
     pub const fn refresh_generation(&self) -> u64 {
         self.refresh_generation
     }
 
-    /// Begin a refresh and return its generation.
+    /// Begin a background refresh and return its generation.
     ///
-    /// Only the newest generation may replace the displayed snapshot.
+    /// Only the newest background refresh may replace the displayed snapshot.
+    /// Actions deliberately do not use this counter, so an event-driven refresh
+    /// cannot invalidate an action that started before it.
     pub const fn begin_refresh(&mut self) -> u64 {
         self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.refresh_generation
     }
 
-    /// Apply a refresh only if no newer refresh has started.
+    /// Apply a background refresh only if no newer refresh has started.
     pub fn apply_refresh_generation(&mut self, generation: u64, refresh: Refresh) -> bool {
         if generation != self.refresh_generation {
             return false;
         }
+        self.apply_refresh(refresh);
+        true
+    }
+
+    /// Capture the moment/filter generation for an action.
+    ///
+    /// Action snapshots are rejected only when the filters change, never because
+    /// an event-driven refresh began.
+    #[must_use]
+    pub const fn begin_action(&self) -> u64 {
+        self.filter_generation
+    }
+
+    /// Drain forwarded change events and begin a refresh when one is due.
+    pub fn consume_change_refresh(&mut self, inbox: &ChangeInbox) -> bool {
+        if !inbox.take_pending() {
+            return false;
+        }
+        self.begin_refresh();
+        true
+    }
+
+    /// Apply an action snapshot if the moment/filter is unchanged.
+    ///
+    /// Applying an action also retires any background refresh that started
+    /// before it, so an older event snapshot cannot overwrite the newer action.
+    fn apply_action_refresh(&mut self, generation: u64, refresh: Refresh) -> bool {
+        if generation != self.filter_generation {
+            return false;
+        }
+        self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.apply_refresh(refresh);
         true
     }
@@ -530,18 +554,18 @@ impl Controller {
 
     /// Apply a capture performed by a background task.
     pub fn apply_capture(&mut self, outcome: InsertOutcome, refresh: Refresh) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_capture_commit(generation, outcome, refresh);
     }
 
-    /// Apply a capture only if its snapshot generation is still current.
+    /// Apply a capture only if its moment/filter generation is still current.
     pub fn apply_capture_commit(
         &mut self,
         generation: u64,
         outcome: InsertOutcome,
         refresh: Refresh,
     ) -> bool {
-        let current = self.apply_refresh_generation(generation, refresh);
+        let current = self.apply_action_refresh(generation, refresh);
         self.capture_in_flight = false;
         self.url_input.clear();
         self.url_editing = false;
@@ -574,14 +598,15 @@ impl Controller {
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_extraction_commit(generation, report, refresh);
     }
 
-    /// Apply an extraction result only if its snapshot generation is current.
+    /// Apply an extraction result only if its moment/filter generation is current.
     ///
     /// Notices always describe the pass that just finished. Snapshot changes and
-    /// errors are discarded when a newer filter/refresh has started.
+    /// errors are discarded only when the filters changed or a newer action won;
+    /// an event-driven refresh beginning mid-pass does not discard this result.
     pub fn apply_extraction_commit(
         &mut self,
         generation: u64,
@@ -589,11 +614,11 @@ impl Controller {
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
         self.extraction_running = false;
-        let current = generation == self.refresh_generation;
+        let current = generation == self.filter_generation;
         let refresh_failed = match refresh {
             Ok(refresh) => {
                 if current {
-                    self.apply_refresh(refresh);
+                    self.apply_action_refresh(generation, refresh);
                 }
                 false
             }
@@ -676,11 +701,11 @@ impl Controller {
 
     /// Apply a triage performed by a background task.
     pub fn apply_triage(&mut self, refresh: Refresh, removed: ItemId) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_triage_commit(generation, refresh, removed);
     }
 
-    /// Apply a triage only if its snapshot generation is still current.
+    /// Apply a triage only if its moment/filter generation is still current.
     pub fn apply_triage_commit(
         &mut self,
         generation: u64,
@@ -688,7 +713,7 @@ impl Controller {
         removed: ItemId,
     ) -> bool {
         let old_index = self.inbox_index(removed);
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(generation, refresh) {
             return false;
         }
         self.select_inbox_successor(old_index);
@@ -697,18 +722,27 @@ impl Controller {
     }
 
     /// Change the available-minutes filter without touching the database.
-    pub const fn set_minutes(&mut self, minutes: Option<u32>) {
-        self.moment.minutes = minutes;
+    pub fn set_minutes(&mut self, minutes: Option<u32>) {
+        if self.moment.minutes != minutes {
+            self.moment.minutes = minutes;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Change the place filter without touching the database.
-    pub const fn set_place(&mut self, place: Place) {
-        self.moment.place = place;
+    pub fn set_place(&mut self, place: Place) {
+        if self.moment.place != place {
+            self.moment.place = place;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Change the section filter without touching the database.
-    pub const fn set_section(&mut self, section: Option<SectionId>) {
-        self.moment.section = section;
+    pub fn set_section(&mut self, section: Option<SectionId>) {
+        if self.moment.section != section {
+            self.moment.section = section;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Cycle the section filter through `all` and each known section.
@@ -780,18 +814,18 @@ impl Controller {
 
     /// Apply an article opened by a background task.
     pub fn apply_open(&mut self, snapshot: ReaderSnapshot, refresh: Refresh) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_open_commit(generation, snapshot, refresh);
     }
 
-    /// Apply an open only if its snapshot generation is still current.
+    /// Apply an open only if its moment/filter generation is still current.
     pub fn apply_open_commit(
         &mut self,
         generation: u64,
         snapshot: ReaderSnapshot,
         refresh: Refresh,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(generation, refresh) {
             return false;
         }
         self.reader = Some(ReaderState::new(snapshot));
@@ -937,14 +971,14 @@ impl Controller {
         }
     }
 
-    /// Apply a reader close snapshot only if its generation is current.
+    /// Apply a reader close snapshot only if its moment/filter generation is current.
     pub fn apply_close_reader_commit(
         &mut self,
         generation: u64,
         refresh: Refresh,
         target: View,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(generation, refresh) {
             return false;
         }
         self.view = target;
@@ -1065,18 +1099,18 @@ impl Controller {
 
     /// Apply a completion performed by a background task.
     pub fn apply_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_complete_commit(generation, refresh, old_index);
     }
 
-    /// Apply a completion only if its snapshot generation is still current.
+    /// Apply a completion only if its moment/filter generation is still current.
     pub fn apply_complete_commit(
         &mut self,
         generation: u64,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(generation, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);
@@ -1141,18 +1175,18 @@ impl Controller {
 
     /// Apply a snooze performed by a background task.
     pub fn apply_snooze(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_snooze_commit(generation, refresh, old_index);
     }
 
-    /// Apply a snooze only if its snapshot generation is still current.
+    /// Apply a snooze only if its moment/filter generation is still current.
     pub fn apply_snooze_commit(
         &mut self,
         generation: u64,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(generation, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);

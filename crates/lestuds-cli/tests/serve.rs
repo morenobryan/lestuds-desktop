@@ -81,17 +81,18 @@ fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<std::process::E
     None
 }
 
-fn stop_child(child: &mut Child) {
+fn stop_child(child: &mut Child, signal: &str) -> std::process::ExitStatus {
     let pid = child.id().to_string();
-    let _ = Command::new("kill")
-        .args(["-INT", &pid])
+    Command::new("kill")
+        .args([signal, &pid])
         .status()
-        .expect("send SIGINT");
-    if wait_for_exit(child, Duration::from_secs(10)).is_none() {
+        .expect("send signal");
+    let Some(status) = wait_for_exit(child, Duration::from_secs(10)) else {
         let _ = child.kill();
         let _ = child.wait();
-        panic!("serve did not exit after SIGINT");
-    }
+        panic!("serve did not exit after {signal}");
+    };
+    status
 }
 
 fn bearer(home: &std::path::Path) -> String {
@@ -189,11 +190,27 @@ fn serve_starts_health_extracts_and_shuts_down_on_sigint() {
     }
     assert_eq!(status, "ok", "the headless worker must extract the capture");
 
-    stop_child(&mut child);
+    let status = stop_child(&mut child, "-INT");
+    assert!(status.success(), "SIGINT must be a clean exit: {status}");
     assert!(
         !health(port),
         "the listener must be closed after the clean shutdown"
     );
+}
+
+#[test]
+fn serve_shuts_down_on_sigterm_and_closes_the_listener() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let port = free_port();
+    let mut child = spawn_serve(home.path(), port);
+    assert!(
+        wait_for_health(port, Duration::from_secs(10)),
+        "serve must answer /health before SIGTERM"
+    );
+
+    let status = stop_child(&mut child, "-TERM");
+    assert!(status.success(), "SIGTERM must be a clean exit: {status}");
+    assert!(!health(port), "SIGTERM must close the listener");
 }
 
 #[test]
@@ -206,18 +223,29 @@ fn a_second_serve_on_the_same_port_fails_and_leaves_the_first_healthy() {
         "first serve must answer /health"
     );
 
-    let second = Command::new(env!("CARGO_BIN_EXE_lestuds"))
+    let mut second = Command::new(env!("CARGO_BIN_EXE_lestuds"))
         .args(["serve", "--port", &port.to_string()])
         .env("LESTUDS_HOME", home.path())
-        .output()
-        .expect("run second serve");
-    assert!(!second.status.success(), "a duplicate serve must fail");
-    let stderr = String::from_utf8_lossy(&second.stderr);
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn second serve");
+    let Some(status) = wait_for_exit(&mut second, Duration::from_secs(10)) else {
+        let _ = second.kill();
+        let _ = second.wait();
+        panic!("a duplicate serve did not exit within the timeout");
+    };
+    assert!(!status.success(), "a duplicate serve must fail");
+    let mut stderr = String::new();
+    if let Some(mut pipe) = second.stderr.take() {
+        use std::io::Read as _;
+        pipe.read_to_string(&mut stderr).expect("read stderr");
+    }
     assert!(
         stderr.contains("could not bind") || stderr.contains("127.0.0.1"),
         "stderr must explain the bind conflict: {stderr}"
     );
     assert!(health(port), "the first server must stay healthy");
 
-    stop_child(&mut first);
+    stop_child(&mut first, "-INT");
 }

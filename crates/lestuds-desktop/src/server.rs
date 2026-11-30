@@ -21,6 +21,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+use lestuds_api::WorkerStartError;
 use lestuds_api::{
     start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ExtractionGate, ExtractionWorker,
     StartError, WorkerTrigger, WORKER_INTERVAL,
@@ -49,6 +51,8 @@ pub struct HostedApi {
     events: broadcast::Sender<ChangeEvent>,
     gate: ExtractionGate,
     notify: Arc<Notify>,
+    worker_error: Option<String>,
+    change_inbox_error: Option<String>,
 }
 
 impl HostedApi {
@@ -79,10 +83,7 @@ impl HostedApi {
                 };
                 match start(api_config) {
                     Ok(handle) => ServerState::Running(handle),
-                    Err(StartError::Bind { .. }) => {
-                        ServerState::Unavailable("API unavailable (port in use)".to_owned())
-                    }
-                    Err(error) => ServerState::Unavailable(format!("API unavailable ({error})")),
+                    Err(error) => ServerState::Unavailable(unavailable_for_start_error(error)),
                 }
             }
             Err(error) => ServerState::Unavailable(format!("API unavailable ({error})")),
@@ -92,8 +93,15 @@ impl HostedApi {
             store,
             WORKER_INTERVAL,
             WorkerTrigger::new(Arc::clone(&gate), events.clone(), Arc::clone(&notify)),
-        )
-        .ok();
+        );
+        let mut worker_error = None;
+        let worker = match worker {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                worker_error = Some(format!("API worker unavailable ({error})"));
+                None
+            }
+        };
 
         Self {
             state,
@@ -101,6 +109,8 @@ impl HostedApi {
             events,
             gate,
             notify,
+            worker_error,
+            change_inbox_error: None,
         }
     }
 
@@ -110,13 +120,35 @@ impl HostedApi {
         &self.state
     }
 
-    /// The shell message for an unavailable API, or `None` while running.
+    /// The shell banner: API availability plus worker/refresh startup failures.
     #[must_use]
     pub fn status_message(&self) -> Option<String> {
-        match &self.state {
-            ServerState::Running(_) => None,
-            ServerState::Unavailable(message) => Some(message.clone()),
+        let mut parts = Vec::new();
+        if let ServerState::Unavailable(message) = &self.state {
+            parts.push(message.clone());
         }
+        if let Some(error) = &self.worker_error {
+            parts.push(error.clone());
+        }
+        if let Some(error) = &self.change_inbox_error {
+            parts.push(error.clone());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(" · "))
+        }
+    }
+
+    /// Record a worker-start failure for the shell banner.
+    #[cfg(test)]
+    fn record_worker_error(&mut self, error: &WorkerStartError) {
+        self.worker_error = Some(format!("API worker unavailable ({error})"));
+    }
+
+    /// Surface a change-inbox forwarding failure in the shell banner.
+    pub fn report_change_inbox_error(&mut self, error: &io::Error) {
+        self.change_inbox_error = Some(format!("live refresh unavailable ({error})"));
     }
 
     /// The bound address while the API is running.
@@ -165,6 +197,22 @@ impl HostedApi {
 impl Drop for HostedApi {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Map a failed API start to the shell's stable copy.
+///
+/// Only an actual address-in-use failure is a port conflict; every other bind
+/// error keeps its detail so the user is not told to free a port that is free.
+fn unavailable_for_start_error(error: StartError) -> String {
+    match error {
+        StartError::Bind { source, .. } if source.kind() == io::ErrorKind::AddrInUse => {
+            "API unavailable (port in use)".to_owned()
+        }
+        StartError::Bind { source, .. } => {
+            format!("API unavailable (could not bind the API port: {source})")
+        }
+        other => format!("API unavailable ({other})"),
     }
 }
 
@@ -237,5 +285,54 @@ impl Drop for ChangeInbox {
         if let Some(thread) = thread {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    use lestuds_api::{StartError, WorkerStartError};
+
+    #[test]
+    fn bind_errors_distinguish_addr_in_use_from_other_failures() {
+        let in_use = StartError::Bind {
+            port: 18765,
+            source: io::Error::new(io::ErrorKind::AddrInUse, "already in use"),
+        };
+        assert_eq!(
+            unavailable_for_start_error(in_use),
+            "API unavailable (port in use)"
+        );
+
+        let denied = StartError::Bind {
+            port: 18765,
+            source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+        };
+        let message = unavailable_for_start_error(denied);
+        assert!(
+            message.starts_with("API unavailable (could not bind"),
+            "message: {message}"
+        );
+        assert!(
+            !message.contains("port in use"),
+            "a non-AddrInUse bind failure must not be called a port conflict: {message}"
+        );
+    }
+
+    #[test]
+    fn worker_and_change_inbox_failures_surface_in_the_banner() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
+        store.migrate().expect("migrate");
+        let mut hosted = HostedApi::start(home.path(), Arc::new(store));
+
+        hosted.record_worker_error(&WorkerStartError::Thread(io::Error::other("worker boom")));
+        hosted.report_change_inbox_error(&io::Error::other("inbox boom"));
+        let message = hosted.status_message().expect("banner message");
+        assert!(message.contains("worker boom"), "message: {message}");
+        assert!(message.contains("inbox boom"), "message: {message}");
     }
 }

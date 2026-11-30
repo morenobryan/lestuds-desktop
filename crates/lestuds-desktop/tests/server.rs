@@ -8,14 +8,60 @@
 )]
 
 use std::net::TcpListener;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use lestuds_api::{ChangeEvent, ChangeKind};
+use lestuds_core::ExtractionStatus;
 use lestuds_desktop::server::{ChangeInbox, HostedApi, ServerState};
 use lestuds_desktop::Controller;
 use lestuds_store::config::Config;
+use time::OffsetDateTime;
+use tiny_http::{Header, Response, Server};
 use tokio::sync::broadcast;
+
+const ARTICLE: &str = r#"<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fallback Article</title></head>
+<body><article><h1>Fallback Article</h1>
+<p>The worker still extracts while the API port is occupied by another process.</p>
+</article></body></html>"#;
+
+struct ArticleServer {
+    url: String,
+    server: Arc<Server>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl ArticleServer {
+    fn start() -> Self {
+        let server = Arc::new(Server::http("127.0.0.1:0").expect("article server"));
+        let url = format!("http://{}", server.server_addr());
+        let cloned = Arc::clone(&server);
+        let thread = thread::spawn(move || {
+            while let Ok(request) = cloned.recv() {
+                let content_type =
+                    Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                        .expect("content type");
+                let _ = request.respond(Response::from_string(ARTICLE).with_header(content_type));
+            }
+        });
+        Self {
+            url,
+            server,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for ArticleServer {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
@@ -39,16 +85,24 @@ fn change_inbox_forwards_events_and_stays_quiet_without_them() {
         "no event must mean no scheduled refresh"
     );
 
-    events
-        .send(ChangeEvent::new(ChangeKind::Captured))
-        .expect("send event");
+    for kind in [
+        ChangeKind::Captured,
+        ChangeKind::Triaged,
+        ChangeKind::Completed,
+        ChangeKind::Extracted,
+        ChangeKind::Progressed,
+    ] {
+        events
+            .send(ChangeEvent::new(kind))
+            .expect("send coalesced event");
+    }
     assert!(
         wait_until(|| inbox.has_pending(), Duration::from_secs(2)),
         "the std thread must forward a broadcast into the queue"
     );
     assert!(
         inbox.take_pending(),
-        "the first drain schedules one refresh"
+        "several events in one window produce one refresh"
     );
     assert!(!inbox.take_pending(), "a drain clears the debounced flag");
 
@@ -57,6 +111,32 @@ fn change_inbox_forwards_events_and_stays_quiet_without_them() {
         .expect("send second event");
     assert!(wait_until(|| inbox.has_pending(), Duration::from_secs(2)));
     assert!(inbox.take_pending());
+}
+
+#[test]
+fn change_events_schedule_controller_refresh_only_when_due() {
+    let (events, receiver) = broadcast::channel(8);
+    let inbox = ChangeInbox::spawn(receiver).expect("change inbox");
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut controller = Controller::open(home.path()).expect("controller opens");
+    let initial = controller.refresh_generation();
+
+    assert!(
+        !controller.consume_change_refresh(&inbox),
+        "silence must not schedule a refresh"
+    );
+    assert_eq!(controller.refresh_generation(), initial);
+
+    events
+        .send(ChangeEvent::new(ChangeKind::Captured))
+        .expect("send event");
+    assert!(wait_until(|| inbox.has_pending(), Duration::from_secs(2)));
+    assert!(
+        controller.consume_change_refresh(&inbox),
+        "a forwarded event must schedule exactly one refresh"
+    );
+    assert!(controller.refresh_generation() > initial);
+    assert!(!controller.consume_change_refresh(&inbox));
 }
 
 #[test]
@@ -85,6 +165,43 @@ fn occupied_port_reports_unavailable_and_leaves_the_controller_usable() {
     );
     hosted.shutdown();
     drop(blocker);
+}
+
+#[test]
+fn unavailable_api_still_captures_refreshes_and_extracts() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut controller = Controller::open(home.path()).expect("controller opens");
+    let blocker = TcpListener::bind(("127.0.0.1", 0)).expect("blocker");
+    let port = blocker.local_addr().expect("addr").port();
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = port;
+    config.save(home.path()).expect("save config");
+    let article = ArticleServer::start();
+    let mut hosted = HostedApi::start(home.path(), controller.store());
+    assert!(matches!(hosted.state(), ServerState::Unavailable(_)));
+
+    let now = OffsetDateTime::now_utc();
+    controller
+        .capture(&format!("{}/fallback", article.url), now)
+        .expect("capture still works");
+    controller.refresh(now).expect("refresh still works");
+    assert_eq!(controller.inbox().len(), 1);
+
+    hosted.trigger_extraction();
+    assert!(
+        wait_until(
+            || {
+                controller.refresh(now).expect("refresh while extracting");
+                controller
+                    .inbox()
+                    .first()
+                    .is_some_and(|item| item.extraction_status == ExtractionStatus::Ok)
+            },
+            Duration::from_secs(8),
+        ),
+        "the app worker must still extract while the API port is occupied"
+    );
+    hosted.shutdown();
 }
 
 #[test]

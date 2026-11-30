@@ -8,11 +8,13 @@
 )]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lestuds_api::{ExtractionGate, ExtractionWorker, WorkerTrigger, WORKER_INTERVAL};
+use lestuds_api::{
+    ChangeEvent, ChangeKind, ExtractionGate, ExtractionWorker, WorkerTrigger, WORKER_INTERVAL,
+};
 use lestuds_core::{Clock, Item, ItemId, Medium, NewItem, SystemClock};
 use lestuds_store::Store;
 use tempfile::TempDir;
@@ -82,7 +84,10 @@ impl Fixture {
     }
 }
 
-/// A loopback article server that records hit count and maximum concurrency.
+/// A loopback article server that serves each request on its own thread.
+///
+/// Unlike a single-threaded accept loop, this can genuinely overlap two fetches,
+/// so a missing gate is observable in `max_concurrent`.
 struct ArticleServer {
     url: String,
     hits: Arc<AtomicUsize>,
@@ -97,22 +102,30 @@ impl ArticleServer {
         let url = format!("http://{}", server.server_addr());
         let hits = Arc::new(AtomicUsize::new(0));
         let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let in_flight = Arc::new(AtomicUsize::new(0));
         let cloned = Arc::clone(&server);
         let thread_hits = Arc::clone(&hits);
         let thread_max = Arc::clone(&max_concurrent);
+        let thread_in_flight = Arc::clone(&in_flight);
         let thread = thread::spawn(move || {
-            let in_flight = Arc::new(AtomicUsize::new(0));
             while let Ok(request) = cloned.recv() {
-                let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-                thread_max.fetch_max(current, Ordering::SeqCst);
-                thread_hits.fetch_add(1, Ordering::SeqCst);
-                thread::sleep(delay);
-                in_flight.fetch_sub(1, Ordering::SeqCst);
-                let content_type =
-                    Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                        .expect("content type");
-                let _ = request
-                    .respond(Response::from_string(ARTICLE.to_string()).with_header(content_type));
+                let request_hits = Arc::clone(&thread_hits);
+                let request_max = Arc::clone(&thread_max);
+                let request_in_flight = Arc::clone(&thread_in_flight);
+                // One thread per request so concurrent passes can actually overlap.
+                thread::spawn(move || {
+                    let current = request_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    request_max.fetch_max(current, Ordering::SeqCst);
+                    request_hits.fetch_add(1, Ordering::SeqCst);
+                    thread::sleep(delay);
+                    request_in_flight.fetch_sub(1, Ordering::SeqCst);
+                    let content_type =
+                        Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                            .expect("content type");
+                    let _ = request.respond(
+                        Response::from_string(ARTICLE.to_string()).with_header(content_type),
+                    );
+                });
             }
         });
         Self {
@@ -151,6 +164,30 @@ fn extraction_status(store: &Store, id: ItemId) -> lestuds_core::ExtractionStatu
         .expect("get item")
         .expect("item exists")
         .extraction_status
+}
+
+fn ok_count(store: &Store, ids: &[ItemId]) -> usize {
+    ids.iter()
+        .filter(|id| extraction_status(store, **id) == lestuds_core::ExtractionStatus::Ok)
+        .count()
+}
+
+fn wait_event(
+    receiver: &mut broadcast::Receiver<ChangeEvent>,
+    timeout: Duration,
+) -> Option<ChangeEvent> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match receiver.try_recv() {
+            Ok(event) => return Some(event),
+            Err(broadcast::error::TryRecvError::Empty) => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(broadcast::error::TryRecvError::Closed) => return None,
+        }
+    }
+    None
 }
 
 #[test]
@@ -240,82 +277,117 @@ fn worker_does_not_emit_events_when_there_is_no_work() {
 }
 
 #[test]
-fn two_triggers_share_one_gated_pass_and_serialize_extraction() {
+fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
     let fixture = Fixture::new();
-    let article = ArticleServer::start(Duration::from_millis(100));
+    let article = ArticleServer::start(Duration::from_millis(30));
     let first = fixture.capture(&format!("{}/one", article.url));
     let second = fixture.capture(&format!("{}/two", article.url));
-
-    // Hold the process-wide gate so the loop cannot enter a pass yet.
-    let guard = fixture.gate.lock().unwrap_or_else(PoisonError::into_inner);
+    let ids = [first, second];
+    let mut events = fixture.events.subscribe();
+    // A long interval makes a Notify wake distinguishable from polling.
     let worker = ExtractionWorker::start(
         Arc::clone(&fixture.store),
-        WORKER_INTERVAL,
+        Duration::from_secs(10),
         fixture.trigger(),
     )
     .expect("start worker");
-    fixture.notify.notify_one();
-    fixture.notify.notify_one();
-    thread::sleep(Duration::from_millis(300));
-
-    assert_eq!(
-        article.hits.load(Ordering::SeqCst),
-        0,
-        "two triggers must not run a pass while the shared gate is held"
-    );
-    assert_eq!(
-        extraction_status(&fixture.store, first),
-        lestuds_core::ExtractionStatus::Pending
-    );
-    assert_eq!(
-        extraction_status(&fixture.store, second),
-        lestuds_core::ExtractionStatus::Pending
-    );
-
-    drop(guard);
 
     assert!(
         wait_until(
-            || extraction_status(&fixture.store, first) == lestuds_core::ExtractionStatus::Ok,
+            || ok_count(&fixture.store, &ids) == 1,
             Duration::from_secs(5),
         ),
-        "the loop must process the first job after the gate is released"
+        "the loop must process one due job"
     );
-    assert!(
-        wait_until(
-            || extraction_status(&fixture.store, second) == lestuds_core::ExtractionStatus::Ok,
-            Duration::from_secs(5),
-        ),
-        "a later pass must process the second job"
-    );
+    let event = wait_event(&mut events, Duration::from_secs(2)).expect("first Extracted event");
+    assert_eq!(event.kind, ChangeKind::Extracted);
     assert_eq!(
-        article.max_concurrent.load(Ordering::SeqCst),
+        ok_count(&fixture.store, &ids),
         1,
-        "extraction passes must never overlap"
+        "the event is emitted after the first job is stored, not before"
     );
+    assert_eq!(article.hits.load(Ordering::SeqCst), 1);
+    let remaining = ids
+        .iter()
+        .find(|id| {
+            extraction_status(&fixture.store, **id) == lestuds_core::ExtractionStatus::Pending
+        })
+        .copied()
+        .expect("one job remains pending");
+
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        extraction_status(&fixture.store, remaining),
+        lestuds_core::ExtractionStatus::Pending,
+        "one loop pass claims at most one job"
+    );
+    assert_eq!(article.hits.load(Ordering::SeqCst), 1);
+
+    let triggered = Instant::now();
+    fixture.notify.notify_one();
+    assert!(
+        wait_until(
+            || extraction_status(&fixture.store, remaining) == lestuds_core::ExtractionStatus::Ok,
+            Duration::from_secs(2),
+        ),
+        "a trigger must wake the loop; a 10s poll would not finish in 2s"
+    );
+    assert!(
+        triggered.elapsed() < Duration::from_secs(2),
+        "the trigger wake must beat the polling interval, elapsed {:?}",
+        triggered.elapsed()
+    );
+    let event = wait_event(&mut events, Duration::from_secs(2)).expect("second Extracted event");
+    assert_eq!(event.kind, ChangeKind::Extracted);
+    assert_eq!(ok_count(&fixture.store, &ids), 2);
+    assert_eq!(article.hits.load(Ordering::SeqCst), 2);
     worker.shutdown();
 }
 
 #[test]
-fn manual_passes_share_the_same_gate_as_the_worker_loop() {
+fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     let fixture = Fixture::new();
-    let article = ArticleServer::start(Duration::from_millis(120));
-    fixture.capture(&format!("{}/manual-one", article.url));
-    fixture.capture(&format!("{}/manual-two", article.url));
+    // The multi-threaded server holds each request long enough for a second
+    // ungated pass to overlap observable in max_concurrent.
+    let article = ArticleServer::start(Duration::from_millis(400));
+    let first = fixture.capture(&format!("{}/gated-one", article.url));
+    let second = fixture.capture(&format!("{}/gated-two", article.url));
+    let ids = [first, second];
+    let worker = ExtractionWorker::start(
+        Arc::clone(&fixture.store),
+        Duration::from_secs(10),
+        fixture.trigger(),
+    )
+    .expect("start worker");
 
-    let gate_a = Arc::clone(&fixture.gate);
-    let gate_b = Arc::clone(&fixture.gate);
-    let store_a = Arc::clone(&fixture.store);
-    let store_b = Arc::clone(&fixture.store);
-    let first = thread::spawn(move || lestuds_api::run_worker_gated(&store_a, 1, &gate_a));
-    let second = thread::spawn(move || lestuds_api::run_worker_gated(&store_b, 1, &gate_b));
-    let first = first.join().expect("first pass").expect("first report");
-    let second = second.join().expect("second pass").expect("second report");
+    assert!(
+        wait_until(
+            || article.hits.load(Ordering::SeqCst) == 1,
+            Duration::from_secs(5),
+        ),
+        "the loop must be fetching the first job"
+    );
 
-    assert_eq!(first.processed + second.processed, 2);
+    // The loop's fetch is in flight; a manual gated pass must wait for the gate
+    // instead of claiming the second job concurrently.
+    let gate = Arc::clone(&fixture.gate);
+    let store = Arc::clone(&fixture.store);
+    let manual = thread::spawn(move || lestuds_api::run_worker_gated(&store, 1, &gate));
+    let report = manual.join().expect("manual pass").expect("manual report");
+    assert_eq!(report.processed, 1, "the manual pass handles the other job");
+
+    assert!(
+        wait_until(
+            || ok_count(&fixture.store, &ids) == 2,
+            Duration::from_secs(10),
+        ),
+        "both jobs must finish"
+    );
     assert_eq!(
         article.max_concurrent.load(Ordering::SeqCst),
         1,
-        "manual passes holding the same gate must not overlap"
+        "the loop and manual pass must not fetch concurrently"
     );
+    assert_eq!(article.hits.load(Ordering::SeqCst), 2);
+    worker.shutdown();
 }

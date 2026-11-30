@@ -1048,7 +1048,7 @@ fn stale_action_snapshot_is_discarded_after_a_filter_change() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    let old_generation = controller.begin_refresh();
+    let old_generation = controller.begin_action();
     controller.set_minutes(Some(30));
     let new_generation = controller.begin_refresh();
     let service = DesktopService::open(&home).unwrap();
@@ -1067,6 +1067,72 @@ fn stale_action_snapshot_is_discarded_after_a_filter_change() {
     assert_eq!(entry_ids(&controller), vec![five.id, thirty.id]);
     assert!(!controller.apply_complete_commit(old_generation, stale, Some(0)));
     assert_eq!(entry_ids(&controller), vec![five.id, thirty.id]);
+}
+
+#[test]
+fn an_event_refresh_does_not_invalidate_an_in_flight_action() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("action", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    let service = DesktopService::open(&home).unwrap();
+
+    // The action starts, then an event-driven refresh begins and captures the
+    // pre-action snapshot. The action completing must still be applied.
+    let action_generation = controller.begin_action();
+    let event_generation = controller.begin_refresh();
+    let stale_event_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+
+    let action_refresh =
+        background::complete(&service, item.id, None, &controller.moment(), now).unwrap();
+    assert!(
+        controller.apply_complete_commit(action_generation, action_refresh, Some(0)),
+        "an event refresh generation must not discard the action snapshot"
+    );
+    assert!(entry_ids(&controller).is_empty());
+    assert_eq!(
+        controller.bench_item_state(item.id),
+        None,
+        "the completed item is gone from the bench"
+    );
+
+    // A late event snapshot from before the completion must not resurrect it.
+    assert!(!controller.apply_refresh_generation(event_generation, stale_event_snapshot));
+    assert!(entry_ids(&controller).is_empty());
+}
+
+#[test]
+fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("action", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(5));
+    refresh_moment(&mut controller, now);
+    let action_generation = controller.begin_action();
+    controller.set_minutes(Some(30));
+    refresh_moment(&mut controller, now);
+
+    let service = DesktopService::open(&home).unwrap();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(
+        !controller.apply_complete_commit(action_generation, snapshot, Some(0)),
+        "an action snapshot collected before a filter change must be rejected"
+    );
 }
 
 #[test]

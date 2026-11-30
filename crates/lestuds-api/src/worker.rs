@@ -109,6 +109,9 @@ pub fn run_worker_loop(
                 tokio::task::spawn_blocking(move || run_worker_gated(&pass_store, 1, &pass_gate))
                     .await;
 
+            // DEFERRED: a storage error aborts only this pass and is not surfaced.
+            // ChangeEvent carries no error text, so the app has no banner channel
+            // for worker-pass failures yet; the next pass retries normally.
             if let Ok(Ok(report)) = pass {
                 if report.processed > 0 {
                     let _ = trigger.events.send(ChangeEvent::new(ChangeKind::Extracted));
@@ -203,6 +206,8 @@ impl ExtractionWorker {
         }
         self.trigger.notify();
         if let Some(thread) = self.thread.take() {
+            // The join can wait for a pass already inside a fetch, bounded by the
+            // fetcher's 15 s global timeout.
             let _ = thread.join();
         }
     }

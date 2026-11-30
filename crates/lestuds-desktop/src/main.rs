@@ -126,8 +126,15 @@ impl Shell {
         let root_focus = cx.focus_handle();
         let url_focus = cx.focus_handle();
         window.focus(&root_focus);
+        let mut hosted = hosted;
+        let change_inbox = match hosted.change_inbox() {
+            Ok(inbox) => Some(inbox),
+            Err(error) => {
+                hosted.report_change_inbox_error(&error);
+                None
+            }
+        };
         let api_unavailable = hosted.status_message();
-        let change_inbox = hosted.change_inbox().ok();
         let shell = Self {
             controller,
             root_focus,
@@ -152,11 +159,11 @@ impl Shell {
                 .await;
             let alive = weak
                 .update(cx, |this, cx| {
-                    if this
-                        .change_inbox
-                        .as_ref()
-                        .is_some_and(ChangeInbox::take_pending)
-                    {
+                    let due = match this.change_inbox.as_ref() {
+                        Some(inbox) => this.controller.consume_change_refresh(inbox),
+                        None => false,
+                    };
+                    if due {
                         this.refresh_async(cx);
                         cx.notify();
                     }
@@ -219,7 +226,7 @@ impl Shell {
         if !self.controller.begin_capture() {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -253,7 +260,7 @@ impl Shell {
 
     fn extract_after_capture(&mut self, cx: &Context<Self>) {
         self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -273,7 +280,7 @@ impl Shell {
 
     pub(crate) fn extract_async(&mut self, cx: &Context<Self>) {
         self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -322,7 +329,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -357,7 +364,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -404,7 +411,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let write = if view == View::Reader {
@@ -455,7 +462,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let until = now + SNOOZE_WINDOW;
@@ -502,7 +509,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let now = OffsetDateTime::now_utc();
         self.record_scroll_now();
         let write = self.controller.begin_close_reader_to(target, now);
