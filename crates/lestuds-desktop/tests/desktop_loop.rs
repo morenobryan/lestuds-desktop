@@ -385,6 +385,24 @@ fn a_stale_capture_failure_does_not_clear_a_newer_notice() {
 }
 
 #[test]
+fn a_stale_capture_failure_clears_the_capture_in_progress_hint() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    assert!(controller.begin_capture());
+    assert!(!controller.begin_capture());
+    assert_eq!(controller.notice(), Some("capture in progress…"));
+    let stale = controller.begin_action();
+    let newer = controller.begin_action();
+    assert!(controller.report_error_generation(newer, &DesktopError::NoSelection));
+
+    controller.fail_capture(stale, &DesktopError::InvalidProgress);
+
+    assert_eq!(controller.notice(), None);
+    assert!(controller.error().is_some());
+}
+
+#[test]
 fn a_stale_capture_success_does_not_touch_the_url_or_newer_banner() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
@@ -774,7 +792,9 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
         background::capture(&service, "https://example.test/pending", &moment, now).unwrap();
     let mut controller = Controller::open(&home).unwrap();
 
-    controller.apply_extraction(
+    let ticket = controller.begin_extraction();
+    controller.apply_extraction_result(
+        ticket,
         &Ok(WorkerReport {
             processed: 1,
             retried: 1,
@@ -787,7 +807,9 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
         .is_some_and(|notice| notice.contains("retrying")));
     assert!(controller.error().is_none());
 
-    controller.apply_extraction(
+    let ticket = controller.begin_extraction();
+    controller.apply_extraction_result(
+        ticket,
         &Ok(WorkerReport {
             processed: 1,
             dead: 1,
@@ -802,7 +824,12 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
     // A refresh failure is reported and a successful worker result in the same
     // call must not clear it.
     controller.clear_error();
-    controller.apply_extraction(&Ok(WorkerReport::default()), Err(DesktopError::NoSelection));
+    let ticket = controller.begin_extraction();
+    controller.apply_extraction_result(
+        ticket,
+        &Ok(WorkerReport::default()),
+        Err(DesktopError::NoSelection),
+    );
     assert!(controller
         .error()
         .is_some_and(|error| error.contains("no item is selected")));
@@ -1362,6 +1389,93 @@ fn an_extraction_snapshot_is_rejected_after_a_filter_change() {
             .apply_extraction_result(extraction, &Ok(WorkerReport::default()), Ok(snapshot),),
         "an extraction snapshot from before a filter change must be rejected"
     );
+}
+
+#[test]
+fn a_newer_extraction_pass_retires_an_older_one() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    let older = controller.begin_extraction();
+    let newer = controller.begin_extraction();
+    let stale_report = Ok(WorkerReport {
+        processed: 1,
+        dead: 1,
+        ..WorkerReport::default()
+    });
+
+    assert!(
+        !controller.apply_extraction_result(older, &stale_report, Ok(snapshot.clone())),
+        "the older pass must be retired"
+    );
+    assert!(
+        controller.extraction_running(),
+        "a retired pass must not clear the newer running indicator"
+    );
+    assert!(controller.notice().is_none());
+
+    assert!(controller.apply_extraction_result(
+        newer,
+        &Ok(WorkerReport::default()),
+        Ok(snapshot.clone()),
+    ));
+    assert!(!controller.extraction_running());
+    assert!(controller.notice().is_none());
+
+    assert!(
+        !controller.apply_extraction_result(older, &stale_report, Ok(snapshot)),
+        "the retired pass must stay retired after the newer pass applies"
+    );
+    assert!(
+        controller.notice().is_none(),
+        "a retired failed pass must not publish its failure notice"
+    );
+}
+
+#[test]
+fn an_event_refresh_after_a_failed_extraction_refresh_still_applies() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let extraction = controller.begin_extraction();
+    let event_generation = controller.begin_refresh();
+
+    assert!(controller.apply_extraction_result(
+        extraction,
+        &Ok(WorkerReport::default()),
+        Err(DesktopError::NoSelection),
+    ));
+    assert_eq!(
+        controller.refresh_generation(),
+        event_generation,
+        "a failed extraction refresh must not retire a concurrent event refresh"
+    );
+    // The event snapshot is collected after the extraction refresh failed and
+    // must still be allowed to apply.
+    let event_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_refresh_generation(event_generation, event_snapshot));
+}
+
+#[test]
+fn a_stale_extraction_setup_failure_keeps_the_newer_running_state() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    let stale = controller.begin_extraction();
+    let newer = controller.begin_extraction();
+
+    assert!(!controller.report_extraction_error(stale, &DesktopError::NoSelection));
+    assert!(controller.extraction_running());
+    assert!(controller.error().is_none());
+
+    assert!(controller.report_extraction_error(newer, &DesktopError::NoSelection));
+    assert!(!controller.extraction_running());
+    assert!(controller.error().is_some());
 }
 
 #[test]

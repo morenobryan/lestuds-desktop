@@ -59,6 +59,7 @@ pub struct ActionTicket {
 /// from before a filter change or an action commit must not be applied later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractionTicket {
+    pass: u64,
     filter: u64,
     actions_committed: u64,
 }
@@ -187,6 +188,7 @@ pub struct Controller {
     filter_generation: u64,
     action_generation: u64,
     action_commit_generation: u64,
+    extraction_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
@@ -230,6 +232,7 @@ impl Controller {
             filter_generation: 0,
             action_generation: 0,
             action_commit_generation: 0,
+            extraction_generation: 0,
             retired_progress: None,
         };
         controller.refresh(now)?;
@@ -628,66 +631,57 @@ impl Controller {
         if self.action_is_current(ticket) {
             self.notice = None;
             self.report_error(error);
-        } else if self.notice.as_deref() == Some("capturing…") {
-            // Clear this capture's own phase hint, but leave any newer banner.
+        } else if matches!(
+            self.notice.as_deref(),
+            Some("capturing…" | "capture in progress…")
+        ) {
+            // Clear this capture's own phase hints, but leave any newer banner.
             self.notice = None;
         }
     }
 
     /// Start an extraction pass and capture the state its snapshot must match.
+    ///
+    /// The monotonic pass generation means a newer pass retires an older one even
+    /// when the older pass finishes later.
     pub const fn begin_extraction(&mut self) -> ExtractionTicket {
+        self.extraction_generation = self.extraction_generation.wrapping_add(1);
         self.begin_extraction_pass();
         ExtractionTicket {
+            pass: self.extraction_generation,
             filter: self.filter_generation,
             actions_committed: self.action_commit_generation,
         }
     }
 
-    /// Apply an extraction pass made after a successful capture.
-    ///
-    /// A present refresh snapshot is applied even when the worker failed, so the
-    /// item's failed/pending extraction state stays visible. A refresh failure is
-    /// reported and is never overwritten by a successful worker result in the same
-    /// call. Dead jobs show an extraction-failed banner; retries show retrying.
-    pub fn apply_extraction(
-        &mut self,
-        report: &Result<WorkerReport, DesktopError>,
-        refresh: Result<Refresh, DesktopError>,
-    ) {
-        let ticket = self.begin_extraction();
-        self.apply_extraction_result(ticket, report, refresh);
-    }
-
-    /// Apply an extraction result if its filter/action generation is still valid.
+    /// Apply an extraction result if its pass, filter and action generation match.
     ///
     /// The apply token is minted *after* the snapshot was collected, so a fresher
     /// extraction snapshot wins over an event refresh that began mid-pass. A
-    /// filter change or a committed user action retires the pass instead. The
-    /// notice is written only when the pass applies, so a retired pass cannot
-    /// overwrite a newer action banner.
+    /// filter change, a committed user action, or a newer extraction pass retires
+    /// this result. The notice and running indicator are written only by the
+    /// current pass, so a retired pass cannot overwrite a newer banner.
     pub fn apply_extraction_result(
         &mut self,
         ticket: ExtractionTicket,
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
-        self.extraction_running = false;
-        if ticket.filter != self.filter_generation
-            || ticket.actions_committed != self.action_commit_generation
-        {
+        if !self.extraction_is_current(ticket) {
             return false;
         }
-
-        // The snapshot is already collected, so this is the newest background
-        // generation and retires any event refresh begun during the pass.
-        self.begin_refresh();
+        self.extraction_running = false;
 
         let refresh_failed = match refresh {
             Ok(refresh) => {
+                // Only a successful snapshot retires earlier event refreshes.
+                self.begin_refresh();
                 self.apply_refresh(refresh);
                 false
             }
             Err(error) => {
+                // A refresh failure is reported without bumping the generation:
+                // a good event snapshot collected after it must still apply.
                 self.report_error(&error);
                 true
             }
@@ -721,14 +715,18 @@ impl Controller {
         ticket: ExtractionTicket,
         error: &DesktopError,
     ) -> bool {
-        self.extraction_running = false;
-        if ticket.filter != self.filter_generation
-            || ticket.actions_committed != self.action_commit_generation
-        {
+        if !self.extraction_is_current(ticket) {
             return false;
         }
+        self.extraction_running = false;
         self.report_error(error);
         true
+    }
+
+    const fn extraction_is_current(&self, ticket: ExtractionTicket) -> bool {
+        ticket.pass == self.extraction_generation
+            && ticket.filter == self.filter_generation
+            && ticket.actions_committed == self.action_commit_generation
     }
 
     /// Run one bounded extraction pass and refresh the session.
