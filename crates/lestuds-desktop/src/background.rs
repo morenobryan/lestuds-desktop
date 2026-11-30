@@ -1,0 +1,207 @@
+//! GPUI-free service flows that the native views run on a background executor.
+//!
+//! Each function performs the database or network work for one user action and
+//! returns the snapshots the controller applies on the UI thread. Keeping the
+//! flows here makes the native path directly testable without a window.
+
+use lestuds_core::{ItemId, Moment, SystemClock};
+use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
+use lestuds_store::InsertOutcome;
+use time::OffsetDateTime;
+
+use crate::controller::{ProgressWrite, Refresh};
+use crate::service::{DesktopError, DesktopService, ReaderSnapshot};
+
+/// Read the bench, inbox and sections used by a session.
+///
+/// # Errors
+///
+/// Returns an error if any collection cannot be read.
+pub fn collect(
+    service: &DesktopService,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    let inbox = service.inbox()?;
+    let mut inbox_extraction = std::collections::HashMap::new();
+    for item in &inbox {
+        inbox_extraction.insert(item.id, service.extraction_view(item.id)?);
+    }
+    Ok(Refresh {
+        bench: service.bench(moment, now)?,
+        inbox,
+        sections: service.sections()?,
+        inbox_extraction,
+    })
+}
+
+/// Capture a URL, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a capture or read error.
+pub fn capture(
+    service: &DesktopService,
+    url: &str,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(InsertOutcome, Refresh), DesktopError> {
+    let outcome = service.capture(url, now)?;
+    let refresh = collect(service, moment, now)?;
+    Ok((outcome, refresh))
+}
+
+/// Run one bounded extraction pass with the real fetcher and clock.
+///
+/// # Errors
+///
+/// Returns a worker or storage error if the pass cannot run.
+pub fn extract_worker(
+    service: &DesktopService,
+    max_jobs: usize,
+) -> Result<WorkerReport, DesktopError> {
+    Ok(run_worker(
+        service.store(),
+        &HttpFetcher,
+        &SystemClock,
+        max_jobs,
+    )?)
+}
+
+/// Run extraction and always attempt a refreshed read.
+///
+/// A fetch or storage failure still returns the refreshed collections so the UI
+/// can show the item's failed/pending extraction state.
+pub fn extract_and_refresh(
+    service: &DesktopService,
+    moment: &Moment,
+    now: OffsetDateTime,
+    max_jobs: usize,
+) -> (
+    Result<WorkerReport, DesktopError>,
+    Result<Refresh, DesktopError>,
+) {
+    let report = service
+        .rearm_failed_extractions(now)
+        .and_then(|_| extract_worker(service, max_jobs));
+    let refresh = collect(service, moment, now);
+    (report, refresh)
+}
+
+/// Triage an inbox item, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub fn triage(
+    service: &DesktopService,
+    id: ItemId,
+    section: &str,
+    estimate: Option<u32>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    service.triage(id, section, estimate, now)?;
+    collect(service, moment, now)
+}
+
+/// Open an article and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns an open or read error.
+pub fn open(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(ReaderSnapshot, Refresh), DesktopError> {
+    let snapshot = service.open_article(id, now)?;
+    let refresh = collect(service, moment, now)?;
+    Ok((snapshot, refresh))
+}
+
+/// Save an optional final progress write and mark an item complete.
+///
+/// # Errors
+///
+/// Returns a progress, completion or read error.
+pub fn complete(
+    service: &DesktopService,
+    id: ItemId,
+    write: Option<ProgressWrite>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    save_progress(service, write)?;
+    service.complete(id, now)?;
+    collect(service, moment, now)
+}
+
+/// Save an optional final progress write and snooze an item until `until`.
+///
+/// # Errors
+///
+/// Returns a progress, snooze or read error.
+pub fn snooze(
+    service: &DesktopService,
+    id: ItemId,
+    until: OffsetDateTime,
+    write: Option<ProgressWrite>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    save_progress(service, write)?;
+    service.snooze(id, until, now)?;
+    collect(service, moment, now)
+}
+
+/// Persist one prepared progress write, if present.
+///
+/// # Errors
+///
+/// Returns the same errors as [`DesktopService::save_progress`].
+pub fn save_progress(
+    service: &DesktopService,
+    write: Option<ProgressWrite>,
+) -> Result<(), DesktopError> {
+    if let Some(write) = write {
+        if write.sequence
+            < write
+                .committed_sequence
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        let guard = write
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if write.sequence
+            < write
+                .committed_sequence
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        service.save_progress(write.id, write.fraction, write.at)?;
+        drop(guard);
+    }
+    Ok(())
+}
+
+/// Persist an optional final progress write after the reader closes, then read
+/// the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a progress or read error.
+pub fn close_reader(
+    service: &DesktopService,
+    write: Option<ProgressWrite>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    save_progress(service, write)?;
+    collect(service, moment, now)
+}

@@ -9,8 +9,8 @@
 
 use std::fmt;
 
-use lestuds_core::{Clock, ExtractionStatus, Item, Medium};
-use lestuds_store::{Content, Job, JobOutcome, Store, StoreError};
+use lestuds_core::{Clock, Item, Medium};
+use lestuds_store::{Content, ExtractionWrite, Job, JobOutcome, Store, StoreError};
 use time::OffsetDateTime;
 
 use crate::{extract, Fetcher, Limits};
@@ -67,9 +67,10 @@ impl From<StoreError> for WorkerError {
 ///
 /// Each iteration claims the earliest due job at `clock.now()`, stopping early when no job is
 /// due. A claimed job is dispatched on its item's medium: articles and papers are fetched,
-/// extracted and stored; videos, books and projects are marked [`ExtractionStatus::Manual`]
-/// without any network access. A missing item (impossible in practice, since the jobs table
-/// cascades on item deletion) is completed and counted as processed.
+/// extracted and stored; videos, books and projects are marked
+/// [`ExtractionStatus::Manual`](lestuds_core::ExtractionStatus::Manual) without any network
+/// access. A cancelled job, missing item, or fetch whose source changed is counted only as
+/// processed.
 ///
 /// # Errors
 ///
@@ -107,17 +108,20 @@ fn process_job(
         return Ok(());
     };
 
-    let Some(mut item) = store.get_item(item_id)? else {
+    let Some(item) = store.get_item(item_id)? else {
         store.complete_job(job.id)?;
         return Ok(());
     };
 
     match item.medium {
         Medium::Article | Medium::Paper => {
-            extract_and_store(store, fetcher, job, &mut item, now, clock, report)?;
+            extract_and_store(store, fetcher, job, &item, now, clock, report)?;
         }
         Medium::Video | Medium::Book | Medium::Project => {
-            mark_manual(store, job, &mut item, now)?;
+            match store.finish_manual_extraction(job.id, item.id, now) {
+                Ok(()) | Err(StoreError::ExtractionJobCancelled) => (),
+                Err(error) => return Err(error.into()),
+            }
         }
     }
 
@@ -129,7 +133,7 @@ fn extract_and_store(
     store: &Store,
     fetcher: &dyn Fetcher,
     job: &Job,
-    item: &mut Item,
+    item: &Item,
     now: OffsetDateTime,
     clock: &dyn Clock,
     report: &mut WorkerReport,
@@ -155,59 +159,24 @@ fn extract_and_store(
         }
     };
 
-    store.put_content(
-        item.id,
-        &Content {
-            html: extracted.html.clone(),
-            text: extracted.text.clone(),
+    let write = ExtractionWrite {
+        source_url: url.to_owned(),
+        content: Content {
+            html: extracted.html,
+            text: extracted.text,
             word_count: extracted.word_count,
         },
-    )?;
-
-    // Capture this before mutating the title below.
-    let replace_title = title_is_placeholder(item) && !extracted.title.is_empty();
-
-    item.extraction_status = ExtractionStatus::Ok;
-    item.word_count = Some(extracted.word_count);
-    if item.est_minutes.is_none() {
-        item.est_minutes = Some(extracted.est_minutes);
+        title: extracted.title,
+        byline: extracted.byline,
+        site: extracted.site,
+        est_minutes: extracted.est_minutes,
+    };
+    match store.finish_extraction(job.id, item.id, &write, now) {
+        Ok(()) => report.succeeded += 1,
+        Err(StoreError::ExtractionSourceChanged) => store.complete_job(job.id)?,
+        Err(StoreError::ExtractionJobCancelled) => (),
+        Err(error) => return Err(error.into()),
     }
-    item.total_minutes = Some(extracted.est_minutes);
-    if replace_title {
-        item.title.clone_from(&extracted.title);
-    }
-    if let Some(byline) = extracted.byline.as_ref() {
-        item.byline = Some(byline.clone());
-    }
-    if let Some(site) = extracted.site.as_ref() {
-        item.site = Some(site.clone());
-    }
-    item.updated_at = now;
-
-    store.update_item(item)?;
-    store.complete_job(job.id)?;
-    report.succeeded += 1;
-    Ok(())
-}
-
-/// Return whether an item's title is still a placeholder (the URL or empty).
-fn title_is_placeholder(item: &Item) -> bool {
-    item.title.is_empty() || item.url.as_deref() == Some(item.title.as_str())
-}
-
-/// Mark a video, book or project as manually consumed and complete its job.
-fn mark_manual(
-    store: &Store,
-    job: &Job,
-    item: &mut Item,
-    now: OffsetDateTime,
-) -> Result<(), WorkerError> {
-    if item.extraction_status == ExtractionStatus::Pending {
-        item.extraction_status = ExtractionStatus::Manual;
-        item.updated_at = now;
-        store.update_item(item)?;
-    }
-    store.complete_job(job.id)?;
     Ok(())
 }
 

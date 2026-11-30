@@ -3,11 +3,11 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)] // CLI output
 
 mod commands;
-mod paths;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use lestuds_store::paths;
 
 /// Capture and get through things worth learning.
 #[derive(Debug, Parser)]

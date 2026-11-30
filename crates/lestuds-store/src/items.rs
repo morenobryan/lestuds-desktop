@@ -283,6 +283,100 @@ impl Store {
         Ok((id, section))
     }
 
+    /// Mark a queued or reading item complete using the core state rules.
+    ///
+    /// Only `state`, `finished_at` and `updated_at` are written, so edits to
+    /// unrelated fields made through another handle survive. `updated_at` keeps
+    /// whichever is later: its stored value or `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::Transition`] if the item cannot be completed from its
+    /// current state, or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn complete_item(&self, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        complete_item_on(&tx, id, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Snooze a queued or reading item until `until`.
+    ///
+    /// Only `snoozed_until` and `updated_at` are written, leaving other fields
+    /// untouched. `updated_at` keeps whichever is later: its stored value or
+    /// `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::SnoozeNotAllowed`] if the item is not queued or reading,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn snooze_item(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        snooze_item_on(&tx, id, until, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Open an article for reading using the core state rules.
+    ///
+    /// A queued item becomes reading with `last_opened_at` and, on its first
+    /// open, `started_at` set to `now`. An already-reading item refreshes
+    /// `last_opened_at` without moving it backwards. Only `state`,
+    /// `last_opened_at`, `started_at` and `updated_at` are written, so unrelated
+    /// edits made through another handle survive; `updated_at` keeps whichever
+    /// is later.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::OpenNotAllowed`] if the item is inbox, done or archived,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn open_item(&self, id: ItemId, now: OffsetDateTime) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = open_item_on(&tx, id, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Persist reading progress in `[0.0, 1.0]`.
+    ///
+    /// Only `progress` and `updated_at` are written, so other fields and any
+    /// newer timestamp written by another handle survive. Non-finite input is
+    /// rejected; finite input is clamped to the schema's valid range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::InvalidProgress`] if `fraction` is not finite,
+    /// [`StoreError::ProgressNotAllowed`] if the item is not currently reading,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_progress(
+        &self,
+        id: ItemId,
+        fraction: f64,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        set_progress_on(&tx, id, fraction, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Return the item with this id, if it exists.
     ///
     /// # Errors
@@ -447,6 +541,98 @@ fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
         )?;
     }
 
+    Ok(())
+}
+
+fn complete_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+    let mut item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    apply(&mut item, ItemEvent::Complete, now)?;
+
+    let changed = conn.execute(
+        "UPDATE items SET state = ?2, finished_at = ?3, updated_at = MAX(updated_at, ?3) \
+         WHERE id = ?1",
+        params![id.to_string(), state_str(item.state), ts_to_text(now)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+fn snooze_item_on(
+    conn: &Connection,
+    id: ItemId,
+    until: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if !matches!(item.state, ItemState::Queued | ItemState::Reading) {
+        return Err(StoreError::SnoozeNotAllowed(item.state));
+    }
+
+    let changed = conn.execute(
+        "UPDATE items SET snoozed_until = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), ts_to_text(until), ts_to_text(now)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+fn open_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<Item, StoreError> {
+    let mut item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    match item.state {
+        ItemState::Queued => {
+            apply(&mut item, ItemEvent::Open, now)?;
+        }
+        ItemState::Reading => {
+            item.last_opened_at = Some(now);
+            item.updated_at = now;
+        }
+        state => return Err(StoreError::OpenNotAllowed(state)),
+    }
+
+    let changed = conn.execute(
+        "UPDATE items SET state = ?2, \
+         last_opened_at = MAX(COALESCE(last_opened_at, ?3), ?3), \
+         started_at = ?4, updated_at = MAX(updated_at, ?5) WHERE id = ?1",
+        params![
+            id.to_string(),
+            state_str(item.state),
+            ts_to_text(now),
+            item.started_at.map(ts_to_text),
+            ts_to_text(now),
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
+fn set_progress_on(
+    conn: &Connection,
+    id: ItemId,
+    fraction: f64,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    if !fraction.is_finite() {
+        return Err(StoreError::InvalidProgress);
+    }
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if item.state != ItemState::Reading {
+        return Err(StoreError::ProgressNotAllowed(item.state));
+    }
+
+    let changed = conn.execute(
+        "UPDATE items SET progress = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), fraction.clamp(0.0, 1.0), ts_to_text(now)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
     Ok(())
 }
 

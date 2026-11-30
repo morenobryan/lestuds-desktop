@@ -458,6 +458,164 @@ fn renumber_lane_rewrites_priorities_in_lane_order() {
 }
 
 #[test]
+fn complete_item_sets_done_and_preserves_unrelated_columns() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.est_minutes = Some(9);
+    item.priority = 2.5;
+    store.insert_item(&item).expect("insert");
+
+    let mut edited = store.get_item(item.id).expect("get").expect("item");
+    edited.title = "edited title".to_string();
+    edited.notes = Some("keep these notes".to_string());
+    edited.est_minutes = Some(4);
+    edited.priority = 7.25;
+    edited.updated_at = later;
+    store.update_item(&edited).expect("update");
+
+    store.complete_item(item.id, base).expect("complete");
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Done);
+    assert_eq!(stored.finished_at, Some(base));
+    assert_eq!(stored.updated_at, later);
+    assert_eq!(stored.title, "edited title");
+    assert_eq!(stored.notes.as_deref(), Some("keep these notes"));
+    assert_eq!(stored.est_minutes, Some(4));
+    assert_eq!(stored.priority, 7.25);
+}
+
+#[test]
+fn complete_item_accepts_a_reading_item_and_keeps_reading_timestamps() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let started = ts(1_700_000_000);
+    let opened = ts(1_700_000_600);
+    let finished = ts(1_700_001_200);
+
+    let mut item = make_item(ItemId::new(), started);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    item.started_at = Some(started);
+    item.last_opened_at = Some(opened);
+    item.progress = 0.4;
+    store.insert_item(&item).expect("insert");
+
+    store.complete_item(item.id, finished).expect("complete");
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Done);
+    assert_eq!(stored.finished_at, Some(finished));
+    assert_eq!(stored.started_at, Some(started));
+    assert_eq!(stored.last_opened_at, Some(opened));
+    assert_eq!(stored.progress, 0.4);
+    assert_eq!(stored.updated_at, finished);
+}
+
+#[test]
+fn complete_item_rejects_unknown_and_illegal_items() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let unknown = ItemId::new();
+    assert!(matches!(
+        store.complete_item(unknown, base),
+        Err(StoreError::NotFound)
+    ));
+
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("insert inbox");
+    assert!(matches!(
+        store.complete_item(inbox.id, base),
+        Err(StoreError::Transition(_))
+    ));
+
+    let mut done = make_item(ItemId::new(), base);
+    done.state = ItemState::Done;
+    done.section_id = Some(sec);
+    store.insert_item(&done).expect("insert done");
+    assert!(matches!(
+        store.complete_item(done.id, base),
+        Err(StoreError::Transition(_))
+    ));
+}
+
+#[test]
+fn snooze_item_sets_until_and_preserves_unrelated_columns() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+    let until = ts(1_700_007_200);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.est_minutes = Some(9);
+    item.priority = 2.5;
+    store.insert_item(&item).expect("insert");
+
+    let mut edited = store.get_item(item.id).expect("get").expect("item");
+    edited.title = "edited snooze title".to_string();
+    edited.notes = Some("keep these notes".to_string());
+    edited.priority = 6.5;
+    edited.updated_at = later;
+    store.update_item(&edited).expect("update");
+
+    store.snooze_item(item.id, until, base).expect("snooze");
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Queued);
+    assert_eq!(stored.snoozed_until, Some(until));
+    assert_eq!(stored.updated_at, later);
+    assert_eq!(stored.title, "edited snooze title");
+    assert_eq!(stored.notes.as_deref(), Some("keep these notes"));
+    assert_eq!(stored.priority, 6.5);
+}
+
+#[test]
+fn snooze_item_rejects_unknown_and_illegal_items() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let until = ts(1_700_007_200);
+
+    let unknown = ItemId::new();
+    assert!(matches!(
+        store.snooze_item(unknown, until, base),
+        Err(StoreError::NotFound)
+    ));
+
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("insert inbox");
+    assert!(matches!(
+        store.snooze_item(inbox.id, until, base),
+        Err(StoreError::SnoozeNotAllowed(ItemState::Inbox))
+    ));
+
+    let mut done = make_item(ItemId::new(), base);
+    done.state = ItemState::Done;
+    done.section_id = Some(sec);
+    store.insert_item(&done).expect("insert done");
+    assert!(matches!(
+        store.snooze_item(done.id, until, base),
+        Err(StoreError::SnoozeNotAllowed(ItemState::Done))
+    ));
+}
+
+#[test]
 fn non_inbox_item_without_section_is_rejected() {
     let (_dir, store) = migrated_store();
     let now = ts(1_700_000_000);
@@ -520,4 +678,262 @@ fn malformed_stored_timestamp_is_rejected_not_panicked() {
 
     let err = store.get_item(it.id).expect_err("malformed timestamp");
     assert!(matches!(err, StoreError::Sqlite(_)));
+}
+
+#[test]
+fn open_item_promotes_queued_to_reading_and_preserves_edits() {
+    let (dir, store) = migrated_store();
+    let other = Store::open(&dir.path().join("t.db")).expect("second handle");
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let opened = ts(1_700_000_600);
+    let later = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+
+    let mut edited = other.get_item(item.id).expect("get").expect("item");
+    edited.title = "edited title".to_string();
+    edited.notes = Some("keep these notes".to_string());
+    edited.est_minutes = Some(4);
+    edited.priority = 6.25;
+    edited.updated_at = later;
+    other.update_item(&edited).expect("update");
+
+    let opened_item = store.open_item(item.id, opened).expect("open");
+
+    assert_eq!(opened_item.state, ItemState::Reading);
+    assert_eq!(opened_item.last_opened_at, Some(opened));
+    assert_eq!(opened_item.started_at, Some(opened));
+    assert_eq!(opened_item.updated_at, later);
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Reading);
+    assert_eq!(stored.last_opened_at, Some(opened));
+    assert_eq!(stored.title, "edited title");
+    assert_eq!(stored.notes.as_deref(), Some("keep these notes"));
+    assert_eq!(stored.est_minutes, Some(4));
+    assert_eq!(stored.priority, 6.25);
+    assert_eq!(stored.updated_at, later);
+}
+
+#[test]
+fn open_item_refreshes_a_reading_item_without_resetting_started_at() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let started = ts(1_700_000_000);
+    let first_open = ts(1_700_000_600);
+    let reopened = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), started);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    item.started_at = Some(started);
+    item.last_opened_at = Some(first_open);
+    item.progress = 0.4;
+    store.insert_item(&item).expect("insert");
+
+    let opened = store.open_item(item.id, reopened).expect("reopen");
+
+    assert_eq!(opened.state, ItemState::Reading);
+    assert_eq!(opened.last_opened_at, Some(reopened));
+    assert_eq!(opened.started_at, Some(started));
+    assert_eq!(opened.progress, 0.4);
+    assert_eq!(opened.updated_at, reopened);
+}
+
+#[test]
+fn open_item_does_not_move_last_opened_at_backwards() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let started = ts(1_700_000_000);
+    let opened = ts(1_700_000_600);
+    let earlier = ts(1_700_000_300);
+
+    let mut item = make_item(ItemId::new(), started);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    item.started_at = Some(started);
+    item.last_opened_at = Some(opened);
+    item.updated_at = opened;
+    store.insert_item(&item).expect("insert");
+
+    let result = store.open_item(item.id, earlier).expect("open");
+
+    assert_eq!(result.state, ItemState::Reading);
+    assert_eq!(result.last_opened_at, Some(opened));
+    assert_eq!(result.updated_at, opened);
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.last_opened_at, Some(opened));
+    assert_eq!(stored.updated_at, opened);
+}
+
+#[test]
+fn open_item_rejects_unknown_and_unopenable_states() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    assert!(matches!(
+        store.open_item(ItemId::new(), base),
+        Err(StoreError::NotFound)
+    ));
+
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("insert inbox");
+    assert!(matches!(
+        store.open_item(inbox.id, base),
+        Err(StoreError::OpenNotAllowed(ItemState::Inbox))
+    ));
+
+    for state in [ItemState::Done, ItemState::Archived] {
+        let mut item = make_item(ItemId::new(), base);
+        item.section_id = Some(sec);
+        item.state = state;
+        store.insert_item(&item).expect("insert");
+        assert!(matches!(
+            store.open_item(item.id, base),
+            Err(StoreError::OpenNotAllowed(
+                ItemState::Done | ItemState::Archived
+            ))
+        ));
+    }
+}
+
+#[test]
+fn set_progress_writes_only_progress_and_preserves_newer_timestamps() {
+    let (dir, store) = migrated_store();
+    let other = Store::open(&dir.path().join("t.db")).expect("second handle");
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    store.insert_item(&item).expect("insert");
+
+    let mut edited = other.get_item(item.id).expect("get").expect("item");
+    edited.title = "edited title".to_string();
+    edited.notes = Some("keep these notes".to_string());
+    edited.est_minutes = Some(8);
+    edited.priority = 3.5;
+    edited.updated_at = later;
+    other.update_item(&edited).expect("update");
+
+    store
+        .set_progress(item.id, 0.35, base)
+        .expect("set progress");
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert!((stored.progress - 0.35).abs() < f64::EPSILON);
+    assert_eq!(stored.updated_at, later);
+    assert_eq!(stored.title, "edited title");
+    assert_eq!(stored.notes.as_deref(), Some("keep these notes"));
+    assert_eq!(stored.est_minutes, Some(8));
+    assert_eq!(stored.priority, 3.5);
+    assert_eq!(stored.state, ItemState::Reading);
+}
+
+#[test]
+fn set_progress_clamps_and_rejects_non_finite_values() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Reading;
+    store.insert_item(&item).expect("insert");
+
+    store.set_progress(item.id, 9.5, base).expect("clamp high");
+    assert!(
+        (store
+            .get_item(item.id)
+            .expect("get")
+            .expect("item")
+            .progress
+            - 1.0)
+            .abs()
+            < f64::EPSILON
+    );
+
+    store.set_progress(item.id, -9.5, base).expect("clamp low");
+    assert!(
+        store
+            .get_item(item.id)
+            .expect("get")
+            .expect("item")
+            .progress
+            .abs()
+            < f64::EPSILON
+    );
+
+    let before = store
+        .get_item(item.id)
+        .expect("get")
+        .expect("item")
+        .progress;
+    assert!(matches!(
+        store.set_progress(item.id, f64::NAN, base),
+        Err(StoreError::InvalidProgress)
+    ));
+    assert!(matches!(
+        store.set_progress(item.id, f64::INFINITY, base),
+        Err(StoreError::InvalidProgress)
+    ));
+    assert_eq!(
+        store
+            .get_item(item.id)
+            .expect("get")
+            .expect("item")
+            .progress,
+        before
+    );
+}
+
+#[test]
+fn set_progress_rejects_unknown_non_reading_items() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    assert!(matches!(
+        store.set_progress(ItemId::new(), 0.5, base),
+        Err(StoreError::NotFound)
+    ));
+
+    for state in [
+        ItemState::Inbox,
+        ItemState::Queued,
+        ItemState::Done,
+        ItemState::Archived,
+    ] {
+        let mut item = make_item(ItemId::new(), base);
+        if state == ItemState::Inbox {
+            item.section_id = None;
+        } else {
+            item.section_id = Some(sec);
+        }
+        item.state = state;
+        if state == ItemState::Queued {
+            // A queued item is a legal stored row but not a reading session.
+            item.section_id = Some(sec);
+        }
+        store.insert_item(&item).expect("insert");
+        assert!(matches!(
+            store.set_progress(item.id, 0.5, base),
+            Err(StoreError::ProgressNotAllowed(_))
+        ));
+    }
 }

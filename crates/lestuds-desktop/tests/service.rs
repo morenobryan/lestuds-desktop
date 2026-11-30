@@ -1,0 +1,600 @@
+//! File-backed interoperability between the desktop service and the CLI store path.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Barrier;
+use std::thread;
+
+use lestuds_core::{
+    ExtractionStatus, Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId,
+    SectionKind, UuidGen,
+};
+use lestuds_desktop::{BenchSnapshot, DesktopError, DesktopService};
+use lestuds_store::{InsertOutcome, JobKind, Store, StoreError};
+use tempfile::tempdir;
+use time::{Duration, OffsetDateTime};
+
+const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+const URL: &str = "https://example.test/article";
+
+#[test]
+fn desktop_open_migrates_the_cli_database_without_seeding_items() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("new-home");
+    let desktop = DesktopService::open(&home).unwrap();
+    let database = home.join("lestuds.db");
+    assert!(database.is_file());
+    let cli = Store::open(&database).unwrap();
+    assert!(cli.schema_version().unwrap() > 0);
+    assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
+    assert!(cli.claim_job(NOW).unwrap().is_none());
+    assert!(desktop.capture("not a URL", NOW).is_err());
+    assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
+}
+
+#[test]
+fn concurrent_desktop_and_cli_capture_leave_one_canonical_item_and_extract_job() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let cli_item = article(URL);
+    let start = Barrier::new(2);
+    let (desktop_outcome, cli_outcome) = thread::scope(|scope| {
+        let capture = scope.spawn(|| {
+            start.wait();
+            desktop.capture("https://EXAMPLE.test/article?utm_source=desktop#top", NOW)
+        });
+        start.wait();
+        let cli_outcome = cli.insert_capture(&cli_item, true).unwrap();
+        (capture.join().unwrap().unwrap(), cli_outcome)
+    });
+
+    let items = desktop.inbox().unwrap();
+    assert_eq!(items.len(), 1);
+    let item = items.first().expect("one inbox item");
+    assert_eq!(item.url.as_deref(), Some(URL));
+    assert_eq!(item.title, URL);
+    assert_eq!(item.medium, Medium::Article);
+    assert_eq!(item.extraction_status, ExtractionStatus::Pending);
+    match cli_outcome {
+        InsertOutcome::Created => {
+            assert_eq!(item.id, cli_item.id);
+            assert_eq!(desktop_outcome, InsertOutcome::Duplicate(item.id));
+        }
+        InsertOutcome::Duplicate(id) => {
+            assert_eq!(id, item.id);
+            assert_eq!(desktop_outcome, InsertOutcome::Created);
+        }
+    }
+
+    assert_eq!(
+        extract_job_rows(&cli, item.id),
+        1,
+        "exactly one persisted extract job row for the captured item"
+    );
+
+    let job = cli.claim_job(NOW).unwrap().expect("one due extract job");
+    assert_eq!(job.item_id, Some(item.id));
+    assert_eq!(job.kind, JobKind::Extract);
+    assert!(cli.claim_job(NOW).unwrap().is_none());
+
+    let preceding = article("https://example.test/preceding");
+    cli.insert_item(&preceding).unwrap();
+    let (_, section) = cli
+        .triage_item(&preceding.id.to_string(), "Study", None, &UuidGen, NOW)
+        .unwrap();
+    desktop.triage(item.id, "Study", Some(12), NOW).unwrap();
+
+    let preceding = cli.get_item(preceding.id).unwrap().unwrap();
+    let queued = cli.get_item(item.id).unwrap().unwrap();
+    assert_eq!(queued.state, ItemState::Queued);
+    assert_eq!(queued.section_id, Some(section.id));
+    assert!(queued.priority > preceding.priority);
+    assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
+}
+
+#[test]
+fn concurrent_triage_appends_to_the_existing_lane_tail() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = article("https://example.test/first");
+    let other = article("https://example.test/other");
+    for item in [&first, &other] {
+        assert_eq!(
+            cli.insert_capture(item, true).unwrap(),
+            InsertOutcome::Created
+        );
+    }
+    let (_, section) = cli
+        .triage_item(&first.id.to_string(), "Study", None, &UuidGen, NOW)
+        .unwrap();
+    assert_eq!(desktop.capture(URL, NOW).unwrap(), InsertOutcome::Created);
+    let saved = desktop
+        .inbox()
+        .unwrap()
+        .into_iter()
+        .find(|item| item.url.as_deref() == Some(URL))
+        .expect("desktop inbox capture");
+
+    let start = Barrier::new(2);
+    let later = NOW + Duration::minutes(1);
+    thread::scope(|scope| {
+        let triage = scope.spawn(|| {
+            start.wait();
+            desktop.triage(saved.id, "Study", Some(12), later)
+        });
+        start.wait();
+        cli.triage_item(&other.id.to_string(), "Study", None, &UuidGen, later)
+            .unwrap();
+        triage.join().unwrap().unwrap();
+    });
+
+    let first = cli.get_item(first.id).unwrap().unwrap();
+    let other = cli.get_item(other.id).unwrap().unwrap();
+    let saved = cli.get_item(saved.id).unwrap().unwrap();
+    assert_eq!(saved.section_id, Some(section.id));
+    assert_eq!(saved.state, ItemState::Queued);
+    assert_eq!(saved.est_minutes, Some(12));
+    assert_eq!(saved.updated_at, later);
+    assert_eq!(other.section_id, Some(section.id));
+    assert_eq!(other.state, ItemState::Queued);
+    assert!(saved.priority > first.priority);
+    assert!(other.priority > first.priority);
+    assert!((saved.priority - other.priority).abs() > f64::EPSILON);
+    assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
+}
+
+#[test]
+fn failed_triage_does_not_leave_a_section_or_move_the_inbox_item() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    assert_eq!(desktop.capture(URL, NOW).unwrap(), InsertOutcome::Created);
+    let before = desktop.inbox().unwrap();
+    let item = before.first().expect("one inbox item");
+
+    assert!(desktop.triage(item.id, "New lane", Some(0), NOW).is_err());
+
+    assert_eq!(cli.list_sections().unwrap(), Vec::<Section>::new());
+    assert_eq!(desktop.inbox().unwrap(), before);
+}
+
+#[test]
+fn bench_filters_by_five_fifteen_thirty_and_sixty_plus() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+
+    let five = queued(&lane, "five", Some(5), 1.0, NOW);
+    let ten = queued(&lane, "ten", Some(10), 2.0, NOW);
+    let thirty = queued(&lane, "thirty", Some(30), 3.0, NOW);
+    let forty_five = queued(&lane, "forty-five", Some(45), 4.0, NOW);
+    let unknown = queued(&lane, "unknown", None, 5.0, NOW);
+    for item in [&five, &ten, &thirty, &forty_five, &unknown] {
+        cli.insert_item(item).unwrap();
+    }
+
+    let bench = |minutes: Option<u32>| {
+        desktop
+            .bench(
+                &Moment {
+                    minutes,
+                    place: Place::Desk,
+                    section: None,
+                },
+                NOW,
+            )
+            .unwrap()
+    };
+
+    assert_eq!(entry_ids(&bench(Some(5))), vec![five.id, unknown.id]);
+    assert_eq!(
+        entry_ids(&bench(Some(15))),
+        vec![five.id, ten.id, unknown.id]
+    );
+    assert_eq!(
+        entry_ids(&bench(Some(30))),
+        vec![five.id, ten.id, thirty.id, unknown.id]
+    );
+    assert_eq!(
+        entry_ids(&bench(None)),
+        vec![five.id, ten.id, thirty.id, forty_five.id, unknown.id]
+    );
+}
+
+#[test]
+fn bench_sixty_plus_includes_items_longer_than_sixty_minutes() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+    let ninety = queued(&lane, "ninety", Some(90), 1.0, NOW);
+    cli.insert_item(&ninety).unwrap();
+
+    let bench = |minutes: Option<u32>| {
+        desktop
+            .bench(
+                &Moment {
+                    minutes,
+                    place: Place::Desk,
+                    section: None,
+                },
+                NOW,
+            )
+            .unwrap()
+    };
+
+    assert_eq!(entry_ids(&bench(Some(60))), Vec::<ItemId>::new());
+    assert_eq!(entry_ids(&bench(None)), vec![ninety.id]);
+}
+
+#[test]
+fn bench_honours_the_moment_section_filter() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = create_section(&cli, "First", 0);
+    let second = create_section(&cli, "Second", 1);
+
+    let first_item = queued(&first, "first", Some(5), 0.1, NOW);
+    let second_one = queued(&second, "second one", Some(5), 1.0, NOW);
+    let second_two = queued(&second, "second two", Some(5), 2.0, NOW);
+    for item in [&first_item, &second_one, &second_two] {
+        cli.insert_item(item).unwrap();
+    }
+
+    let snapshot = desktop
+        .bench(
+            &Moment {
+                minutes: None,
+                place: Place::Desk,
+                section: Some(second.id),
+            },
+            NOW,
+        )
+        .unwrap();
+
+    assert_eq!(entry_ids(&snapshot), vec![second_one.id, second_two.id]);
+    assert!(snapshot
+        .bench
+        .entries
+        .iter()
+        .all(|entry| entry.section_id == second.id));
+    assert_eq!(
+        snapshot.row(second_one.id).unwrap().section_name.as_deref(),
+        Some("Second")
+    );
+    assert!(snapshot.row(first_item.id).is_none());
+}
+
+#[test]
+fn snoozed_item_becomes_eligible_exactly_at_expiry() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+    let item = queued(&lane, "snoozed", Some(5), 1.0, NOW);
+    cli.insert_item(&item).unwrap();
+
+    let until = NOW + Duration::minutes(10);
+    desktop.snooze(item.id, until, NOW).unwrap();
+    let stored = cli.get_item(item.id).unwrap().unwrap();
+    assert_eq!(stored.snoozed_until, Some(until));
+    assert_eq!(stored.state, ItemState::Queued);
+
+    let moment = Moment {
+        minutes: Some(5),
+        place: Place::Desk,
+        section: None,
+    };
+    let just_before = desktop
+        .bench(&moment, until - Duration::nanoseconds(1))
+        .unwrap();
+    assert_eq!(entry_ids(&just_before), Vec::<ItemId>::new());
+    assert_eq!(just_before.bench.snoozed, 1);
+
+    let at_expiry = desktop.bench(&moment, until).unwrap();
+    assert_eq!(entry_ids(&at_expiry), vec![item.id]);
+    assert_eq!(at_expiry.bench.snoozed, 0);
+}
+
+#[test]
+fn completion_reveals_the_next_eligible_row() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+
+    let first = queued(&lane, "first", Some(10), 1.0, NOW);
+    let second = queued(&lane, "second", Some(10), 2.0, NOW);
+    let third = queued(&lane, "third", Some(10), 3.0, NOW);
+    for item in [&first, &second, &third] {
+        cli.insert_item(item).unwrap();
+    }
+    let moment = Moment {
+        minutes: Some(15),
+        place: Place::Desk,
+        section: None,
+    };
+
+    let before = desktop.bench(&moment, NOW).unwrap();
+    assert_eq!(entry_ids(&before), vec![first.id, second.id, third.id]);
+    let selected = before
+        .bench
+        .entries
+        .iter()
+        .position(|entry| entry.item_id == first.id)
+        .unwrap();
+
+    desktop.complete(first.id, NOW).unwrap();
+    let after = desktop.bench(&moment, NOW).unwrap();
+    assert_eq!(entry_ids(&after), vec![second.id, third.id]);
+    assert_eq!(successor(&after, selected), Some(second.id));
+
+    let completed = cli.get_item(first.id).unwrap().unwrap();
+    assert_eq!(completed.state, ItemState::Done);
+    assert_eq!(completed.finished_at, Some(NOW));
+    assert_eq!(completed.updated_at, NOW);
+
+    let last = after
+        .bench
+        .entries
+        .iter()
+        .position(|entry| entry.item_id == third.id)
+        .unwrap();
+    desktop.complete(third.id, NOW).unwrap();
+    let remaining = desktop.bench(&moment, NOW).unwrap();
+    assert_eq!(entry_ids(&remaining), vec![second.id]);
+    assert_eq!(successor(&remaining, last), Some(second.id));
+}
+
+#[test]
+fn bench_ranks_across_all_store_pages() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+
+    // The best queued item is the oldest, so a one-page implementation would
+    // never see it: the default page is ordered newest first.
+    let needle = queued(&lane, "needle", Some(10), 0.0, NOW);
+    cli.insert_item(&needle).unwrap();
+    for index in 0..100 {
+        let item = queued(
+            &lane,
+            &format!("queued-{index}"),
+            Some(10),
+            1.0 + f64::from(index),
+            NOW + Duration::seconds(i64::from(index) + 1),
+        );
+        cli.insert_item(&item).unwrap();
+    }
+
+    // A full page of reading books is filtered out by place, but the count only
+    // reaches 101 when every reading page was loaded.
+    for index in 0..101 {
+        let offset = Duration::seconds(i64::from(index) + 1_000);
+        let mut item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: None,
+                title: format!("book-{index}"),
+                medium: Medium::Book,
+                section_id: Some(lane.id),
+                est_minutes: Some(10),
+            },
+            NOW + offset,
+        )
+        .unwrap();
+        item.state = ItemState::Reading;
+        item.last_opened_at = Some(NOW + offset);
+        cli.insert_item(&item).unwrap();
+    }
+
+    let snapshot = desktop
+        .bench(
+            &Moment {
+                minutes: None,
+                place: Place::Desk,
+                section: None,
+            },
+            NOW,
+        )
+        .unwrap();
+
+    assert_eq!(
+        snapshot.bench.entries.first().map(|entry| entry.item_id),
+        Some(needle.id)
+    );
+    assert_eq!(snapshot.bench.excluded_by_place, 101);
+}
+
+#[test]
+fn complete_and_snooze_preserve_edits_from_another_handle() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+    let to_complete = queued(&lane, "complete me", Some(10), 1.0, NOW);
+    let to_snooze = queued(&lane, "snooze me", Some(10), 2.0, NOW);
+    for item in [&to_complete, &to_snooze] {
+        cli.insert_item(item).unwrap();
+    }
+    let later = NOW + Duration::hours(1);
+    let until = NOW + Duration::hours(2);
+
+    // The CLI-equivalent handle edits unrelated fields before each desktop
+    // action commits. The narrow writes must not overwrite them.
+    let mut edited = cli.get_item(to_complete.id).unwrap().unwrap();
+    edited.title = "edited complete title".to_owned();
+    edited.notes = Some("complete notes".to_owned());
+    edited.est_minutes = Some(2);
+    edited.priority = 9.5;
+    edited.updated_at = later;
+    cli.update_item(&edited).unwrap();
+
+    let mut edited = cli.get_item(to_snooze.id).unwrap().unwrap();
+    edited.title = "edited snooze title".to_owned();
+    edited.notes = Some("snooze notes".to_owned());
+    edited.est_minutes = Some(3);
+    edited.priority = 8.5;
+    edited.updated_at = later;
+    cli.update_item(&edited).unwrap();
+
+    desktop.complete(to_complete.id, NOW).unwrap();
+    desktop.snooze(to_snooze.id, until, NOW).unwrap();
+
+    let completed = cli.get_item(to_complete.id).unwrap().unwrap();
+    assert_eq!(completed.state, ItemState::Done);
+    assert_eq!(completed.finished_at, Some(NOW));
+    assert_eq!(completed.updated_at, later);
+    assert_eq!(completed.title, "edited complete title");
+    assert_eq!(completed.notes.as_deref(), Some("complete notes"));
+    assert_eq!(completed.est_minutes, Some(2));
+    assert_eq!(completed.priority, 9.5);
+
+    let snoozed = cli.get_item(to_snooze.id).unwrap().unwrap();
+    assert_eq!(snoozed.state, ItemState::Queued);
+    assert_eq!(snoozed.snoozed_until, Some(until));
+    assert_eq!(snoozed.updated_at, later);
+    assert_eq!(snoozed.title, "edited snooze title");
+    assert_eq!(snoozed.notes.as_deref(), Some("snooze notes"));
+    assert_eq!(snoozed.est_minutes, Some(3));
+    assert_eq!(snoozed.priority, 8.5);
+}
+
+#[test]
+fn actions_reject_unknown_ids_and_illegal_states() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let later = NOW + Duration::hours(1);
+
+    let missing = ItemId::new();
+    assert!(matches!(
+        desktop.complete(missing, NOW),
+        Err(DesktopError::Store(StoreError::NotFound))
+    ));
+    assert!(matches!(
+        desktop.snooze(missing, later, NOW),
+        Err(DesktopError::Store(StoreError::NotFound))
+    ));
+
+    let inbox = article("https://example.test/inbox");
+    cli.insert_item(&inbox).unwrap();
+    assert!(matches!(
+        desktop.complete(inbox.id, NOW),
+        Err(DesktopError::Store(StoreError::Transition(_)))
+    ));
+    assert!(matches!(
+        desktop.snooze(inbox.id, later, NOW),
+        Err(DesktopError::Store(StoreError::SnoozeNotAllowed(
+            ItemState::Inbox
+        )))
+    ));
+
+    let lane = create_section(&cli, "Study", 0);
+    let queued_item = queued(&lane, "queued", Some(5), 1.0, NOW);
+    cli.insert_item(&queued_item).unwrap();
+    desktop.complete(queued_item.id, NOW).unwrap();
+    assert!(matches!(
+        desktop.complete(queued_item.id, NOW),
+        Err(DesktopError::Store(StoreError::Transition(_)))
+    ));
+    assert!(matches!(
+        desktop.snooze(queued_item.id, later, NOW),
+        Err(DesktopError::Store(StoreError::SnoozeNotAllowed(
+            ItemState::Done
+        )))
+    ));
+}
+
+/// Count every persisted extract job row for an item, including delayed and dead rows
+/// that [`Store::claim_job`] cannot see at `NOW`.
+fn extract_job_rows(store: &Store, item_id: ItemId) -> i64 {
+    store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM jobs WHERE item_id = ?1 AND kind = 'extract'",
+                [item_id.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
+}
+
+fn article(url: &str) -> Item {
+    Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(url.to_owned()),
+            title: url.to_owned(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        NOW,
+    )
+    .unwrap()
+}
+
+fn create_section(store: &Store, name: &str, position: i32) -> Section {
+    let section = Section {
+        id: SectionId::new(),
+        name: name.to_owned(),
+        kind: SectionKind::Evergreen,
+        position,
+        is_focus: false,
+    };
+    store.insert_section(&section).unwrap();
+    section
+}
+
+fn queued(
+    section: &Section,
+    title: &str,
+    est_minutes: Option<u32>,
+    priority: f64,
+    at: OffsetDateTime,
+) -> Item {
+    let mut item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: title.to_owned(),
+            medium: Medium::Project,
+            section_id: Some(section.id),
+            est_minutes,
+        },
+        at,
+    )
+    .unwrap();
+    item.priority = priority;
+    item
+}
+
+fn entry_ids(snapshot: &BenchSnapshot) -> Vec<ItemId> {
+    snapshot
+        .bench
+        .entries
+        .iter()
+        .map(|entry| entry.item_id)
+        .collect()
+}
+
+/// The selection rule after a row disappears: the row now at the old index, or
+/// the preceding row when the removed row was last.
+fn successor(snapshot: &BenchSnapshot, index: usize) -> Option<ItemId> {
+    snapshot
+        .bench
+        .entries
+        .get(index)
+        .or_else(|| {
+            index
+                .checked_sub(1)
+                .and_then(|i| snapshot.bench.entries.get(i))
+        })
+        .map(|entry| entry.item_id)
+}
