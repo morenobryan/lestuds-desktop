@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, Moment, SystemClock};
+use lestuds_core::{ItemId, Moment, Section, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::InsertOutcome;
 use time::OffsetDateTime;
@@ -145,9 +145,9 @@ pub fn triage(
     estimate: Option<u32>,
     moment: &Moment,
     now: OffsetDateTime,
-) -> Result<Refresh, DesktopError> {
-    service.triage(id, section, estimate, now)?;
-    collect(service, moment, now)
+) -> Result<(Section, Refresh), DesktopError> {
+    let section = service.triage(id, section, estimate, now)?;
+    Ok((section, collect(service, moment, now)?))
 }
 
 /// Open an article and read the refreshed collections.

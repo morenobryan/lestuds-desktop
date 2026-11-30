@@ -452,7 +452,7 @@ fn background_flows_drive_the_same_state_as_the_native_shell() {
     assert!(controller.inbox().iter().any(|item| item.id == id));
     assert!(controller.extraction_pending());
 
-    let refresh = background::triage(&service, id, "Study", Some(9), &moment, now).unwrap();
+    let (_, refresh) = background::triage(&service, id, "Study", Some(9), &moment, now).unwrap();
     controller.apply_triage(refresh, id);
     assert!(controller.inbox().is_empty());
     assert_eq!(entry_ids(&controller), vec![id]);

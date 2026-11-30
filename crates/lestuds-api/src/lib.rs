@@ -42,7 +42,8 @@ mod state;
 mod worker;
 
 pub use config_store::{
-    remove_paired_origin, rotate_token, set_auto_file, set_port, update_config, ConfigLock,
+    install_config_read_hook, remove_paired_origin, rotate_token, set_auto_file, set_port,
+    update_config, ConfigLock, ConfigReadHookGuard,
 };
 pub use error::ApiError;
 pub use events::{ChangeEvent, ChangeKind};

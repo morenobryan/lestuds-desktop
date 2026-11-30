@@ -7,7 +7,7 @@
 //! therefore cannot race and overwrite each other's fields.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 
 use lestuds_store::config::{Config, ConfigError, Token};
 use tokio::sync::{Mutex, RwLock};
@@ -18,6 +18,46 @@ use tokio::sync::{Mutex, RwLock};
 /// [`crate::AppState`], [`crate::ApiHandle`], the pairing manager and the desktop
 /// settings service. The lock is per process; M3 assumes one process writes config.
 pub type ConfigLock = Arc<Mutex<()>>;
+
+/// A callback a test can run while holding the config mutation lock.
+type ConfigReadHook = Arc<dyn Fn() + Send + Sync>;
+
+static CONFIG_READ_HOOK: OnceLock<StdMutex<Option<ConfigReadHook>>> = OnceLock::new();
+
+/// A test hook installed between a config read and its save.
+///
+/// Tests use this to pause every writer in the same window. With one shared
+/// [`ConfigLock`] the writes serialize and preserve each other's fields; without
+/// it every writer saves the same stale document. Production never installs one.
+#[doc(hidden)]
+pub struct ConfigReadHookGuard;
+
+impl Drop for ConfigReadHookGuard {
+    fn drop(&mut self) {
+        *hook_slot().lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn install_config_read_hook(hook: impl Fn() + Send + Sync + 'static) -> ConfigReadHookGuard {
+    *hook_slot().lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
+    ConfigReadHookGuard
+}
+
+fn hook_slot() -> &'static StdMutex<Option<ConfigReadHook>> {
+    CONFIG_READ_HOOK.get_or_init(|| StdMutex::new(None))
+}
+
+pub fn run_config_read_hook() {
+    let hook = hook_slot()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
 
 /// Apply `update` to the live configuration, save it, then publish it.
 ///
@@ -37,6 +77,7 @@ pub async fn update_config(
 ) -> Result<bool, ConfigError> {
     let _guard = lock.lock().await;
     let current = config.read().await.clone();
+    run_config_read_hook();
     let mut next = current.clone();
     update(&mut next);
     if next == current {

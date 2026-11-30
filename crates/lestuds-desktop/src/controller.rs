@@ -21,6 +21,7 @@ use crate::server::ChangeInbox;
 use crate::service::{
     BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
 };
+use crate::settings::SettingsService;
 
 /// Maximum number of due extraction jobs one bounded worker pass may claim.
 pub const MAX_EXTRACTION_JOBS: usize = 4;
@@ -168,6 +169,7 @@ pub struct Controller {
     home: PathBuf,
     service: DesktopService,
     extraction_gate: ExtractionGate,
+    settings: Option<SettingsService>,
     moment: Moment,
     bench: BenchSnapshot,
     inbox: Vec<Item>,
@@ -208,6 +210,7 @@ impl Controller {
             home: home.to_path_buf(),
             service,
             extraction_gate: ExtractionGate::default(),
+            settings: None,
             moment: Moment {
                 minutes: Some(15),
                 place: Place::Desk,
@@ -275,6 +278,11 @@ impl Controller {
     /// Adopt the gate owned by the hosted API and its worker loop.
     pub fn set_extraction_gate(&mut self, gate: ExtractionGate) {
         self.extraction_gate = gate;
+    }
+
+    /// Adopt the settings service so triage can remember the last-used lane.
+    pub fn set_settings(&mut self, settings: Option<SettingsService>) {
+        self.settings = settings;
     }
 
     /// The current moment filters.
@@ -768,8 +776,13 @@ impl Controller {
         let result = background::triage(&self.service, id, section, estimate, &self.moment, now);
         self.finish_item_action(id);
         match result {
-            Ok(refresh) => {
+            Ok((section, refresh)) => {
                 self.apply_triage(refresh, id);
+                if let Some(settings) = &self.settings {
+                    // Synchronous controller path only; the native shell uses the
+                    // async helper on its background executor instead.
+                    let _ = settings.remember_default_section_blocking(section.id);
+                }
                 Ok(())
             }
             Err(error) => {

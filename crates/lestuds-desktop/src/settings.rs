@@ -7,13 +7,18 @@
 //! write happens on the render thread. Every mutation takes the API's shared
 //! [`ConfigLock`], so a settings save cannot overwrite a concurrent pairing approval
 //! or capture default.
+//!
+//! M3 assumes one process writes `config.json`. When this app is not serving, a
+//! separately running `lestuds serve` has its own in-memory token and config
+//! snapshot; [`offline_settings_warning`] tells the user that changes here cannot
+//! reach that process until it restarts.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lestuds_api::{
     remove_paired_origin, rotate_token as rotate_shared_token,
-    set_auto_file as set_shared_auto_file, set_port as set_shared_port, ConfigLock,
+    set_auto_file as set_shared_auto_file, set_port as set_shared_port, update_config, ConfigLock,
 };
 use lestuds_core::SectionId;
 use lestuds_store::config::{Config, ConfigError, Token};
@@ -35,9 +40,239 @@ pub enum SettingsError {
     #[error("token rotation requires confirmation")]
     ConfirmationRequired,
 
-    /// The configuration or token file could not be read or saved.
+    /// The configuration could not be read or parsed.
+    #[error("could not load settings")]
+    Load(#[source] ConfigError),
+
+    /// The configuration or token file could not be saved.
     #[error("could not save settings")]
     Save(#[source] ConfigError),
+}
+
+/// Which settings action owns a completion.
+///
+/// A completion resets only the control that action owns; an unrelated refresh or
+/// auto-file save must not cancel an in-progress port edit or rotate confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAction {
+    /// A plain refresh or initial load.
+    Refresh,
+    /// Saving the port editor.
+    Port,
+    /// Rotating the token.
+    Rotate,
+    /// Removing a paired origin.
+    RemoveOrigin,
+    /// Toggling auto-file.
+    AutoFile,
+    /// Copying the token; the clipboard write itself stays native.
+    Copy,
+}
+
+/// The next action the port editor wants the shell to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortKeyAction {
+    /// The key only edited the text.
+    None,
+    /// Enter parsed a valid port.
+    Save(u16),
+    /// Enter parsed no valid port; the error is already in the UI state.
+    Invalid,
+    /// Escape cancelled the edit.
+    Cancel,
+}
+
+/// What the port note should say for the current server state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortNote {
+    /// The running server already bound this port.
+    RunningSame,
+    /// The configured port differs from the running one.
+    RestartRequired,
+    /// The app is not serving; a restart may not help until the port is fixed.
+    Unavailable,
+}
+
+/// The interactive settings state, independent of GPUI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsUi {
+    /// The newest redacted snapshot, if loaded.
+    pub state: Option<SettingsState>,
+    /// The port field contents while editing.
+    pub port_input: String,
+    /// Whether the port field has focus/editing.
+    pub port_editing: bool,
+    /// Whether the rotate confirmation is showing.
+    pub confirm_rotate: bool,
+    /// A non-error hint.
+    pub notice: Option<String>,
+    /// The newest error.
+    pub error: Option<String>,
+}
+
+impl SettingsUi {
+    /// Start editing the configured port.
+    pub fn begin_port_edit(&mut self) {
+        self.port_input = self
+            .state
+            .as_ref()
+            .map_or_else(String::new, |state| state.port.to_string());
+        self.port_editing = true;
+        self.error = None;
+    }
+
+    /// Discard the edit and restore the configured port.
+    pub fn cancel_port_edit(&mut self) {
+        self.port_editing = false;
+        if let Some(state) = &self.state {
+            self.port_input = state.port.to_string();
+        }
+    }
+
+    /// Apply one key to the port editor without touching GPUI.
+    pub fn port_key(&mut self, key: &str) -> PortKeyAction {
+        if !self.port_editing {
+            return PortKeyAction::None;
+        }
+        match key.to_ascii_lowercase().as_str() {
+            "enter" | "\n" | "\r" => match self.port_input.trim().parse::<u16>() {
+                Ok(port) if port > 0 => PortKeyAction::Save(port),
+                _ => {
+                    self.notice = None;
+                    self.error = Some("port must be between 1 and 65535".to_owned());
+                    PortKeyAction::Invalid
+                }
+            },
+            "escape" => {
+                self.cancel_port_edit();
+                PortKeyAction::Cancel
+            }
+            "backspace" | "\u{7f}" => {
+                self.port_input.pop();
+                PortKeyAction::None
+            }
+            _ => {
+                let mut chars = key.chars();
+                if let (Some(character), None) = (chars.next(), chars.next()) {
+                    if character.is_ascii_digit() && self.port_input.len() < 5 {
+                        self.port_input.push(character);
+                    }
+                }
+                PortKeyAction::None
+            }
+        }
+    }
+
+    /// Show the rotate confirmation.
+    pub const fn request_rotate(&mut self) {
+        self.confirm_rotate = true;
+    }
+
+    /// Hide the rotate confirmation.
+    pub const fn cancel_rotate(&mut self) {
+        self.confirm_rotate = false;
+    }
+
+    /// The value an auto-file toggle should save, if a snapshot is loaded.
+    #[must_use]
+    pub fn auto_file_target(&self) -> Option<bool> {
+        self.state.as_ref().map(|state| !state.auto_file)
+    }
+
+    /// The origin to remove, but only when it is still present.
+    #[must_use]
+    pub fn remove_origin_target(&self, origin: &str) -> Option<String> {
+        self.state.as_ref().and_then(|state| {
+            state
+                .paired_origins
+                .iter()
+                .any(|paired| paired == origin)
+                .then(|| origin.to_owned())
+        })
+    }
+
+    /// Whether the Copy action has a loaded snapshot to copy from.
+    #[must_use]
+    pub const fn can_copy(&self) -> bool {
+        self.state.is_some()
+    }
+
+    /// Apply a successful settings snapshot for one action.
+    pub fn apply_success(
+        &mut self,
+        action: SettingsAction,
+        state: SettingsState,
+        notice: Option<&str>,
+    ) {
+        self.state = Some(state);
+        self.error = None;
+        if let Some(notice) = notice {
+            self.notice = Some(notice.to_owned());
+        }
+        match action {
+            SettingsAction::Port => {
+                self.port_editing = false;
+                if let Some(state) = &self.state {
+                    self.port_input = state.port.to_string();
+                }
+            }
+            SettingsAction::Rotate => self.confirm_rotate = false,
+            SettingsAction::Refresh
+            | SettingsAction::RemoveOrigin
+            | SettingsAction::AutoFile
+            | SettingsAction::Copy => {}
+        }
+    }
+
+    /// Apply a successful clipboard copy, which has no new config snapshot.
+    pub fn apply_copy_success(&mut self, notice: &str) {
+        self.error = None;
+        self.notice = Some(notice.to_owned());
+    }
+
+    /// Record a failure and clear any stale success banner.
+    pub fn apply_failure(&mut self, message: impl Into<String>) {
+        self.notice = None;
+        self.error = Some(message.into());
+    }
+}
+
+/// The note shown beside the port field.
+#[must_use]
+pub const fn port_note(configured: u16, bound: Option<u16>) -> PortNote {
+    match bound {
+        Some(bound) if bound == configured => PortNote::RunningSame,
+        Some(_) => PortNote::RestartRequired,
+        None => PortNote::Unavailable,
+    }
+}
+
+/// The notice shown after a successful port save.
+#[must_use]
+pub const fn port_saved_notice(configured: u16, bound: Option<u16>) -> &'static str {
+    match bound {
+        Some(bound) if bound == configured => {
+            "Port saved. The running server already uses this port."
+        }
+        Some(_) => "Port saved. Restart lestuds to apply the new port; it must be free.",
+        None => "Port saved. The API is unavailable; restart lestuds after fixing the port.",
+    }
+}
+
+/// The warning shown when the app is not serving the API.
+///
+/// A separate `lestuds serve` process has its own in-memory token and config
+/// snapshot, so editing settings in this app cannot change that process until it
+/// restarts. M3 assumes one process writes config.
+#[must_use]
+pub const fn offline_settings_warning(serving: bool) -> Option<&'static str> {
+    if serving {
+        None
+    } else {
+        Some(
+            "This app is not serving the API. A separately running `lestuds serve` keeps its own live token until it restarts; changes here apply to this process.",
+        )
+    }
 }
 
 /// The connection and capture settings the native view renders.
@@ -131,7 +366,7 @@ impl SettingsService {
     pub async fn refresh(&self) -> Result<SettingsState, SettingsError> {
         {
             let _guard = self.config_lock.lock().await;
-            let loaded = Config::load(&self.home).map_err(SettingsError::Save)?;
+            let loaded = Config::load(&self.home).map_err(SettingsError::Load)?;
             *self.config.write().await = loaded;
         }
         Ok(self.snapshot().await)
@@ -193,6 +428,43 @@ impl SettingsService {
         Ok(self.snapshot().await)
     }
 
+    /// Remember `section` as the last-used lane after a successful triage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub async fn remember_default_section(&self, section: SectionId) -> Result<(), SettingsError> {
+        update_config(&self.home, &self.config, &self.config_lock, |config| {
+            config.default_section_id = Some(section);
+        })
+        .await
+        .map_err(SettingsError::Save)?;
+        Ok(())
+    }
+
+    /// Blocking version of [`SettingsService::remember_default_section`].
+    ///
+    /// The synchronous controller only. This must not be called from inside an
+    /// async runtime task because `tokio`'s blocking lock panics there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub fn remember_default_section_blocking(
+        &self,
+        section: SectionId,
+    ) -> Result<(), SettingsError> {
+        let _guard = self.config_lock.blocking_lock();
+        let mut next = self.config.blocking_read().clone();
+        if next.default_section_id == Some(section) {
+            return Ok(());
+        }
+        next.default_section_id = Some(section);
+        next.save(&self.home).map_err(SettingsError::Save)?;
+        *self.config.blocking_write() = next;
+        Ok(())
+    }
+
     /// The full token for the explicit Copy action.
     ///
     /// This never enters [`SettingsState`]; callers should write it to the clipboard
@@ -201,13 +473,13 @@ impl SettingsService {
         self.token.read().await.expose().to_owned()
     }
 
-    /// Whether a configured port differs from the port the live API bound.
+    /// Whether a restart would actually change the bound port.
+    ///
+    /// An unavailable API reports `false`: a restart alone does not make a
+    /// conflicted or invalid port work, so the view must ask the user to fix it.
     #[must_use]
     pub const fn port_requires_restart(configured: u16, bound: Option<u16>) -> bool {
-        match bound {
-            Some(bound) => configured != bound,
-            None => true,
-        }
+        matches!(bound, Some(bound) if bound != configured)
     }
 
     /// The data directory this service edits.

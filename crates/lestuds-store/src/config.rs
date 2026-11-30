@@ -188,9 +188,24 @@ impl Token {
     /// Returns [`ConfigError::Random`] when the random source fails, and
     /// [`ConfigError::Io`] when the file cannot be written privately.
     pub fn rotate(home: &Path) -> Result<Self, ConfigError> {
+        let path = Self::path(home);
+        let previous = fs::read(&path).ok();
         let token = Self::generate()?;
         token.save(home)?;
-        ensure_private(&Self::path(home))?;
+        if let Err(error) = ensure_private(&path) {
+            // Never leave a replacement on disk when the protected write did not
+            // fully succeed: restore the previous value so disk and the live token
+            // can still agree after a failure.
+            match previous {
+                Some(bytes) => {
+                    let _ = write_atomic(&path, &bytes, 0o600);
+                }
+                None => {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            return Err(error);
+        }
         Ok(token)
     }
 
@@ -288,6 +303,7 @@ fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), ConfigError>
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
     set_mode(temporary.path(), mode)?;
+    verify_mode(temporary.path(), mode)?;
     temporary
         .persist(path)
         .map_err(|error| ConfigError::Io(error.error))?;
@@ -306,6 +322,7 @@ fn write_new_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<bool, Config
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
     set_mode(temporary.path(), mode)?;
+    verify_mode(temporary.path(), mode)?;
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(true),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
@@ -340,6 +357,24 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
 
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+/// Check the mode on the temporary file before it becomes visible under `path`.
+fn verify_mode(path: &Path, expected: u32) -> Result<(), ConfigError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let actual = fs::metadata(path)?.permissions().mode() & 0o777;
+        if actual != expected {
+            return Err(ConfigError::InsecureTokenPermissions(actual));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, expected);
+    }
+    Ok(())
 }
 
 #[cfg(not(unix))]

@@ -395,10 +395,11 @@ impl DesktopService {
         section: &str,
         estimate: Option<u32>,
         now: OffsetDateTime,
-    ) -> Result<(), DesktopError> {
-        self.store
-            .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
-        Ok(())
+    ) -> Result<Section, DesktopError> {
+        let (_, section) =
+            self.store
+                .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
+        Ok(section)
     }
 
     /// Read every item in `state`, walking the store's keyset pages.

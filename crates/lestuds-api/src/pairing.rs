@@ -412,6 +412,7 @@ impl PairingManager {
 
         let config_guard = self.config_lock.lock().await;
         let mut updated = self.config.read().await.clone();
+        crate::config_store::run_config_read_hook();
         if !updated
             .paired_origins
             .iter()

@@ -27,6 +27,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     // conflict is recorded in the shell, not treated as a startup failure.
     let hosted = HostedApi::start(&home, controller.store());
     controller.set_extraction_gate(hosted.extraction_gate());
+    controller.set_settings(hosted.settings().cloned());
     let window_failed = Arc::new(AtomicBool::new(false));
     let failed_in_window = Arc::clone(&window_failed);
     app.run(move |cx: &mut App| {
@@ -87,8 +88,9 @@ use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, ProgressWrite, Refresh, SettingsError, SettingsState,
-    View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, SettingsAction,
+    SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
@@ -123,12 +125,7 @@ pub(crate) struct Shell {
     pairing_inbox: Option<PairingInbox>,
     pairing_ui: PairingUi,
     pub(crate) hosted: HostedApi,
-    pub(crate) settings_state: Option<SettingsState>,
-    pub(crate) settings_error: Option<String>,
-    pub(crate) settings_notice: Option<String>,
-    pub(crate) settings_port_input: String,
-    pub(crate) settings_port_editing: bool,
-    pub(crate) settings_confirm_rotate: bool,
+    pub(crate) settings_ui: SettingsUi,
     pub(crate) settings_port_focus: FocusHandle,
 }
 
@@ -179,12 +176,7 @@ impl Shell {
             pairing_inbox,
             pairing_ui: PairingUi::default(),
             hosted,
-            settings_state: None,
-            settings_error: None,
-            settings_notice: None,
-            settings_port_input: String::new(),
-            settings_port_editing: false,
-            settings_confirm_rotate: false,
+            settings_ui: SettingsUi::default(),
             settings_port_focus,
         };
         Self::start_change_poll(cx);
@@ -225,24 +217,18 @@ impl Shell {
         .detach();
     }
 
-    fn apply_settings_task(cx: &Context<Self>, task: SettingsTask, notice: Option<&'static str>) {
+    fn apply_settings_task(
+        cx: &Context<Self>,
+        task: SettingsTask,
+        action: SettingsAction,
+        notice: Option<&'static str>,
+    ) {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok(state) => {
-                        this.settings_port_input = state.port.to_string();
-                        this.settings_port_editing = false;
-                        this.settings_confirm_rotate = false;
-                        this.settings_state = Some(state);
-                        this.settings_error = None;
-                        if let Some(notice) = notice {
-                            this.settings_notice = Some(notice.to_owned());
-                        }
-                    }
-                    Err(error) => {
-                        this.settings_error = Some(error.to_string());
-                    }
+                    Ok(state) => this.settings_ui.apply_success(action, state, notice),
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
                 }
                 cx.notify();
             })
@@ -253,14 +239,14 @@ impl Shell {
 
     fn refresh_settings_async(&mut self, cx: &Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error =
-                Some("settings are unavailable because config.json could not be loaded".to_owned());
+            self.settings_ui
+                .apply_failure("settings are unavailable because config.json could not be loaded");
             return;
         };
         let task = cx
             .background_executor()
             .spawn(async move { settings.refresh().await });
-        Self::apply_settings_task(cx, task, None);
+        Self::apply_settings_task(cx, task, SettingsAction::Refresh, None);
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -271,73 +257,59 @@ impl Shell {
     }
 
     pub(crate) fn settings_begin_port_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_port_input = self
-            .settings_state
-            .as_ref()
-            .map_or_else(String::new, |state| state.port.to_string());
-        self.settings_port_editing = true;
+        self.settings_ui.begin_port_edit();
         window.focus(&self.settings_port_focus);
         cx.notify();
     }
 
     pub(crate) fn settings_cancel_port_edit(&mut self, cx: &mut Context<Self>) {
-        self.settings_port_editing = false;
-        if let Some(state) = &self.settings_state {
-            self.settings_port_input = state.port.to_string();
-        }
+        self.settings_ui.cancel_port_edit();
         cx.notify();
     }
 
     fn settings_port_key(&mut self, key: &str, cx: &mut Context<Self>) {
-        match key.to_ascii_lowercase().as_str() {
-            "enter" | "\n" | "\r" => self.settings_set_port_async(cx),
-            "escape" => self.settings_cancel_port_edit(cx),
-            "backspace" | "\u{7f}" => {
-                self.settings_port_input.pop();
-                cx.notify();
-            }
-            _ => {
-                let mut chars = key.chars();
-                if let (Some(character), None) = (chars.next(), chars.next()) {
-                    if character.is_ascii_digit() && self.settings_port_input.len() < 5 {
-                        self.settings_port_input.push(character);
-                        cx.notify();
-                    }
-                }
-            }
+        match self.settings_ui.port_key(key) {
+            PortKeyAction::Save(port) => self.settings_save_port(port, cx),
+            PortKeyAction::None | PortKeyAction::Invalid | PortKeyAction::Cancel => cx.notify(),
         }
     }
 
     pub(crate) fn settings_set_port_async(&mut self, cx: &mut Context<Self>) {
+        match self.settings_ui.port_key("Enter") {
+            PortKeyAction::Save(port) => self.settings_save_port(port, cx),
+            PortKeyAction::None | PortKeyAction::Invalid | PortKeyAction::Cancel => cx.notify(),
+        }
+    }
+
+    fn settings_save_port(&mut self, port: u16, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error = Some("settings are unavailable".to_owned());
+            self.settings_ui.apply_failure("settings are unavailable");
             cx.notify();
             return;
         };
-        let Ok(port) = self.settings_port_input.trim().parse::<u16>() else {
-            self.settings_error = Some("port must be between 1 and 65535".to_owned());
-            cx.notify();
-            return;
-        };
+        let notice = lestuds_desktop::settings::port_saved_notice(
+            port,
+            self.hosted.addr().map(|a| a.port()),
+        );
         let task = cx
             .background_executor()
             .spawn(async move { settings.set_port(port).await });
-        Self::apply_settings_task(cx, task, Some("Port saved. Restart lestuds to apply."));
+        Self::apply_settings_task(cx, task, SettingsAction::Port, Some(notice));
     }
 
     pub(crate) fn settings_request_rotate(&mut self, cx: &mut Context<Self>) {
-        self.settings_confirm_rotate = true;
+        self.settings_ui.request_rotate();
         cx.notify();
     }
 
     pub(crate) fn settings_cancel_rotate(&mut self, cx: &mut Context<Self>) {
-        self.settings_confirm_rotate = false;
+        self.settings_ui.cancel_rotate();
         cx.notify();
     }
 
     pub(crate) fn settings_rotate_async(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error = Some("settings are unavailable".to_owned());
+            self.settings_ui.apply_failure("settings are unavailable");
             cx.notify();
             return;
         };
@@ -347,25 +319,31 @@ impl Shell {
         Self::apply_settings_task(
             cx,
             task,
+            SettingsAction::Rotate,
             Some("Token rotated. Extensions using the old token must pair again."),
         );
     }
 
     pub(crate) fn settings_remove_origin_async(&mut self, origin: String, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error = Some("settings are unavailable".to_owned());
+            self.settings_ui.apply_failure("settings are unavailable");
             cx.notify();
             return;
         };
         let task = cx
             .background_executor()
             .spawn(async move { settings.remove_origin(&origin).await });
-        Self::apply_settings_task(cx, task, Some("Browser access removed."));
+        Self::apply_settings_task(
+            cx,
+            task,
+            SettingsAction::RemoveOrigin,
+            Some("Browser access removed."),
+        );
     }
 
     pub(crate) fn settings_toggle_auto_file(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error = Some("settings are unavailable".to_owned());
+            self.settings_ui.apply_failure("settings are unavailable");
             cx.notify();
             return;
         };
@@ -377,12 +355,12 @@ impl Shell {
         } else {
             "New captures will land in the inbox."
         };
-        Self::apply_settings_task(cx, task, Some(notice));
+        Self::apply_settings_task(cx, task, SettingsAction::AutoFile, Some(notice));
     }
 
     pub(crate) fn settings_copy_token(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
-            self.settings_error = Some("settings are unavailable".to_owned());
+            self.settings_ui.apply_failure("settings are unavailable");
             cx.notify();
             return;
         };
@@ -393,7 +371,8 @@ impl Shell {
             let token = task.await;
             weak.update(cx, |this, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(token));
-                this.settings_notice = Some("Token copied to the clipboard.".to_owned());
+                this.settings_ui
+                    .apply_copy_success("Token copied to the clipboard.");
                 cx.notify();
             })
             .ok();
@@ -556,10 +535,15 @@ impl Shell {
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let settings = self.hosted.settings().cloned();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            background::triage(&service, id, &section, estimate, &moment, now)
-                .map(|refresh| (refresh, generation))
+            let (section, refresh) =
+                background::triage(&service, id, &section, estimate, &moment, now)?;
+            if let Some(settings) = settings {
+                let _ = settings.remember_default_section(section.id).await;
+            }
+            Ok((refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
@@ -963,7 +947,7 @@ impl Shell {
             return;
         }
         if self.controller.view() == View::Settings {
-            if self.settings_port_editing {
+            if self.settings_ui.port_editing {
                 self.settings_port_key(&key, cx);
             } else if key.eq_ignore_ascii_case("escape") {
                 self.controller.set_view(View::Bench);

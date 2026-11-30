@@ -18,4 +18,7 @@ pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,
     ReaderSnapshot,
 };
-pub use settings::{SettingsError, SettingsService, SettingsState};
+pub use settings::{
+    offline_settings_warning, port_note, port_saved_notice, PortKeyAction, PortNote,
+    SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
+};

@@ -2138,6 +2138,39 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
 }
 
 #[test]
+fn triage_updates_the_last_used_section_default() {
+    let (home, handle, token) = start_api();
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/triage-default",
+            "title": "Triage default",
+        }),
+    );
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{}/triage", item_id_of(&inbox)),
+        &serde_json::json!({ "section_name": "Remembered Lane" }),
+    );
+    assert_eq!(response.status(), 200);
+    let triaged = read_json(response);
+    let section = triaged["section"]["id"]
+        .as_str()
+        .expect("section id")
+        .parse::<SectionId>()
+        .expect("section uuid");
+
+    let stored = Config::load(home.path()).expect("reload config");
+    assert_eq!(
+        stored.default_section_id,
+        Some(section),
+        "a successful triage becomes the last-used lane"
+    );
+}
+
+#[test]
 fn triage_rejects_non_inbox_items_and_invalid_selectors() {
     let (_home, handle, token) = start_api();
     let queued = capture_with(

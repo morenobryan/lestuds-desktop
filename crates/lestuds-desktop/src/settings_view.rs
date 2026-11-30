@@ -1,23 +1,25 @@
 //! Native connection and capture settings.
 //!
-//! Every card reads [`crate::settings::SettingsState`] only. Actions call the shell's
-//! background helpers, which move the disk work to the background executor and apply
-//! the new redacted snapshot on the render thread.
+//! Every card reads the GPUI-free [`crate::settings::SettingsUi`] snapshot.
+//! Actions call the shell's background helpers, which move the disk work to the
+//! background executor and apply the new redacted snapshot on the render thread.
 
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement};
+
+use lestuds_desktop::settings::{offline_settings_warning, port_note, PortNote};
 
 use crate::{action_button, Shell};
 
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
-    let Some(state) = shell.settings_state.clone() else {
+    let ui = &shell.settings_ui;
+    let Some(state) = ui.state.clone() else {
         return div()
             .p_6()
             .text_color(rgb(0x9a_9a9a))
             .child(
-                shell
-                    .settings_error
+                ui.error
                     .clone()
                     .unwrap_or_else(|| "Loading settings…".to_owned()),
             )
@@ -34,13 +36,16 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         },
     );
     let bound_port = shell.hosted.addr().map(|addr| addr.port());
-    let restart_note = if lestuds_desktop::settings::SettingsService::port_requires_restart(
-        state.port, bound_port,
-    ) {
-        "Restart lestuds to apply the configured port."
-    } else {
-        "The running server already uses this port."
+    let note = match port_note(state.port, bound_port) {
+        PortNote::RunningSame => "The running server already uses this port.",
+        PortNote::RestartRequired => {
+            "Restart lestuds to apply the configured port; make sure it is free."
+        }
+        PortNote::Unavailable => {
+            "The API is not serving. Fix the configured port, then restart lestuds."
+        }
     };
+    let warning = offline_settings_warning(bound_port.is_some());
     let default_section = state.default_section.map_or_else(
         || "Inbox (no lane remembered)".to_owned(),
         |id| {
@@ -56,13 +61,12 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         },
     );
 
-    let port_display = if shell.settings_port_editing {
-        let cursor = "▌";
-        format!("{}{cursor}", shell.settings_port_input)
+    let port_display = if ui.port_editing {
+        format!("{}▌", ui.port_input)
     } else {
         state.port.to_string()
     };
-    let port_color = if shell.settings_port_editing {
+    let port_color = if ui.port_editing {
         rgb(0xee_eeee)
     } else {
         rgb(0xcf_cfcf)
@@ -78,7 +82,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         );
     }
     for origin in state.paired_origins.clone() {
-        let target = origin.clone();
+        let Some(target) = ui.remove_origin_target(&origin) else {
+            continue;
+        };
         origins = origins.child(
             div()
                 .flex()
@@ -102,7 +108,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         );
     }
 
-    let rotation = if shell.settings_confirm_rotate {
+    let rotation = if ui.confirm_rotate {
         div()
             .flex()
             .flex_col()
@@ -146,7 +152,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
 
     let auto_label = if state.auto_file { "On" } else { "Off" };
-    let auto_target = !state.auto_file;
+    let auto_target = ui.auto_file_target().unwrap_or(false);
 
     let mut column = div()
         .id("settings-scroll")
@@ -169,7 +175,22 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .text_color(rgb(0x8a_8a8a))
                         .child("Connection and capture · Esc returns to the bench"),
                 ),
-        )
+        );
+
+    if let Some(warning) = warning {
+        column = column.child(
+            div()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(0x3a_321a))
+                .text_sm()
+                .text_color(rgb(0xf0_d080))
+                .child(warning),
+        );
+    }
+
+    column = column
         .child(
             card("Connection")
                 .child(
@@ -208,7 +229,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                                     this.settings_begin_port_edit(window, cx);
                                 })),
                         )
-                        .when(shell.settings_port_editing, |row| {
+                        .when(ui.port_editing, |row| {
                             row.child(action_button("Save", "save-port", cx, |this, cx| {
                                 this.settings_set_port_async(cx);
                             }))
@@ -216,13 +237,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                                 this.settings_cancel_port_edit(cx);
                             }))
                         })
-                        .when(!shell.settings_port_editing, |row| {
+                        .when(!ui.port_editing, |row| {
                             row.child(action_button("Edit", "edit-port", cx, |this, cx| {
-                                this.settings_port_input = this
-                                    .settings_state
-                                    .as_ref()
-                                    .map_or_else(String::new, |state| state.port.to_string());
-                                this.settings_port_editing = true;
+                                this.settings_ui.begin_port_edit();
                                 cx.notify();
                             }))
                         }),
@@ -231,9 +248,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                     div()
                         .text_sm()
                         .text_color(rgb(0x8a_8a8a))
-                        .child("Loopback only (127.0.0.1). "),
+                        .child("Loopback only (127.0.0.1)."),
                 )
-                .child(div().text_sm().text_color(rgb(0xf0_d080)).child(restart_note)),
+                .child(div().text_sm().text_color(rgb(0xf0_d080)).child(note)),
         )
         .child(
             card("Browser token")
@@ -327,7 +344,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 ),
         );
 
-    if let Some(error) = &shell.settings_error {
+    if let Some(error) = &ui.error {
         column = column.child(
             div()
                 .px_3()
@@ -339,7 +356,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(error.clone()),
         );
     }
-    if let Some(notice) = &shell.settings_notice {
+    if let Some(notice) = &ui.notice {
         column = column.child(
             div()
                 .px_3()

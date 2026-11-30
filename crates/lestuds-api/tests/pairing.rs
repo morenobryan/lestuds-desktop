@@ -9,12 +9,12 @@
 )]
 
 use std::os::unix::fs::PermissionsExt;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use lestuds_api::{
-    remove_paired_origin, start, update_config, ApiConfig, ApiHandle, ApiMode, ExtractionGate,
-    PairPrompt, PairingError, PairingManager,
+    install_config_read_hook, remove_paired_origin, start, update_config, ApiConfig, ApiHandle,
+    ApiMode, ExtractionGate, PairPrompt, PairingError, PairingManager,
 };
 use lestuds_store::config::{Config, Token};
 use lestuds_store::Store;
@@ -640,36 +640,50 @@ fn concurrent_approval_capture_default_and_settings_write_preserve_every_field()
     let config = Arc::clone(&api.handle.config);
     let lock = Arc::clone(&api.handle.config_lock);
 
+    // Pause every writer between its config read and save. Without one shared
+    // ConfigLock all three read the same document and overwrite each other.
+    let _hook = install_config_read_hook(|| std::thread::sleep(Duration::from_millis(60)));
+    let barrier = Arc::new(Barrier::new(3));
     std::thread::scope(|scope| {
         let approval = {
             let manager = manager.clone();
+            let barrier = Arc::clone(&barrier);
             scope.spawn(move || {
+                barrier.wait();
                 block_on(manager.approve(&id, OffsetDateTime::now_utc())).expect("approve");
             })
         };
-        let capture = scope.spawn(move || {
-            let response = agent()
-                .post(format!("http://{addr}/api/v1/items"))
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Content-Type", "application/json")
-                .send(
-                    serde_json::json!({
-                        "url": "https://example.com/concurrent",
-                        "title": "Concurrent",
-                        "section_name": "Concurrent Lane",
-                    })
-                    .to_string(),
-                )
-                .expect("capture");
-            assert_eq!(response.status().as_u16(), 201);
-        });
-        let settings = scope.spawn(move || {
-            block_on(update_config(&home, &config, &lock, |live| {
-                live.port = 19123;
-                live.auto_file_captures = true;
-            }))
-            .expect("settings write");
-        });
+        let capture = {
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                let response = agent()
+                    .post(format!("http://{addr}/api/v1/items"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .send(
+                        serde_json::json!({
+                            "url": "https://example.com/concurrent",
+                            "title": "Concurrent",
+                            "section_name": "Concurrent Lane",
+                        })
+                        .to_string(),
+                    )
+                    .expect("capture");
+                assert_eq!(response.status().as_u16(), 201);
+            })
+        };
+        let settings = {
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                block_on(update_config(&home, &config, &lock, |live| {
+                    live.port = 19123;
+                    live.auto_file_captures = true;
+                }))
+                .expect("settings write");
+            })
+        };
 
         approval.join().expect("approval thread");
         capture.join().expect("capture thread");

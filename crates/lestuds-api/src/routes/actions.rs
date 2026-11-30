@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
+    config_store::update_config,
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
     extract::ApiJson,
@@ -220,6 +221,12 @@ pub async fn triage(
         )
         .map_err(ApiError::from_store)?;
     let item = load_item(&state, item_id)?;
+    // Best effort: the triage already succeeded, so a config write failure must
+    // not turn it into an error. The shared lock preserves concurrent settings.
+    let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {
+        config.default_section_id = Some(section.id);
+    })
+    .await;
 
     let _ = state.events.send(
         ChangeEvent::new(ChangeKind::Triaged)
