@@ -13,9 +13,12 @@ use lestuds_store::{
     Store,
 };
 use thiserror::Error;
-use tokio::sync::{broadcast, oneshot, RwLock};
+use tokio::sync::{broadcast, oneshot, Notify, RwLock};
 
-use crate::events::ChangeEvent;
+use crate::{
+    events::ChangeEvent,
+    worker::{ExtractionGate, WorkerTrigger},
+};
 
 /// How the API is being hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,10 @@ pub struct ApiConfig {
     pub config: Arc<RwLock<Config>>,
     /// Change-event broadcast bus shared with the app.
     pub events: broadcast::Sender<ChangeEvent>,
+    /// The process-wide extraction gate shared with the app's manual Extract.
+    pub extraction_gate: ExtractionGate,
+    /// The wake signal shared with the extraction loop.
+    pub extraction_trigger: Arc<Notify>,
     /// Whether this process hosts the desktop approval prompt.
     pub mode: ApiMode,
 }
@@ -56,6 +63,8 @@ pub struct AppState {
     pub token: Arc<RwLock<Token>>,
     pub config: Arc<RwLock<Config>>,
     pub events: broadcast::Sender<ChangeEvent>,
+    pub extraction_gate: ExtractionGate,
+    pub extraction_trigger: Arc<Notify>,
     pub mode: ApiMode,
 }
 
@@ -67,6 +76,8 @@ impl AppState {
             token: Arc::clone(&config.token),
             config: Arc::clone(&config.config),
             events: config.events.clone(),
+            extraction_gate: Arc::clone(&config.extraction_gate),
+            extraction_trigger: Arc::clone(&config.extraction_trigger),
             mode: config.mode,
         }
     }
@@ -82,6 +93,9 @@ pub struct ApiHandle {
     pub config: Arc<RwLock<Config>>,
     /// The change-event broadcast bus.
     pub events: broadcast::Sender<ChangeEvent>,
+    /// The process-wide extraction gate shared with manual Extract.
+    pub extraction_gate: ExtractionGate,
+    extraction_trigger: Arc<Notify>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -90,6 +104,21 @@ impl ApiHandle {
     /// Stop the server and wait for its thread to finish.
     pub fn shutdown(mut self) {
         self.stop();
+    }
+
+    /// Ask the extraction loop for an immediate pass.
+    pub fn trigger_extraction(&self) {
+        self.extraction_trigger.notify_one();
+    }
+
+    /// Build the loop trigger that shares this handle's gate and event bus.
+    #[must_use]
+    pub fn worker_trigger(&self) -> WorkerTrigger {
+        WorkerTrigger::new(
+            Arc::clone(&self.extraction_gate),
+            self.events.clone(),
+            Arc::clone(&self.extraction_trigger),
+        )
     }
 
     fn stop(&mut self) {
@@ -162,6 +191,8 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         token,
         config,
         events,
+        extraction_gate,
+        extraction_trigger,
         ..
     } = config;
 
@@ -193,6 +224,8 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         token,
         config,
         events,
+        extraction_gate,
+        extraction_trigger,
         shutdown: Some(shutdown_sender),
         thread: Some(thread),
     })
@@ -219,6 +252,8 @@ mod tests {
             token: Arc::new(RwLock::new(token)),
             config: Arc::new(RwLock::new(config)),
             events: events.clone(),
+            extraction_gate: ExtractionGate::default(),
+            extraction_trigger: Arc::new(Notify::new()),
             mode: ApiMode::Desktop,
         };
 

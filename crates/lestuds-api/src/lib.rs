@@ -35,10 +35,15 @@ mod events;
 mod extract;
 mod routes;
 mod state;
+mod worker;
 
 pub use error::ApiError;
 pub use events::{ChangeEvent, ChangeKind};
 pub use state::{start, ApiConfig, ApiHandle, ApiMode, StartError};
+pub use worker::{
+    run_worker_gated, run_worker_loop, ExtractionGate, ExtractionWorker, WorkerStartError,
+    WorkerTrigger, WORKER_INTERVAL,
+};
 
 /// The single unauthenticated route.
 const HEALTH_PATH: &str = "/api/v1/health";

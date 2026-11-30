@@ -12,16 +12,21 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     use std::sync::Arc;
 
     use gpui::{px, size, App, Application, Bounds, WindowBounds};
-    use lestuds_desktop::Controller;
+    use lestuds_desktop::{Controller, HostedApi};
     use lestuds_store::paths;
 
     let app = Application::new();
     // Open and migrate before showing a window, with SQLite work on the background executor.
     let executor = app.background_executor();
-    let controller = executor.block(executor.spawn(async {
+    let (mut controller, home) = executor.block(executor.spawn(async {
         let home = paths::resolve_home()?;
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Controller::open(&home)?)
+        let controller = Controller::open(&home)?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((controller, home))
     }))?;
+    // Host the API over the same store the study loop already opened. A bind
+    // conflict is recorded in the shell, not treated as a startup failure.
+    let hosted = HostedApi::start(&home, controller.store());
+    controller.set_extraction_gate(hosted.extraction_gate());
     let window_failed = Arc::new(AtomicBool::new(false));
     let failed_in_window = Arc::clone(&window_failed);
     app.run(move |cx: &mut App| {
@@ -42,7 +47,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
             ..gpui::WindowOptions::default()
         };
         match cx.open_window(options, |window, cx| {
-            cx.new(|cx| Shell::new(controller, window, cx))
+            cx.new(|cx| Shell::new(controller, hosted, window, cx))
         }) {
             Ok(_) => cx.activate(false),
             Err(error) => {
@@ -77,8 +82,9 @@ use gpui::{
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, ProgressWrite,
-    Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, ChangeInbox, Controller, DesktopError, DesktopService, HostedApi, KeyAction,
+    KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
@@ -104,15 +110,25 @@ pub(crate) struct Shell {
     scroll_generation: u64,
     restore_for: Option<(ItemId, f64)>,
     restore_frames: u8,
+    api_unavailable: Option<String>,
+    change_inbox: Option<ChangeInbox>,
+    _hosted: HostedApi,
 }
 
 #[cfg(target_os = "macos")]
 impl Shell {
-    pub(crate) fn new(controller: Controller, window: &mut Window, cx: &Context<Self>) -> Self {
+    pub(crate) fn new(
+        controller: Controller,
+        hosted: HostedApi,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Self {
         let root_focus = cx.focus_handle();
         let url_focus = cx.focus_handle();
         window.focus(&root_focus);
-        Self {
+        let api_unavailable = hosted.status_message();
+        let change_inbox = hosted.change_inbox().ok();
+        let shell = Self {
             controller,
             root_focus,
             url_focus,
@@ -120,7 +136,37 @@ impl Shell {
             scroll_generation: 0,
             restore_for: None,
             restore_frames: 0,
-        }
+            api_unavailable,
+            change_inbox,
+            _hosted: hosted,
+        };
+        Self::start_change_poll(cx);
+        shell
+    }
+
+    /// Drain forwarded API events on the shell's timer and refresh when needed.
+    fn start_change_poll(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            let alive = weak
+                .update(cx, |this, cx| {
+                    if this
+                        .change_inbox
+                        .as_ref()
+                        .is_some_and(ChangeInbox::take_pending)
+                    {
+                        this.refresh_async(cx);
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
     }
 
     fn apply_background<T: 'static>(
@@ -211,13 +257,15 @@ impl Shell {
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let gate = self.controller.extraction_gate();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            Ok::<_, DesktopError>(background::extract_and_refresh(
+            Ok::<_, DesktopError>(background::extract_and_refresh_gated(
                 &service,
                 &moment,
                 now,
                 MAX_EXTRACTION_JOBS,
+                &gate,
             ))
         });
         Self::apply_extraction_task(cx, task, generation);
@@ -229,13 +277,15 @@ impl Shell {
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let gate = self.controller.extraction_gate();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            Ok::<_, DesktopError>(background::extract_and_refresh(
+            Ok::<_, DesktopError>(background::extract_and_refresh_gated(
                 &service,
                 &moment,
                 now,
                 MAX_EXTRACTION_JOBS,
+                &gate,
             ))
         });
         Self::apply_extraction_task(cx, task, generation);
@@ -787,6 +837,17 @@ impl Shell {
         }
 
         let mut column = div().flex().flex_col().child(bar);
+        if let Some(status) = &self.api_unavailable {
+            column = column.child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(0x3a_321a))
+                    .text_color(rgb(0xf0_d080))
+                    .text_sm()
+                    .child(status.clone()),
+            );
+        }
         if let Some(error) = error {
             column = column.child(
                 div()

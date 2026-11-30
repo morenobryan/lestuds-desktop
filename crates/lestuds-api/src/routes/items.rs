@@ -211,6 +211,7 @@ async fn finish_capture(
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));
+            state.extraction_trigger.notify_one();
             Ok((StatusCode::CREATED, Json(stored)))
         }
         lestuds_store::InsertOutcome::Duplicate(existing) if force => {
@@ -224,6 +225,7 @@ async fn finish_capture(
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));
+            state.extraction_trigger.notify_one();
             Ok((StatusCode::OK, Json(stored)))
         }
         lestuds_store::InsertOutcome::Duplicate(existing) => Err(ApiError::conflict(

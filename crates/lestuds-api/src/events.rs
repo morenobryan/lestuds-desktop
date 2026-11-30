@@ -2,8 +2,8 @@
 //!
 //! The API broadcasts an event after a successful mutation: capture, triage, complete,
 //! snooze, progress, item metadata update (`MetadataUpdated`) or section creation. The
-//! app subscribes and refreshes the current view without polling. The bus is created in
-//! Task 1 so later routes can emit without changing the handle shape.
+//! extraction loop also emits `Extracted` after a pass that processed work. The app
+//! subscribes and refreshes the current view without polling.
 
 use lestuds_core::{ItemId, SectionId};
 
@@ -24,6 +24,8 @@ pub enum ChangeKind {
     SectionCreated,
     /// Item metadata was edited.
     MetadataUpdated,
+    /// The extraction worker completed a pass that processed work.
+    Extracted,
 }
 
 /// A successful mutation worth refreshing for.

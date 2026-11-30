@@ -112,7 +112,7 @@ impl BenchSnapshot {
 ///
 /// These methods are synchronous and should be called off the UI thread.
 pub struct DesktopService {
-    store: Store,
+    store: Arc<Store>,
 }
 
 impl DesktopService {
@@ -124,7 +124,9 @@ impl DesktopService {
     pub fn open(home: &Path) -> Result<Self, DesktopError> {
         let mut store = Store::open(&paths::database_path(home))?;
         store.migrate()?;
-        Ok(Self { store })
+        Ok(Self {
+            store: Arc::new(store),
+        })
     }
 
     /// Save an article to the inbox and enqueue extraction without running it.
@@ -191,8 +193,9 @@ impl DesktopService {
         Ok(rearmed)
     }
 
-    /// The underlying store, for callers in this crate that run the worker.
-    pub(crate) const fn store(&self) -> &Store {
+    /// The shared store handle, for the API host and callers that run the worker.
+    #[must_use]
+    pub const fn store(&self) -> &Arc<Store> {
         &self.store
     }
 

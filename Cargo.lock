@@ -2941,12 +2941,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "lestuds-core",
+ "lestuds-extract",
  "lestuds-store",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "time",
+ "tiny_http",
  "tokio",
  "ureq",
 ]
@@ -2958,12 +2960,16 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "clap",
+ "lestuds-api",
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
  "predicates",
+ "serde_json",
  "tempfile",
  "tiny_http",
+ "tokio",
+ "ureq",
 ]
 
 [[package]]
@@ -2984,6 +2990,7 @@ name = "lestuds-desktop"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "lestuds-api",
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
@@ -2992,6 +2999,7 @@ dependencies = [
  "thiserror 1.0.69",
  "time",
  "tiny_http",
+ "tokio",
 ]
 
 [[package]]
@@ -5951,6 +5959,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

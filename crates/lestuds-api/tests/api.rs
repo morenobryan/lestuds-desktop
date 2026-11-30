@@ -88,6 +88,8 @@ fn api_config_with(
         token: Arc::new(RwLock::new(token)),
         config: Arc::new(RwLock::new(config)),
         events,
+        extraction_gate: lestuds_api::ExtractionGate::default(),
+        extraction_trigger: Arc::new(tokio::sync::Notify::new()),
         mode: ApiMode::Desktop,
     };
     (config, exposed)
@@ -643,6 +645,25 @@ fn change_event_bus_is_shared_with_the_handle() {
 
     handle.events.send(event.clone()).expect("broadcast event");
     assert_eq!(receiver.blocking_recv().expect("receive event"), event);
+}
+
+#[test]
+fn a_capture_from_a_second_client_emits_one_change_event() {
+    let (_home, handle, token) = start_api();
+    let mut events = handle.events.subscribe();
+
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/second-client",
+            "title": "Second client",
+        }),
+    );
+    let id = item_id_of(&captured);
+
+    assert_event(&mut events, ChangeKind::Captured, id);
+    assert_no_event(&mut events);
 }
 
 #[test]

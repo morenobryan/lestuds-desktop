@@ -3,6 +3,7 @@
 pub mod add;
 pub mod list;
 pub mod search;
+pub mod serve;
 pub mod triage;
 
 use lestuds_core::ItemId;

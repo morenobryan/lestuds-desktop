@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
+use lestuds_api::ExtractionGate;
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
-use lestuds_store::InsertOutcome;
+use lestuds_store::{InsertOutcome, Store};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
@@ -141,6 +142,7 @@ impl ReaderState {
 pub struct Controller {
     home: PathBuf,
     service: DesktopService,
+    extraction_gate: ExtractionGate,
     moment: Moment,
     bench: BenchSnapshot,
     inbox: Vec<Item>,
@@ -176,6 +178,7 @@ impl Controller {
         let mut controller = Self {
             home: home.to_path_buf(),
             service,
+            extraction_gate: ExtractionGate::default(),
             moment: Moment {
                 minutes: Some(15),
                 place: Place::Desk,
@@ -234,6 +237,23 @@ impl Controller {
     #[must_use]
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// The shared store handle, for hosting the API over the same database.
+    #[must_use]
+    pub fn store(&self) -> Arc<Store> {
+        Arc::clone(self.service.store())
+    }
+
+    /// The process-wide extraction gate shared with the server loop.
+    #[must_use]
+    pub fn extraction_gate(&self) -> ExtractionGate {
+        Arc::clone(&self.extraction_gate)
+    }
+
+    /// Adopt the gate owned by the hosted API and its worker loop.
+    pub fn set_extraction_gate(&mut self, gate: ExtractionGate) {
+        self.extraction_gate = gate;
     }
 
     /// The current moment filters.
@@ -614,8 +634,13 @@ impl Controller {
     /// Returns a worker, storage or refresh error.
     pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
         self.begin_extraction_pass();
-        let (report, refresh) =
-            background::extract_and_refresh(&self.service, &self.moment, now, MAX_EXTRACTION_JOBS);
+        let (report, refresh) = background::extract_and_refresh_gated(
+            &self.service,
+            &self.moment,
+            now,
+            MAX_EXTRACTION_JOBS,
+            &self.extraction_gate,
+        );
         self.apply_extraction(&report, refresh);
         report
     }
