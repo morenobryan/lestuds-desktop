@@ -1,9 +1,10 @@
 //! Blocking client for the loopback API and the CLI's transport selector.
 //!
 //! The CLI initializes config and token once, probes `/api/v1/health` with a short
-//! timeout, and uses HTTP when the API answers. A connection failure or timeout
-//! selects the existing direct-SQLite path; a health-200 API that rejects the
-//! token is a hard error and never falls back (the design's R7 ruling).
+//! timeout, and uses HTTP when the API answers. Only a transport failure selects the
+//! existing direct-SQLite path; any HTTP response from the health probe (including a
+//! `404`/`500` squatter) is a hard error. A health-200 API that rejects the token is
+//! likewise a token-mismatch error and never falls back (the design's R7 ruling).
 //!
 //! The bearer token is held by [`lestuds_store::config::Token`], whose `Debug`
 //! output is redacted, and it is only ever placed in the `Authorization` header.
@@ -62,7 +63,11 @@ pub enum ApiClientError {
 
     /// A success response body was not the expected JSON shape.
     #[error("could not decode the API response: {0}")]
-    Decode(#[from] serde_json::Error),
+    Decode(#[source] serde_json::Error),
+
+    /// A request payload could not be encoded as JSON.
+    #[error("could not encode the API request: {0}")]
+    Encode(#[source] serde_json::Error),
 }
 
 /// A capture payload sent to `POST /api/v1/items`.
@@ -107,6 +112,22 @@ pub struct SearchHit {
     pub item: Item,
     /// A body fragment surrounding the match.
     pub snippet: String,
+}
+
+/// The result of a triage request: the item plus the stored section.
+#[derive(Debug)]
+pub struct TriageOutcome {
+    /// The updated item.
+    pub item: Item,
+    /// The server-resolved section, including its canonical name.
+    pub section: Section,
+}
+
+#[derive(Debug, Deserialize)]
+struct TriageResponse {
+    #[serde(flatten)]
+    item: Item,
+    section: Section,
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,19 +182,41 @@ impl ApiClient {
     ///
     /// # Errors
     ///
-    /// Returns [`ApiClientError::Unreachable`] when no API answers, and
-    /// [`ApiClientError::Api`] for an unexpected non-200 health response.
+    /// Returns [`ApiClientError::Unreachable`] when no API answers,
+    /// [`ApiClientError::Unauthorized`] for `401`/`403`, and
+    /// [`ApiClientError::Api`] for any other non-200 health response. Only the
+    /// unreachable case is allowed to select the direct database.
     pub fn health(&self) -> Result<(), ApiClientError> {
-        let (status, body) = self.execute(
-            agent(HEALTH_TIMEOUT)
-                .get(format!("{}/api/v1/health", self.base))
-                .call(),
-        )?;
+        let mut response = agent(HEALTH_TIMEOUT)
+            .get(format!("{}/api/v1/health", self.base))
+            .call()
+            .map_err(|_| ApiClientError::Unreachable {
+                base: self.base.clone(),
+            })?;
+        let status = response.status().as_u16();
+        // A received status is never a transport failure: a messy body from a
+        // squatter must still be reported as a server error, not a direct fallback.
+        let body = response.body_mut().read_to_string().unwrap_or_default();
         if status == 200 {
-            Ok(())
-        } else {
-            Err(api_error(status, &body))
+            return Ok(());
         }
+        if status == 401 || status == 403 {
+            return Err(ApiClientError::Unauthorized);
+        }
+        let (code, detail) = match serde_json::from_str::<ErrorEnvelope>(&body) {
+            Ok(envelope) => (envelope.error.code, Some(envelope.error.message)),
+            Err(_) => ("health_failed".to_string(), None),
+        };
+        let suffix = detail.map_or_else(String::new, |message| format!(": {message}"));
+        Err(ApiClientError::Api {
+            status,
+            code,
+            message: format!(
+                "the local API at {} returned HTTP {status} on /api/v1/health{suffix}",
+                self.base
+            ),
+            details: None,
+        })
     }
 
     /// Capture a URL and report whether it was created or already existed.
@@ -200,13 +243,40 @@ impl ApiClient {
         Ok(CaptureOutcome::Created(Box::new(item)))
     }
 
+    /// Re-capture an existing URL with `?force=true`, returning the existing item.
+    ///
+    /// The API re-arms a pending or failed extraction job when no live job exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns the typed API or transport error for the request.
+    pub fn capture_forced(&self, request: &CaptureRequest) -> Result<Item, ApiClientError> {
+        let (status, body) = self.post_json("/api/v1/items?force=true", request)?;
+        decode(status, &body)
+    }
+
     /// Read one item by full UUID or unambiguous prefix.
     ///
     /// # Errors
     ///
     /// Returns the typed API or transport error for the request.
+    #[expect(
+        dead_code,
+        reason = "documented client surface; polling uses the deadline-aware variant"
+    )]
     pub fn item(&self, id: &str) -> Result<Item, ApiClientError> {
-        let (status, body) = self.get(&format!("/api/v1/items/{id}"))?;
+        self.item_with_timeout(id, REQUEST_TIMEOUT)
+    }
+
+    fn item_with_timeout(&self, id: &str, timeout: Duration) -> Result<Item, ApiClientError> {
+        let request = self
+            .agent
+            .get(format!("{}/api/v1/items/{id}", self.base))
+            .config()
+            .timeout_global(Some(timeout))
+            .build();
+        let request = self.authenticated(request);
+        let (status, body) = self.execute(request.call())?;
         decode(status, &body)
     }
 
@@ -236,6 +306,10 @@ impl ApiClient {
     ///
     /// Returns the typed API or transport error for the request.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>, ApiClientError> {
+        let query = query.trim();
+        if query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
         let request = self
             .authenticated(self.agent.get(format!("{}/api/v1/items", self.base)))
             .query("q", query)
@@ -265,32 +339,46 @@ impl ApiClient {
         id: &str,
         section: &str,
         est_minutes: Option<u32>,
-    ) -> Result<Item, ApiClientError> {
+    ) -> Result<TriageOutcome, ApiClientError> {
         let request = TriageRequest {
             section_name: section,
             est_minutes,
         };
         let (status, body) = self.post_json(&format!("/api/v1/items/{id}/triage"), &request)?;
-        decode(status, &body)
+        let response: TriageResponse = decode(status, &body)?;
+        Ok(TriageOutcome {
+            item: response.item,
+            section: response.section,
+        })
     }
 
     /// Poll an item until extraction settles, bounded by [`POLL_DEADLINE`].
     ///
+    /// Each poll uses the remaining time as its request timeout, so a slow server
+    /// cannot exceed the deadline by one full request timeout. On a transport
+    /// failure during polling the last known item is returned; a duplicate
+    /// `add` still reports the capture it already made.
+    ///
     /// # Errors
     ///
-    /// Returns the typed API or transport error for any poll request.
-    pub fn wait_for_extraction(&self, id: &str) -> Result<Item, ApiClientError> {
+    /// Returns the typed API error for any non-transport poll failure.
+    pub fn wait_for_extraction(&self, id: &str, mut item: Item) -> Result<Item, ApiClientError> {
         let deadline = std::time::Instant::now() + POLL_DEADLINE;
         loop {
-            let item = self.item(id)?;
-            if item.extraction_status != ExtractionStatus::Pending {
+            let now = std::time::Instant::now();
+            if item.extraction_status != ExtractionStatus::Pending || now >= deadline {
                 return Ok(item);
+            }
+            let remaining = deadline - now;
+            match self.item_with_timeout(id, remaining) {
+                Ok(next) => item = next,
+                Err(ApiClientError::Unreachable { .. }) => return Ok(item),
+                Err(error) => return Err(error),
             }
             let now = std::time::Instant::now();
-            if now >= deadline {
-                return Ok(item);
+            if item.extraction_status == ExtractionStatus::Pending && now < deadline {
+                std::thread::sleep((deadline - now).min(POLL_INTERVAL));
             }
-            std::thread::sleep((deadline - now).min(POLL_INTERVAL));
         }
     }
 
@@ -304,7 +392,7 @@ impl ApiClient {
         path: &str,
         body: &impl Serialize,
     ) -> Result<(u16, String), ApiClientError> {
-        let body = serde_json::to_string(body)?;
+        let body = serde_json::to_string(body).map_err(ApiClientError::Encode)?;
         let request = self
             .authenticated(self.agent.post(format!("{}{path}", self.base)))
             .header("Content-Type", "application/json");
@@ -338,7 +426,7 @@ fn decode<T: DeserializeOwned>(status: u16, body: &str) -> Result<T, ApiClientEr
     if !(200..300).contains(&status) {
         return Err(api_error(status, body));
     }
-    serde_json::from_str(body).map_err(ApiClientError::from)
+    serde_json::from_str(body).map_err(ApiClientError::Decode)
 }
 
 fn api_error(status: u16, body: &str) -> ApiClientError {
@@ -383,8 +471,10 @@ impl CliTransport {
         let client = ApiClient::new(config.port, token);
         match client.health() {
             Ok(()) => Ok(Self::Http(client)),
-            Err(ApiClientError::Unauthorized) => Err(ApiClientError::Unauthorized.into()),
-            Err(_) => Ok(Self::Direct),
+            // Only a transport failure selects direct SQLite. Any HTTP response
+            // (401/403 token mismatch, 404/500 squatter, decode failure) is surfaced.
+            Err(ApiClientError::Unreachable { .. }) => Ok(Self::Direct),
+            Err(error) => Err(error.into()),
         }
     }
 }

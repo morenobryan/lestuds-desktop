@@ -168,6 +168,119 @@ impl Drop for ArticleServer {
     }
 }
 
+/// A loopback server that answers every request with one fixed status.
+struct StatusServer {
+    port: u16,
+    server: Arc<Server>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl StatusServer {
+    fn start(status: u16) -> Self {
+        let server = Arc::new(Server::http("127.0.0.1:0").expect("status server"));
+        let port = server.server_addr().to_ip().expect("IP listener").port();
+        let cloned = Arc::clone(&server);
+        let thread = thread::spawn(move || {
+            while let Ok(request) = cloned.recv() {
+                let _ = request.respond(Response::empty(status));
+            }
+        });
+        Self {
+            port,
+            server,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for StatusServer {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A server that answers health and capture quickly but delays item polling past
+/// the CLI's 15 s deadline.
+struct SlowItemServer {
+    port: u16,
+    server: Arc<Server>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl SlowItemServer {
+    fn start() -> Self {
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: Some("http://127.0.0.1:1/slow".to_string()),
+                title: "Slow item".to_string(),
+                medium: Medium::Article,
+                section_id: None,
+                est_minutes: None,
+            },
+            SystemClock.now(),
+        )
+        .expect("build slow item");
+        let item_json = serde_json::to_string(&item).expect("serialize slow item");
+
+        let server = Arc::new(Server::http("127.0.0.1:0").expect("slow server"));
+        let port = server.server_addr().to_ip().expect("IP listener").port();
+        let cloned = Arc::clone(&server);
+        let thread = thread::spawn(move || {
+            while let Ok(request) = cloned.recv() {
+                let method = request.method().as_str().to_string();
+                let url = request.url().to_string();
+                if method == "GET" && url == "/api/v1/health" {
+                    let _ = request.respond(
+                        Response::from_string(r#"{"status":"ok","version":"test"}"#)
+                            .with_status_code(200),
+                    );
+                } else if method == "POST" && url == "/api/v1/items" {
+                    let content_type =
+                        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
+                            .expect("content type");
+                    let _ = request.respond(
+                        Response::from_string(item_json.clone())
+                            .with_status_code(201)
+                            .with_header(content_type),
+                    );
+                } else if method == "GET" && url.starts_with("/api/v1/items/") {
+                    let body = item_json.clone();
+                    // Respond late on a detached thread so the main recv loop keeps
+                    // accepting; the CLI must time out before this answer arrives.
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(30));
+                        let content_type =
+                            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
+                                .expect("content type");
+                        let _ =
+                            request.respond(Response::from_string(body).with_header(content_type));
+                    });
+                } else {
+                    let _ = request.respond(Response::empty(404));
+                }
+            }
+        });
+        Self {
+            port,
+            server,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for SlowItemServer {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// An API started from home `A`, optionally with the extraction worker.
 struct ApiServer {
     #[allow(dead_code)] // keeps the API home alive for the test
@@ -228,6 +341,22 @@ impl ApiServer {
         if let Some(handle) = self.handle.take() {
             handle.shutdown();
         }
+    }
+
+    /// Start the worker after a test has arranged pre-existing work.
+    fn start_worker(&mut self) {
+        if self.worker.is_some() {
+            return;
+        }
+        let handle = self.handle.as_ref().expect("API handle is running");
+        self.worker = Some(
+            ExtractionWorker::start(
+                Arc::clone(&self.store),
+                WORKER_INTERVAL,
+                handle.worker_trigger(),
+            )
+            .expect("start worker"),
+        );
     }
 }
 
@@ -376,6 +505,98 @@ fn triage_over_http_files_the_server_item() {
 }
 
 #[test]
+fn non_200_health_is_a_server_error_not_a_fallback() {
+    for status in [500_u16, 404] {
+        let squatter = StatusServer::start(status);
+        let cli_home = cli_home_with_wrong_token(squatter.port);
+
+        let output = cli(cli_home.path())
+            .args(["add", "--no-fetch", "http://127.0.0.1:1/squatter"])
+            .output()
+            .expect("run add");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "HTTP {status} health must fail, not fall back"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("returned HTTP {status}")),
+            "stderr: {stderr}"
+        );
+        assert!(
+            !cli_home.path().join("lestuds.db").exists(),
+            "HTTP {status} health must not create the local database"
+        );
+    }
+}
+
+#[test]
+fn empty_search_and_zero_limit_report_no_matches_over_http() {
+    let api = ApiServer::start(false);
+    seed_item(&api.store, "Searchable", "a needle in the body");
+    let cli_home = cli_home(api.port, &api.token);
+
+    for args in [
+        vec!["search", ""],
+        vec!["search", "   "],
+        vec!["search", "needle", "--limit", "0"],
+    ] {
+        let output = cli(cli_home.path())
+            .args(&args)
+            .output()
+            .expect("run search");
+        assert!(
+            output.status.success(),
+            "args {args:?} stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("no matches"),
+            "args {args:?} stdout: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn triage_prints_the_server_resolved_section_name() {
+    let api = ApiServer::start(false);
+    let cli_home = cli_home(api.port, &api.token);
+
+    cli(cli_home.path())
+        .args([
+            "add",
+            "--no-fetch",
+            "--section",
+            "AI",
+            "http://127.0.0.1:1/lane-head",
+        ])
+        .assert()
+        .success();
+    let added = cli(cli_home.path())
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/lane-inbox"])
+        .output()
+        .expect("run add");
+    assert!(added.status.success());
+    let stdout = String::from_utf8_lossy(&added.stdout);
+    let id = extract_id(&stdout).to_string();
+
+    let triaged = cli(cli_home.path())
+        .args(["triage", &id, "--section", "  ai  "])
+        .output()
+        .expect("run triage");
+    assert!(
+        triaged.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&triaged.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&triaged.stdout);
+    assert!(stdout.contains("-> AI"), "stdout: {stdout}");
+    assert!(!stdout.contains("->   ai"), "stdout: {stdout}");
+}
+
+#[test]
 fn add_over_http_polls_the_server_worker_and_prints_the_summary() {
     let article = ArticleServer::start();
     let api = ApiServer::start(true);
@@ -446,6 +667,70 @@ fn add_over_http_duplicate_prints_the_existing_id() {
 }
 
 #[test]
+fn duplicate_over_http_with_fetch_rearms_a_dead_extraction() {
+    let article = ArticleServer::start();
+    let mut api = ApiServer::start(false);
+    let cli_home = cli_home(api.port, &api.token);
+    let url = format!("{}/rearm", article.url);
+
+    let first = cli(cli_home.path())
+        .args(["add", "--no-fetch", url.as_str()])
+        .output()
+        .expect("first add");
+    assert!(first.status.success());
+    let stdout = String::from_utf8_lossy(&first.stdout);
+    let id = ItemId::from_str(extract_id(&stdout)).expect("printed id");
+
+    let now = SystemClock.now();
+    let job = api
+        .store
+        .claim_job(now)
+        .expect("claim job")
+        .expect("queued job");
+    for attempt in 1..=3 {
+        api.store
+            .fail_job(job.id, "dead extraction", now, 3)
+            .expect("fail job");
+        let expected = if attempt < 3 {
+            ExtractionStatus::Pending
+        } else {
+            ExtractionStatus::Failed
+        };
+        assert_eq!(
+            api.store
+                .get_item(id)
+                .expect("read item")
+                .expect("item")
+                .extraction_status,
+            expected
+        );
+    }
+
+    api.start_worker();
+    let second = cli(cli_home.path())
+        .args(["add", url.as_str()])
+        .output()
+        .expect("second add");
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(stdout.contains("already saved:"), "stdout: {stdout}");
+    assert!(!stdout.contains("added "), "stdout: {stdout}");
+    assert_eq!(
+        api.store
+            .get_item(id)
+            .expect("read item")
+            .expect("item")
+            .extraction_status,
+        ExtractionStatus::Ok,
+        "a duplicate with fetch must re-arm and settle the extraction"
+    );
+}
+
+#[test]
 fn add_no_fetch_over_http_returns_without_polling() {
     let api = ApiServer::start(false);
     let cli_home = cli_home(api.port, &api.token);
@@ -468,5 +753,48 @@ fn add_no_fetch_over_http_returns_without_polling() {
     assert!(
         elapsed < Duration::from_secs(5),
         "no-fetch must not poll the extraction worker (took {elapsed:?})"
+    );
+
+    // The API capture route always queues extraction. `--no-fetch` only skips
+    // waiting; with no worker in this test the durable job stays pending for a
+    // later run.
+    let id = ItemId::from_str(extract_id(&stdout)).expect("printed id");
+    assert_eq!(
+        api.store
+            .get_item(id)
+            .expect("read item")
+            .expect("item")
+            .extraction_status,
+        ExtractionStatus::Pending
+    );
+}
+
+#[test]
+fn slow_item_poll_is_bounded_by_the_fifteen_second_deadline() {
+    let slow = SlowItemServer::start();
+    let cli_home = cli_home_with_wrong_token(slow.port);
+    let started = Instant::now();
+
+    let output = cli(cli_home.path())
+        .args(["add", "http://127.0.0.1:1/slow"])
+        .output()
+        .expect("run add");
+    let elapsed = started.elapsed();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("added "), "stdout: {stdout}");
+    assert!(stdout.contains("pending"), "stdout: {stdout}");
+    assert!(
+        elapsed >= Duration::from_secs(10),
+        "the poll must actually wait toward the deadline (took {elapsed:?})"
+    );
+    assert!(
+        elapsed < Duration::from_secs(19),
+        "the per-request timeout must fit inside the 15 s deadline (took {elapsed:?})"
     );
 }

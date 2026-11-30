@@ -104,6 +104,15 @@ fn open_store(home: &Path) -> Store {
 }
 
 #[test]
+fn add_help_describes_no_fetch_as_queuing_without_waiting() {
+    lestuds()
+        .args(["add", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("without waiting for extraction"));
+}
+
+#[test]
 fn add_prints_the_new_item_id() {
     let (url, server, handle) = start_article_server();
     let dir = home_dir();

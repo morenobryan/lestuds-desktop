@@ -11,9 +11,9 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use lestuds_core::{Clock, Item, ItemId, SectionId, SystemClock, UuidGen};
+use lestuds_core::{Clock, Item, ItemId, Section, SectionId, SystemClock, UuidGen};
 use lestuds_store::MetadataPatch;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
@@ -78,6 +78,20 @@ pub struct TriageRequest {
     /// Optional estimate applied while triaging.
     #[serde(default)]
     est_minutes: Option<u32>,
+}
+
+/// `POST /api/v1/items/{id}/triage` response: the item plus the stored section.
+///
+/// The section is flattened beside the item fields so existing clients that read
+/// the item shape keep working, while the CLI can print the server-resolved lane
+/// name (which may differ from the requested spelling).
+#[derive(Debug, Serialize)]
+pub struct TriageResponse {
+    /// The updated item.
+    #[serde(flatten)]
+    item: Item,
+    /// The existing or newly created section, with its canonical name.
+    section: Section,
 }
 
 /// `POST /api/v1/items/{id}/snooze` body.
@@ -165,7 +179,7 @@ pub async fn triage(
     State(state): State<AppState>,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<TriageRequest>,
-) -> Result<Json<Item>, ApiError> {
+) -> Result<Json<TriageResponse>, ApiError> {
     let section_name = match (
         request.section_id.as_deref(),
         request.section_name.as_deref(),
@@ -212,7 +226,7 @@ pub async fn triage(
             .for_item(item_id)
             .for_section(section.id),
     );
-    Ok(Json(item))
+    Ok(Json(TriageResponse { item, section }))
 }
 
 /// `POST /api/v1/items/{id}/complete` — mark a queued or reading item done.

@@ -40,15 +40,16 @@ pub fn run(args: &TriageArgs) -> anyhow::Result<ExitCode> {
     }
 }
 
-/// Triage through the running API, printing the returned item and the section name.
+/// Triage through the running API, printing the server-resolved section name.
 fn run_http(client: &ApiClient, args: &TriageArgs) -> anyhow::Result<ExitCode> {
-    let item = client
+    let outcome = client
         .triage(&args.id, &args.section, args.est)
         .context(format!("triage item {}", args.id))?;
+    let name = outcome.section.name;
 
     match args.est {
-        Some(minutes) => println!("triaged {} -> {} (est {minutes}m)", item.id, args.section),
-        None => println!("triaged {} -> {}", item.id, args.section),
+        Some(minutes) => println!("triaged {} -> {name} (est {minutes}m)", outcome.item.id),
+        None => println!("triaged {} -> {name}", outcome.item.id),
     }
 
     Ok(ExitCode::SUCCESS)

@@ -38,7 +38,7 @@ pub struct AddArgs {
     #[arg(long)]
     pub section: Option<String>,
 
-    /// Capture without fetching or extracting.
+    /// Queue the capture without waiting for extraction.
     #[arg(long)]
     pub no_fetch: bool,
 }
@@ -87,13 +87,23 @@ fn run_http(client: &ApiClient, args: &AddArgs) -> anyhow::Result<ExitCode> {
     match client.capture(&request).context("capture the URL")? {
         CaptureOutcome::Duplicate(existing) => {
             println!("already saved: {existing}");
+            if !args.no_fetch {
+                // Direct `add` re-arms a duplicate's dead extraction and drains it;
+                // the API equivalent is a forced capture followed by the poll.
+                let item = client
+                    .capture_forced(&request)
+                    .context("re-arm extraction")?;
+                client
+                    .wait_for_extraction(&item.id.to_string(), item)
+                    .context("wait for extraction")?;
+            }
         }
         CaptureOutcome::Created(item) => {
             let item = if args.no_fetch {
                 *item
             } else {
                 client
-                    .wait_for_extraction(&item.id.to_string())
+                    .wait_for_extraction(&item.id.to_string(), *item)
                     .context("wait for extraction")?
             };
             let summary = extraction_summary(item.extraction_status, false);
