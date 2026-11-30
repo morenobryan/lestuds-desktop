@@ -120,10 +120,45 @@ non-default port still works; the paired `api_url` stores the actual port. If th
 port changes, pair again.
 
 Rotating or revoking access: **Settings → Connection** can rotate the token or
-remove a paired origin. Rotation invalidates every client, and removing the
-Chrome origin makes its requests fail with `403` until it pairs again. The
-extension stores the token and `api_url` only in `chrome.storage.local`; a
-rejected token clears them and the popup shows **Re-pair**.
+remove a paired origin. Rotation from the app takes effect on the next request,
+so every client, including the extension, immediately gets `403` with the old
+token and must be given the new one (re-pair from the extension; the CLI reads
+the token file). A headless `lestuds serve` reads the token at startup, so after
+rotating the file restart it before expecting the new value. Removing the Chrome
+origin makes its requests fail with `403` until it pairs again. The extension
+stores the token and `api_url` only in `chrome.storage.local`; a rejected token
+clears them and the popup shows **Re-pair**.
+
+### Headless server
+
+`lestuds serve` runs the same loopback API and extraction worker without the
+window:
+
+```console
+$ lestuds serve
+lestuds serve listening on http://127.0.0.1:8765 (token in the data directory)
+pairing is unavailable in serve mode; start the lestuds app to pair an extension
+```
+
+It serves clients that already have the token (the CLI and a previously paired
+extension) and extracts captures in the background. It cannot approve a new
+pairing request, so start the desktop app first if the extension is not paired
+yet. A second process on the same port fails with a clear bind error; it never
+attaches to the first server. Stop it with `Ctrl-C` (SIGINT) or SIGTERM.
+
+### M3 limits
+
+- The API is loopback-only plain HTTP on one machine. There is no HTTPS, OAuth,
+  per-client token, phone reader, sync or remote access in M3.
+- Pairing lives only while the desktop app is running: requests are in memory,
+  expire after 120 seconds, and are rate-limited per extension origin. `serve`
+  answers `503 pairing_unavailable`.
+- The extension is Chrome MV3 only, saves metadata rather than article text,
+  and stores its token in `chrome.storage.local` (never sync).
+- Duplicates keep one row; there is no deep link yet, so the extension shows the
+  existing item id instead of opening it.
+- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are not part
+  of M3 and are not stubbed.
 
 
 ## Command surface
@@ -162,13 +197,26 @@ holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
 ## Quality gate
 
 The milestone bar is `just gate`, which runs formatting, clippy, the full test
-suite, `cargo deny`, the Chrome extension units (`just extension-test`),
-the end-to-end acceptance test, core coverage (≥ 90% lines
-for `lestuds-core`), and `cargo machete`:
+suite, `cargo deny`, the Chrome extension units (`just extension-test`), the
+M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), core
+coverage (≥ 90% lines for `lestuds-core`), and `cargo machete`:
 
 ```console
 $ just gate
 ```
 
+`just capture-e2e` starts the real `lestuds serve` binary against a temporary
+home and a loopback fixture page, then proves capture, worker extraction, CLI
+`list`/`search`/`triage` over HTTP, content reads, duplicate handling, token
+rotation and the direct-SQLite fallback after shutdown. It also drives the
+desktop-mode API: the test approves pairing through the same `PairingManager`
+the app's native prompt calls, polls the delivered token twice, captures as the
+extension does (`Origin: chrome-extension://…` plus the bearer token), asserts
+the response CORS grant, rejects a web origin, and checks that live rotation
+makes the old token `403` and the new token `200`. The native approval modal is
+exercised separately by the desktop pairing smoke; the native Chrome toolbar
+button and popup click remain manual, while the extension's request shapes and
+storage behaviour are covered by the Node units.
+
 `just check` runs the shorter, per-change gate (formatting, clippy, tests,
-deny) without coverage or the acceptance test.
+deny) without coverage or the acceptance tests.

@@ -1,0 +1,765 @@
+//! Milestone acceptance: the M3 capture contract through every real surface.
+//!
+//! These tests drive the three clients that share the loopback API — the Chrome
+//! extension (through the exact request shapes `extension/api.js` sends), the CLI
+//! over HTTP, and the real `lestuds serve` binary — against a temporary home and a
+//! loopback fixture page. They prove pairing approval and idempotent token
+//! delivery, extension capture and CORS, worker extraction, CLI list/search/triage,
+//! content reads, duplicate handling, token rotation, and the direct-SQLite
+//! fallback after the server stops.
+//!
+//! Pairing approval is simulated through the same [`PairingManager`] the desktop
+//! app calls; the native modal itself is not exercised here (see the Task 9
+//! report/README).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::{
+    fs,
+    net::TcpListener,
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use assert_cmd::Command as AssertCommand;
+use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, PairingManager};
+use lestuds_store::{
+    config::{Config, Token},
+    Store,
+};
+use serde_json::{json, Value};
+use time::OffsetDateTime;
+use tokio::sync::{broadcast, Notify, RwLock};
+
+/// A valid Chrome extension origin: `chrome-extension://` plus 32 `a`–`p` chars.
+const EXTENSION: &str = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// A normal web origin; it must never read or mutate the API.
+const WEB_ORIGIN: &str = "https://evil.example";
+
+/// The fixture article served to the headless worker.
+const ARTICLE: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Served Article</title>
+  <meta name="author" content="Grace Hopper">
+</head>
+<body>
+  <article>
+    <h1>Served Article</h1>
+    <p>The served fixture carries a distinctive needle for the CLI search.</p>
+  </article>
+</body>
+</html>"#;
+
+type BodyResponse = ureq::http::Response<ureq::Body>;
+
+/// A forgiving HTTP agent: non-2xx responses are values, not transport errors.
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .into()
+}
+
+fn read_json(mut response: BodyResponse) -> Value {
+    let body = response.body_mut().read_to_string().expect("response body");
+    serde_json::from_str(&body).expect("json body")
+}
+
+fn header(response: &BodyResponse, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+fn error_code(value: &Value) -> &str {
+    value
+        .pointer("/error/code")
+        .and_then(Value::as_str)
+        .expect("error code")
+}
+
+/// Assert the full CORS grant a paired extension receives.
+fn assert_cors(response: &BodyResponse, origin: &str) {
+    assert_eq!(
+        header(response, "access-control-allow-origin").as_deref(),
+        Some(origin)
+    );
+    assert_eq!(
+        header(response, "access-control-allow-methods").as_deref(),
+        Some("GET,POST,PATCH,OPTIONS")
+    );
+    assert_eq!(
+        header(response, "access-control-allow-headers").as_deref(),
+        Some("Authorization,Content-Type")
+    );
+    assert_eq!(header(response, "vary").as_deref(), Some("Origin"));
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(future)
+}
+
+/// An in-process API in Desktop mode, where the app's approval prompt lives.
+struct DesktopFixture {
+    home: tempfile::TempDir,
+    handle: ApiHandle,
+    token: String,
+}
+
+impl DesktopFixture {
+    fn base(&self) -> String {
+        format!("http://{}", self.handle.addr)
+    }
+
+    const fn pairing(&self) -> &PairingManager {
+        self.handle
+            .pairing
+            .as_ref()
+            .expect("desktop pairing manager")
+    }
+}
+
+fn start_desktop_fixture(paired_origins: Vec<String>) -> DesktopFixture {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut config = Config::load(home.path()).expect("config");
+    config.paired_origins = paired_origins;
+    config.save(home.path()).expect("save config");
+    let token = Token::load_or_create(home.path()).expect("token");
+    let exposed = token.expose().to_owned();
+
+    let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store.migrate().expect("migrate");
+    let (events, _receiver) = broadcast::channel(16);
+    let config = Arc::new(RwLock::new(config));
+    let token = Arc::new(RwLock::new(token));
+    let config_lock = Arc::new(tokio::sync::Mutex::new(()));
+
+    let pairing = PairingManager::new(
+        home.path().to_path_buf(),
+        Arc::clone(&config),
+        Arc::clone(&token),
+        "http://127.0.0.1:0",
+        Arc::clone(&config_lock),
+    );
+
+    let handle = start(ApiConfig {
+        home: home.path().to_path_buf(),
+        store: Arc::new(store),
+        port: 0,
+        token,
+        config,
+        config_lock,
+        events,
+        extraction_gate: ExtractionGate::default(),
+        extraction_trigger: Arc::new(Notify::new()),
+        mode: ApiMode::Desktop,
+        pairing: Some(pairing),
+    })
+    .expect("start desktop API");
+
+    DesktopFixture {
+        home,
+        handle,
+        token: exposed,
+    }
+}
+
+fn create_pair(base: &str, origin: &str) -> Value {
+    let response = agent()
+        .post(format!("{base}/api/v1/pair/requests"))
+        .header("Origin", origin)
+        .header("Content-Type", "application/json")
+        .send(json!({ "client_name": "lestuds for Chrome" }).to_string())
+        .expect("pair request");
+    assert_eq!(response.status().as_u16(), 200, "create pair request");
+    assert_cors(&response, origin);
+    read_json(response)
+}
+
+fn poll_pair(base: &str, origin: &str, id: &str) -> BodyResponse {
+    agent()
+        .get(format!("{base}/api/v1/pair/requests/{id}"))
+        .header("Origin", origin)
+        .call()
+        .expect("pair poll")
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn desktop_pairing_approval_delivers_the_same_token_and_capture_reaches_the_inbox() {
+    let fixture = start_desktop_fixture(Vec::new());
+    let base = fixture.base();
+
+    // The extension popup asks to connect; the app sees exactly one prompt.
+    let created = create_pair(&base, EXTENSION);
+    assert_eq!(created["status"], "pending");
+    let request_id = created["id"].as_str().expect("request id").to_owned();
+    let prompts = fixture.pairing().pending();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0].id, request_id);
+    assert_eq!(prompts[0].origin, EXTENSION);
+    assert_eq!(prompts[0].client_name, "lestuds for Chrome");
+
+    // The app's Allow action is this manager call.
+    block_on(
+        fixture
+            .pairing()
+            .approve(&request_id, OffsetDateTime::now_utc()),
+    )
+    .expect("approve pairing");
+
+    // Approved polling is idempotent: both polls carry the same token and api_url.
+    let first = poll_pair(&base, EXTENSION, &request_id);
+    assert_eq!(first.status().as_u16(), 200);
+    assert_cors(&first, EXTENSION);
+    let first_body = read_json(first);
+    assert_eq!(first_body["status"], "approved");
+    assert_eq!(first_body["token"], fixture.token);
+    assert_eq!(first_body["api_url"], base);
+
+    let second = poll_pair(&base, EXTENSION, &request_id);
+    assert_eq!(second.status().as_u16(), 200);
+    let second_body = read_json(second);
+    assert_eq!(
+        second_body, first_body,
+        "approved polls must not rotate values"
+    );
+
+    let token = first_body["token"].as_str().expect("delivered token");
+
+    // A capture from the extension Origin with the paired token and metadata.
+    let capture = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(
+            json!({
+                "url": "https://example.com/m3-video",
+                "title": "A Video About Capture",
+                "byline": "Ada Lovelace",
+                "site": "Example Journal",
+                "medium": "video",
+                "total_minutes": 13
+            })
+            .to_string(),
+        )
+        .expect("extension capture");
+    assert_eq!(capture.status().as_u16(), 201, "capture status");
+    assert_cors(&capture, EXTENSION);
+    let item = read_json(capture);
+    let item_id = item["id"].as_str().expect("item id").to_owned();
+    assert_eq!(item["title"], "A Video About Capture");
+    assert_eq!(item["byline"], "Ada Lovelace");
+    assert_eq!(item["site"], "Example Journal");
+    assert_eq!(item["medium"], "video");
+    assert_eq!(item["total_minutes"], 13);
+    assert_eq!(item["state"], "inbox");
+
+    // The inbox read the extension/app sees carries the same row and CORS grant.
+    let inbox = agent()
+        .get(format!("{base}/api/v1/items?state=inbox"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("inbox");
+    assert_eq!(inbox.status().as_u16(), 200);
+    assert_cors(&inbox, EXTENSION);
+    let page = read_json(inbox);
+    let ids: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items array")
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![item_id.as_str()],
+        "the capture must be in the inbox"
+    );
+
+    // Sections are readable with the extension Origin and token.
+    let sections = agent()
+        .get(format!("{base}/api/v1/sections"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("sections");
+    assert_eq!(sections.status().as_u16(), 200);
+    assert_cors(&sections, EXTENSION);
+    assert_eq!(read_json(sections), json!([]));
+
+    // A normal web page is rejected before auth and receives no CORS grant.
+    let web = agent()
+        .get(format!("{base}/api/v1/items"))
+        .header("Origin", WEB_ORIGIN)
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("web origin");
+    assert_eq!(web.status().as_u16(), 403);
+    assert!(
+        header(&web, "access-control-allow-origin").is_none(),
+        "a web origin must never get a CORS grant"
+    );
+    assert_eq!(error_code(&read_json(web)), "origin_not_allowed");
+
+    // The pair path preflight works for an unpaired extension origin.
+    let preflight = agent()
+        .options(format!("{base}/api/v1/pair/requests"))
+        .header("Origin", EXTENSION)
+        .header("Access-Control-Request-Method", "POST")
+        .header("Access-Control-Request-Headers", "content-type")
+        .call()
+        .expect("pair preflight");
+    assert_eq!(preflight.status().as_u16(), 204);
+    assert_cors(&preflight, EXTENSION);
+
+    // Rotation is the app's live path: the old token stops verifying at once.
+    let rotated = block_on(fixture.handle.rotate_token()).expect("rotate token");
+    let new_token = rotated.expose().to_owned();
+    assert_ne!(new_token, token, "rotation must mint a new token");
+
+    let old = agent()
+        .get(format!("{base}/api/v1/items"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("old token");
+    assert_eq!(old.status().as_u16(), 403, "the old token must be rejected");
+    assert_cors(&old, EXTENSION);
+    assert_eq!(error_code(&read_json(old)), "invalid_token");
+
+    let fresh = agent()
+        .get(format!("{base}/api/v1/items"))
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&new_token))
+        .call()
+        .expect("new token");
+    assert_eq!(fresh.status().as_u16(), 200, "the new token must work");
+    assert_cors(&fresh, EXTENSION);
+
+    let stored = Token::load_or_create(fixture.home.path()).expect("stored token");
+    assert_eq!(stored.expose(), new_token, "disk and live token agree");
+    let stored_config = Config::load(fixture.home.path()).expect("stored config");
+    assert!(
+        stored_config
+            .paired_origins
+            .iter()
+            .any(|origin| origin == EXTENSION),
+        "approval persists the paired origin across rotation"
+    );
+}
+
+#[test]
+fn extension_api_js_sections_and_save_receive_the_expected_cors_grant() {
+    let fixture = start_desktop_fixture(vec![EXTENSION.to_owned()]);
+    let base = fixture.base();
+
+    // api.js `sections()` sends Accept plus the bearer token; the browser attaches Origin.
+    let sections = agent()
+        .get(format!("{base}/api/v1/sections"))
+        .header("Accept", "application/json")
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .call()
+        .expect("sections as api.js");
+    assert_eq!(sections.status().as_u16(), 200);
+    assert_cors(&sections, EXTENSION);
+    assert_eq!(read_json(sections), json!([]));
+
+    // api.js `save()` sends the content-script metadata shape as JSON.
+    let payload = json!({
+        "url": "https://example.com/extension-contract",
+        "title": "Extension Contract",
+        "byline": "Grace Hopper",
+        "site": "Example Journal",
+        "medium": "video",
+        "total_minutes": 7
+    });
+    let saved = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Accept", "application/json")
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(payload.to_string())
+        .expect("save as api.js");
+    assert_eq!(saved.status().as_u16(), 201);
+    assert_cors(&saved, EXTENSION);
+    let item = read_json(saved);
+    let item_id = item["id"].as_str().expect("item id").to_owned();
+    assert_eq!(item["byline"], "Grace Hopper");
+    assert_eq!(item["total_minutes"], 7);
+
+    // The same save maps to api.js's `{kind:"duplicate", existingItemId}` branch.
+    let duplicate = agent()
+        .post(format!("{base}/api/v1/items"))
+        .header("Accept", "application/json")
+        .header("Origin", EXTENSION)
+        .header("Authorization", bearer(&fixture.token))
+        .header("Content-Type", "application/json")
+        .send(payload.to_string())
+        .expect("duplicate save");
+    assert_eq!(duplicate.status().as_u16(), 409);
+    assert_cors(&duplicate, EXTENSION);
+    let error = read_json(duplicate);
+    assert_eq!(error_code(&error), "duplicate");
+    assert_eq!(
+        error
+            .pointer("/error/details/existing_item_id")
+            .and_then(Value::as_str),
+        Some(item_id.as_str())
+    );
+}
+
+/// A loopback fixture site for the headless worker's network fetch.
+struct ArticleServer {
+    url: String,
+    server: Arc<tiny_http::Server>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl ArticleServer {
+    fn start() -> Self {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("article server"));
+        let url = format!("http://{}", server.server_addr());
+        let cloned = Arc::clone(&server);
+        let thread = thread::spawn(move || {
+            while let Ok(request) = cloned.recv() {
+                let content_type = tiny_http::Header::from_bytes(
+                    &b"Content-Type"[..],
+                    &b"text/html; charset=utf-8"[..],
+                )
+                .expect("content type");
+                let _ = request
+                    .respond(tiny_http::Response::from_string(ARTICLE).with_header(content_type));
+            }
+        });
+        Self {
+            url,
+            server,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for ArticleServer {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
+    listener.local_addr().expect("addr").port()
+}
+
+fn health(port: u16) -> bool {
+    agent()
+        .get(format!("http://127.0.0.1:{port}/api/v1/health"))
+        .call()
+        .is_ok_and(|response| response.status() == 200)
+}
+
+fn wait_for_health(port: u16, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if health(port) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    health(port)
+}
+
+fn spawn_serve(home: &Path, port: u16) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_lestuds"))
+        .args(["serve", "--port", &port.to_string()])
+        .env("LESTUDS_HOME", home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn serve")
+}
+
+fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            return Some(status);
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    None
+}
+
+fn stop_child(child: &mut Child, signal: &str) {
+    let pid = child.id().to_string();
+    Command::new("kill")
+        .args([signal, &pid])
+        .status()
+        .expect("send signal");
+    let Some(status) = wait_for_exit(child, Duration::from_secs(10)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("serve did not exit after {signal}");
+    };
+    assert!(status.success(), "serve must exit cleanly after {signal}");
+}
+
+fn cli(home: &Path) -> AssertCommand {
+    let mut command = AssertCommand::new(env!("CARGO_BIN_EXE_lestuds"));
+    command.env("LESTUDS_HOME", home);
+    command
+}
+
+fn prepare_home(port: u16) -> tempfile::TempDir {
+    let home = tempfile::tempdir().expect("tempdir");
+    Config {
+        port,
+        ..Config::default()
+    }
+    .save(home.path())
+    .expect("save config");
+    Token::load_or_create(home.path()).expect("token");
+    home
+}
+
+fn read_token(home: &Path) -> String {
+    fs::read_to_string(home.join("token"))
+        .expect("token file")
+        .trim()
+        .to_owned()
+}
+
+fn capture(port: u16, token: &str, url: &str) -> BodyResponse {
+    agent()
+        .post(format!("http://127.0.0.1:{port}/api/v1/items"))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "url": url, "title": "Served capture" }).to_string())
+        .expect("capture request")
+}
+
+fn item(port: u16, token: &str, id: &str) -> Value {
+    let response = agent()
+        .get(format!("http://127.0.0.1:{port}/api/v1/items/{id}"))
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("item request");
+    assert_eq!(response.status().as_u16(), 200);
+    read_json(response)
+}
+
+fn wait_for_extraction(port: u16, token: &str, id: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut latest = item(port, token, id);
+    while Instant::now() < deadline {
+        if latest["extraction_status"] == "ok" {
+            return latest;
+        }
+        thread::sleep(Duration::from_millis(50));
+        latest = item(port, token, id);
+    }
+    latest
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn serve_and_cli_prove_capture_extraction_duplicate_rotation_and_fallback() {
+    let article = ArticleServer::start();
+    let port = free_port();
+    let home = prepare_home(port);
+    let mut serve = spawn_serve(home.path(), port);
+    assert!(
+        wait_for_health(port, Duration::from_secs(10)),
+        "serve must answer /health"
+    );
+
+    let token = read_token(home.path());
+    let url = format!("{}/served", article.url);
+
+    // Capture over HTTP with the token file, then let the worker extract it.
+    let created = capture(port, &token, &url);
+    assert_eq!(created.status().as_u16(), 201);
+    let item = read_json(created);
+    let id = item["id"].as_str().expect("item id").to_owned();
+    assert_eq!(item["state"], "inbox");
+
+    let extracted = wait_for_extraction(port, &token, &id);
+    assert_eq!(
+        extracted["extraction_status"], "ok",
+        "the headless worker must extract the capture"
+    );
+    assert_eq!(
+        extracted["title"], "Served capture",
+        "an explicit capture title is preserved"
+    );
+    assert_eq!(extracted["site"], "127.0.0.1");
+
+    // `lestuds list` and `search` choose HTTP and read the server home.
+    let list = cli(home.path()).arg("list").output().expect("run list");
+    assert!(
+        list.status.success(),
+        "list stderr: {}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(stdout.contains("Served capture"), "stdout: {stdout}");
+    assert!(stdout.contains(&id[..8]), "stdout: {stdout}");
+    assert!(stdout.contains("inbox"), "stdout: {stdout}");
+
+    let search = cli(home.path())
+        .args(["search", "distinctive"])
+        .output()
+        .expect("run search");
+    assert!(
+        search.status.success(),
+        "search stderr: {}",
+        String::from_utf8_lossy(&search.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&search.stdout);
+    assert!(stdout.contains("Served capture"), "stdout: {stdout}");
+    assert!(stdout.contains("[distinctive]"), "stdout: {stdout}");
+
+    // Triage through the CLI, then read the lane back through HTTP.
+    let triaged = cli(home.path())
+        .args(["triage", &id, "--section", "Served Lane", "--est", "9"])
+        .output()
+        .expect("run triage");
+    assert!(
+        triaged.status.success(),
+        "triage stderr: {}",
+        String::from_utf8_lossy(&triaged.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&triaged.stdout);
+    assert!(stdout.contains("Served Lane"), "stdout: {stdout}");
+    assert!(stdout.contains("est 9m"), "stdout: {stdout}");
+
+    let queued = cli(home.path())
+        .args(["list", "--state", "queued", "--section", "Served Lane"])
+        .output()
+        .expect("run queued list");
+    assert!(
+        queued.status.success(),
+        "queued stderr: {}",
+        String::from_utf8_lossy(&queued.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&queued.stdout);
+    assert!(stdout.contains(&id[..8]), "stdout: {stdout}");
+    assert!(stdout.contains("9m"), "stdout: {stdout}");
+
+    // Stored content is readable after extraction.
+    let content = agent()
+        .get(format!("http://127.0.0.1:{port}/api/v1/items/{id}/content"))
+        .header("Authorization", bearer(&token))
+        .call()
+        .expect("content request");
+    assert_eq!(content.status().as_u16(), 200);
+    let content = read_json(content);
+    assert!(
+        content["html"]
+            .as_str()
+            .expect("html")
+            .contains("distinctive needle"),
+        "content: {content}"
+    );
+    assert!(content["text"]
+        .as_str()
+        .expect("text")
+        .contains("distinctive needle"));
+    assert!(
+        content["word_count"].as_u64().expect("word count") > 0,
+        "extracted text must have words"
+    );
+
+    // A duplicate never creates a second row and reports the existing id.
+    let duplicate = capture(port, &token, &url);
+    assert_eq!(duplicate.status().as_u16(), 409);
+    let duplicate = read_json(duplicate);
+    assert_eq!(error_code(&duplicate), "duplicate");
+    assert_eq!(
+        duplicate
+            .pointer("/error/details/existing_item_id")
+            .and_then(Value::as_str),
+        Some(id.as_str())
+    );
+
+    // A forced duplicate returns the same item rather than inserting.
+    let forced = agent()
+        .post(format!("http://127.0.0.1:{port}/api/v1/items?force=true"))
+        .header("Authorization", bearer(&token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "url": url, "title": "Served capture" }).to_string())
+        .expect("forced capture");
+    assert_eq!(forced.status().as_u16(), 200);
+    assert_eq!(read_json(forced)["id"], id);
+
+    // Rotation on disk takes effect on the next serve start: old 403, new 200.
+    stop_child(&mut serve, "-INT");
+    assert!(!health(port), "the listener must be closed before restart");
+    let old_token = token;
+    let rotated = Token::rotate(home.path()).expect("rotate token on disk");
+    let new_token = rotated.expose().to_owned();
+    assert_ne!(old_token, new_token);
+
+    let mut restarted = spawn_serve(home.path(), port);
+    assert!(
+        wait_for_health(port, Duration::from_secs(10)),
+        "restarted serve must answer /health"
+    );
+    let old = agent()
+        .get(format!("http://127.0.0.1:{port}/api/v1/items"))
+        .header("Authorization", bearer(&old_token))
+        .call()
+        .expect("old token after restart");
+    assert_eq!(old.status().as_u16(), 403, "the old token must be rejected");
+    let fresh = agent()
+        .get(format!("http://127.0.0.1:{port}/api/v1/items"))
+        .header("Authorization", bearer(&new_token))
+        .call()
+        .expect("new token after restart");
+    assert_eq!(fresh.status().as_u16(), 200, "the new token must work");
+
+    // Stopping the server makes the CLI fall back to direct SQLite.
+    stop_child(&mut restarted, "-TERM");
+    assert!(!health(port), "the listener must be closed after shutdown");
+    let fallback = cli(home.path()).arg("list").output().expect("run fallback");
+    assert!(
+        fallback.status.success(),
+        "fallback stderr: {}",
+        String::from_utf8_lossy(&fallback.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&fallback.stdout);
+    assert!(stdout.contains("Served capture"), "stdout: {stdout}");
+    assert!(stdout.contains(&id[..8]), "stdout: {stdout}");
+    assert!(
+        home.path().join("lestuds.db").exists(),
+        "the fallback reads the same server database"
+    );
+}
