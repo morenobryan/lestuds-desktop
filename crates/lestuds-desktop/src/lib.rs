@@ -12,11 +12,11 @@ pub mod settings;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use controller::{
-    focus_toggle_target, medium_label, ActionTicket, Controller, DetailField, DetailState,
-    DetailWrite, ExtractionTicket, FocusChange, KeyAction, KeyModifiers, ProgressWrite, Refresh,
-    ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate, SearchActivation,
-    SearchPalettePhase, SearchPaletteState, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SEARCH_DEBOUNCE, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
+    external_open_url, focus_toggle_target, medium_label, ActionTicket, Controller, DetailField,
+    DetailState, DetailWrite, ExtractionTicket, FocusChange, KeyAction, KeyModifiers,
+    ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate,
+    SearchActivation, SearchPalettePhase, SearchPaletteState, View, MAX_EXTRACTION_JOBS,
+    SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};

@@ -12,7 +12,6 @@ use lestuds_desktop::{medium_label, DetailField};
 
 use crate::{action_button, Shell};
 
-#[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let Some(detail) = shell.controller.detail() else {
         return div()
@@ -32,41 +31,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
 
     let item = &detail.item;
-    let section = detail
-        .section_name
-        .clone()
-        .unwrap_or_else(|| "—".to_owned());
-    let estimate = item
-        .est_minutes
-        .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
-    let state = state_label(item.state);
-    let progress = format!("{:.0}%", item.progress * 100.0);
-    let medium = medium_label(item.medium);
-
-    let mut actions = div().flex().flex_row().items_center().gap_2();
-    if item.url.is_some() {
-        actions = actions.child(action_button(
-            "Open externally",
-            "detail-open-external",
-            cx,
-            |this, cx| {
-                this.detail_open_external(cx);
-            },
-        ));
-    }
-    if matches!(item.medium, Medium::Video | Medium::Paper) {
-        actions = actions.child(action_button(
-            "Mark watched/read",
-            "detail-mark-consumed",
-            cx,
-            |this, cx| {
-                this.detail_mark_consumed_async(cx);
-            },
-        ));
-    }
-    actions = actions.child(action_button("Done", "detail-done", cx, |this, cx| {
-        this.complete_async(cx);
-    }));
+    let actions = actions_row(cx, item);
 
     let mut column = div()
         .id("detail-scroll")
@@ -76,92 +41,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .p_6()
         .flex_1()
         .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(action_button("← Bench", "detail-back", cx, |this, cx| {
-                    this.controller.close_detail();
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_xl().child(item.title.clone()))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x9a_9a9a))
-                                .child(format!(
-                                    "{medium} · {section} · {estimate} · {state} · priority {:.2} · {progress}",
-                                    item.priority
-                                )),
-                        ),
-                ),
-        )
+        .child(title_row(cx, detail))
         .child(actions);
 
-    match item.medium {
-        Medium::Video | Medium::Paper => {
-            column = column.child(field_card(
-                shell,
-                cx,
-                "Position",
-                DetailField::PositionHint,
-                &detail.position_input,
-                "Set a manual position hint (for example 12:30 or §3).",
-            ));
-        }
-        Medium::Book => {
-            let total = item
-                .total_pages
-                .map_or_else(|| "—".to_owned(), |total| total.to_string());
-            column = column.child(
-                card("Book progress").child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x9a_9a9a))
-                                .child(format!("{progress} read · total {total} pages")),
-                        )
-                        .child(editor_row(
-                            shell,
-                            cx,
-                            "Page",
-                            DetailField::Page,
-                            &detail.page_input,
-                            "Current page",
-                        ))
-                        .child(editor_row(
-                            shell,
-                            cx,
-                            "Total pages",
-                            DetailField::TotalPages,
-                            &detail.total_input,
-                            "Total pages",
-                        ))
-                        .child(save_button(shell, cx, "Save pages")),
-                ),
-            );
-        }
-        Medium::Project => {
-            column = column.child(field_card(
-                shell,
-                cx,
-                "Notes",
-                DetailField::Notes,
-                &detail.notes_input,
-                "Plain text notes for this project.",
-            ));
-        }
-        Medium::Article => {}
+    if let Some(card) = medium_card(shell, cx, detail) {
+        column = column.child(card);
     }
 
     if let Some(error) = &detail.error {
@@ -203,9 +87,145 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
 
     column
         .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
-            "o open externally · w watched/read · h hint · g pages · n notes · x done · Esc bench",
+            "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
         ))
         .into_any_element()
+}
+
+/// Back button, title and the one-line summary of the open item.
+fn title_row(cx: &Context<Shell>, detail: &lestuds_desktop::DetailState) -> impl IntoElement {
+    let item = &detail.item;
+    let section = detail
+        .section_name
+        .clone()
+        .unwrap_or_else(|| "—".to_owned());
+    let estimate = item
+        .est_minutes
+        .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
+    let state = state_label(item.state);
+    let progress = format!("{:.0}%", item.progress * 100.0);
+    let medium = medium_label(item.medium);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(action_button("← Bench", "detail-back", cx, |this, cx| {
+            this.controller.close_detail();
+            cx.notify();
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().text_xl().child(item.title.clone()))
+                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(format!(
+                    "{medium} · {section} · {estimate} · {state} · priority {:.2} · {progress}",
+                    item.priority
+                ))),
+        )
+}
+
+/// The open/mark/done button row.
+fn actions_row(cx: &Context<Shell>, item: &lestuds_core::Item) -> impl IntoElement {
+    let mut actions = div().flex().flex_row().items_center().gap_2();
+    if item.url.is_some() {
+        actions = actions.child(action_button(
+            "Open externally",
+            "detail-open-external",
+            cx,
+            |this, cx| {
+                this.detail_open_external(cx);
+            },
+        ));
+    }
+    if matches!(item.medium, Medium::Video | Medium::Paper) {
+        actions = actions.child(action_button(
+            "Mark watched/read",
+            "detail-mark-consumed",
+            cx,
+            |this, cx| {
+                this.detail_mark_consumed_async(cx);
+            },
+        ));
+    }
+    actions = actions.child(action_button("Done", "detail-done", cx, |this, cx| {
+        this.complete_async(cx);
+    }));
+    actions
+}
+
+/// The medium-specific editor card, if the medium has one.
+fn medium_card(
+    shell: &Shell,
+    cx: &Context<Shell>,
+    detail: &lestuds_desktop::DetailState,
+) -> Option<AnyElement> {
+    let item = &detail.item;
+    match item.medium {
+        Medium::Video | Medium::Paper => Some(
+            field_card(
+                shell,
+                cx,
+                "Position",
+                DetailField::PositionHint,
+                &detail.position_input,
+                "Set a manual position hint (for example 12:30 or §3).",
+            )
+            .into_any_element(),
+        ),
+        Medium::Book => {
+            let progress = format!("{:.0}%", item.progress * 100.0);
+            let total = item
+                .total_pages
+                .map_or_else(|| "—".to_owned(), |total| total.to_string());
+            Some(
+                card("Book progress")
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0x9a_9a9a))
+                                    .child(format!("{progress} read · total {total} pages")),
+                            )
+                            .child(editor_row(
+                                shell,
+                                cx,
+                                "Page",
+                                DetailField::Page,
+                                &detail.page_input,
+                                "Current page",
+                            ))
+                            .child(editor_row(
+                                shell,
+                                cx,
+                                "Total pages",
+                                DetailField::TotalPages,
+                                &detail.total_input,
+                                "Total pages",
+                            ))
+                            .child(save_button(shell, cx, "Save pages")),
+                    )
+                    .into_any_element(),
+            )
+        }
+        Medium::Project => Some(
+            field_card(
+                shell,
+                cx,
+                "Notes",
+                DetailField::Notes,
+                &detail.notes_input,
+                "Plain text notes for this project.",
+            )
+            .into_any_element(),
+        ),
+        Medium::Article => None,
+    }
 }
 
 fn field_card(

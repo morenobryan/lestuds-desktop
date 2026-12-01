@@ -3584,8 +3584,9 @@ fn a_stale_palette_triage_commit_restores_search_and_releases_the_guard() {
     assert_eq!(controller.view(), View::Inbox);
     assert!(controller.search_palette_open());
     assert_eq!(controller.search_palette().query, "rust");
-    assert_eq!(controller.search_palette().rows.len(), 1);
-    assert_eq!(controller.search_palette().selected, Some(capture.id));
+    // The write succeeded, so the triaged row is pruned from the restored palette.
+    assert!(controller.search_palette().rows.is_empty());
+    assert_eq!(controller.search_palette().selected, None);
 
     // The restored palette is still live: Enter and Esc both work.
     assert_eq!(
@@ -5003,6 +5004,25 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
     assert_eq!(controller.triage_batch(study.id, now).unwrap(), 2);
     assert_eq!(controller.inbox().len(), 1);
     assert_eq!(controller.inbox().first().map(|i| i.id), Some(inbox_a.id));
+    // The inbox keeps a selection: the remaining row, not nothing.
+    assert_eq!(controller.selected_inbox_id(), Some(inbox_a.id));
+    assert_eq!(controller.inbox_batch_count(), 0);
+    // Triaged rows land at the tail of their (unknown-estimate) group, in
+    // input order, after the known-estimate Study items.
+    assert_eq!(
+        lane_ids(&store),
+        vec![second.id, first.id, third.id, inbox_c.id, inbox_b.id]
+    );
+    let priorities: Vec<f64> = store
+        .lane_items(study.id)
+        .unwrap()
+        .iter()
+        .map(|item| item.priority)
+        .collect();
+    // Priority order is the store order: each estimate group is ascending and
+    // the second triaged row ranks after the first within the unknown group.
+    assert!(priorities[0] < priorities[1] && priorities[1] < priorities[2]);
+    assert!(priorities[3] < priorities[4]);
     for id in [inbox_c.id, inbox_b.id] {
         let stored = store.get_item(id).unwrap().expect("triaged item");
         assert_eq!(stored.section_id, Some(study.id));
@@ -5077,6 +5097,8 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
     assert_eq!(noted.state, ItemState::Queued);
 
     // 7. Complete the project with `x`.
+    let before = entry_ids(&controller);
+    let old_index = before.iter().position(|id| *id == project.id).unwrap();
     assert_eq!(
         press(&mut controller, "x", false),
         KeyAction::CompleteSelected
@@ -5086,6 +5108,15 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
         .unwrap();
     assert_eq!(controller.view(), View::Bench);
     assert!(controller.detail_item().is_none());
+    // The bench selects the successor: the row that took the project's place,
+    // or the preceding row when it was last.
+    let after = entry_ids(&controller);
+    let successor = after
+        .get(old_index)
+        .or_else(|| old_index.checked_sub(1).and_then(|i| after.get(i)))
+        .copied();
+    assert!(successor.is_some());
+    assert_eq!(controller.selected_bench_id(), successor);
     let done = store.get_item(project.id).unwrap().expect("project");
     assert_eq!(done.state, ItemState::Done);
     assert!(!entry_ids(&controller).contains(&project.id));
@@ -5101,4 +5132,329 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
         .unwrap()
         .iter()
         .any(|s| s.id == read.id && s.is_focus));
+}
+
+fn reader_over_palette_controller(
+    now: OffsetDateTime,
+) -> (tempfile::TempDir, Store, Controller, Item, Item, Item, Item) {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = article_queued_item("Rust Ownership", &lane, 9, 1.0, now);
+    let second = article_queued_item("Rust Lifetimes", &lane, 9, 2.0, now);
+    let book = queued_item("Rust Book", &lane, 240, 3.0, now);
+    let capture = inbox_item("Rust Inbox Item", "https://example.test/rust", now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+    store.insert_item(&book).unwrap();
+    store.insert_capture(&capture, false).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    controller.select_bench(first.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+    controller.record_scroll(0.4, now).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    (dir, store, controller, first, second, book, capture)
+}
+
+fn stored_progress(store: &Store, id: ItemId) -> f64 {
+    store.get_item(id).unwrap().expect("item").progress
+}
+
+#[test]
+fn palette_complete_on_the_open_reader_item_flushes_progress_and_closes_the_reader() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, first, ..) = reader_over_palette_controller(now);
+    controller.search_select(first.id);
+    assert_eq!(press_cmd(&mut controller, "x"), KeyAction::SearchComplete);
+    controller
+        .complete_search_selected(now + Duration::seconds(1))
+        .unwrap();
+
+    assert_ne!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), None);
+    assert!(controller.error().is_none());
+    let done = store.get_item(first.id).unwrap().expect("first");
+    assert_eq!(done.state, ItemState::Done);
+    assert!((done.progress - 0.4).abs() < 1e-9);
+}
+
+#[test]
+fn palette_enter_on_another_article_flushes_the_first_before_opening() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, first, second, ..) = reader_over_palette_controller(now);
+    controller.search_select(second.id);
+    controller
+        .activate_search_selected(now + Duration::seconds(1))
+        .unwrap();
+
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), Some(second.id));
+    assert!((stored_progress(&store, first.id) - 0.4).abs() < 1e-9);
+}
+
+#[test]
+fn palette_enter_on_a_detail_item_closes_the_reader_session() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, first, _second, book, _capture) =
+        reader_over_palette_controller(now);
+    controller.search_select(book.id);
+    controller
+        .activate_search_selected(now + Duration::seconds(1))
+        .unwrap();
+
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+    assert_eq!(controller.reader_id(), None);
+    assert!((stored_progress(&store, first.id) - 0.4).abs() < 1e-9);
+}
+
+#[test]
+fn palette_triage_over_the_reader_closes_the_reader_and_hands_back_its_write() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, first, _second, _book, capture) =
+        reader_over_palette_controller(now);
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+
+    assert_eq!(controller.view(), View::Inbox);
+    assert_eq!(controller.reader_id(), None);
+    let write = controller
+        .take_deferred_progress_write()
+        .expect("the reader's pending progress is handed to the shell");
+    assert_eq!(write.id, first.id);
+    let service = DesktopService::open(controller.home()).unwrap();
+    background::save_progress(&service, Some(write)).unwrap();
+    assert!((stored_progress(&store, first.id) - 0.4).abs() < 1e-9);
+    assert!(controller.take_deferred_progress_write().is_none());
+}
+
+#[test]
+fn a_rejected_palette_triage_leaves_the_reader_untouched() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, _store, mut controller, first, _second, book, _capture) =
+        reader_over_palette_controller(now);
+    controller.search_select(book.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(controller.reader_id(), Some(first.id));
+    assert!(controller.take_deferred_progress_write().is_none());
+    controller.close_search();
+    assert_eq!(controller.view(), View::Reader);
+}
+
+#[test]
+fn tab_switches_between_page_fields_so_a_book_without_a_total_can_save_both() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, book, _other) = detail_book_controller(now);
+    controller.open_detail(book.id, now).unwrap();
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::Page));
+    for key in ["5", "0"] {
+        press(&mut controller, key, false);
+    }
+    assert_eq!(press(&mut controller, "tab", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::TotalPages));
+    for key in ["2", "0", "0"] {
+        press(&mut controller, key, false);
+    }
+    // The shell may deliver Tab as a literal tab character.
+    assert_eq!(press(&mut controller, "\t", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::Page));
+    assert_eq!(
+        controller.detail().map(|detail| detail.page_input.clone()),
+        Some("50".to_owned())
+    );
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SaveDetailField
+    );
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+    let saved = store.get_item(book.id).unwrap().expect("book");
+    assert_eq!(saved.total_pages, Some(200));
+    assert_eq!(saved.position_hint.as_deref(), Some("p. 50 / 200"));
+    assert!((saved.progress - 0.25).abs() < 1e-9);
+}
+
+#[test]
+fn tab_is_inert_for_a_single_field_editor() {
+    let now = OffsetDateTime::now_utc();
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Mixed", 0);
+    store.insert_section(&lane).unwrap();
+    let project = queued_medium_item("A Project", Medium::Project, None, &lane, 30, 1.0, now);
+    store.insert_item(&project).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    controller.open_detail(project.id, now).unwrap();
+    press(&mut controller, "n", false);
+    press(&mut controller, "a", false);
+    press(&mut controller, "tab", false);
+    assert_eq!(controller.detail_active(), Some(DetailField::Notes));
+    assert_eq!(
+        controller.detail().map(|detail| detail.notes_input.clone()),
+        Some("a".to_owned())
+    );
+}
+
+#[test]
+fn only_a_reading_item_reorder_failure_says_it_is_pinned() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+
+    let ticket = controller.begin_action();
+    let reading = DesktopError::Store(StoreError::ReorderNotAllowed(ItemState::Reading));
+    assert!(controller.report_move_error(ticket, &reading));
+    assert_eq!(controller.notice(), Some("Reading items are pinned."));
+    assert!(controller.error().is_none());
+
+    let ticket = controller.begin_action();
+    let done = DesktopError::Store(StoreError::ReorderNotAllowed(ItemState::Done));
+    assert!(controller.report_move_error(ticket, &done));
+    assert_eq!(
+        controller.notice(),
+        Some("Only queued items can be reordered.")
+    );
+    assert!(controller.error().is_none());
+}
+
+#[test]
+fn a_stale_palette_triage_commit_prunes_the_triaged_row_from_the_restored_state() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    let other = inbox_item(
+        "Rust Other",
+        "https://example.test/other",
+        now + Duration::seconds(1),
+    );
+    store.insert_capture(&capture, false).unwrap();
+    store.insert_capture(&other, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    press(&mut controller, "enter", false);
+    assert!(controller.palette_triage_submitting());
+
+    let stale = controller.begin_action();
+    let _newer = controller.begin_action();
+    let refresh = Refresh {
+        bench: controller.bench().clone(),
+        inbox: controller.inbox().to_vec(),
+        sections: controller.sections().to_vec(),
+        inbox_extraction: std::collections::HashMap::new(),
+        reviews: controller.review().queue.clone(),
+    };
+    let generation = controller.lane_picker_generation();
+    assert!(!controller.apply_triage_many_commit(
+        stale,
+        refresh,
+        &[capture.id],
+        Some(capture.id),
+        Some(0),
+        generation,
+    ));
+
+    assert!(!controller.inbox_batch_contains(capture.id));
+    assert!(controller.inbox().iter().all(|item| item.id != capture.id));
+    assert_ne!(controller.selected_id(), Some(capture.id));
+    assert!(controller.search_palette_open());
+    assert!(controller
+        .search_palette()
+        .rows
+        .iter()
+        .all(|row| row.item_id != capture.id));
+    assert_ne!(controller.search_palette().selected, Some(capture.id));
+    assert_eq!(
+        controller.search_palette().notice.as_deref(),
+        Some("Triaged; refreshing.")
+    );
+}
+
+#[test]
+fn external_open_accepts_only_http_and_https_links() {
+    use lestuds_desktop::external_open_url;
+    assert_eq!(
+        external_open_url("https://example.test/a?b=1"),
+        Ok("https://example.test/a?b=1")
+    );
+    assert_eq!(
+        external_open_url("  HTTP://Example.test/x  "),
+        Ok("HTTP://Example.test/x")
+    );
+    for refused in [
+        "",
+        "http://",
+        "https://",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "ftp://example.test/a",
+        "-a Calculator",
+        "example.test/a",
+        "https://exa mple.test",
+        "https://example.test/\nfile:///etc/passwd",
+        "x-apple.systempreferences:",
+    ] {
+        assert!(external_open_url(refused).is_err(), "{refused:?}");
+    }
+}
+
+#[test]
+fn the_detail_external_target_is_the_validated_url_and_absent_without_one() {
+    let now = OffsetDateTime::now_utc();
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Watch", 0);
+    store.insert_section(&lane).unwrap();
+    // The store already refuses non-web schemes at insert; the shell guard is
+    // defence in depth over `external_open_url`, covered above.
+    let linked = queued_medium_item(
+        "Web Talk",
+        Medium::Video,
+        Some("https://example.test/talk"),
+        &lane,
+        30,
+        1.0,
+        now,
+    );
+    let book = queued_medium_item("A Book", Medium::Book, None, &lane, 30, 2.0, now);
+    store.insert_item(&linked).unwrap();
+    store.insert_item(&book).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+
+    controller.open_detail(linked.id, now).unwrap();
+    assert_eq!(
+        controller.detail_external_target().as_deref(),
+        Some("https://example.test/talk")
+    );
+    controller.open_detail(book.id, now).unwrap();
+    assert_eq!(controller.detail_external_target(), None);
+    assert_eq!(controller.notice(), None);
 }

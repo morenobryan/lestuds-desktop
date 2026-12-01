@@ -672,6 +672,8 @@ pub struct Controller {
     action_commit_generation: u64,
     extraction_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
+    /// A reader-close write produced inside a key handler, for the shell to run.
+    deferred_progress_write: Option<ProgressWrite>,
     review: ReviewState,
     review_in_flight: Option<ReviewTicket>,
     run_trigger: Option<RunTrigger>,
@@ -743,6 +745,7 @@ impl Controller {
             action_commit_generation: 0,
             extraction_generation: 0,
             retired_progress: None,
+            deferred_progress_write: None,
             review: ReviewState::default(),
             review_in_flight: None,
             run_trigger: None,
@@ -910,6 +913,21 @@ impl Controller {
         self.detail
             .as_ref()
             .and_then(|detail| detail.item.url.as_deref())
+    }
+
+    /// The validated URL for the external-open action.
+    ///
+    /// Anything that is not an `http` or `https` link records a notice and
+    /// returns `None`, so the shell never hands another scheme to `open`.
+    pub fn detail_external_target(&mut self) -> Option<String> {
+        let url = self.detail_url()?;
+        match external_open_url(url) {
+            Ok(url) => Some(url.to_owned()),
+            Err(notice) => {
+                self.notice = Some(notice.to_owned());
+                None
+            }
+        }
     }
 
     /// The reader body text size.
@@ -1740,8 +1758,13 @@ impl Controller {
         if !self.action_is_current(ticket) {
             return false;
         }
-        if matches!(error, DesktopError::Store(StoreError::ReorderNotAllowed(_))) {
-            self.notice = Some("Reading items are pinned.".to_owned());
+        if let DesktopError::Store(StoreError::ReorderNotAllowed(state)) = error {
+            let text = if *state == ItemState::Reading {
+                "Reading items are pinned."
+            } else {
+                "Only queued items can be reordered."
+            };
+            self.notice = Some(text.to_owned());
             self.error = None;
         } else {
             self.report_error(error);
@@ -2020,9 +2043,11 @@ impl Controller {
         let selection_at_commit = self.inbox_selection;
         if !self.apply_action_refresh(ticket, refresh) {
             if let Some(id) = self.owns_palette_triage(Some(ticket), committed) {
-                self.abort_palette_triage(Some(
-                    "The triage write was superseded. Search restored.".to_owned(),
-                ));
+                // The store write succeeded; only the snapshot is stale. Drop
+                // the filed rows from everything the restore would bring back
+                // and let the shell request a normal refresh.
+                self.prune_committed_from_palette_triage(committed);
+                self.abort_palette_triage(Some("Triaged; refreshing.".to_owned()));
                 self.release_palette_triage_guard_for(id);
             }
             return false;
@@ -2310,6 +2335,19 @@ impl Controller {
             "escape" | "Escape" => {
                 detail.active = None;
                 detail.error = None;
+                KeyAction::None
+            }
+            "tab" | "Tab" | "\t" => {
+                // Page and total are one write, so Tab walks between them
+                // keeping what was typed; other fields have nothing to tab to.
+                let other = match field {
+                    DetailField::Page => Some(DetailField::TotalPages),
+                    DetailField::TotalPages => Some(DetailField::Page),
+                    DetailField::PositionHint | DetailField::Notes => None,
+                };
+                if let Some(other) = other {
+                    self.detail_begin_edit(other);
+                }
                 KeyAction::None
             }
             "backspace" | "Backspace" => {
@@ -2721,6 +2759,50 @@ impl Controller {
     #[must_use]
     pub fn begin_close_reader(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
         self.begin_close_reader_to(View::Bench, now)
+    }
+
+    /// Close the reader session underneath the palette, if there is one.
+    ///
+    /// Every palette action that leaves or changes the open article goes
+    /// through here, exactly as `Cmd+K` leaves the reader through the normal
+    /// close path: pending progress is returned as a write for a background
+    /// task and the reader state is dropped. A palette that was opened over the
+    /// reader now restores the bench on Esc, because there is no reader left.
+    #[must_use]
+    pub fn close_reader_for_palette(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
+        self.reader.as_ref()?;
+        let write = self.begin_close_reader_to(View::Bench, now);
+        if self.palette.previous_view == Some(View::Reader) {
+            self.palette.previous_view = Some(View::Bench);
+        }
+        write
+    }
+
+    /// Close the reader session only when `id` is the article it shows.
+    #[must_use]
+    pub fn close_reader_for_palette_item(
+        &mut self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Option<ProgressWrite> {
+        if self.reader_id() == Some(id) {
+            self.close_reader_for_palette(now)
+        } else {
+            None
+        }
+    }
+
+    /// Take the reader-close write a key handler could not return directly.
+    #[must_use]
+    pub const fn take_deferred_progress_write(&mut self) -> Option<ProgressWrite> {
+        self.deferred_progress_write.take()
+    }
+
+    /// Persist a palette-close write on the synchronous controller path.
+    fn save_palette_close_write(&mut self, write: Option<ProgressWrite>) {
+        if let Err(error) = background::save_progress(&self.service, write) {
+            self.report_error(&error);
+        }
     }
 
     /// Mark the selected bench or reader item done.
@@ -3179,7 +3261,12 @@ impl Controller {
     /// Returns the same errors as [`DesktopService::open_article`],
     /// [`Controller::open_detail`], or a refresh error.
     pub fn activate_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
-        match self.prepare_search_activation() {
+        let activation = self.prepare_search_activation();
+        if activation.is_some() {
+            let write = self.close_reader_for_palette(now);
+            self.save_palette_close_write(write);
+        }
+        match activation {
             None => Ok(()),
             Some(SearchActivation::Detail(id)) => self.open_detail(id, now),
             Some(SearchActivation::Reader(id)) => {
@@ -3226,6 +3313,12 @@ impl Controller {
         if !self.begin_item_action(id) {
             self.palette.notice = Some("That item is already being changed.".to_owned());
             return false;
+        }
+        // The reader session cannot survive a trip to the inbox; its pending
+        // progress is handed to the shell and the saved palette returns to the
+        // bench rather than a reader that no longer exists.
+        if let Some(write) = self.close_reader_for_palette(OffsetDateTime::now_utc()) {
+            self.deferred_progress_write = Some(write);
         }
         let saved = PaletteTriage {
             id,
@@ -3428,6 +3521,29 @@ impl Controller {
         true
     }
 
+    /// Remove rows a successful but stale triage already filed.
+    fn prune_committed_from_palette_triage(&mut self, committed: &[ItemId]) {
+        self.inbox.retain(|item| !committed.contains(&item.id));
+        self.inbox_selection = self
+            .inbox_selection
+            .filter(|selected| !committed.contains(selected));
+        let Some(pending) = self.palette_triage.as_mut() else {
+            return;
+        };
+        pending.batch.retain(|id| !committed.contains(id));
+        pending.selection = pending
+            .selection
+            .filter(|selected| !committed.contains(selected));
+        let palette = &mut pending.palette;
+        palette.rows.retain(|row| !committed.contains(&row.item_id));
+        if palette
+            .selected
+            .is_some_and(|selected| committed.contains(&selected))
+        {
+            palette.selected = palette.rows.first().map(|row| row.item_id);
+        }
+    }
+
     fn restore_palette_batch(&mut self, pending: &PaletteTriage) {
         self.inbox_batch.clone_from(&pending.batch);
         self.prune_inbox_batch();
@@ -3453,7 +3569,8 @@ impl Controller {
             return Ok(());
         }
         let old_index = self.bench_index(id);
-        let result = background::complete(&self.service, id, None, &self.moment, now);
+        let write = self.close_reader_for_palette_item(id, now);
+        let result = background::complete(&self.service, id, write, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok(refresh) => {
@@ -4852,6 +4969,26 @@ pub fn focus_toggle_target(current: Option<SectionId>, target: SectionId) -> Opt
 }
 
 /// Map the key characters GPUI reports for control keys onto action names.
+/// Accept only `http` and `https` links for the system opener.
+///
+/// # Errors
+///
+/// Returns a user-facing notice for any other scheme, a missing host,
+/// whitespace or control characters.
+pub fn external_open_url(url: &str) -> Result<&str, &'static str> {
+    const REFUSED: &str = "Only http and https links can be opened externally.";
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .ok_or(REFUSED)?;
+    if rest.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(REFUSED);
+    }
+    Ok(url)
+}
+
 fn normalized_key(key: &str) -> &str {
     match key {
         "\n" | "\r" => "enter",

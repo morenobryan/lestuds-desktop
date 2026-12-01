@@ -1281,7 +1281,7 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((refresh, generation, old_index)) => {
-                        this.controller.apply_triage_many_commit(
+                        let applied = this.controller.apply_triage_many_commit(
                             generation,
                             refresh,
                             &committed,
@@ -1289,6 +1289,11 @@ impl Shell {
                             old_index,
                             request_picker_generation,
                         );
+                        if !applied {
+                            // The write landed but a newer action superseded
+                            // this snapshot; reload the normal collections.
+                            this.refresh_async(cx);
+                        }
                     }
                     Err(error) => {
                         this.controller
@@ -1476,16 +1481,42 @@ impl Shell {
     }
 
     /// Open the detail item's URL in the system browser or PDF viewer.
+    ///
+    /// Only `http`/`https` links are opened. The opener runs on the background
+    /// executor and is waited on there, so the child is reaped and the UI
+    /// thread never blocks on a process.
     pub(crate) fn detail_open_external(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.controller.detail_url().map(str::to_owned) else {
+        let Some(url) = self.controller.detail_external_target() else {
+            cx.notify();
             return;
         };
-        match std::process::Command::new("open").arg(&url).spawn() {
-            Ok(_) => self.controller.clear_error(),
-            Err(error) => self
-                .controller
-                .report_message_error(format!("Could not open externally: {error}")),
-        }
+        let task = cx.background_executor().spawn(async move {
+            std::process::Command::new("open")
+                .arg(&url)
+                .status()
+                .map_err(|error| error.to_string())
+                .and_then(|status| {
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!("open exited with {status}"))
+                    }
+                })
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.controller.clear_error(),
+                    Err(error) => this
+                        .controller
+                        .report_message_error(format!("Could not open externally: {error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1553,6 +1584,15 @@ impl Shell {
         match self.controller.prepare_search_activation() {
             None => {}
             Some(SearchActivation::Detail(id)) => {
+                // Leaving the reader for a detail screen goes through the
+                // normal close path so its progress is not lost.
+                self.record_scroll_now();
+                let write = self
+                    .controller
+                    .close_reader_for_palette(OffsetDateTime::now_utc());
+                if let Some(write) = write {
+                    self.flush_progress_async(write, cx);
+                }
                 self.controller.dismiss_search();
                 self.restore_for = None;
                 self.open_detail_async(id, cx);
@@ -1566,8 +1606,11 @@ impl Shell {
                 let home = self.controller.home().to_path_buf();
                 let moment = self.controller.moment();
                 let now = OffsetDateTime::now_utc();
+                self.record_scroll_now();
+                let write = self.controller.close_reader_for_palette(now);
                 let task = cx.background_executor().spawn(async move {
                     let service = DesktopService::open(&home)?;
+                    background::save_progress(&service, write)?;
                     background::open(&service, id, &moment, now)
                         .map(|(snapshot, refresh)| (snapshot, refresh, generation))
                 });
@@ -1617,9 +1660,11 @@ impl Shell {
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        self.record_scroll_now();
+        let write = self.controller.close_reader_for_palette_item(id, now);
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            background::complete(&service, id, None, &moment, now)
+            background::complete(&service, id, write, &moment, now)
                 .map(|refresh| (refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
@@ -2015,9 +2060,13 @@ impl Shell {
                 alt: event.keystroke.modifiers.alt,
                 shift: event.keystroke.modifiers.shift,
             };
+            self.record_scroll_now();
             let action = self
                 .controller
                 .handle_key(&key, false, modifiers, event.is_held);
+            if let Some(write) = self.controller.take_deferred_progress_write() {
+                self.flush_progress_async(write, cx);
+            }
             self.dispatch_key(action, window, cx);
             cx.notify();
             return;

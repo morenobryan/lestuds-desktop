@@ -87,8 +87,9 @@ of matches or showing results, and repeats notices and errors inside the card.
 bench; pressing it again clears the focus. Settings has a **Section focus** card
 with the same star control per lane. Exactly one lane can be the focus.
 
-`Shift+J` / `Shift+K` move the selected queued item down or up within its lane
-and rewrite that lane's priorities. Items you are already reading are pinned at
+`Shift+J` / `Shift+K` move the selected queued item down or up within its lane.
+Only the moved item is written: it takes a fractional priority between its new
+neighbours, so the other items keep theirs. Items you are already reading are pinned at
 the top and cannot be reordered, and a move never crosses the boundary between
 items with a known and an unknown estimate. At a lane edge or boundary you get a
 notice instead of an error.
@@ -107,14 +108,17 @@ reader. Its keys are:
 |---|---|
 | `o` | Open the item's URL in the system browser (when it has one) |
 | `w` | Mark a video or paper watched/read (video and paper only) |
-| `h` | Edit the position hint, for example `12:30` or `§3` |
-| `g` | Edit the current page of a book (click the total-pages field to change the total) |
-| `n` | Edit notes (a blank note clears them) |
+| `h` | Edit the position hint, for example `12:30` or `§3` (video and paper only) |
+| `g` | Edit a book's current page; `Tab` switches between the page and total-pages fields (book only) |
+| `n` | Edit notes; a blank note clears them (project only) |
 | `x` | Mark the item done and return to the bench |
 | `Esc` | Back to the bench (or cancel the field being edited) |
 
 While a field is being edited it owns the keyboard, so `x` types an `x`. `Enter`
-saves; `Esc` discards. Writes run in the background.
+saves; `Esc` discards. In a book's page editor `Tab` moves between the page and
+total-pages fields keeping what you typed, and `Enter` saves both together, so a
+book with no total yet can be set to, say, 50 of 200 entirely from the keyboard.
+Writes run in the background.
 
 Settings → **Reader** sets the text size (S / M / L) and line width (Narrow /
 Medium / Wide); both apply immediately and persist across items and restarts. In
