@@ -184,6 +184,21 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
     )
 }
 
+fn call_without_arguments(id: u64, name: &str) -> Value {
+    request(id, "tools/call", json!({"name": name}))
+}
+
+fn tool_definition(response: &Value, name: &str) -> Value {
+    response
+        .pointer("/result/tools")
+        .and_then(Value::as_array)
+        .expect("tools array")
+        .iter()
+        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+        .unwrap_or_else(|| panic!("tool {name} is advertised"))
+        .clone()
+}
+
 fn serve_input(allow_review_actions: bool, base: &str, token: &Token, input: &str) -> Vec<Value> {
     let registry = ToolRegistry::new(ApiClient::new(base, token.clone()), allow_review_actions);
     let server = McpServer::new(registry);
@@ -588,6 +603,8 @@ fn review_action_tools_post_the_expected_requests_when_enabled() {
         MockResponse::empty(204),
     ]);
 
+    let suggestion_id = "44444444-4444-4444-8444-444444444444";
+    let verdict_id = "55555555-5555-4555-8555-555555555555";
     let responses = serve_lines(
         true,
         &mock.base,
@@ -596,29 +613,38 @@ fn review_action_tools_post_the_expected_requests_when_enabled() {
             call(
                 1,
                 "accept_suggestion",
-                json!({"suggestion_id": "suggestion-1"}),
+                json!({"suggestion_id": suggestion_id}),
             ),
             call(
                 2,
                 "accept_verdict",
-                json!({"verdict_id": "verdict-1", "confirm": true}),
+                json!({"verdict_id": verdict_id, "confirm": true}),
             ),
-            call(3, "dismiss_verdict", json!({"verdict_id": "verdict-1"})),
+            call(3, "dismiss_verdict", json!({"verdict_id": verdict_id})),
         ],
     );
     let records = mock.finish();
 
     assert_eq!(responses.len(), 3);
     assert_eq!(records[0].method, "POST");
-    assert_eq!(records[0].url, "/api/v1/suggestions/suggestion-1/accept");
+    assert_eq!(
+        records[0].url,
+        format!("/api/v1/suggestions/{suggestion_id}/accept")
+    );
     assert_eq!(records[1].method, "POST");
-    assert_eq!(records[1].url, "/api/v1/verdicts/verdict-1/accept");
+    assert_eq!(
+        records[1].url,
+        format!("/api/v1/verdicts/{verdict_id}/accept")
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&records[1].body).expect("accept body"),
         json!({"confirm": true})
     );
     assert_eq!(records[2].method, "POST");
-    assert_eq!(records[2].url, "/api/v1/verdicts/verdict-1/dismiss");
+    assert_eq!(
+        records[2].url,
+        format!("/api/v1/verdicts/{verdict_id}/dismiss")
+    );
     assert_bearer(&records[0], &token);
     assert_bearer(&records[1], &token);
     assert_bearer(&records[2], &token);
@@ -731,6 +757,11 @@ fn binary_reads_config_and_token_from_the_lestuds_home() {
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_lestuds-mcp"))
         .env("LESTUDS_HOME", home.path())
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env("NO_PROXY", "")
+        .env("no_proxy", "")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -782,4 +813,322 @@ fn binary_reads_config_and_token_from_the_lestuds_home() {
     assert_bearer(&records[0], &token);
     assert!(!stdout.contains(token.expose()));
     assert!(!stderr.contains(token.expose()));
+}
+
+#[test]
+fn tools_call_defaults_absent_or_null_arguments_to_an_empty_object() {
+    let token = test_token();
+    let queue = json!({"suggestions": [], "verdicts": []});
+    let sections = json!([{"id": "section-1", "name": "AI"}]);
+    let mock = MockApi::start(vec![
+        MockResponse::json(200, queue.clone()),
+        MockResponse::json(200, sections.clone()),
+    ]);
+
+    let responses = serve_lines(
+        false,
+        &mock.base,
+        &token,
+        &[
+            call_without_arguments(1, "list_review_queue"),
+            request(
+                2,
+                "tools/call",
+                json!({"name": "list_sections", "arguments": null}),
+            ),
+        ],
+    );
+    let records = mock.finish();
+
+    assert_eq!(responses.len(), 2);
+    assert_eq!(responses[0]["result"]["isError"], false);
+    assert_eq!(responses[1]["result"]["isError"], false);
+    assert_eq!(json_content(&responses[0]), queue);
+    assert_eq!(json_content(&responses[1]), sections);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].url, "/api/v1/reviews");
+    assert_eq!(records[1].url, "/api/v1/sections");
+}
+
+#[test]
+fn review_actions_are_refused_at_call_time_when_the_flag_is_off() {
+    let token = test_token();
+    let suggestion_id = "44444444-4444-4444-8444-444444444444";
+    let verdict_id = "55555555-5555-4555-8555-555555555555";
+    let responses = serve_lines(
+        false,
+        "http://127.0.0.1:1",
+        &token,
+        &[
+            call(
+                1,
+                "accept_suggestion",
+                json!({"suggestion_id": suggestion_id}),
+            ),
+            call(2, "accept_verdict", json!({"verdict_id": verdict_id})),
+            call(3, "dismiss_verdict", json!({"verdict_id": verdict_id})),
+        ],
+    );
+
+    assert_eq!(responses.len(), 3);
+    for response in &responses {
+        assert!(
+            response.pointer("/result").is_none(),
+            "a disabled tool must not produce a tool result: {response}"
+        );
+        assert_eq!(response.pointer("/error/code"), Some(&json!(-32602)));
+        let message = response
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .expect("error message");
+        assert!(message.contains("unknown tool"), "message was {message}");
+    }
+}
+
+#[test]
+fn default_config_advertises_exactly_seven_tools() {
+    let home = tempfile::tempdir().expect("home");
+    Token::load_or_create(home.path()).expect("token");
+    Config::default().save(home.path()).expect("config");
+
+    let mut input = String::new();
+    input.push_str(&request(1, "tools/list", json!({})).to_string());
+    input.push('\n');
+    let mut output = Vec::new();
+    lestuds_mcp::serve_home_with(home.path(), input.as_bytes(), &mut output).expect("serve");
+    let responses = String::from_utf8(output)
+        .expect("utf-8 output")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("JSON-RPC line"))
+        .collect::<Vec<_>>();
+
+    assert_eq!(responses.len(), 1);
+    let names = tool_names(&responses[0]);
+    assert_eq!(names.len(), 7);
+    assert_eq!(names, DEFAULT_TOOLS);
+}
+
+#[test]
+fn submit_audit_schema_declares_type_required_fields_and_enums() {
+    let token = test_token();
+    let responses = serve_lines(
+        false,
+        "http://127.0.0.1:1",
+        &token,
+        &[request(1, "tools/list", json!({}))],
+    );
+    let tool = tool_definition(&responses[0], "submit_audit");
+    let schema = &tool["inputSchema"];
+
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"], json!(["run_id", "verdicts"]));
+    let verdicts = &schema["properties"]["verdicts"];
+    assert_eq!(verdicts["type"], "array");
+    assert_eq!(verdicts["maxItems"], 100);
+    let verdict = &verdicts["items"];
+    assert_eq!(
+        verdict["required"],
+        json!(["item_id", "grade", "reason", "proposed_action"])
+    );
+    assert_eq!(
+        verdict["properties"]["grade"]["enum"],
+        json!(["fresh", "dated", "superseded", "broken"])
+    );
+    assert_eq!(
+        verdict["properties"]["proposed_action"]["enum"],
+        json!(["none", "archive", "delete", "replace"])
+    );
+    assert_eq!(verdict["then"]["required"], json!(["replacement_url"]));
+}
+
+#[test]
+fn optional_fields_accept_explicit_null_and_are_omitted() {
+    let token = test_token();
+    let stored = json!({"id": "item-1", "title": "Rust ownership", "state": "queued"});
+    let search = json!({"items": [], "next": null});
+    let queue = json!({"suggestions": [], "verdicts": []});
+    let mock = MockApi::start(vec![
+        MockResponse::json(201, stored.clone()),
+        MockResponse::json(200, search.clone()),
+        MockResponse::json(200, queue.clone()),
+    ]);
+
+    let responses = serve_lines(
+        false,
+        &mock.base,
+        &token,
+        &[
+            call(
+                1,
+                "add_item",
+                json!({
+                    "url": "https://example.com/rust",
+                    "title": null,
+                    "byline": null,
+                    "site": null,
+                    "medium": null,
+                    "est_minutes": null,
+                    "total_minutes": null,
+                    "section_id": null,
+                    "section_name": null,
+                }),
+            ),
+            call(2, "search_items", json!({"query": "rust", "limit": null})),
+            call(3, "list_review_queue", json!({"status": null})),
+        ],
+    );
+    let records = mock.finish();
+
+    assert_eq!(json_content(&responses[0]), stored);
+    assert_eq!(json_content(&responses[1]), search);
+    assert_eq!(json_content(&responses[2]), queue);
+    assert_eq!(records[0].url, "/api/v1/items");
+    assert_eq!(
+        serde_json::from_str::<Value>(&records[0].body).expect("body"),
+        json!({"url": "https://example.com/rust"})
+    );
+    assert_eq!(records[1].url, "/api/v1/items?q=rust");
+    assert_eq!(records[2].url, "/api/v1/reviews");
+}
+
+#[test]
+fn uuid_only_identifiers_must_be_canonical_uuids() {
+    let token = test_token();
+    let item = json!({
+        "url": "https://example.com/new",
+        "title": "New",
+        "medium": "article",
+        "rationale": "Worth reading",
+    });
+    let responses = serve_lines(
+        true,
+        "http://127.0.0.1:1",
+        &token,
+        &[
+            call(
+                1,
+                "submit_suggestions",
+                json!({"section_id": "section-1", "items": [item]}),
+            ),
+            call(2, "accept_verdict", json!({"verdict_id": "verdict-1"})),
+            call(
+                3,
+                "submit_audit",
+                json!({
+                    "run_id": "11111111-1111-4111-8111-111111111111",
+                    "verdicts": [{
+                        "item_id": "item-1",
+                        "grade": "dated",
+                        "reason": "Moved on",
+                        "proposed_action": "archive",
+                    }],
+                }),
+            ),
+        ],
+    );
+
+    assert_eq!(responses.len(), 3);
+    for (response, field) in responses
+        .iter()
+        .zip(["section_id", "verdict_id", "item_id"])
+    {
+        assert_eq!(response.pointer("/error/code"), Some(&json!(-32602)));
+        let message = response
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .expect("error message");
+        assert!(
+            message.contains(field) && message.contains("UUID"),
+            "expected a UUID error for {field}, got {message}"
+        );
+    }
+}
+
+#[test]
+fn unknown_top_level_fields_are_rejected() {
+    let token = test_token();
+    let responses = serve_lines(
+        false,
+        "http://127.0.0.1:1",
+        &token,
+        &[
+            call(1, "list_sections", json!({"extra": true})),
+            call(
+                2,
+                "add_item",
+                json!({"url": "https://example.com", "bogus": 1}),
+            ),
+        ],
+    );
+
+    assert_eq!(responses.len(), 2);
+    for response in &responses {
+        assert_eq!(response.pointer("/error/code"), Some(&json!(-32602)));
+        let message = response
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .expect("error message");
+        assert!(message.contains("unknown field"), "message was {message}");
+    }
+}
+
+#[test]
+fn non_scalar_json_rpc_ids_are_invalid_requests() {
+    let token = test_token();
+    let input = format!(
+        "{}\n{}\n",
+        json!({"jsonrpc": "2.0", "id": {"nested": 1}, "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": [1], "method": "ping"}),
+    );
+    let responses = serve_input(false, "http://127.0.0.1:1", &token, &input);
+
+    assert_eq!(responses.len(), 2);
+    for response in &responses {
+        assert_eq!(response.pointer("/error/code"), Some(&json!(-32600)));
+        assert_eq!(response["id"], Value::Null);
+    }
+}
+
+#[test]
+fn invalid_notifications_never_earn_a_response() {
+    let token = test_token();
+    let input = format!(
+        "{}\n{}\n{}\n{}\n",
+        json!({"jsonrpc": "1.0", "method": "ping"}),
+        json!({"jsonrpc": "2.0"}),
+        json!({"jsonrpc": "2.0", "method": 42}),
+        request(9, "ping", json!({})),
+    );
+    let responses = serve_input(false, "http://127.0.0.1:1", &token, &input);
+
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0]["id"], 9);
+    assert!(responses[0].pointer("/error").is_none());
+}
+
+#[test]
+fn batches_are_answered_as_a_single_array() {
+    let token = test_token();
+    let responses = serve_lines(
+        false,
+        "http://127.0.0.1:1",
+        &token,
+        &[
+            json!([
+                request(1, "ping", json!({})),
+                request(2, "tools/list", json!({})),
+                notification("notifications/initialized"),
+            ]),
+            json!([]),
+            json!([notification("notifications/initialized")]),
+        ],
+    );
+
+    assert_eq!(responses.len(), 2, "notification-only batches stay silent");
+    let batch = responses[0].as_array().expect("batch response array");
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["id"], 1);
+    assert_eq!(batch[1]["id"], 2);
+    assert_eq!(responses[1].pointer("/error/code"), Some(&json!(-32600)));
 }

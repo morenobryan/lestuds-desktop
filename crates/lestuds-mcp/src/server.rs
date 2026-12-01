@@ -66,11 +66,42 @@ impl McpServer {
             Ok(value) => value,
             Err(_) => return Some(failure(&Value::Null, &RpcError::Parse)),
         };
+        if let Value::Array(batch) = value {
+            return self.handle_batch(&batch);
+        }
+        self.handle_request(&value)
+    }
+
+    fn handle_batch(&self, batch: &[Value]) -> Option<Value> {
+        if batch.is_empty() {
+            return Some(failure(&Value::Null, &RpcError::InvalidRequest));
+        }
+        let responses = batch
+            .iter()
+            .filter_map(|request| self.handle_request(request))
+            .collect::<Vec<_>>();
+        if responses.is_empty() {
+            None
+        } else {
+            Some(Value::Array(responses))
+        }
+    }
+
+    fn handle_request(&self, value: &Value) -> Option<Value> {
         let Some(request) = value.as_object() else {
             return Some(failure(&Value::Null, &RpcError::InvalidRequest));
         };
         let id = request.get("id").cloned();
-        let response_id = id.clone().unwrap_or(Value::Null);
+        if let Some(id) = &id {
+            // JSON-RPC ids are strings, numbers or null. An object or array cannot
+            // be echoed back safely, so the response uses a null id.
+            if !(id.is_string() || id.is_number() || id.is_null()) {
+                return Some(failure(&Value::Null, &RpcError::InvalidRequest));
+            }
+        }
+        // A request without an id is a notification. The server never replies to
+        // one, even when its method or version is malformed.
+        let response_id = id?;
         if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
             return Some(failure(&response_id, &RpcError::InvalidRequest));
         }
@@ -78,8 +109,6 @@ impl McpServer {
             return Some(failure(&response_id, &RpcError::InvalidRequest));
         };
 
-        // Notifications never receive a response, including `notifications/initialized`.
-        id.as_ref()?;
         let params = request.get("params").cloned().unwrap_or(Value::Null);
         Some(match method {
             "initialize" => success(&response_id, &initialize_result()),
@@ -107,7 +136,10 @@ impl McpServer {
                 &RpcError::InvalidParams("tools/call requires a tool name".to_string()),
             );
         };
-        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        let arguments = match params.get("arguments") {
+            Some(Value::Null) | None => json!({}),
+            Some(arguments) => arguments.clone(),
+        };
         match self.registry.call(name, &arguments) {
             Ok(value) => success(
                 id,

@@ -13,6 +13,9 @@ use crate::client::{ApiClient, ApiError};
 /// Prefix for the error returned when a tool is absent or unknown.
 const UNKNOWN_TOOL: &str = "unknown tool";
 
+/// Largest suggestion or verdict batch accepted in one call, mirrored by `maxItems`.
+const MAX_BATCH_ITEMS: usize = 100;
+
 /// One MCP tool advertised by `tools/list`.
 #[derive(Debug, Serialize)]
 pub struct ToolDefinition {
@@ -84,7 +87,7 @@ impl ToolRegistry {
     /// failures and [`ToolError::Api`] when the loopback API fails.
     pub fn call(&self, name: &str, arguments: &Value) -> Result<Value, ToolError> {
         match name {
-            "list_sections" => self.client.get("/api/v1/sections").map_err(Into::into),
+            "list_sections" => self.list_sections(arguments),
             "search_items" => self.search_items(arguments),
             "get_item_content" => self.get_item_content(arguments),
             "add_item" => self.add_item(arguments),
@@ -98,8 +101,15 @@ impl ToolRegistry {
         }
     }
 
+    fn list_sections(&self, arguments: &Value) -> Result<Value, ToolError> {
+        let arguments = object(arguments)?;
+        ensure_only(arguments, &[])?;
+        self.client.get("/api/v1/sections").map_err(Into::into)
+    }
+
     fn search_items(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
+        ensure_only(arguments, &["query", "limit"])?;
         let query = required_str(arguments, "query")?.trim();
         if query.is_empty() {
             return Err(ToolError::invalid("query must not be empty"));
@@ -119,7 +129,8 @@ impl ToolRegistry {
 
     fn get_item_content(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let item_id = required_id(arguments, "item_id")?;
+        ensure_only(arguments, &["item_id"])?;
+        let item_id = required_item_id(arguments, "item_id")?;
         self.client
             .get(&format!("/api/v1/items/{item_id}/content"))
             .map_err(Into::into)
@@ -127,12 +138,28 @@ impl ToolRegistry {
 
     fn add_item(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
+        ensure_only(
+            arguments,
+            &[
+                "url",
+                "title",
+                "byline",
+                "site",
+                "medium",
+                "est_minutes",
+                "total_minutes",
+                "section_id",
+                "section_name",
+            ],
+        )?;
         let url = optional_str(arguments, "url")?;
         let title = optional_str(arguments, "title")?;
         if url.is_none() && title.is_none() {
             return Err(ToolError::invalid("supply a url or a title"));
         }
-        if arguments.contains_key("section_id") && arguments.contains_key("section_name") {
+        let section_id = optional_uuid(arguments, "section_id")?;
+        let section_name = optional_str(arguments, "section_name")?;
+        if section_id.is_some() && section_name.is_some() {
             return Err(ToolError::invalid(
                 "supply either section_id or section_name, not both",
             ));
@@ -159,16 +186,8 @@ impl ToolRegistry {
         copy_optional(&mut body, "medium", medium);
         copy_optional(&mut body, "est_minutes", est_minutes.map(Value::from));
         copy_optional(&mut body, "total_minutes", total_minutes.map(Value::from));
-        copy_optional(
-            &mut body,
-            "section_id",
-            optional_id(arguments, "section_id")?,
-        );
-        copy_optional(
-            &mut body,
-            "section_name",
-            optional_str(arguments, "section_name")?,
-        );
+        copy_optional(&mut body, "section_id", section_id);
+        copy_optional(&mut body, "section_name", section_name);
         self.client
             .post("/api/v1/items", &Value::Object(body))
             .map_err(Into::into)
@@ -176,14 +195,20 @@ impl ToolRegistry {
 
     fn submit_suggestions(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let run_id = optional_id(arguments, "run_id")?;
-        let section_id = optional_id(arguments, "section_id")?;
+        ensure_only(arguments, &["run_id", "section_id", "items"])?;
+        let run_id = optional_uuid(arguments, "run_id")?;
+        let section_id = optional_uuid(arguments, "section_id")?;
         if run_id.is_none() && section_id.is_none() {
             return Err(ToolError::invalid("supply a run_id or a section_id"));
         }
         let items = required_array(arguments, "items")?;
         if items.is_empty() {
             return Err(ToolError::invalid("items must not be empty"));
+        }
+        if items.len() > MAX_BATCH_ITEMS {
+            return Err(ToolError::invalid(format!(
+                "items must contain at most {MAX_BATCH_ITEMS} entries"
+            )));
         }
         for item in items {
             validate_suggestion(item)?;
@@ -200,10 +225,16 @@ impl ToolRegistry {
 
     fn submit_audit(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let run_id = required_id(arguments, "run_id")?;
+        ensure_only(arguments, &["run_id", "verdicts"])?;
+        let run_id = required_uuid(arguments, "run_id")?;
         let verdicts = required_array(arguments, "verdicts")?;
         if verdicts.is_empty() {
             return Err(ToolError::invalid("verdicts must not be empty"));
+        }
+        if verdicts.len() > MAX_BATCH_ITEMS {
+            return Err(ToolError::invalid(format!(
+                "verdicts must contain at most {MAX_BATCH_ITEMS} entries"
+            )));
         }
         for verdict in verdicts {
             validate_verdict(verdict)?;
@@ -216,6 +247,7 @@ impl ToolRegistry {
 
     fn list_review_queue(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
+        ensure_only(arguments, &["status"])?;
         match optional_str(arguments, "status")? {
             Some(status) if !matches!(status, "pending" | "all") => {
                 Err(ToolError::invalid("status must be \"pending\" or \"all\""))
@@ -230,7 +262,8 @@ impl ToolRegistry {
 
     fn accept_suggestion(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let suggestion_id = required_id(arguments, "suggestion_id")?;
+        ensure_only(arguments, &["suggestion_id"])?;
+        let suggestion_id = required_uuid(arguments, "suggestion_id")?;
         self.client
             .post_empty(&format!("/api/v1/suggestions/{suggestion_id}/accept"))
             .map_err(Into::into)
@@ -238,7 +271,8 @@ impl ToolRegistry {
 
     fn accept_verdict(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let verdict_id = required_id(arguments, "verdict_id")?;
+        ensure_only(arguments, &["verdict_id", "confirm"])?;
+        let verdict_id = required_uuid(arguments, "verdict_id")?;
         let confirm = optional_bool(arguments, "confirm")?.unwrap_or(false);
         self.client
             .post(
@@ -250,7 +284,8 @@ impl ToolRegistry {
 
     fn dismiss_verdict(&self, arguments: &Value) -> Result<Value, ToolError> {
         let arguments = object(arguments)?;
-        let verdict_id = required_id(arguments, "verdict_id")?;
+        ensure_only(arguments, &["verdict_id"])?;
+        let verdict_id = required_uuid(arguments, "verdict_id")?;
         self.client
             .post_empty(&format!("/api/v1/verdicts/{verdict_id}/dismiss"))
             .map_err(Into::into)
@@ -329,6 +364,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     "items": {
                         "type": "array",
                         "minItems": 1,
+                        "maxItems": 100,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -363,6 +399,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     "verdicts": {
                         "type": "array",
                         "minItems": 1,
+                        "maxItems": 100,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -380,6 +417,11 @@ fn read_tools() -> Vec<ToolDefinition> {
                             },
                             "required": ["item_id", "grade", "reason", "proposed_action"],
                             "additionalProperties": false,
+                            "if": {
+                                "properties": {"proposed_action": {"const": "replace"}},
+                                "required": ["proposed_action"],
+                            },
+                            "then": {"required": ["replacement_url"]},
                         },
                     },
                 },
@@ -478,49 +520,73 @@ fn optional_str<'a>(
     key: &str,
 ) -> Result<Option<&'a str>, ToolError> {
     match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value)),
         Some(Value::String(_)) => Err(ToolError::invalid(format!("{key} must not be empty"))),
         Some(_) => Err(ToolError::invalid(format!("{key} must be a string"))),
-        None => Ok(None),
     }
 }
 
-fn required_id<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<&'a str, ToolError> {
+/// A required id for a route that only accepts a canonical UUID.
+fn required_uuid<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<&'a str, ToolError> {
     let id = required_str(arguments, key)?;
-    validate_id(key, id)?;
-    Ok(id)
+    if is_canonical_uuid(id) {
+        Ok(id)
+    } else {
+        Err(ToolError::invalid(format!("{key} must be a UUID")))
+    }
 }
 
-fn optional_id<'a>(
+/// An optional id for a route that only accepts a canonical UUID.
+fn optional_uuid<'a>(
     arguments: &'a Map<String, Value>,
     key: &str,
 ) -> Result<Option<&'a str>, ToolError> {
     match optional_str(arguments, key)? {
-        Some(id) => {
-            validate_id(key, id)?;
-            Ok(Some(id))
-        }
+        Some(id) if is_canonical_uuid(id) => Ok(Some(id)),
+        Some(_) => Err(ToolError::invalid(format!("{key} must be a UUID"))),
         None => Ok(None),
     }
 }
 
-fn validate_id(key: &str, id: &str) -> Result<(), ToolError> {
-    let valid = !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-    if valid {
-        Ok(())
+/// A required item id. Item routes accept a full UUID or an unambiguous hex prefix.
+fn required_item_id<'a>(
+    arguments: &'a Map<String, Value>,
+    key: &str,
+) -> Result<&'a str, ToolError> {
+    let id = required_str(arguments, key)?;
+    if is_canonical_uuid(id) || is_uuid_prefix(id) {
+        Ok(id)
     } else {
         Err(ToolError::invalid(format!(
-            "{key} must be a UUID or unambiguous id prefix"
+            "{key} must be a UUID or hex UUID prefix"
         )))
     }
 }
 
+fn is_canonical_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn is_uuid_prefix(value: &str) -> bool {
+    let compact = value.bytes().filter(|byte| *byte != b'-').count();
+    (1..36).contains(&compact)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
 fn optional_u32(arguments: &Map<String, Value>, key: &str) -> Result<Option<u32>, ToolError> {
     match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
         Some(value) => {
             let number = value.as_u64().ok_or_else(|| {
                 ToolError::invalid(format!("{key} must be a non-negative integer"))
@@ -529,15 +595,14 @@ fn optional_u32(arguments: &Map<String, Value>, key: &str) -> Result<Option<u32>
                 .map(Some)
                 .map_err(|_| ToolError::invalid(format!("{key} is too large")))
         }
-        None => Ok(None),
     }
 }
 
 fn optional_bool(arguments: &Map<String, Value>, key: &str) -> Result<Option<bool>, ToolError> {
     match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(value)) => Ok(Some(*value)),
         Some(_) => Err(ToolError::invalid(format!("{key} must be a boolean"))),
-        None => Ok(None),
     }
 }
 
@@ -629,7 +694,7 @@ fn validate_verdict(verdict: &Value) -> Result<(), ToolError> {
             "proposed_action",
         ],
     )?;
-    required_id(verdict, "item_id")?;
+    required_uuid(verdict, "item_id")?;
     let grade = required_str(verdict, "grade")?;
     require_enum("grade", grade, &["fresh", "dated", "superseded", "broken"])?;
     required_str(verdict, "reason")?;

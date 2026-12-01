@@ -92,6 +92,7 @@ impl ApiClient {
             token,
             agent: ureq::Agent::config_builder()
                 .http_status_as_error(false)
+                .proxy(None)
                 .timeout_global(Some(REQUEST_TIMEOUT))
                 .build()
                 .into(),

@@ -51,7 +51,13 @@ const ARTICLE: &str = r#"<!DOCTYPE html>
 /// Run the `lestuds` binary against a data home.
 fn cli(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lestuds"));
-    command.env("LESTUDS_HOME", home);
+    command
+        .env("LESTUDS_HOME", home)
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env("NO_PROXY", "")
+        .env("no_proxy", "");
     command
 }
 

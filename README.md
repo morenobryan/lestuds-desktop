@@ -253,15 +253,18 @@ responses only; diagnostics go to stderr.
 
 ```console
 $ cargo build --release --locked -p lestuds-mcp
+# the binary is at target/release/lestuds-mcp; to put it on PATH instead:
+$ cargo install --locked --path crates/lestuds-mcp
 ```
 
-A Claude Desktop-style client configuration:
+A Claude Desktop-style client configuration (use the build path shown above, or
+`~/.cargo/bin/lestuds-mcp` after `cargo install`):
 
 ```json
 {
   "mcpServers": {
     "lestuds": {
-      "command": "/Users/you/.cargo/bin/lestuds-mcp",
+      "command": "/Users/you/Developer/lestuds/target/release/lestuds-mcp",
       "env": {
         "LESTUDS_HOME": "/Users/you/Library/Application Support/lestuds"
       }
@@ -286,9 +289,11 @@ Accepting or dismissing review decisions is opt-in. Set
 `"allow_review_actions": true` in `config.json` and restart the MCP server to add
 `accept_suggestion`, `accept_verdict` (with `confirm` for a delete) and
 `dismiss_verdict`. The flag defaults to `false`, so an agent cannot apply a
-review decision unless the owner enables it. Tool arguments are validated before
-the request; API failures come back as MCP tool errors with the HTTP status and
-stable API code.
+review decision unless the owner enables it. `confirm` is supplied by the agent
+calling the tool, not by a human prompt in the MCP server: only enable
+`allow_review_actions` for an agent you trust with deletion. Tool arguments are
+validated before the request; API failures come back as MCP tool errors with the
+HTTP status and stable API code.
 
 ### Single-process configuration
 
