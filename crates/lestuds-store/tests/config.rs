@@ -14,7 +14,9 @@ use std::sync::{Arc, Barrier};
 
 use base64::Engine as _;
 use lestuds_core::{Clock, Section, SectionId, SectionKind, SystemClock, UuidGen};
-use lestuds_store::config::{init, CommandSpec, Config, ConfigError, Token};
+use lestuds_store::config::{
+    init, CommandSpec, Config, ConfigError, ReaderFontSize, ReaderLineWidth, Token,
+};
 use lestuds_store::Store;
 
 #[test]
@@ -99,6 +101,8 @@ fn config_round_trips_through_disk() {
             },
         )]),
         allow_review_actions: true,
+        reader_font_size: ReaderFontSize::Large,
+        reader_line_width: ReaderLineWidth::Wide,
     };
     config.save(home).expect("save");
 
@@ -462,4 +466,61 @@ fn token_mode(path: &std::path::Path) -> u32 {
         .permissions()
         .mode()
         & 0o777
+}
+
+#[test]
+fn reader_settings_default_to_medium_and_round_trip() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+
+    let defaults = Config::default();
+    assert_eq!(defaults.reader_font_size, ReaderFontSize::Medium);
+    assert_eq!(defaults.reader_line_width, ReaderLineWidth::Medium);
+
+    // An older document without these fields still opens with the defaults.
+    fs::create_dir_all(home).expect("create home");
+    fs::write(Config::path(home), r#"{"port":7000}"#).expect("write old config");
+    let loaded = Config::load(home).expect("load old config");
+    assert_eq!(loaded.reader_font_size, ReaderFontSize::Medium);
+    assert_eq!(loaded.reader_line_width, ReaderLineWidth::Medium);
+
+    let configured = Config {
+        reader_font_size: ReaderFontSize::Large,
+        reader_line_width: ReaderLineWidth::Narrow,
+        ..loaded
+    };
+    configured.save(home).expect("save");
+    let reloaded = Config::load(home).expect("reload");
+    assert_eq!(reloaded.reader_font_size, ReaderFontSize::Large);
+    assert_eq!(reloaded.reader_line_width, ReaderLineWidth::Narrow);
+
+    let raw = fs::read_to_string(Config::path(home)).expect("read config");
+    let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
+    assert_eq!(document["reader_font_size"], "l");
+    assert_eq!(document["reader_line_width"], "narrow");
+}
+
+#[test]
+fn invalid_reader_settings_are_reported_and_never_reset() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    fs::create_dir_all(home).expect("create home");
+    let invalid = serde_json::json!({ "reader_font_size": "huge" });
+    let raw = serde_json::to_vec(&invalid).expect("encode");
+    fs::write(Config::path(home), &raw).expect("write invalid config");
+
+    assert!(Config::load(home).is_err());
+    let untouched = fs::read(Config::path(home)).expect("read config");
+    assert_eq!(untouched, raw);
+}
+
+#[test]
+fn reader_settings_step_without_leaving_their_bounds() {
+    assert_eq!(ReaderFontSize::Small.next(), ReaderFontSize::Medium);
+    assert_eq!(ReaderFontSize::Large.next(), ReaderFontSize::Large);
+    assert_eq!(ReaderFontSize::Small.previous(), ReaderFontSize::Small);
+    assert_eq!(ReaderFontSize::Medium.label(), "M");
+    assert_eq!(ReaderLineWidth::Narrow.next(), ReaderLineWidth::Medium);
+    assert_eq!(ReaderLineWidth::Wide.next(), ReaderLineWidth::Wide);
+    assert_eq!(ReaderLineWidth::Wide.label(), "Wide");
 }

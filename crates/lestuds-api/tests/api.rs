@@ -1015,8 +1015,8 @@ fn search_returns_hits_with_filters_and_ignores_cursor() {
 }
 
 #[test]
-fn capture_persists_metadata_and_files_at_the_lane_tail() {
-    let (_home, handle, token) = start_api();
+fn capture_persists_metadata_and_files_at_the_end_of_its_estimate_group() {
+    let (home, handle, token) = start_api();
     let mut receiver = handle.events.subscribe();
 
     let (status, item) = capture_item(
@@ -1044,7 +1044,6 @@ fn capture_persists_metadata_and_files_at_the_lane_tail() {
     assert_eq!(item["est_minutes"], 30);
     assert_eq!(item["state"], "queued");
     let section_id = item["section_id"].as_str().expect("section id");
-    let first_priority = item["priority"].as_f64().expect("priority");
 
     let event = receiver.blocking_recv().expect("capture event");
     assert_eq!(event.kind, ChangeKind::Captured);
@@ -1072,9 +1071,16 @@ fn capture_persists_metadata_and_files_at_the_lane_tail() {
     );
     assert_eq!(status, 201);
     assert_eq!(second["section_id"], section_id);
-    assert!(
-        second["priority"].as_f64().expect("priority") > first_priority,
-        "the second capture sits after the first at the lane tail"
+    // The first capture is estimated and the second is not, so they sit in
+    // different display groups; each lands at the end of its own group and the
+    // unestimated capture therefore displays after the estimated one.
+    let store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    let section_id: SectionId = section_id.parse().expect("section uuid");
+    let lane_items = store.lane_items(section_id).expect("lane items");
+    assert_eq!(
+        lane_items.last().map(|row| row.id),
+        Some(item_id_of(&second)),
+        "the second capture is last in lane order"
     );
 }
 
@@ -2059,7 +2065,7 @@ fn empty_patch_is_a_read_only_no_op_without_an_event() {
 }
 
 #[test]
-fn triage_files_by_name_and_id_at_the_lane_tail() {
+fn triage_files_by_name_and_id_at_the_end_of_their_estimate_group() {
     let (home, handle, token) = start_api();
     let first = capture_with(
         &handle,
@@ -2073,7 +2079,8 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
     );
     let lane = first["section_id"].clone();
 
-    // By name: an inbox item lands at the lane tail.
+    // By name: an inbox item with an estimate lands at the end of the estimated
+    // group, behind the seeded estimated item.
     let inbox = capture_with(
         &handle,
         &token,
@@ -2097,7 +2104,7 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
     assert!(
         triaged["priority"].as_f64().expect("priority")
             > first["priority"].as_f64().expect("priority"),
-        "triage appends at the lane tail"
+        "an estimated triage appends behind the estimated group tail"
     );
 
     let section_id: SectionId = lane.as_str().expect("section id").parse().expect("uuid");
@@ -2141,12 +2148,14 @@ fn triage_files_by_name_and_id_at_the_lane_tail() {
     let triaged = read_json(response);
     assert_eq!(triaged["section_id"], section_id.to_string());
     assert_eq!(triaged["state"], "queued");
-    assert!(
-        triaged["priority"].as_f64().expect("priority")
-            > seeded["priority"].as_f64().expect("seeded priority"),
-        "triage by id appends after existing queued work"
-    );
+    // The seeded item is estimated and this one is not, so they sit in
+    // different display groups; only the lane order below is meaningful.
     let id_lane_items = store.lane_items(section_id).expect("id lane items");
+    assert_eq!(
+        id_lane_items.first().map(|item| item.id),
+        Some(item_id_of(&seeded)),
+        "the estimated seed leads the id lane"
+    );
     assert_eq!(
         id_lane_items.last().map(|item| item.id),
         Some(inbox_id),

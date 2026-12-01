@@ -215,11 +215,13 @@ impl Store {
         })
     }
 
-    /// Accept a pending suggestion, creating a queued item at the lane tail.
+    /// Accept a pending suggestion, creating a queued item at the end of its
+    /// estimate group.
     ///
-    /// The status transition, lane-tail allocation, item insert, search seed and
-    /// extraction job share one immediate transaction. If an item with the same
-    /// canonical URL or a similar title appeared after the proposal, that item is
+    /// The status transition, tail allocation within its estimate group, item
+    /// insert, search seed and extraction job share one immediate transaction.
+    /// If an item with the same canonical URL or a similar title appeared after
+    /// the proposal, that item is
     /// linked instead of creating a second one. A canonical-URL match on an
     /// archived row keeps the proposal pending and fails, because accepting it
     /// would add nothing to the visible queue; a title similarity to an
@@ -282,7 +284,7 @@ impl Store {
             now,
         )
         .map_err(|e| StoreError::InvalidSuggestion(e.to_string()))?;
-        item.priority = append_priority(&tx, suggestion.section_id)?;
+        item.priority = append_priority(&tx, suggestion.section_id, item.est_minutes)?;
         insert_item_row_on(&tx, &item, Some(&canonical), item.priority, true, now)?;
         accept_suggestion_row(&tx, id, item.id)?;
 

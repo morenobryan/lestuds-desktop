@@ -9,7 +9,8 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, InsertOutcome, ItemFilter, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
+    paths, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store, StoreError,
+    SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -53,6 +54,12 @@ pub enum DesktopError {
     /// Progress cannot be saved in the item's current lifecycle state.
     #[error("cannot save progress for an item in the {0:?} state")]
     ProgressNotAllowed(ItemState),
+    /// A non-article detail screen may not write in this lifecycle state.
+    #[error("cannot change a detail item in the {0:?} state")]
+    DetailWriteNotAllowed(ItemState),
+    /// This detail action does not apply to the item's medium.
+    #[error("this action does not apply to a {0:?} item")]
+    DetailActionNotAllowed(Medium),
     /// No section is available as a refresh/audit target.
     #[error("no section is available")]
     NoSection,
@@ -77,6 +84,15 @@ pub struct ReaderSnapshot {
     pub has_content: bool,
 }
 
+/// Everything a non-article detail screen displays at open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailSnapshot {
+    /// The current item row.
+    pub item: Item,
+    /// The section display name, when the item is filed and the lane exists.
+    pub section_name: Option<String>,
+}
+
 /// Per-item extraction state for row badges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractionView {
@@ -91,8 +107,10 @@ pub struct ExtractionView {
 pub struct BenchRow {
     /// Display title.
     pub title: String,
-    /// The item's medium.
+    /// The medium.
     pub medium: Medium,
+    /// The section id, when the item is filed.
+    pub section_id: Option<SectionId>,
     /// The section name, when the section is still available.
     pub section_name: Option<String>,
     /// Estimated minutes, if known.
@@ -122,6 +140,34 @@ impl BenchSnapshot {
     pub fn row(&self, id: ItemId) -> Option<&BenchRow> {
         self.rows.get(&id)
     }
+}
+
+/// The most results a search palette query may show.
+pub const SEARCH_LIMIT: u32 = 20;
+
+/// Extra rows fetched so filtering Done/Archived cannot shrink a full page.
+const SEARCH_FETCH_EXTRA: u32 = 20;
+
+/// Upper bound on one enriched search fetch.
+const SEARCH_FETCH_MAX: u32 = 100;
+
+/// One enriched full-text search result for the command palette.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchRow {
+    /// The matching item.
+    pub item_id: ItemId,
+    /// The item's current title.
+    pub title: String,
+    /// The section display name, when the item is filed.
+    pub section: Option<String>,
+    /// The medium, used to route activation.
+    pub medium: Medium,
+    /// Estimated minutes, if known.
+    pub est_minutes: Option<u32>,
+    /// The stored body fragment surrounding the match.
+    pub snippet: String,
+    /// Relevance score; higher is a better match.
+    pub score: f64,
 }
 
 /// The desktop interface to the shared SQLite store.
@@ -305,6 +351,60 @@ impl DesktopService {
         Ok(self.reviews.run(id)?)
     }
 
+    /// Search titles and extracted bodies, enriching each hit for the palette.
+    ///
+    /// The FTS query itself fixes relevance order and the snippet; item rows and
+    /// section names only supply display fields. Callers run this off the render
+    /// thread. A blank query returns no rows without touching the database.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the search, an item read or the section list fails.
+    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchRow>, DesktopError> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let fetch_limit = limit
+            .saturating_add(SEARCH_FETCH_EXTRA)
+            .min(SEARCH_FETCH_MAX.max(limit));
+        let hits = self.store.search(query, fetch_limit)?;
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted = usize::try_from(limit).unwrap_or(0);
+        let sections: HashMap<SectionId, String> = self
+            .store
+            .list_sections()?
+            .into_iter()
+            .map(|section| (section.id, section.name))
+            .collect();
+        let mut rows = Vec::with_capacity(wanted.min(hits.len()));
+        for hit in hits {
+            if rows.len() >= wanted {
+                break;
+            }
+            let Some(item) = self.store.get_item(hit.item_id)? else {
+                continue;
+            };
+            if matches!(item.state, ItemState::Done | ItemState::Archived) {
+                continue;
+            }
+            rows.push(SearchRow {
+                item_id: hit.item_id,
+                title: hit.title,
+                section: item.section_id.and_then(|id| sections.get(&id).cloned()),
+                medium: item.medium,
+                est_minutes: item.est_minutes,
+                snippet: hit.snippet,
+                score: hit.score,
+            });
+        }
+        Ok(rows)
+    }
+
     /// Compose the bench for `moment` from every queued and reading item.
     ///
     /// Ordering is delegated to [`lestuds_core::compose`]; this method only
@@ -351,6 +451,7 @@ impl DesktopService {
                     BenchRow {
                         title: item.title.clone(),
                         medium: item.medium,
+                        section_id: item.section_id,
                         section_name,
                         est_minutes: item.est_minutes,
                         progress: item.progress,
@@ -443,6 +544,108 @@ impl DesktopService {
         })
     }
 
+    /// Load one item for a non-article detail screen.
+    ///
+    /// Archived items are still readable here: they never appear on the bench or
+    /// in search, but the controller refuses every write on them, so an explicit
+    /// route cannot bypass the state rules. Every state is otherwise
+    /// inspectable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::ItemNotFound`] when the item is missing, or a
+    /// store error if the row or its section cannot be read.
+    pub fn detail(&self, id: ItemId) -> Result<DetailSnapshot, DesktopError> {
+        let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        let section_name = match item.section_id {
+            Some(section) => self.store.get_section(section)?.map(|section| section.name),
+            None => None,
+        };
+        Ok(DetailSnapshot { item, section_name })
+    }
+
+    /// Persist a video's or paper's manual position hint.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's validation, state or missing-row error.
+    pub fn set_position_hint(
+        &self,
+        id: ItemId,
+        hint: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, DesktopError> {
+        Ok(self.store.set_position_hint(id, hint, now)?)
+    }
+
+    /// Persist a book's current page and total.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's bounds, state or missing-row error.
+    pub fn set_pages(
+        &self,
+        id: ItemId,
+        page: u32,
+        total_pages: u32,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.set_pages(id, page, total_pages, now)?;
+        Ok(())
+    }
+
+    /// Persist a project's plain-text notes.
+    ///
+    /// Done and archived items are refused inside the store write's own
+    /// transaction, matching the position-hint rule, and blank text clears the
+    /// column. Only `notes` and the update timestamp are written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::DetailWriteNotAllowed`] for done or archived
+    /// items, [`DesktopError::ItemNotFound`] when missing, or a store error.
+    pub fn set_detail_notes(
+        &self,
+        id: ItemId,
+        notes: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, DesktopError> {
+        self.store
+            .set_notes(id, notes, now)
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                StoreError::NotesNotAllowed(state) => DesktopError::DetailWriteNotAllowed(state),
+                other => DesktopError::Store(other),
+            })
+    }
+
+    /// Mark a video or paper watched/read by recording full progress.
+    ///
+    /// Only videos and papers accept this; any other medium is refused before
+    /// the store is touched. A queued item moves to reading and gains progress
+    /// in one store transaction, so a failure cannot leave a reading item
+    /// without progress. Done, archived and inbox items are refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::DetailActionNotAllowed`] for other media,
+    /// [`DesktopError::DetailWriteNotAllowed`] for done, archived and inbox
+    /// items, [`DesktopError::ItemNotFound`] when missing, or a store error.
+    pub fn mark_consumed(&self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        if !matches!(item.medium, Medium::Video | Medium::Paper) {
+            return Err(DesktopError::DetailActionNotAllowed(item.medium));
+        }
+        self.store
+            .mark_consumed(id, now)
+            .map(|_| ())
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                StoreError::ProgressNotAllowed(state) => DesktopError::DetailWriteNotAllowed(state),
+                other => DesktopError::Store(other),
+            })
+    }
+
     /// Persist reading progress for an item.
     ///
     /// Non-finite input is rejected; finite input is clamped to `[0.0, 1.0]`.
@@ -506,6 +709,60 @@ impl DesktopService {
             self.store
                 .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
         Ok(section)
+    }
+
+    /// Set the single focus section, or clear it with `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] if the section is unknown or archived, or
+    /// if the transactional write fails.
+    pub fn set_focus(&self, section: Option<SectionId>) -> Result<(), DesktopError> {
+        self.store.set_focus(section)?;
+        Ok(())
+    }
+
+    /// Move a queued item one row within its estimate group.
+    ///
+    /// The store owns the ordering rules; this passes [`MoveOutcome`] through so
+    /// the controller can show a notice for a lane edge or an estimate-group
+    /// boundary instead of treating either as an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] if the item is missing, not queued, or the
+    /// priority write fails.
+    pub fn move_item(
+        &self,
+        id: ItemId,
+        direction: MoveDirection,
+    ) -> Result<MoveOutcome, DesktopError> {
+        Ok(self.store.move_item(id, direction)?)
+    }
+
+    /// File a batch of inbox items into one section in a single transaction.
+    ///
+    /// Every item must still be in the inbox; one invalid id rolls the whole
+    /// batch back, including a newly created lane. This method only writes the
+    /// store: the caller records the returned lane as the last-used default
+    /// under the shared config lock (R6), using [`crate::background::triage_many`]
+    /// asynchronously or [`crate::background::triage_many_blocking`] from a
+    /// synchronous test path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for an empty batch, a missing or non-inbox
+    /// item, an invalid lane name, or a write failure.
+    pub fn triage_many(
+        &self,
+        ids: &[ItemId],
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(usize, Section), DesktopError> {
+        Ok(self
+            .store
+            .triage_many(ids, section, estimate, &UuidGen, now)?)
     }
 
     /// Read every item in `state`, walking the store's keyset pages.

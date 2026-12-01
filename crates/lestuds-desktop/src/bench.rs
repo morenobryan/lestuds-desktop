@@ -3,7 +3,8 @@
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
 use lestuds_core::ExtractionStatus;
-use lestuds_desktop::BenchRow;
+use lestuds_desktop::{medium_label, BenchRow};
+use lestuds_store::MoveDirection;
 
 use crate::{action_button, Shell};
 
@@ -40,6 +41,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     }
     for (id, row) in rows {
         let is_selected = Some(id) == selected;
+        let can_reorder = shell.controller.can_reorder(id);
         let progress = format!("{:.0}%", row.progress * 100.0);
         let estimate = row
             .est_minutes
@@ -52,8 +54,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             _ => "",
         };
         let meta = format!(
-            "{:?} · {estimate} · {settled} · {progress}{extraction}",
-            row.medium,
+            "{} · {estimate} · {settled} · {progress}{extraction}",
+            medium_label(row.medium),
             settled = section,
         );
         let open = action_button("Open", format!("open-{id}"), cx, move |this, cx| {
@@ -68,6 +70,19 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             this.controller.select_bench(id);
             this.snooze_async(cx);
         });
+        let up = action_button("↑", format!("move-up-{id}"), cx, move |this, cx| {
+            this.controller.select_bench(id);
+            this.move_selected_async(MoveDirection::Up, cx);
+        });
+        let down = action_button("↓", format!("move-down-{id}"), cx, move |this, cx| {
+            this.controller.select_bench(id);
+            this.move_selected_async(MoveDirection::Down, cx);
+        });
+        let mut controls = div().flex().gap_2();
+        if can_reorder {
+            controls = controls.child(up).child(down);
+        }
+        let controls = controls.child(open).child(done).child(snooze);
 
         list = list.child(
             div()
@@ -100,9 +115,25 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(div().text_lg().child(row.title))
                         .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta)),
                 )
-                .child(div().flex().gap_2().child(open).child(done).child(snooze)),
+                .child(controls),
         );
     }
+
+    let focus_label = shell.controller.focus_label();
+    let focus_is_target = shell.controller.focus_target().is_some_and(|target| {
+        shell
+            .controller
+            .focus_section()
+            .is_some_and(|section| section.id == target)
+    });
+    let focus_action = action_button(
+        if focus_is_target { "Unfocus" } else { "Focus" },
+        "toggle-focus",
+        cx,
+        |this, cx| {
+            this.toggle_focus_async(cx);
+        },
+    );
 
     div()
         .flex()
@@ -135,6 +166,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(focus_label))
+                        .child(focus_action),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
                         .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Place"))
                         .child(place_button(shell, cx, "Desk", lestuds_core::Place::Desk))
                         .child(place_button(shell, cx, "Phone", lestuds_core::Place::Phone))
@@ -150,7 +190,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .text_sm()
                 .text_color(rgb(0x8a_8a8a))
                 .child(format!(
-                    "j/k move · Enter open · x done · s snooze · / lanes · i inbox · {excluded} excluded by place · {snoozed} snoozed"
+                    "j/k move · Shift+J/K reorder · Enter open · x done · s snooze · f focus · / lanes · i inbox · ⌘K search · {excluded} excluded by place · {snoozed} snoozed"
                 )),
         )
         .into_any_element()

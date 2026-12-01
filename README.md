@@ -9,13 +9,13 @@ The first M2 slice adds a native macOS desktop study loop over the same data.
 
 ## M2 desktop scope
 
-This slice covers one complete article session: capture a URL, extract it in the
-background, triage it from the inbox, pick it on the moment-aware bench, read it
-offline, save progress and finish it. Section focus controls, full lane
-management and reordering, batch triage, the search palette, richer reader
-settings, and the book/video/paper/project desktop interfaces belong to M2's
-second slice. M3 adds the local API and the Chrome extension. M4 adds configured
-refresh/audit commands, the review queue and the MCP server.
+M2 covers a complete study loop: capture a URL, extract it in the background,
+triage it from the inbox, pick it on the moment-aware bench, read it offline,
+save progress and finish it. M6 adds the richer desktop UI on top: lane focus,
+reordering, batch triage, the search palette, reader typography and detail
+screens for videos, papers, books and projects. M3 adds the local API and the
+Chrome extension. M4 adds configured refresh/audit commands, the review queue
+and the MCP server.
 
 
 ## Build and install
@@ -55,12 +55,15 @@ The window opens on the bench. Use:
 | `1` / `2` / `3` / `4`, or the time buttons | 5, 15, 30 or 60+ minutes |
 | `d` / `p` / `b` | Desk, Phone or Bed |
 | `j` / `k`, `↓` / `↑` | Move the selection |
-| `Enter` | Open the selected article in the offline reader (bench only) |
+| `Enter` | Open the selected item: articles in the offline reader, other media on their detail screen (bench only) |
 | `x` | Mark the selected item done and select its successor |
+| `f` | Focus the selected item's lane; press again to clear it (bench only) |
+| `Shift+J` / `Shift+K` | Move the selected queued item down or up within its lane (bench only) |
 | `s` | Snooze the selected item for a day |
 | `/` | Cycle the section filter through all lanes and each lane |
 | `i` | Show the inbox |
 | `u` | Focus the inline **Add URL** field |
+| `Cmd+K` | Open or close the search palette |
 | `Esc` | Return to the bench, or close the reader |
 
 Press `u` or click the **Add URL** field to type a URL; basic characters, backspace,
@@ -70,6 +73,56 @@ field. Capture runs extraction on a background executor and never blocks the ren
 loop. **Extract** re-arms failed/dead inbox extraction and runs
 pending/retry jobs; **Refresh** re-reads the shared database. CLI captures made
 while the window is open need **Refresh** (or a moment change) before they appear.
+
+The search palette (`Cmd+K`) searches local titles and stored text; plain letters
+type into the query. `Enter` opens the selected result (articles in the reader,
+other media on their detail screen), `Cmd/Ctrl+T` triages the selected inbox row through
+the lane picker, `Cmd/Ctrl+X` marks it done, and `Esc` closes the palette and restores
+the screen it was opened over. The palette shows whether it is blank, searching, out
+of matches or showing results, and repeats notices and errors inside the card.
+
+### Focus, reorder and batch triage
+
+`f` makes the selected item's lane the focus lane, whose items rank first on the
+bench; pressing it again clears the focus. Settings has a **Section focus** card
+with the same star control per lane. Exactly one lane can be the focus.
+
+`Shift+J` / `Shift+K` move the selected queued item down or up within its lane.
+Only the moved item is written: it takes a fractional priority between its new
+neighbours, so the other items keep theirs. Items you are already reading are pinned at
+the top and cannot be reordered, and a move never crosses the boundary between
+items with a known and an unknown estimate. At a lane edge or boundary you get a
+notice instead of an error.
+
+In the inbox, `Space` toggles the selected row into a multi-selection and `t`
+opens the lane picker (`j` / `k` choose, `Enter` confirms, `Esc` cancels). The
+whole batch is triaged into the chosen lane in one transaction, so an invalid
+item stops the batch and nothing is written.
+
+### Detail screens and reader typography
+
+Videos, papers, books and projects open on a detail screen rather than the
+reader. Its keys are:
+
+| Key | Action |
+|---|---|
+| `o` | Open the item's URL in the system browser (when it has one) |
+| `w` | Mark a video or paper watched/read (video and paper only) |
+| `h` | Edit the position hint, for example `12:30` or `§3` (video and paper only) |
+| `g` | Edit a book's current page; `Tab` switches between the page and total-pages fields (book only) |
+| `n` | Edit notes; a blank note clears them (project only) |
+| `x` | Mark the item done and return to the bench |
+| `Esc` | Back to the bench (or cancel the field being edited) |
+
+While a field is being edited it owns the keyboard, so `x` types an `x`. `Enter`
+saves; `Esc` discards. In a book's page editor `Tab` moves between the page and
+total-pages fields keeping what you typed, and `Enter` saves both together, so a
+book with no total yet can be set to, say, 50 of 200 entirely from the keyboard.
+Writes run in the background.
+
+Settings → **Reader** sets the text size (S / M / L) and line width (Narrow /
+Medium / Wide); both apply immediately and persist across items and restarts. In
+the reader, `-` / `+` step the size and `[` / `]` step the line width.
 
 Opening an article uses only stored HTML/text, so it works with no network. While
 the reader is open, scroll progress is written 500 ms after the last scroll event;

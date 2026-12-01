@@ -1,6 +1,6 @@
 //! File-backed interoperability between the desktop service and the CLI store path.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use std::sync::Barrier;
 use std::thread;
@@ -10,7 +10,7 @@ use lestuds_core::{
     SectionKind, UuidGen,
 };
 use lestuds_desktop::{BenchSnapshot, DesktopError, DesktopService};
-use lestuds_store::{InsertOutcome, JobKind, Store, StoreError};
+use lestuds_store::{InsertOutcome, JobKind, MoveDirection, MoveOutcome, Store, StoreError};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
 
@@ -89,12 +89,18 @@ fn concurrent_desktop_and_cli_capture_leave_one_canonical_item_and_extract_job()
     let queued = cli.get_item(item.id).unwrap().unwrap();
     assert_eq!(queued.state, ItemState::Queued);
     assert_eq!(queued.section_id, Some(section.id));
-    assert!(queued.priority > preceding.priority);
+    // The estimated desktop item leads; the unestimated CLI item follows in
+    // the unknown-estimate group.
+    let lane = cli.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![item.id, preceding.id]
+    );
     assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
 }
 
 #[test]
-fn concurrent_triage_appends_to_the_existing_lane_tail() {
+fn concurrent_triage_files_each_item_in_its_estimate_group() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();
     let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
@@ -139,7 +145,13 @@ fn concurrent_triage_appends_to_the_existing_lane_tail() {
     assert_eq!(saved.updated_at, later);
     assert_eq!(other.section_id, Some(section.id));
     assert_eq!(other.state, ItemState::Queued);
-    assert!(saved.priority > first.priority);
+    // The desktop item has an estimate and leads; the two unestimated items
+    // keep their tail order behind it.
+    let lane = cli.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![saved.id, first.id, other.id]
+    );
     assert!(other.priority > first.priority);
     assert!((saved.priority - other.priority).abs() > f64::EPSILON);
     assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
@@ -568,6 +580,305 @@ fn desktop_capture_honours_auto_file_and_the_inbox_fallback() {
         .expect("inbox capture");
     assert_eq!(inbox.state, ItemState::Inbox);
     assert_eq!(inbox.section_id, None);
+}
+
+#[test]
+fn desktop_set_focus_moves_or_clears_the_single_focus() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = create_section(&store, "Study", 0);
+    let second = create_section(&store, "Read", 1);
+
+    desktop.set_focus(Some(first.id)).unwrap();
+    let focused: Vec<SectionId> = store
+        .list_sections()
+        .unwrap()
+        .into_iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![first.id]);
+
+    desktop.set_focus(Some(second.id)).unwrap();
+    let focused: Vec<SectionId> = store
+        .list_sections()
+        .unwrap()
+        .into_iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![second.id]);
+
+    desktop.set_focus(None).unwrap();
+    assert!(store
+        .list_sections()
+        .unwrap()
+        .iter()
+        .all(|section| !section.is_focus));
+}
+
+#[test]
+fn desktop_move_item_passes_every_outcome_through() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&store, "Study", 0);
+    let first = queued(&lane, "first", Some(5), 1.0, NOW);
+    let second = queued(&lane, "second", Some(5), 2.0, NOW);
+    let unknown = queued(&lane, "unknown", None, 3.0, NOW);
+    for item in [&first, &second, &unknown] {
+        store.insert_item(item).unwrap();
+    }
+
+    assert_eq!(
+        desktop.move_item(first.id, MoveDirection::Down).unwrap(),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        store
+            .lane_items(lane.id)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![second.id, first.id, unknown.id]
+    );
+    assert_eq!(
+        desktop.move_item(first.id, MoveDirection::Down).unwrap(),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        desktop.move_item(second.id, MoveDirection::Up).unwrap(),
+        MoveOutcome::AtLaneEdge
+    );
+}
+
+#[test]
+fn desktop_triage_many_files_the_batch_in_input_order() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = article("https://example.test/batch-first");
+    let second = article("https://example.test/batch-second");
+    for item in [&first, &second] {
+        store.insert_item(item).unwrap();
+    }
+
+    let (count, section) = desktop
+        .triage_many(&[first.id, second.id], "  Study  ", Some(9), NOW)
+        .unwrap();
+
+    assert_eq!(count, 2);
+    assert_eq!(section.name, "Study");
+    let lane = store.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![first.id, second.id]
+    );
+    assert!(lane.iter().all(|item| item.est_minutes == Some(9)));
+    assert!(store
+        .list_items(&lestuds_store::ItemFilter::default())
+        .unwrap()
+        .items
+        .iter()
+        .all(|item| item.state != ItemState::Inbox));
+}
+
+#[test]
+fn desktop_triage_many_writes_no_lane_when_an_item_is_invalid() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let inbox = article("https://example.test/batch-valid");
+    let queued_lane = create_section(&store, "Existing", 0);
+    let queued_item = queued(&queued_lane, "already queued", Some(5), 1.0, NOW);
+    store.insert_item(&inbox).unwrap();
+    store.insert_item(&queued_item).unwrap();
+
+    let result = desktop.triage_many(&[inbox.id, queued_item.id], "Study", None, NOW);
+
+    assert!(result.is_err());
+    assert!(store
+        .list_sections()
+        .unwrap()
+        .iter()
+        .all(|section| section.name != "Study"));
+    assert_eq!(
+        store.get_item(inbox.id).unwrap().unwrap().state,
+        ItemState::Inbox
+    );
+    assert_eq!(
+        store.get_item(queued_item.id).unwrap().unwrap().state,
+        ItemState::Queued
+    );
+}
+
+#[test]
+fn desktop_search_enriches_fts_hits_with_display_fields() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    let title = "Rust Ownership Notes";
+    let article = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.test/rust".to_owned()),
+            title: title.to_owned(),
+            medium: Medium::Article,
+            section_id: Some(section.id),
+            est_minutes: Some(18),
+        },
+        NOW,
+    )
+    .unwrap();
+    store.insert_item(&article).unwrap();
+    store
+        .put_content(
+            article.id,
+            &lestuds_store::Content {
+                html: "<p>ownership</p>".to_owned(),
+                text: "Ownership and borrowing keep the heap honest.".to_owned(),
+                word_count: 8,
+            },
+        )
+        .unwrap();
+
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "The Rust Book".to_owned(),
+            medium: Medium::Book,
+            section_id: Some(section.id),
+            est_minutes: Some(240),
+        },
+        NOW,
+    )
+    .unwrap();
+    store.insert_item(&book).unwrap();
+
+    let rows = desktop.search("rust", 20).unwrap();
+    assert_eq!(rows.len(), 2, "two enriched hits: {rows:?}");
+
+    let article_row = rows
+        .iter()
+        .find(|row| row.item_id == article.id)
+        .expect("article hit");
+    assert_eq!(article_row.title, title);
+    assert_eq!(article_row.medium, Medium::Article);
+    assert_eq!(article_row.est_minutes, Some(18));
+    assert_eq!(article_row.section.as_deref(), Some("Study"));
+    assert!(
+        article_row.snippet.to_lowercase().contains("ownership"),
+        "snippet keeps the body context: {:?}",
+        article_row.snippet
+    );
+    assert!(article_row.score.is_finite());
+
+    let book_row = rows
+        .iter()
+        .find(|row| row.item_id == book.id)
+        .expect("book hit");
+    assert_eq!(book_row.medium, Medium::Book);
+    assert_eq!(book_row.est_minutes, Some(240));
+    assert_eq!(book_row.section.as_deref(), Some("Study"));
+}
+
+#[test]
+fn desktop_search_is_empty_for_blank_queries_and_honors_the_limit() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    assert!(desktop.search("   ", 20).unwrap().is_empty());
+
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    for title in ["alpha one", "beta one", "gamma one"] {
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: None,
+                title: title.to_owned(),
+                medium: Medium::Project,
+                section_id: None,
+                est_minutes: None,
+            },
+            NOW,
+        )
+        .unwrap();
+        store.insert_item(&item).unwrap();
+    }
+    assert_eq!(desktop.search("one", 2).unwrap().len(), 2);
+}
+
+#[test]
+fn desktop_search_hides_done_and_archived_items() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    let live = queued(&section, "Rust Queued", Some(9), 1.0, NOW);
+    let mut done = queued(&section, "Rust Done", Some(9), 2.0, NOW);
+    done.state = ItemState::Done;
+    let mut archived = queued(&section, "Rust Archived", Some(9), 3.0, NOW);
+    archived.state = ItemState::Archived;
+    for item in [&live, &done, &archived] {
+        store.insert_item(item).unwrap();
+    }
+
+    let rows = desktop.search("rust", 20).unwrap();
+    assert_eq!(rows.len(), 1, "only live rows: {rows:?}");
+    assert_eq!(rows.first().map(|row| row.item_id), Some(live.id));
+}
+
+#[test]
+fn desktop_search_does_not_shrink_the_page_when_dead_hits_lead() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    // Dense dead matches must not consume the two live result slots.
+    for (index, title) in ["Rust Rust Done", "Rust Rust Archived", "Rust Done"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut item = queued(
+            &section,
+            title,
+            Some(9),
+            f64::from(u32::try_from(index).unwrap_or(0)),
+            NOW,
+        );
+        item.state = if index == 1 {
+            ItemState::Archived
+        } else {
+            ItemState::Done
+        };
+        store.insert_item(&item).unwrap();
+        store
+            .put_content(
+                item.id,
+                &lestuds_store::Content {
+                    html: "<p>rust</p>".to_owned(),
+                    text: "rust rust rust rust rust".to_owned(),
+                    word_count: 5,
+                },
+            )
+            .unwrap();
+    }
+    let first_live = queued(&section, "Rust Live One", Some(9), 10.0, NOW);
+    let second_live = queued(&section, "Rust Live Two", Some(9), 11.0, NOW);
+    for item in [&first_live, &second_live] {
+        store.insert_item(item).unwrap();
+    }
+
+    let rows = desktop.search("rust", 2).unwrap();
+    assert_eq!(rows.len(), 2, "the page stays full: {rows:?}");
+    assert_eq!(rows.first().map(|row| row.item_id), Some(first_live.id));
+    assert!(rows.iter().any(|row| row.item_id == second_live.id));
 }
 
 fn article(url: &str) -> Item {

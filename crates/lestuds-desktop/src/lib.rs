@@ -12,16 +12,18 @@ pub mod settings;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use controller::{
-    ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
-    ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate, View, MAX_EXTRACTION_JOBS,
-    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    external_open_url, focus_toggle_target, medium_label, ActionTicket, Controller, DetailField,
+    DetailState, DetailWrite, ExtractionTicket, FocusChange, KeyAction, KeyModifiers,
+    ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate,
+    SearchActivation, SearchPalettePhase, SearchPaletteState, View, MAX_EXTRACTION_JOBS,
+    SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
 pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};
 pub use service::{
-    BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,
-    ReaderSnapshot,
+    BenchRow, BenchSnapshot, DesktopError, DesktopService, DetailSnapshot, ExtractionView,
+    ProgressRecorder, ReaderSnapshot, SearchRow, SEARCH_LIMIT,
 };
 pub use settings::{
     command_key_route, command_kind_label, offline_settings_warning, parse_command_argv, port_note,

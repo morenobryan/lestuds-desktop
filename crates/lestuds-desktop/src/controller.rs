@@ -11,16 +11,21 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
-use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
+use lestuds_core::{Bench, Item, ItemId, ItemState, Medium, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
-use lestuds_store::{InsertOutcome, Run, RunId, RunKind, RunStatus, Store, VerdictAction};
+use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
+use lestuds_store::{
+    InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
+    VerdictAction,
+};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
-    BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
+    BenchSnapshot, DesktopError, DesktopService, DetailSnapshot, ExtractionView, ProgressBuffer,
+    ReaderSnapshot, SearchRow, SEARCH_LIMIT,
 };
 use crate::settings::SettingsService;
 
@@ -29,6 +34,9 @@ pub const MAX_EXTRACTION_JOBS: usize = 4;
 
 /// Minimum quiet time before a recorded scroll position is persisted.
 pub const SCROLL_DEBOUNCE: Duration = Duration::milliseconds(500);
+
+/// Quiet time after the last palette keystroke before the query runs.
+pub const SEARCH_DEBOUNCE: Duration = Duration::milliseconds(120);
 
 /// How far a keyboard snooze pushes an item.
 pub const SNOOZE_WINDOW: Duration = Duration::hours(24);
@@ -44,6 +52,8 @@ pub enum View {
     Reader,
     /// The freshness suggestion and audit verdict queue.
     Review,
+    /// One non-article item's detail screen.
+    Detail,
     /// Connection, token and capture settings.
     Settings,
 }
@@ -221,6 +231,9 @@ pub struct ExtractionTicket {
 }
 
 /// Modifier state for one key press.
+// A modifier set is naturally four independent flags; splitting them into
+// two-variant enums would obscure the mapping from GPUI's modifier struct.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyModifiers {
     /// Command on macOS.
@@ -229,10 +242,15 @@ pub struct KeyModifiers {
     pub control: bool,
     /// Option/Alt.
     pub alt: bool,
+    /// Shift.
+    pub shift: bool,
 }
 
 impl KeyModifiers {
-    /// Whether any shortcut modifier is active.
+    /// Whether a command, control or alt modifier is active.
+    ///
+    /// Shift is deliberately excluded: it selects the reorder keys and still
+    /// types uppercase in an editable field.
     #[must_use]
     pub const fn any(self) -> bool {
         self.command || self.control || self.alt
@@ -268,6 +286,101 @@ pub enum KeyAction {
     ReviewReject,
     /// Arm or execute the delete-verdict confirmation.
     ReviewConfirmDelete,
+    /// Move the selected bench item one row within its estimate group.
+    MoveSelected(MoveDirection),
+    /// Toggle the focus on the selected bench item's lane.
+    ToggleFocus,
+    /// Confirm the lane picker and triage the batch into this section.
+    TriageBatch(SectionId),
+    /// Run the current palette query on the background executor.
+    SearchPalette,
+    /// Open the selected palette result by its medium.
+    SearchActivate,
+    /// Mark the selected palette result done.
+    SearchComplete,
+    /// Persist the reader's new, already-applied smaller body size.
+    ReaderFontSmaller,
+    /// Persist the reader's new, already-applied larger body size.
+    ReaderFontLarger,
+    /// Persist the reader's new, already-applied narrower column.
+    ReaderWidthNarrower,
+    /// Persist the reader's new, already-applied wider column.
+    ReaderWidthWider,
+    /// Open the detail item's URL in the system browser or PDF viewer.
+    OpenDetailExternal,
+    /// Mark the detail item watched/read.
+    MarkDetailConsumed,
+    /// Persist the active detail field.
+    SaveDetailField,
+}
+
+/// Interactive state for the command-K search palette.
+///
+/// The palette is an overlay: `previous_view` is the screen to restore on Esc.
+/// Rows are snapshots from the store's FTS search; the render path only reads
+/// them and never opens the database.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchPaletteState {
+    /// Whether the overlay is visible.
+    pub open: bool,
+    /// The current query text.
+    pub query: String,
+    /// The newest result snapshot, best match first.
+    pub rows: Vec<SearchRow>,
+    /// The selected row, stable by item id.
+    pub selected: Option<ItemId>,
+    /// The screen the palette was opened over.
+    pub previous_view: Option<View>,
+    /// Whether the current non-blank query is still waiting for its snapshot.
+    pub searching: bool,
+    /// The newest search failure for this query revision, shown inline.
+    pub error: Option<String>,
+    /// A palette-owned hint, such as a rejected triage target.
+    pub notice: Option<String>,
+    /// Whether the newest snapshot was emptied by completing its last row.
+    pub completed: bool,
+}
+
+/// The visible states of the palette card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchPalettePhase {
+    /// No query yet; the card invites typing.
+    Blank,
+    /// A non-blank query is waiting for its debounced search.
+    Searching,
+    /// The current query failed; show the error, never "no matches".
+    Error,
+    /// The query completed with no rows.
+    NoMatches,
+    /// The only remaining row was completed, not unmatched.
+    NoMoreResults,
+    /// The current query has at least one row.
+    Results,
+}
+
+/// The palette key hints shown in the native card.
+pub const SEARCH_PALETTE_HINTS: &str =
+    "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close";
+
+/// A human-readable medium label for palette and bench rows.
+#[must_use]
+pub const fn medium_label(medium: Medium) -> &'static str {
+    match medium {
+        Medium::Article => "Article",
+        Medium::Paper => "Paper",
+        Medium::Video => "Video",
+        Medium::Book => "Book",
+        Medium::Project => "Project",
+    }
+}
+
+/// How Enter should route the selected search result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchActivation {
+    /// Open an article in the offline reader.
+    Reader(ItemId),
+    /// Show a non-article detail screen, a Task 4 view.
+    Detail(ItemId),
 }
 
 /// A consistent read of every collection the session displays.
@@ -318,6 +431,204 @@ impl ReaderState {
     }
 }
 
+/// One editable field on a non-article detail screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailField {
+    /// A video's or paper's manual position hint.
+    PositionHint,
+    /// A book's current page.
+    Page,
+    /// A book's total pages.
+    TotalPages,
+    /// A project's plain-text notes.
+    Notes,
+}
+
+/// The interactive state of one non-article detail screen.
+///
+/// The item is a snapshot taken when the screen opened or after a committed
+/// write; the render path never reads SQLite. Inputs hold the editable text and
+/// are only reset after a successful write or a fresh route, so a rejected
+/// value keeps its text for correction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailState {
+    /// The current item row.
+    pub item: Item,
+    /// The section display name, when the item is filed.
+    pub section_name: Option<String>,
+    /// The field that currently owns keyboard input, if any.
+    pub active: Option<DetailField>,
+    /// Editable position hint text.
+    pub position_input: String,
+    /// Editable current-page text.
+    pub page_input: String,
+    /// Editable total-pages text.
+    pub total_input: String,
+    /// Editable notes text.
+    pub notes_input: String,
+    /// A field-level validation or write error.
+    pub error: Option<String>,
+}
+
+impl DetailState {
+    /// Build a detail state from one service snapshot.
+    #[must_use]
+    pub fn from_snapshot(snapshot: DetailSnapshot) -> Self {
+        let mut state = Self {
+            item: snapshot.item,
+            section_name: snapshot.section_name,
+            active: None,
+            position_input: String::new(),
+            page_input: String::new(),
+            total_input: String::new(),
+            notes_input: String::new(),
+            error: None,
+        };
+        state.reset_inputs();
+        state
+    }
+
+    /// Replace the item after a committed write and clear the active field.
+    fn apply_item(&mut self, item: Item, section_name: Option<String>) {
+        self.item = item;
+        self.section_name = section_name;
+        self.active = None;
+        self.error = None;
+        self.reset_inputs();
+    }
+
+    fn committed_total(&self) -> String {
+        self.item
+            .total_pages
+            .map_or_else(String::new, |total| total.to_string())
+    }
+
+    fn committed_page(&self) -> String {
+        self.item.total_pages.map_or_else(String::new, |total| {
+            let page = (self.item.progress * f64::from(total)).round();
+            format!("{page:.0}")
+        })
+    }
+
+    fn reset_inputs(&mut self) {
+        self.position_input = self.item.position_hint.clone().unwrap_or_default();
+        self.total_input = self.committed_total();
+        self.page_input = self.committed_page();
+        self.notes_input = self.item.notes.clone().unwrap_or_default();
+    }
+
+    /// The editable text for one field.
+    #[must_use]
+    pub fn input(&self, field: DetailField) -> &str {
+        match field {
+            DetailField::PositionHint => &self.position_input,
+            DetailField::Page => &self.page_input,
+            DetailField::TotalPages => &self.total_input,
+            DetailField::Notes => &self.notes_input,
+        }
+    }
+
+    const fn input_mut(&mut self, field: DetailField) -> &mut String {
+        match field {
+            DetailField::PositionHint => &mut self.position_input,
+            DetailField::Page => &mut self.page_input,
+            DetailField::TotalPages => &mut self.total_input,
+            DetailField::Notes => &mut self.notes_input,
+        }
+    }
+
+    /// Whether this medium has the given detail field.
+    #[must_use]
+    pub fn supports(&self, field: DetailField) -> bool {
+        match field {
+            DetailField::PositionHint => matches!(self.item.medium, Medium::Video | Medium::Paper),
+            DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
+            DetailField::Notes => self.item.medium == Medium::Project,
+        }
+    }
+}
+
+/// One validated detail write prepared for a background task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailWrite {
+    /// Save a video's or paper's manual position hint.
+    PositionHint {
+        /// The item being edited.
+        id: ItemId,
+        /// The trimmed hint text; an empty value clears the column.
+        hint: String,
+    },
+    /// Save a book's page and total.
+    Pages {
+        /// The item being edited.
+        id: ItemId,
+        /// The current page.
+        page: u32,
+        /// The positive total.
+        total: u32,
+    },
+    /// Save a project's plain-text notes.
+    Notes {
+        /// The item being edited.
+        id: ItemId,
+        /// The notes text; an empty value clears them.
+        notes: String,
+    },
+}
+
+impl DetailWrite {
+    /// The item this write targets.
+    #[must_use]
+    pub const fn id(&self) -> ItemId {
+        match self {
+            Self::PositionHint { id, .. } | Self::Pages { id, .. } | Self::Notes { id, .. } => *id,
+        }
+    }
+}
+
+/// The inbox batch and selection displaced by a one-off palette triage.
+///
+/// The lane picker normally operates on the inbox multi-select. A palette
+/// triage seats a single row in the picker, so the real batch is saved here and
+/// restored when the picker closes (cancel, commit or navigation away).
+struct PaletteTriage {
+    id: ItemId,
+    batch: HashSet<ItemId>,
+    selection: Option<ItemId>,
+    palette: SearchPaletteState,
+    submitting: bool,
+    ticket: Option<ActionTicket>,
+}
+
+/// A focus value requested by a toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusChange {
+    /// Focus this section.
+    Set(SectionId),
+    /// Clear the focus.
+    Clear,
+}
+
+impl FocusChange {
+    /// Convert from the store's optional focus value.
+    #[must_use]
+    pub const fn from_value(value: Option<SectionId>) -> Self {
+        match value {
+            Some(id) => Self::Set(id),
+            None => Self::Clear,
+        }
+    }
+
+    /// Convert to the store's optional focus value.
+    #[must_use]
+    pub const fn value(self) -> Option<SectionId> {
+        match self {
+            Self::Set(id) => Some(id),
+            Self::Clear => None,
+        }
+    }
+}
+
 /// Session state over the desktop service.
 ///
 /// Actions are synchronous so tests can drive them directly. The native views
@@ -338,6 +649,12 @@ pub struct Controller {
     inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
     bench_selection: Option<ItemId>,
     inbox_selection: Option<ItemId>,
+    inbox_batch: HashSet<ItemId>,
+    lane_picker: Option<SectionId>,
+    lane_picker_generation: u64,
+    focus_committed: Option<SectionId>,
+    focus_pending: Option<FocusChange>,
+    focus_queued: Option<FocusChange>,
     view: View,
     reader: Option<ReaderState>,
     url_input: String,
@@ -355,10 +672,24 @@ pub struct Controller {
     action_commit_generation: u64,
     extraction_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
+    /// A reader-close write produced inside a key handler, for the shell to run.
+    deferred_progress_write: Option<ProgressWrite>,
     review: ReviewState,
     review_in_flight: Option<ReviewTicket>,
     run_trigger: Option<RunTrigger>,
     active_run: Option<RunId>,
+    palette: SearchPaletteState,
+    search_revision: u64,
+    detail: Option<DetailState>,
+    /// Detail results whose action ticket is not newer than this are dropped.
+    detail_floor: u64,
+    reader_font_size: ReaderFontSize,
+    reader_line_width: ReaderLineWidth,
+    reader_persist_pending: bool,
+    reader_persist_queued: bool,
+    palette_triage: Option<PaletteTriage>,
+    palette_triage_guard: Option<ItemId>,
+    palette_triage_ticket: Option<ActionTicket>,
 }
 
 impl Controller {
@@ -371,6 +702,10 @@ impl Controller {
         let service = DesktopService::open(home)?;
         let now = OffsetDateTime::now_utc();
         service.rearm_failed_extractions(now)?;
+        // Reader typography is presentation state, not store state. Load it at
+        // startup so a restart keeps the configured values; an unreadable config
+        // falls back to the documented defaults rather than failing the app.
+        let config = Config::load(home).unwrap_or_default();
         let mut controller = Self {
             home: home.to_path_buf(),
             service,
@@ -387,6 +722,12 @@ impl Controller {
             inbox_extraction: std::collections::HashMap::new(),
             bench_selection: None,
             inbox_selection: None,
+            inbox_batch: HashSet::new(),
+            lane_picker: None,
+            lane_picker_generation: 0,
+            focus_committed: None,
+            focus_pending: None,
+            focus_queued: None,
             view: View::Bench,
             reader: None,
             url_input: String::new(),
@@ -404,10 +745,22 @@ impl Controller {
             action_commit_generation: 0,
             extraction_generation: 0,
             retired_progress: None,
+            deferred_progress_write: None,
             review: ReviewState::default(),
             review_in_flight: None,
             run_trigger: None,
             active_run: None,
+            palette: SearchPaletteState::default(),
+            search_revision: 0,
+            detail: None,
+            detail_floor: 0,
+            reader_font_size: config.reader_font_size,
+            reader_line_width: config.reader_line_width,
+            reader_persist_pending: false,
+            reader_persist_queued: false,
+            palette_triage: None,
+            palette_triage_guard: None,
+            palette_triage_ticket: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -509,6 +862,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
+            View::Detail => self.detail_item(),
             View::Review | View::Settings => None,
         }
     }
@@ -523,6 +877,109 @@ impl Controller {
     #[must_use]
     pub fn reader_id(&self) -> Option<ItemId> {
         self.reader.as_ref().map(|reader| reader.snapshot.item.id)
+    }
+
+    /// The item shown on the non-article detail route.
+    ///
+    /// This is the loaded detail snapshot's id, never a separately stored route
+    /// value, so leaving Detail (which drops the snapshot) cannot leave a stale
+    /// id behind.
+    #[must_use]
+    pub fn detail_item(&self) -> Option<ItemId> {
+        self.detail.as_ref().map(|detail| detail.item.id)
+    }
+
+    /// The open non-article detail state, if any.
+    #[must_use]
+    pub const fn detail(&self) -> Option<&DetailState> {
+        self.detail.as_ref()
+    }
+
+    /// Mutable access for native text controls and tests.
+    #[must_use]
+    pub const fn detail_mut(&mut self) -> Option<&mut DetailState> {
+        self.detail.as_mut()
+    }
+
+    /// The active detail field, if the screen owns a text editor.
+    #[must_use]
+    pub fn detail_active(&self) -> Option<DetailField> {
+        self.detail.as_ref().and_then(|detail| detail.active)
+    }
+
+    /// The detail item's URL, the target of the external-open action.
+    #[must_use]
+    pub fn detail_url(&self) -> Option<&str> {
+        self.detail
+            .as_ref()
+            .and_then(|detail| detail.item.url.as_deref())
+    }
+
+    /// The validated URL for the external-open action.
+    ///
+    /// Anything that is not an `http` or `https` link records a notice and
+    /// returns `None`, so the shell never hands another scheme to `open`.
+    pub fn detail_external_target(&mut self) -> Option<String> {
+        let url = self.detail_url()?;
+        match external_open_url(url) {
+            Ok(url) => Some(url.to_owned()),
+            Err(notice) => {
+                self.notice = Some(notice.to_owned());
+                None
+            }
+        }
+    }
+
+    /// The reader body text size.
+    #[must_use]
+    pub const fn reader_font_size(&self) -> ReaderFontSize {
+        self.reader_font_size
+    }
+
+    /// The reader column width.
+    #[must_use]
+    pub const fn reader_line_width(&self) -> ReaderLineWidth {
+        self.reader_line_width
+    }
+
+    /// Apply a reader size immediately, returning whether it changed.
+    pub fn set_reader_font_size(&mut self, size: ReaderFontSize) -> bool {
+        let changed = self.reader_font_size != size;
+        self.reader_font_size = size;
+        changed
+    }
+
+    /// Apply a reader width immediately, returning whether it changed.
+    pub fn set_reader_line_width(&mut self, width: ReaderLineWidth) -> bool {
+        let changed = self.reader_line_width != width;
+        self.reader_line_width = width;
+        changed
+    }
+
+    /// Apply both persisted reader settings, for a settings snapshot.
+    pub const fn set_reader_settings(&mut self, size: ReaderFontSize, width: ReaderLineWidth) {
+        self.reader_font_size = size;
+        self.reader_line_width = width;
+    }
+
+    /// Step the reader body size one notch and return the applied value.
+    pub const fn step_reader_font(&mut self, larger: bool) -> ReaderFontSize {
+        self.reader_font_size = if larger {
+            self.reader_font_size.next()
+        } else {
+            self.reader_font_size.previous()
+        };
+        self.reader_font_size
+    }
+
+    /// Step the reader width one notch and return the applied value.
+    pub const fn step_reader_line_width(&mut self, wider: bool) -> ReaderLineWidth {
+        self.reader_line_width = if wider {
+            self.reader_line_width.next()
+        } else {
+            self.reader_line_width.previous()
+        };
+        self.reader_line_width
     }
 
     /// The newest progress the reader would resume from.
@@ -598,6 +1055,11 @@ impl Controller {
     /// Record an error for display.
     pub fn report_error(&mut self, error: &DesktopError) {
         self.error = Some(error.to_string());
+    }
+
+    /// Record a shell-level error, such as a failed external open.
+    pub fn report_message_error(&mut self, message: impl Into<String>) {
+        self.error = Some(message.into());
     }
 
     /// Record a background (non-extraction) failure without touching extraction state.
@@ -693,6 +1155,9 @@ impl Controller {
         self.inbox_extraction = refresh.inbox_extraction;
         self.review.queue = refresh.reviews;
         self.ensure_selections();
+        self.prune_inbox_batch();
+        self.clamp_lane_picker();
+        self.sync_focus_committed();
         self.ensure_review_filter();
         self.ensure_review_selections();
         self.clear_stale_delete_confirmation();
@@ -1041,6 +1506,579 @@ impl Controller {
         self.set_section(next);
     }
 
+    /// The section currently marked as the focus, if any.
+    #[must_use]
+    pub fn focus_section(&self) -> Option<&Section> {
+        self.sections.iter().find(|section| section.is_focus)
+    }
+
+    /// The bench header label for the committed focus.
+    #[must_use]
+    pub fn focus_label(&self) -> String {
+        self.focus_section().map_or_else(
+            || "No focus".to_owned(),
+            |section| format!("Focus: {}", section.name),
+        )
+    }
+
+    /// The lane of the selected bench row, the target of the focus action.
+    #[must_use]
+    pub fn focus_target(&self) -> Option<SectionId> {
+        self.bench_selection
+            .and_then(|id| self.bench.row(id))
+            .and_then(|row| row.section_id)
+    }
+
+    /// Require a selected lane item for focus, or record a hint.
+    pub fn require_focus_target(&mut self) -> Option<SectionId> {
+        let target = self.focus_target();
+        if target.is_none() {
+            self.notice = Some("Select a lane item to focus its lane.".to_owned());
+        }
+        target
+    }
+
+    /// Ask for a focus toggle on `target`.
+    ///
+    /// The decision uses the committed focus plus any request already in
+    /// flight, so a fast double toggle computes `set` then `clear` instead of
+    /// computing `set` twice from a stale snapshot. Returns the value to write
+    /// now, or `None` when a request was queued behind the in-flight one.
+    pub fn focus_toggle_request(&mut self, target: SectionId) -> Option<FocusChange> {
+        let current = self
+            .focus_queued
+            .or(self.focus_pending)
+            .map_or(self.focus_committed, FocusChange::value);
+        let next = FocusChange::from_value(focus_toggle_target(current, target));
+        if self.focus_pending.is_some() {
+            self.focus_queued = Some(next);
+            return None;
+        }
+        self.focus_queued = None;
+        self.focus_pending = Some(next);
+        Some(next)
+    }
+
+    /// The focus request waiting behind the in-flight one, for tests.
+    #[must_use]
+    pub const fn queued_focus(&self) -> Option<FocusChange> {
+        self.focus_queued
+    }
+
+    /// The focus request currently being written, for tests.
+    #[must_use]
+    pub const fn pending_focus(&self) -> Option<FocusChange> {
+        self.focus_pending
+    }
+
+    /// Set the focus to `section`, or clear it with `None`, then refresh.
+    ///
+    /// An explicit foreground write supersedes any queued toggle and clears it
+    /// so a later commit cannot fire a contradicting write.
+    ///
+    /// # Errors
+    ///
+    /// Returns a focus or refresh error; an unknown or archived lane leaves the
+    /// previous focus untouched because the store rolls the clear back.
+    pub fn set_focus(
+        &mut self,
+        section: Option<SectionId>,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.focus_queued = None;
+        self.focus_pending = Some(FocusChange::from_value(section));
+        self.dispatch_focus(section, now).map(|_promoted| ())
+    }
+
+    /// Focus the selected bench row's lane, or clear the focus when it is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns a focus or refresh error.
+    pub fn toggle_focus(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(target) = self.require_focus_target() else {
+            return Ok(());
+        };
+        self.toggle_section_focus(target, now)
+    }
+
+    /// Toggle focus for one explicit lane, used by the Settings star.
+    ///
+    /// This shares the same committed/pending/queued request path as the bench
+    /// key, so a star click and an `f` press can never write two different focus
+    /// values from stale snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Returns a focus or refresh error.
+    pub fn toggle_section_focus(
+        &mut self,
+        section: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        let Some(mut next) = self.focus_toggle_request(section) else {
+            return Ok(());
+        };
+        loop {
+            let Some(promoted) = self.dispatch_focus(next.value(), now)? else {
+                break;
+            };
+            next = promoted;
+        }
+        Ok(())
+    }
+
+    fn dispatch_focus(
+        &mut self,
+        next: Option<SectionId>,
+        now: OffsetDateTime,
+    ) -> Result<Option<FocusChange>, DesktopError> {
+        let ticket = self.begin_action();
+        match background::set_focus(&self.service, next, &self.moment, now) {
+            Ok(refresh) => Ok(self.apply_focus_commit(ticket, refresh, next)),
+            Err(error) => {
+                if self.focus_pending == Some(FocusChange::from_value(next)) {
+                    self.focus_pending = None;
+                    self.focus_queued = None;
+                }
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a focus change performed by a background task.
+    ///
+    /// Returns the queued follow-up request that was promoted, if any.
+    pub fn apply_focus(
+        &mut self,
+        requested: Option<SectionId>,
+        refresh: Refresh,
+    ) -> Option<FocusChange> {
+        let ticket = self.begin_action();
+        self.apply_focus_commit(ticket, refresh, requested)
+    }
+
+    /// Apply a focus change only if its ticket and moment/filter are current.
+    ///
+    /// Every terminal commit releases the in-flight slot. A stale snapshot still
+    /// clears its own pending request and promotes a queued press, so the next
+    /// `f` always writes instead of leaking the slot. The promoted request is
+    /// returned for the caller to execute.
+    pub fn apply_focus_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        requested: Option<SectionId>,
+    ) -> Option<FocusChange> {
+        let applied = self.action_is_current(ticket) && self.apply_action_refresh(ticket, refresh);
+        let own = FocusChange::from_value(requested);
+        if self.focus_pending == Some(own) {
+            self.focus_pending = None;
+            if let Some(next) = self.focus_queued.take() {
+                self.focus_pending = Some(next);
+            }
+            if applied {
+                self.error = None;
+            }
+            return self.focus_pending;
+        }
+        if applied {
+            self.error = None;
+        }
+        None
+    }
+
+    /// Report a failed focus write, clearing its pending and queued requests.
+    ///
+    /// The slot is released even when another action retired the ticket, as long
+    /// as the pending request is still this write's; otherwise a failed task
+    /// could leak the slot forever and stop `f`.
+    pub fn report_focus_error(
+        &mut self,
+        ticket: ActionTicket,
+        error: &DesktopError,
+        requested: Option<SectionId>,
+    ) -> bool {
+        if self.focus_pending == Some(FocusChange::from_value(requested)) {
+            self.focus_pending = None;
+            self.focus_queued = None;
+        }
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        self.report_error(error);
+        true
+    }
+
+    /// Whether a bench row can be reordered (only queued rows are movable).
+    #[must_use]
+    pub fn can_reorder(&self, id: ItemId) -> bool {
+        self.bench
+            .row(id)
+            .is_some_and(|row| row.state == ItemState::Queued)
+    }
+
+    /// Whether the selected bench row can be reordered.
+    #[must_use]
+    pub fn can_reorder_selected(&self) -> bool {
+        self.bench_selection.is_some_and(|id| self.can_reorder(id))
+    }
+
+    /// Move the selected queued item one row within its estimate group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::NoSelection`] without a bench row, or a reorder
+    /// or refresh error. A reading row is gated before the write; a store
+    /// rejection is a notice, not an error banner.
+    pub fn move_selected(
+        &mut self,
+        direction: MoveDirection,
+        now: OffsetDateTime,
+    ) -> Result<MoveOutcome, DesktopError> {
+        let Some(id) = self.bench_selection else {
+            return Err(DesktopError::NoSelection);
+        };
+        let ticket = self.begin_action();
+        match background::move_item(&self.service, id, direction, &self.moment, now) {
+            Ok((outcome, refresh)) => {
+                self.apply_move_commit(ticket, refresh, id, outcome, Some(id));
+                Ok(outcome)
+            }
+            Err(error) => {
+                self.report_move_error(ticket, &error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Record a reorder failure, turning a pinned reading row into a notice.
+    pub fn report_move_error(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        if let DesktopError::Store(StoreError::ReorderNotAllowed(state)) = error {
+            let text = if *state == ItemState::Reading {
+                "Reading items are pinned."
+            } else {
+                "Only queued items can be reordered."
+            };
+            self.notice = Some(text.to_owned());
+            self.error = None;
+        } else {
+            self.report_error(error);
+        }
+        true
+    }
+
+    /// Apply a reorder performed by a background task.
+    pub fn apply_move(
+        &mut self,
+        id: ItemId,
+        outcome: MoveOutcome,
+        requested: Option<ItemId>,
+        refresh: Refresh,
+    ) -> bool {
+        let ticket = self.begin_action();
+        self.apply_move_commit(ticket, refresh, id, outcome, requested)
+    }
+
+    /// Apply a reorder only if its ticket and moment/filter are current.
+    ///
+    /// The selection captured at request time is restored only if it is still
+    /// the current selection, so a newer user choice always wins. A lane edge
+    /// or estimate-group boundary is a notice, never an error banner.
+    pub fn apply_move_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        id: ItemId,
+        outcome: MoveOutcome,
+        requested: Option<ItemId>,
+    ) -> bool {
+        let selection_at_commit = self.bench_selection;
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if selection_at_commit == requested && self.bench_index(id).is_some() {
+            self.bench_selection = Some(id);
+        }
+        self.notice = match outcome {
+            MoveOutcome::Moved => None,
+            MoveOutcome::AtLaneEdge => Some("Already at the lane edge.".to_owned()),
+            MoveOutcome::EstimateGroupBoundary => Some(
+                "Cannot reorder across the estimate-group boundary; move within this group."
+                    .to_owned(),
+            ),
+        };
+        self.error = None;
+        true
+    }
+
+    /// Whether an inbox row is in the current batch selection.
+    #[must_use]
+    pub fn inbox_batch_contains(&self, id: ItemId) -> bool {
+        self.inbox_batch.contains(&id)
+    }
+
+    /// The number of inbox rows selected for batch triage.
+    #[must_use]
+    pub fn inbox_batch_count(&self) -> usize {
+        self.inbox_batch.len()
+    }
+
+    /// The batch ids in inbox display order, which is the store's input order.
+    #[must_use]
+    pub fn inbox_batch_ids(&self) -> Vec<ItemId> {
+        self.inbox
+            .iter()
+            .filter(|item| self.inbox_batch.contains(&item.id))
+            .map(|item| item.id)
+            .collect()
+    }
+
+    /// Require at least one batch row, or record the shared hint.
+    pub fn require_inbox_batch(&mut self) -> bool {
+        if self.inbox_batch_count() > 0 {
+            return true;
+        }
+        self.notice = Some("Select inbox items with Space first.".to_owned());
+        false
+    }
+
+    /// Toggle one inbox row's batch membership.
+    pub fn toggle_batch(&mut self, id: ItemId) {
+        if !self.inbox.iter().any(|item| item.id == id) {
+            return;
+        }
+        if !self.inbox_batch.remove(&id) {
+            self.inbox_batch.insert(id);
+        }
+    }
+
+    /// Toggle the selected inbox row's batch membership.
+    pub fn toggle_inbox_batch(&mut self) {
+        if let Some(id) = self.inbox_selection {
+            self.toggle_batch(id);
+        }
+    }
+
+    /// Whether the lane picker is open over the inbox.
+    #[must_use]
+    pub const fn lane_picker_open(&self) -> bool {
+        self.lane_picker.is_some()
+    }
+
+    /// Every existing lane offered by the picker.
+    #[must_use]
+    pub fn lane_picker_sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// The highlighted picker lane, if the picker is open.
+    #[must_use]
+    pub fn lane_picker_section(&self) -> Option<&Section> {
+        let id = self.lane_picker?;
+        self.sections.iter().find(|section| section.id == id)
+    }
+
+    /// The highlighted picker index, for view highlighting.
+    #[must_use]
+    pub fn lane_picker_index(&self) -> Option<usize> {
+        let id = self.lane_picker?;
+        self.sections.iter().position(|section| section.id == id)
+    }
+
+    /// Monotonic picker generation, used to ignore older batch commits.
+    #[must_use]
+    pub const fn lane_picker_generation(&self) -> u64 {
+        self.lane_picker_generation
+    }
+
+    /// Open the lane picker on the first existing lane.
+    ///
+    /// Returns `false` without opening when the batch is empty or no lane exists.
+    pub fn open_lane_picker(&mut self) -> bool {
+        if !self.require_inbox_batch() {
+            self.lane_picker = None;
+            return false;
+        }
+        let Some(first) = self.sections.first().map(|section| section.id) else {
+            self.notice = Some("Create a lane before batch triage.".to_owned());
+            self.lane_picker = None;
+            return false;
+        };
+        self.lane_picker = Some(first);
+        self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
+        self.error = None;
+        true
+    }
+
+    /// Close the picker, restoring any one-off palette batch that displaced it.
+    pub fn close_lane_picker(&mut self) {
+        self.lane_picker = None;
+        self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
+        let Some(pending) = self.palette_triage.take() else {
+            return;
+        };
+        self.restore_palette_batch(&pending);
+        if !pending.submitting {
+            self.release_palette_triage_guard_for(pending.id);
+        }
+    }
+
+    /// Highlight the next lane in the picker.
+    pub fn lane_picker_next(&mut self) {
+        let Some(id) = self.lane_picker else {
+            return;
+        };
+        let Some(index) = self.sections.iter().position(|section| section.id == id) else {
+            self.lane_picker = self.sections.first().map(|section| section.id);
+            return;
+        };
+        let Some(next) = self.sections.get((index + 1) % self.sections.len()) else {
+            return;
+        };
+        self.lane_picker = Some(next.id);
+    }
+
+    /// Highlight the previous lane in the picker.
+    pub fn lane_picker_prev(&mut self) {
+        let Some(id) = self.lane_picker else {
+            return;
+        };
+        let Some(index) = self.sections.iter().position(|section| section.id == id) else {
+            self.lane_picker = self.sections.first().map(|section| section.id);
+            return;
+        };
+        let previous = index
+            .checked_sub(1)
+            .unwrap_or_else(|| self.sections.len().saturating_sub(1));
+        if let Some(section) = self.sections.get(previous) {
+            self.lane_picker = Some(section.id);
+        }
+    }
+
+    /// Triage the selected inbox batch into `section`.
+    ///
+    /// The synchronous test path awaits nothing: it records the returned lane
+    /// with the blocking helper. The native shell uses the async
+    /// [`crate::background::triage_many`] instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::NoSection`] for an unknown lane, a triage error
+    /// when any item is no longer in the inbox, or a refresh error.
+    pub fn triage_batch(
+        &mut self,
+        section: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<usize, DesktopError> {
+        if !self.require_inbox_batch() {
+            self.fail_palette_triage(None, &[]);
+            return Ok(0);
+        }
+        let ids = self.inbox_batch_ids();
+        let Some(name) = self
+            .sections
+            .iter()
+            .find(|candidate| candidate.id == section)
+            .map(|candidate| candidate.name.clone())
+        else {
+            self.fail_palette_triage(None, &ids);
+            let error = DesktopError::NoSection;
+            self.report_error(&error);
+            return Err(error);
+        };
+        let ticket = self.begin_action();
+        self.note_palette_triage_ticket(ticket);
+        let requested_selection = self.inbox_selection;
+        let request_picker_generation = self.lane_picker_generation;
+        let old_index = requested_selection.and_then(|id| self.inbox_index(id));
+        match background::triage_many_blocking(
+            &self.service,
+            &ids,
+            &name,
+            None,
+            self.settings.as_ref(),
+            &self.moment,
+            now,
+        ) {
+            Ok((count, _, refresh)) => {
+                self.apply_triage_many_commit(
+                    ticket,
+                    refresh,
+                    &ids,
+                    requested_selection,
+                    old_index,
+                    request_picker_generation,
+                );
+                Ok(count)
+            }
+            Err(error) => {
+                self.fail_palette_triage(Some(ticket), &ids);
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a batch triage only if its ticket and moment/filter are current.
+    ///
+    /// Only the committed ids leave the batch, so rows selected after the
+    /// request survive. The row selection is restored as a successor only when
+    /// it is still the selection captured at request time. The picker is closed
+    /// only when its generation still matches the request, so a picker reopened
+    /// while the write was in flight survives.
+    pub fn apply_triage_many_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        committed: &[ItemId],
+        requested_selection: Option<ItemId>,
+        old_index: Option<usize>,
+        request_picker_generation: u64,
+    ) -> bool {
+        let selection_at_commit = self.inbox_selection;
+        if !self.apply_action_refresh(ticket, refresh) {
+            if let Some(id) = self.owns_palette_triage(Some(ticket), committed) {
+                // The store write succeeded; only the snapshot is stale. Drop
+                // the filed rows from everything the restore would bring back
+                // and let the shell request a normal refresh.
+                self.prune_committed_from_palette_triage(committed);
+                self.abort_palette_triage(Some("Triaged; refreshing.".to_owned()));
+                self.release_palette_triage_guard_for(id);
+            }
+            return false;
+        }
+        let owned = self.owns_palette_triage(Some(ticket), committed);
+        self.inbox_batch.retain(|id| !committed.contains(id));
+        if let Some(id) = owned {
+            if self.lane_picker_generation == request_picker_generation {
+                self.close_lane_picker();
+            } else {
+                self.abort_palette_triage(None);
+            }
+            self.release_palette_triage_guard_for(id);
+        } else if self.palette_triage.is_none()
+            && self.lane_picker_generation == request_picker_generation
+        {
+            self.close_lane_picker();
+        }
+        if owned.is_none()
+            && selection_at_commit == requested_selection
+            && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
+        {
+            self.select_inbox_successor(old_index);
+        }
+        if owned.is_some() && self.inbox_selection.is_none() && !self.inbox.is_empty() {
+            self.select_inbox_successor(old_index);
+        }
+        self.error = None;
+        true
+    }
+
     /// Move the selection to the next row on the active screen.
     pub fn select_next(&mut self) {
         let ids = self.active_ids();
@@ -1068,16 +2106,27 @@ impl Controller {
         self.assign_selection(ids.get(previous).copied());
     }
 
-    /// Open the selected bench item in the offline reader.
+    /// Open the selected bench item by its medium.
+    ///
+    /// Articles open in the offline reader; every other medium loads its
+    /// detail screen from the selected row's id, so the route can never reuse a
+    /// previous detail item.
     ///
     /// # Errors
     ///
     /// Returns [`DesktopError::NoSelection`] without a bench selection, the same
-    /// errors as [`DesktopService::open_article`], or a refresh error.
+    /// errors as [`DesktopService::open_article`] or
+    /// [`Controller::open_detail`], or a refresh error.
     pub fn open_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
+        let Some(medium) = self.bench.row(id).map(|row| row.medium) else {
+            return Err(DesktopError::NoSelection);
+        };
+        if medium != Medium::Article {
+            return self.open_detail(id, now);
+        }
         if !self.begin_item_action(id) {
             return Ok(());
         }
@@ -1090,6 +2139,384 @@ impl Controller {
             }
             Err(error) => {
                 self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Load a non-article item's detail screen by id.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::detail`] or a refresh error.
+    pub fn open_detail(&mut self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = background::detail(&self.service, id, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a detail-load snapshot only if its ticket is still current.
+    ///
+    /// The store refresh always lands for a current ticket, but the detail
+    /// route is applied only when nothing has left Detail since the load began;
+    /// a commit never changes the view on its own authority.
+    pub fn apply_detail_commit(
+        &mut self,
+        ticket: ActionTicket,
+        snapshot: DetailSnapshot,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if ticket.action <= self.detail_floor {
+            return false;
+        }
+        self.detail = Some(DetailState::from_snapshot(snapshot));
+        self.view = View::Detail;
+        self.dismiss_search();
+        self.error = None;
+        true
+    }
+
+    /// Drop the detail route and invalidate every detail result in flight.
+    fn drop_detail(&mut self) {
+        self.detail = None;
+        self.detail_floor = self.action_generation;
+    }
+
+    /// Whether the open detail item accepts mark watched/read.
+    #[must_use]
+    pub fn can_mark_consumed(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|detail| matches!(detail.item.medium, Medium::Video | Medium::Paper))
+    }
+
+    /// Append pasted text to the active detail field.
+    ///
+    /// Detail fields are single-line, so every control character (newlines
+    /// included) is dropped. Returns `false` when no field owns the keyboard,
+    /// leaving the caller free to route the paste elsewhere.
+    pub fn append_detail_text(&mut self, text: &str) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        let Some(field) = detail.active else {
+            return false;
+        };
+        detail
+            .input_mut(field)
+            .extend(text.chars().filter(|character| !character.is_control()));
+        detail.error = None;
+        true
+    }
+
+    /// Ask to persist the live reader typography.
+    ///
+    /// The controller's size and width are the authority. At most one write is
+    /// in flight; a request made meanwhile only marks a follow-up, so a burst of
+    /// steps ends with disk and controller on the newest value. Returns the
+    /// values to write now, or `None` when queued behind the in-flight write.
+    pub const fn request_reader_persist(&mut self) -> Option<(ReaderFontSize, ReaderLineWidth)> {
+        if self.reader_persist_pending {
+            self.reader_persist_queued = true;
+            return None;
+        }
+        self.reader_persist_pending = true;
+        Some((self.reader_font_size, self.reader_line_width))
+    }
+
+    /// Finish the in-flight typography write, returning the newest values when
+    /// a request arrived behind it.
+    pub const fn finish_reader_persist(&mut self) -> Option<(ReaderFontSize, ReaderLineWidth)> {
+        self.reader_persist_pending = false;
+        if self.reader_persist_queued {
+            self.reader_persist_queued = false;
+            self.reader_persist_pending = true;
+            return Some((self.reader_font_size, self.reader_line_width));
+        }
+        None
+    }
+
+    /// Adopt typography from a stored config snapshot, unless a write is pending.
+    ///
+    /// A snapshot can predate a newer in-memory choice, so it never overrides the
+    /// live values while a persist is in flight or queued. Returns whether it
+    /// was applied.
+    pub const fn sync_reader_settings(
+        &mut self,
+        size: ReaderFontSize,
+        width: ReaderLineWidth,
+    ) -> bool {
+        if self.reader_persist_pending || self.reader_persist_queued {
+            return false;
+        }
+        self.reader_font_size = size;
+        self.reader_line_width = width;
+        true
+    }
+
+    /// Leave the detail screen without a store write.
+    pub fn close_detail(&mut self) {
+        self.drop_detail();
+        if self.view == View::Detail {
+            self.view = View::Bench;
+        }
+    }
+
+    /// Focus one editable detail field, if the medium has it.
+    ///
+    /// The input is restored from the committed item, so a cancelled or
+    /// rejected edit starts again from the stored value.
+    pub fn detail_begin_edit(&mut self, field: DetailField) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if !detail.supports(field) {
+            return false;
+        }
+        let switching_pages = matches!(
+            detail.active,
+            Some(DetailField::Page | DetailField::TotalPages)
+        ) && matches!(field, DetailField::Page | DetailField::TotalPages);
+        detail.active = Some(field);
+        detail.error = None;
+        match field {
+            DetailField::PositionHint => {
+                detail.position_input = detail.item.position_hint.clone().unwrap_or_default();
+            }
+            DetailField::Notes => {
+                detail.notes_input = detail.item.notes.clone().unwrap_or_default();
+            }
+            DetailField::Page | DetailField::TotalPages => {
+                // Page and total are one write: a fresh edit restarts both from
+                // the committed item, but moving between them keeps what was typed.
+                if !switching_pages {
+                    detail.page_input = detail.committed_page();
+                    detail.total_input = detail.committed_total();
+                }
+            }
+        }
+        true
+    }
+
+    /// Stop editing the active detail field without discarding the item.
+    pub fn detail_cancel_edit(&mut self) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.active = None;
+            detail.error = None;
+        }
+    }
+
+    /// Handle one key while a detail field owns the keyboard.
+    pub fn detail_input_key(&mut self, key: &str) -> KeyAction {
+        let Some(detail) = self.detail.as_mut() else {
+            return KeyAction::None;
+        };
+        let Some(field) = detail.active else {
+            return KeyAction::None;
+        };
+        match normalized_key(key) {
+            "enter" | "Enter" => KeyAction::SaveDetailField,
+            "escape" | "Escape" => {
+                detail.active = None;
+                detail.error = None;
+                KeyAction::None
+            }
+            "tab" | "Tab" | "\t" => {
+                // Page and total are one write, so Tab walks between them
+                // keeping what was typed; other fields have nothing to tab to.
+                let other = match field {
+                    DetailField::Page => Some(DetailField::TotalPages),
+                    DetailField::TotalPages => Some(DetailField::Page),
+                    DetailField::PositionHint | DetailField::Notes => None,
+                };
+                if let Some(other) = other {
+                    self.detail_begin_edit(other);
+                }
+                KeyAction::None
+            }
+            "backspace" | "Backspace" => {
+                detail.input_mut(field).pop();
+                KeyAction::None
+            }
+            _ => {
+                let mut chars = key.chars();
+                if let (Some(character), None) = (chars.next(), chars.next()) {
+                    if !character.is_control() {
+                        detail.input_mut(field).push(character);
+                        detail.error = None;
+                    }
+                }
+                KeyAction::None
+            }
+        }
+    }
+
+    /// Persist the active detail field through the narrow store method.
+    ///
+    /// Page fields are validated before any write: both values must parse,
+    /// the total must be positive, and the page may not exceed it. A rejected
+    /// value records an inline error and leaves the editor open with its text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store write or the refresh read.
+    pub fn detail_save_active(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(write) = self.prepare_detail_write() else {
+            return Ok(());
+        };
+        let id = write.id();
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = match write {
+            DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
+                &self.service,
+                id,
+                Some(hint.as_str()),
+                &self.moment,
+                now,
+            ),
+            DetailWrite::Pages { id, page, total } => {
+                background::detail_set_pages(&self.service, id, page, total, &self.moment, now)
+            }
+            DetailWrite::Notes { id, notes } => background::detail_set_notes(
+                &self.service,
+                id,
+                Some(notes.as_str()),
+                &self.moment,
+                now,
+            ),
+        };
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_write_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_detail_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Validate and prepare the active detail field for a background write.
+    ///
+    /// Returns `None` when no field is active or the page fields do not parse;
+    /// a page validation failure is recorded inline and writes nothing. The
+    /// native shell calls this on the render thread, then runs the returned
+    /// write on its executor.
+    #[must_use]
+    pub fn prepare_detail_write(&mut self) -> Option<DetailWrite> {
+        let (field, id, hint, notes, page_text, total_text) = {
+            let detail = self.detail.as_ref()?;
+            (
+                detail.active?,
+                detail.item.id,
+                detail.position_input.trim().to_owned(),
+                detail.notes_input.clone(),
+                detail.page_input.trim().to_owned(),
+                detail.total_input.trim().to_owned(),
+            )
+        };
+        match field {
+            DetailField::PositionHint => Some(DetailWrite::PositionHint { id, hint }),
+            DetailField::Notes => Some(DetailWrite::Notes { id, notes }),
+            DetailField::Page | DetailField::TotalPages => {
+                let (Ok(page), Ok(total)) = (page_text.parse::<u32>(), total_text.parse::<u32>())
+                else {
+                    self.set_detail_error("Enter whole numbers for page and total.");
+                    return None;
+                };
+                if total == 0 || page > total {
+                    self.set_detail_error("The page must be between 0 and the total.");
+                    return None;
+                }
+                Some(DetailWrite::Pages { id, page, total })
+            }
+        }
+    }
+
+    /// Record a detail write failure inline and in the error banner.
+    pub fn report_detail_error(&mut self, error: &DesktopError) {
+        self.report_error(error);
+        self.set_detail_error(error.to_string());
+    }
+
+    fn set_detail_error(&mut self, message: impl Into<String>) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.error = Some(message.into());
+        }
+    }
+
+    /// Apply a committed detail write if its ticket is still current.
+    pub fn apply_detail_write_commit(
+        &mut self,
+        ticket: ActionTicket,
+        snapshot: DetailSnapshot,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if ticket.action <= self.detail_floor {
+            return false;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if detail.item.id != snapshot.item.id {
+            return false;
+        }
+        detail.apply_item(snapshot.item, snapshot.section_name);
+        self.error = None;
+        true
+    }
+
+    /// Mark a video or paper watched/read at full progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state, progress or refresh error.
+    pub fn detail_mark_consumed(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(detail) = self.detail.as_ref() else {
+            return Ok(());
+        };
+        if !matches!(detail.item.medium, Medium::Video | Medium::Paper) {
+            self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+            return Ok(());
+        }
+        let id = detail.item.id;
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = background::detail_mark_consumed(&self.service, id, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_write_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_detail_error(&error);
                 Err(error)
             }
         }
@@ -1113,6 +2540,7 @@ impl Controller {
         }
         self.reader = Some(ReaderState::new(snapshot));
         self.view = View::Reader;
+        self.drop_detail();
         self.error = None;
         true
     }
@@ -1265,6 +2693,9 @@ impl Controller {
             return false;
         }
         self.view = target;
+        if target != View::Detail {
+            self.drop_detail();
+        }
         self.error = None;
         true
     }
@@ -1287,6 +2718,7 @@ impl Controller {
             .progress
             .flush(&self.service, reader.snapshot.item.id, now);
         self.view = View::Bench;
+        self.drop_detail();
         result
     }
 
@@ -1303,6 +2735,9 @@ impl Controller {
         let mut reader = self.reader.take()?;
         reader.progress.close();
         self.view = target;
+        if target != View::Detail {
+            self.drop_detail();
+        }
         let id = reader.snapshot.item.id;
         if let Some((sequence, fraction)) = reader.progress.take_due() {
             return Some(ProgressWrite {
@@ -1324,6 +2759,50 @@ impl Controller {
     #[must_use]
     pub fn begin_close_reader(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
         self.begin_close_reader_to(View::Bench, now)
+    }
+
+    /// Close the reader session underneath the palette, if there is one.
+    ///
+    /// Every palette action that leaves or changes the open article goes
+    /// through here, exactly as `Cmd+K` leaves the reader through the normal
+    /// close path: pending progress is returned as a write for a background
+    /// task and the reader state is dropped. A palette that was opened over the
+    /// reader now restores the bench on Esc, because there is no reader left.
+    #[must_use]
+    pub fn close_reader_for_palette(&mut self, now: OffsetDateTime) -> Option<ProgressWrite> {
+        self.reader.as_ref()?;
+        let write = self.begin_close_reader_to(View::Bench, now);
+        if self.palette.previous_view == Some(View::Reader) {
+            self.palette.previous_view = Some(View::Bench);
+        }
+        write
+    }
+
+    /// Close the reader session only when `id` is the article it shows.
+    #[must_use]
+    pub fn close_reader_for_palette_item(
+        &mut self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Option<ProgressWrite> {
+        if self.reader_id() == Some(id) {
+            self.close_reader_for_palette(now)
+        } else {
+            None
+        }
+    }
+
+    /// Take the reader-close write a key handler could not return directly.
+    #[must_use]
+    pub const fn take_deferred_progress_write(&mut self) -> Option<ProgressWrite> {
+        self.deferred_progress_write.take()
+    }
+
+    /// Persist a palette-close write on the synchronous controller path.
+    fn save_palette_close_write(&mut self, write: Option<ProgressWrite>) {
+        if let Err(error) = background::save_progress(&self.service, write) {
+            self.report_error(&error);
+        }
     }
 
     /// Mark the selected bench or reader item done.
@@ -1376,6 +2855,30 @@ impl Controller {
                     }
                 }
             }
+            View::Detail => {
+                let Some(id) = self.detail_item() else {
+                    return Ok(());
+                };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
+                let old_index = self.bench_index(id);
+                let result = background::complete(&self.service, id, None, &self.moment, now);
+                self.finish_item_action(id);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_detail_complete(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        if let Some(detail) = self.detail.as_mut() {
+                            detail.error = Some(error.to_string());
+                        }
+                        Err(error)
+                    }
+                }
+            }
             View::Inbox | View::Review | View::Settings => Ok(()),
         }
     }
@@ -1398,6 +2901,26 @@ impl Controller {
         }
         self.select_bench_successor(old_index);
         self.error = None;
+        true
+    }
+
+    /// Apply a detail completion performed by a background task.
+    pub fn apply_detail_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
+        let generation = self.begin_action();
+        self.apply_detail_complete_commit(generation, refresh, old_index);
+    }
+
+    /// Apply a detail completion only if its ticket is still current.
+    pub fn apply_detail_complete_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        old_index: Option<usize>,
+    ) -> bool {
+        if !self.apply_complete_commit(ticket, refresh, old_index) {
+            return false;
+        }
+        self.set_view(View::Bench);
         true
     }
 
@@ -1452,7 +2975,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Settings => Ok(()),
+            View::Inbox | View::Review | View::Detail | View::Settings => Ok(()),
         }
     }
 
@@ -1479,8 +3002,608 @@ impl Controller {
 
     /// Switch screens without touching the database.
     pub fn set_view(&mut self, view: View) {
+        if view != View::Inbox {
+            self.close_lane_picker();
+        }
+        if view != View::Detail {
+            self.drop_detail();
+        }
         self.view = view;
         self.ensure_selections();
+    }
+
+    /// The command palette's interactive state.
+    #[must_use]
+    pub const fn search_palette(&self) -> &SearchPaletteState {
+        &self.palette
+    }
+
+    /// Whether the command palette is visible.
+    #[must_use]
+    pub const fn search_palette_open(&self) -> bool {
+        self.palette.open
+    }
+
+    /// The current query revision, used to ignore stale search snapshots.
+    #[must_use]
+    pub const fn search_revision(&self) -> u64 {
+        self.search_revision
+    }
+
+    /// The distinct visible state of the palette card.
+    #[must_use]
+    pub fn search_palette_phase(&self) -> SearchPalettePhase {
+        if self.palette.query.trim().is_empty() {
+            SearchPalettePhase::Blank
+        } else if self.palette.error.is_some() {
+            SearchPalettePhase::Error
+        } else if self.palette.searching {
+            SearchPalettePhase::Searching
+        } else if self.palette.rows.is_empty() {
+            if self.palette.completed {
+                SearchPalettePhase::NoMoreResults
+            } else {
+                SearchPalettePhase::NoMatches
+            }
+        } else {
+            SearchPalettePhase::Results
+        }
+    }
+
+    /// Open the palette over the current screen with an empty query.
+    ///
+    /// Opening never reads the database. It also ends URL editing and closes
+    /// the lane picker so exactly one overlay owns the keyboard.
+    pub fn open_search(&mut self) {
+        if self.palette.open {
+            return;
+        }
+        let previous_view = self
+            .palette_triage
+            .as_ref()
+            .and_then(|pending| pending.palette.previous_view)
+            .or(Some(self.view));
+        self.palette = SearchPaletteState {
+            open: true,
+            previous_view,
+            ..SearchPaletteState::default()
+        };
+        self.search_revision = self.search_revision.wrapping_add(1);
+        self.close_lane_picker();
+        self.url_editing = false;
+    }
+
+    /// Hide the palette without changing the underlying screen.
+    ///
+    /// Selecting a palette result already navigated somewhere else; the row is
+    /// cleared so the next open starts fresh.
+    pub fn dismiss_search(&mut self) {
+        self.palette = SearchPaletteState::default();
+        self.search_revision = self.search_revision.wrapping_add(1);
+    }
+
+    /// Close the palette and restore the screen it was opened over.
+    pub fn close_search(&mut self) {
+        if !self.palette.open {
+            return;
+        }
+        let previous = self.palette.previous_view;
+        self.dismiss_search();
+        if let Some(view) = previous {
+            self.set_view(view);
+        }
+    }
+
+    /// Open the palette, or close it when it is already visible.
+    pub fn toggle_search(&mut self) {
+        if self.palette.open {
+            self.close_search();
+        } else {
+            self.open_search();
+        }
+    }
+
+    /// Replace the query and clear the previous result snapshot.
+    ///
+    /// Returns whether a search should run. A blank query clears rows and never
+    /// touches the database.
+    pub fn set_search_query(&mut self, query: &str) -> bool {
+        query.clone_into(&mut self.palette.query);
+        self.reset_search_results();
+        !self.palette.query.trim().is_empty()
+    }
+
+    /// Append printable clipboard text to the query.
+    ///
+    /// Returns whether a search should run; control characters are dropped.
+    pub fn append_search_text(&mut self, text: &str) -> bool {
+        for character in text.chars() {
+            if !character.is_control() {
+                self.palette.query.push(character);
+            }
+        }
+        self.reset_search_results();
+        !self.palette.query.trim().is_empty()
+    }
+
+    fn reset_search_results(&mut self) {
+        self.search_revision = self.search_revision.wrapping_add(1);
+        self.palette.rows.clear();
+        self.palette.selected = None;
+        self.palette.searching = !self.palette.query.trim().is_empty();
+        self.palette.error = None;
+        self.palette.notice = None;
+        self.palette.completed = false;
+    }
+
+    /// Run the current query through local FTS and apply its snapshot.
+    ///
+    /// This is the synchronous test/controller path. Native views call
+    /// [`crate::background::search`] on their executor and then
+    /// [`Controller::apply_search_results`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the search or read error.
+    pub fn search(&mut self, _now: OffsetDateTime) -> Result<usize, DesktopError> {
+        if !self.palette.open || self.palette.query.trim().is_empty() {
+            self.palette.rows.clear();
+            self.palette.selected = None;
+            self.palette.searching = false;
+            return Ok(0);
+        }
+        let revision = self.search_revision;
+        match background::search(&self.service, &self.palette.query, SEARCH_LIMIT) {
+            Ok(rows) => {
+                let count = rows.len();
+                self.apply_search_results(revision, rows);
+                Ok(count)
+            }
+            Err(error) => {
+                self.palette.searching = false;
+                self.palette.error = Some(error.to_string());
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a background search snapshot only if the query is still current.
+    pub fn apply_search_results(&mut self, revision: u64, rows: Vec<SearchRow>) -> bool {
+        if !self.palette.open || revision != self.search_revision {
+            return false;
+        }
+        self.palette.selected = self
+            .palette
+            .selected
+            .filter(|id| rows.iter().any(|row| row.item_id == *id))
+            .or_else(|| rows.first().map(|row| row.item_id));
+        self.palette.rows = rows;
+        self.palette.searching = false;
+        self.palette.error = None;
+        self.palette.completed = false;
+        true
+    }
+
+    /// Apply a search failure only if it belongs to the current query revision.
+    ///
+    /// A stale failure cannot overwrite a newer query, and an unrelated global
+    /// error banner is deliberately left alone.
+    pub fn apply_search_error(&mut self, revision: u64, message: String) -> bool {
+        if !self.palette.open || revision != self.search_revision {
+            return false;
+        }
+        self.palette.searching = false;
+        self.palette.error = Some(message);
+        self.palette.completed = false;
+        true
+    }
+
+    /// The selected palette row, if any.
+    #[must_use]
+    pub fn search_selected_row(&self) -> Option<&SearchRow> {
+        let id = self.palette.selected?;
+        self.palette.rows.iter().find(|row| row.item_id == id)
+    }
+
+    /// Select a palette row by stable id, if it is in the snapshot.
+    pub fn search_select(&mut self, id: ItemId) {
+        if self.palette.rows.iter().any(|row| row.item_id == id) {
+            self.palette.selected = Some(id);
+        }
+    }
+
+    /// Move the palette selection to the next row, wrapping at the end.
+    pub fn search_select_next(&mut self) {
+        if self.palette.rows.is_empty() {
+            return;
+        }
+        let current = self
+            .palette
+            .selected
+            .and_then(|id| self.palette.rows.iter().position(|row| row.item_id == id));
+        let next = current.map_or(0, |index| (index + 1) % self.palette.rows.len());
+        self.palette.selected = self.palette.rows.get(next).map(|row| row.item_id);
+    }
+
+    /// Move the palette selection to the previous row, wrapping at the start.
+    pub fn search_select_prev(&mut self) {
+        if self.palette.rows.is_empty() {
+            return;
+        }
+        let last = self.palette.rows.len().saturating_sub(1);
+        let current = self
+            .palette
+            .selected
+            .and_then(|id| self.palette.rows.iter().position(|row| row.item_id == id));
+        let previous = current.map_or(0, |index| index.checked_sub(1).unwrap_or(last));
+        self.palette.selected = self.palette.rows.get(previous).map(|row| row.item_id);
+    }
+
+    /// Decide where Enter should route the selected result.
+    ///
+    /// Articles open in the reader; every other medium loads its detail screen.
+    /// This only classifies the route and never reads the database, so the
+    /// native shell can discard the palette and load the detail item on its
+    /// background executor.
+    pub fn prepare_search_activation(&mut self) -> Option<SearchActivation> {
+        let row = self.search_selected_row()?;
+        if row.medium == Medium::Article {
+            Some(SearchActivation::Reader(row.item_id))
+        } else {
+            Some(SearchActivation::Detail(row.item_id))
+        }
+    }
+
+    /// Activate the selected palette result synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::open_article`],
+    /// [`Controller::open_detail`], or a refresh error.
+    pub fn activate_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let activation = self.prepare_search_activation();
+        if activation.is_some() {
+            let write = self.close_reader_for_palette(now);
+            self.save_palette_close_write(write);
+        }
+        match activation {
+            None => Ok(()),
+            Some(SearchActivation::Detail(id)) => self.open_detail(id, now),
+            Some(SearchActivation::Reader(id)) => {
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
+                let result = background::open(&self.service, id, &self.moment, now);
+                self.finish_item_action(id);
+                match result {
+                    Ok((snapshot, refresh)) => {
+                        self.apply_open(snapshot, refresh);
+                        self.dismiss_search();
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Route the selected palette result into a one-item lane-picker batch.
+    ///
+    /// Only inbox rows can be filed; anything else leaves the palette open with
+    /// a notice. Reusing the existing picker keeps batch triage semantics.
+    pub fn search_triage_selected(&mut self) -> bool {
+        if !self.palette.open {
+            return false;
+        }
+        let Some(id) = self.palette.selected else {
+            self.palette.notice = Some("Select a search result to triage.".to_owned());
+            return false;
+        };
+        if !self.inbox.iter().any(|item| item.id == id) {
+            self.palette.notice = Some("Only inbox items can be triaged from search.".to_owned());
+            return false;
+        }
+        if self.palette_triage_guard.is_some() {
+            self.palette.notice = Some("Another triage is still being resolved.".to_owned());
+            return false;
+        }
+        if !self.begin_item_action(id) {
+            self.palette.notice = Some("That item is already being changed.".to_owned());
+            return false;
+        }
+        // The reader session cannot survive a trip to the inbox; its pending
+        // progress is handed to the shell and the saved palette returns to the
+        // bench rather than a reader that no longer exists.
+        if let Some(write) = self.close_reader_for_palette(OffsetDateTime::now_utc()) {
+            self.deferred_progress_write = Some(write);
+        }
+        let saved = PaletteTriage {
+            id,
+            batch: self.inbox_batch.clone(),
+            selection: self.inbox_selection,
+            palette: self.palette.clone(),
+            submitting: false,
+            ticket: None,
+        };
+        self.palette_triage_guard = Some(id);
+        self.dismiss_search();
+        self.inbox_batch.clear();
+        self.inbox_batch.insert(id);
+        self.inbox_selection = Some(id);
+        self.set_view(View::Inbox);
+        self.palette_triage = Some(saved);
+        if !self.open_lane_picker() {
+            let notice = self.notice.take();
+            self.abort_palette_triage(notice);
+            return false;
+        }
+        true
+    }
+
+    /// Whether a palette triage write has been submitted and is unresolved.
+    #[must_use]
+    pub fn palette_triage_submitting(&self) -> bool {
+        self.palette_triage
+            .as_ref()
+            .is_some_and(|pending| pending.submitting)
+    }
+
+    /// Whether a pointer click may start another palette triage write.
+    #[must_use]
+    pub fn palette_triage_pointer_allowed(&self) -> bool {
+        !self.palette_triage_submitting()
+    }
+
+    /// Whether a palette triage is pending (not merely holding a stale guard).
+    #[must_use]
+    pub const fn palette_triage_pending(&self) -> bool {
+        self.palette_triage.is_some()
+    }
+
+    /// The shell's triage-submit gate for keyboard Enter and pointer clicks.
+    ///
+    /// Only a pending palette triage is special: a pointer click is inert while
+    /// it submits, and a non-submitting pending triage begins its transition.
+    /// A lingering guard with no pending triage (for example after Cmd+K during
+    /// an in-flight write) never blocks an ordinary inbox batch.
+    pub fn prepare_triage_batch_submit(&mut self, section: SectionId, from_pointer: bool) -> bool {
+        if self.palette_triage.is_none() {
+            return true;
+        }
+        if self.palette_triage_submitting() {
+            return !from_pointer;
+        }
+        self.begin_palette_triage_submit(section)
+    }
+
+    /// Whether a palette triage is pending or still owns a guard.
+    #[must_use]
+    pub const fn palette_triage_active(&self) -> bool {
+        self.palette_triage.is_some() || self.palette_triage_guard.is_some()
+    }
+
+    /// Mark the pending palette triage submitting and return whether to start.
+    ///
+    /// The keyboard Enter path and the pointer lane-click path both call this
+    /// before beginning a write. A missing pending triage means an ordinary
+    /// inbox batch (the caller proceeds normally); already submitting means the
+    /// pointer click is inert.
+    pub fn begin_palette_triage_submit(&mut self, section: SectionId) -> bool {
+        let Some(pending) = self.palette_triage.as_ref() else {
+            return false;
+        };
+        if pending.submitting {
+            return false;
+        }
+        if !self
+            .sections
+            .iter()
+            .any(|candidate| candidate.id == section)
+        {
+            self.palette.notice = Some("That lane no longer exists.".to_owned());
+            return false;
+        }
+        let id = pending.id;
+        if self.palette_triage_guard.is_none() {
+            if !self.begin_item_action(id) {
+                self.palette.notice = Some("That item is already being changed.".to_owned());
+                return false;
+            }
+            self.palette_triage_guard = Some(id);
+        }
+        self.lane_picker = Some(section);
+        if let Some(pending) = self.palette_triage.as_mut() {
+            pending.submitting = true;
+        }
+        true
+    }
+
+    /// Record the action ticket of the palette triage write that is in flight.
+    pub fn note_palette_triage_ticket(&mut self, ticket: ActionTicket) {
+        if self
+            .palette_triage
+            .as_ref()
+            .is_some_and(|pending| pending.submitting)
+        {
+            if let Some(pending) = self.palette_triage.as_mut() {
+                pending.ticket = Some(ticket);
+            }
+            self.palette_triage_ticket = Some(ticket);
+        }
+    }
+
+    /// Release a palette triage after a failed write, but only for its own item.
+    ///
+    /// A concurrent batch failure must not release the palette row's guard. The
+    /// picker stays open with the one-item batch, so the user can retry or cancel
+    /// without losing the original multi-select. The guard is released on failure
+    /// and reacquired by the next Enter.
+    pub fn fail_palette_triage(&mut self, ticket: Option<ActionTicket>, committed: &[ItemId]) {
+        let Some(id) = self.owns_palette_triage(ticket, committed) else {
+            return;
+        };
+        if let Some(pending) = self.palette_triage.as_mut() {
+            if pending.id == id {
+                pending.submitting = false;
+            }
+        }
+        self.release_palette_triage_guard_for(id);
+    }
+
+    /// The palette item this resolving commit/failure is allowed to touch.
+    fn owns_palette_triage(
+        &self,
+        ticket: Option<ActionTicket>,
+        committed: &[ItemId],
+    ) -> Option<ItemId> {
+        if let Some(pending) = &self.palette_triage {
+            if !pending.submitting {
+                return None;
+            }
+            if committed.is_empty() && ticket.is_none() && pending.ticket.is_none() {
+                return Some(pending.id);
+            }
+            if !committed.contains(&pending.id) {
+                return None;
+            }
+            if let (Some(stored), Some(given)) = (pending.ticket, ticket) {
+                if stored != given {
+                    return None;
+                }
+            }
+            return Some(pending.id);
+        }
+        let id = self.palette_triage_guard?;
+        if !committed.contains(&id) {
+            return None;
+        }
+        if let (Some(stored), Some(given)) = (self.palette_triage_ticket, ticket) {
+            if stored != given {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
+    fn release_palette_triage_guard_for(&mut self, id: ItemId) {
+        if self.palette_triage_guard == Some(id) {
+            self.palette_triage_guard = None;
+            self.palette_triage_ticket = None;
+            self.finish_item_action(id);
+        }
+    }
+
+    /// Restore the batch, guard, previous view and palette after an aborted triage.
+    fn abort_palette_triage(&mut self, notice: Option<String>) -> bool {
+        let Some(pending) = self.palette_triage.take() else {
+            return false;
+        };
+        self.restore_palette_batch(&pending);
+        self.lane_picker = None;
+        self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
+        if !pending.submitting {
+            self.release_palette_triage_guard_for(pending.id);
+        }
+        let view = pending.palette.previous_view.unwrap_or(self.view);
+        self.view = view;
+        self.ensure_selections();
+        let mut palette = pending.palette;
+        palette.open = true;
+        palette.previous_view = Some(view);
+        palette.searching = false;
+        palette.notice = notice;
+        self.palette = palette;
+        self.search_revision = self.search_revision.wrapping_add(1);
+        self.url_editing = false;
+        true
+    }
+
+    /// Remove rows a successful but stale triage already filed.
+    fn prune_committed_from_palette_triage(&mut self, committed: &[ItemId]) {
+        self.inbox.retain(|item| !committed.contains(&item.id));
+        self.inbox_selection = self
+            .inbox_selection
+            .filter(|selected| !committed.contains(selected));
+        let Some(pending) = self.palette_triage.as_mut() else {
+            return;
+        };
+        pending.batch.retain(|id| !committed.contains(id));
+        pending.selection = pending
+            .selection
+            .filter(|selected| !committed.contains(selected));
+        let palette = &mut pending.palette;
+        palette.rows.retain(|row| !committed.contains(&row.item_id));
+        if palette
+            .selected
+            .is_some_and(|selected| committed.contains(&selected))
+        {
+            palette.selected = palette.rows.first().map(|row| row.item_id);
+        }
+    }
+
+    fn restore_palette_batch(&mut self, pending: &PaletteTriage) {
+        self.inbox_batch.clone_from(&pending.batch);
+        self.prune_inbox_batch();
+        self.inbox_selection = pending
+            .selection
+            .filter(|id| self.inbox.iter().any(|item| item.id == *id));
+    }
+
+    /// Mark the selected palette result done and drop its row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the completion or refresh error; the palette stays open.
+    pub fn complete_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        if !self.palette.open {
+            return Ok(());
+        }
+        let Some(id) = self.palette.selected else {
+            self.palette.notice = Some("Select a search result to complete.".to_owned());
+            return Ok(());
+        };
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let old_index = self.bench_index(id);
+        let write = self.close_reader_for_palette_item(id, now);
+        let result = background::complete(&self.service, id, write, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok(refresh) => {
+                self.apply_complete(refresh, old_index);
+                self.remove_search_result(id);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Drop one row from the palette and select its successor.
+    pub fn remove_search_result(&mut self, id: ItemId) {
+        let Some(index) = self.palette.rows.iter().position(|row| row.item_id == id) else {
+            return;
+        };
+        self.palette.rows.remove(index);
+        if self.palette.selected == Some(id) {
+            self.palette.selected = self
+                .palette
+                .rows
+                .get(index)
+                .or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|previous| self.palette.rows.get(previous))
+                })
+                .map(|row| row.item_id);
+        }
+        self.palette.completed = self.palette.rows.is_empty();
     }
 
     /// Select a bench row by stable id, if it is on the current bench.
@@ -1533,11 +3656,37 @@ impl Controller {
         modifiers: KeyModifiers,
         repeat: bool,
     ) -> KeyAction {
+        // Cmd+K toggles the palette from any screen and any focus.
+        if (modifiers.command || modifiers.control) && normalized_key(key).eq_ignore_ascii_case("k")
+        {
+            self.toggle_search();
+            return KeyAction::None;
+        }
+        // While the palette is open it owns the keyboard: printable keys edit the
+        // query and Enter/t/x/Esc are palette commands, never bench shortcuts.
+        if self.palette.open {
+            if (modifiers.command || modifiers.control) && !repeat {
+                match normalized_key(key).to_ascii_lowercase().as_str() {
+                    "t" => {
+                        self.search_triage_selected();
+                        return KeyAction::None;
+                    }
+                    "x" => return KeyAction::SearchComplete,
+                    _ => {}
+                }
+            }
+            return self.palette_key(key, modifiers, repeat);
+        }
         // Command/Control/Alt combinations are never session shortcuts. Paste is
         // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
         // and friends inert, and stops modified characters entering the URL.
         if modifiers.any() {
             return KeyAction::None;
+        }
+        // A focused detail field owns printable keys, Enter and Escape. This
+        // runs before every bench/detail shortcut so `x` types, not completes.
+        if self.view == View::Detail && self.detail_active().is_some() {
+            return self.detail_input_key(key);
         }
         if self.view == View::Settings && !editing {
             if normalized_key(key).eq_ignore_ascii_case("escape") {
@@ -1550,6 +3699,14 @@ impl Controller {
         }
         if self.view == View::Review {
             return self.review_key(key, repeat);
+        }
+        if self.view == View::Inbox && self.lane_picker.is_some() {
+            return self.picker_key(key, repeat);
+        }
+        if modifiers.shift {
+            if let Some(action) = self.shift_key(key, repeat) {
+                return action;
+            }
         }
         self.shortcut_key(key, repeat)
     }
@@ -1594,9 +3751,129 @@ impl Controller {
         }
     }
 
+    fn palette_key(&mut self, key: &str, modifiers: KeyModifiers, repeat: bool) -> KeyAction {
+        if modifiers.command || modifiers.control || modifiers.alt {
+            return KeyAction::None;
+        }
+        match normalized_key(key).to_ascii_lowercase().as_str() {
+            "escape" => {
+                self.close_search();
+                KeyAction::None
+            }
+            "enter" => {
+                if repeat {
+                    KeyAction::None
+                } else {
+                    KeyAction::SearchActivate
+                }
+            }
+            "up" => {
+                self.search_select_prev();
+                KeyAction::None
+            }
+            "down" => {
+                self.search_select_next();
+                KeyAction::None
+            }
+            "backspace" => {
+                self.palette.query.pop();
+                self.reset_search_results();
+                if self.palette.query.trim().is_empty() {
+                    KeyAction::None
+                } else {
+                    KeyAction::SearchPalette
+                }
+            }
+            _ => {
+                let mut chars = key.chars();
+                if let (Some(character), None) = (chars.next(), chars.next()) {
+                    if !character.is_control() {
+                        self.palette.query.push(character);
+                        self.reset_search_results();
+                        if self.palette.query.trim().is_empty() {
+                            return KeyAction::None;
+                        }
+                        return KeyAction::SearchPalette;
+                    }
+                }
+                KeyAction::None
+            }
+        }
+    }
+
+    fn shift_key(&self, key: &str, repeat: bool) -> Option<KeyAction> {
+        let reorderable = self.view == View::Bench && self.can_reorder_selected();
+        match normalized_key(key).to_ascii_lowercase().as_str() {
+            "j" => Some(if repeat || !reorderable {
+                KeyAction::None
+            } else {
+                KeyAction::MoveSelected(MoveDirection::Down)
+            }),
+            "k" => Some(if repeat || !reorderable {
+                KeyAction::None
+            } else {
+                KeyAction::MoveSelected(MoveDirection::Up)
+            }),
+            _ => None,
+        }
+    }
+
+    fn picker_key(&mut self, key: &str, repeat: bool) -> KeyAction {
+        if self.palette_triage_submitting() {
+            return KeyAction::None;
+        }
+        match normalized_key(key).to_ascii_lowercase().as_str() {
+            "j" | "down" => {
+                self.lane_picker_next();
+                KeyAction::None
+            }
+            "k" | "up" => {
+                self.lane_picker_prev();
+                KeyAction::None
+            }
+            "enter" => {
+                if !self.require_inbox_batch() {
+                    self.close_lane_picker();
+                    return KeyAction::None;
+                }
+                if self.palette_triage.is_some() {
+                    // One submission per picker: a held or repeated Enter must
+                    // not retire the first write with a second request.
+                    if repeat {
+                        return KeyAction::None;
+                    }
+                    let target = self.lane_picker_section().map(|section| section.id);
+                    let Some(target) = target else {
+                        return KeyAction::None;
+                    };
+                    if !self.begin_palette_triage_submit(target) {
+                        return KeyAction::None;
+                    }
+                    return KeyAction::TriageBatch(target);
+                }
+                let target = self.lane_picker_section().map(|section| section.id);
+                self.close_lane_picker();
+                target.map_or(KeyAction::None, KeyAction::TriageBatch)
+            }
+            "escape" | "t" => {
+                self.close_lane_picker();
+                KeyAction::None
+            }
+            _ => KeyAction::None,
+        }
+    }
+
+    // The shortcut table is one flat match from key to action; splitting it by
+    // screen would duplicate the fallthrough rules.
+    #[allow(clippy::too_many_lines)]
     fn shortcut_key(&mut self, key: &str, repeat: bool) -> KeyAction {
         let normalized = normalized_key(key).to_ascii_lowercase();
-        if repeat && matches!(normalized.as_str(), "x" | "s" | "enter") {
+        if repeat
+            && matches!(
+                normalized.as_str(),
+                "x" | "s" | "enter" | " " | "space" | "t" | "f"
+            )
+        {
             return KeyAction::None;
         }
         match normalized.as_str() {
@@ -1643,8 +3920,27 @@ impl Controller {
                     KeyAction::None
                 }
             }
+            " " | "space" => {
+                if self.view == View::Inbox {
+                    self.toggle_inbox_batch();
+                }
+                KeyAction::None
+            }
+            "t" => {
+                if self.view == View::Inbox {
+                    self.open_lane_picker();
+                }
+                KeyAction::None
+            }
+            "f" => {
+                if self.view == View::Bench {
+                    KeyAction::ToggleFocus
+                } else {
+                    KeyAction::None
+                }
+            }
             "x" => {
-                if matches!(self.view, View::Bench | View::Reader) {
+                if matches!(self.view, View::Bench | View::Reader | View::Detail) {
                     KeyAction::CompleteSelected
                 } else {
                     KeyAction::None
@@ -1656,6 +3952,73 @@ impl Controller {
                 } else {
                     KeyAction::None
                 }
+            }
+            "-" => {
+                if self.view == View::Reader {
+                    self.step_reader_font(false);
+                    KeyAction::ReaderFontSmaller
+                } else {
+                    KeyAction::None
+                }
+            }
+            "+" | "=" => {
+                if self.view == View::Reader {
+                    self.step_reader_font(true);
+                    KeyAction::ReaderFontLarger
+                } else {
+                    KeyAction::None
+                }
+            }
+            "[" => {
+                if self.view == View::Reader {
+                    self.step_reader_line_width(false);
+                    KeyAction::ReaderWidthNarrower
+                } else {
+                    KeyAction::None
+                }
+            }
+            "]" => {
+                if self.view == View::Reader {
+                    self.step_reader_line_width(true);
+                    KeyAction::ReaderWidthWider
+                } else {
+                    KeyAction::None
+                }
+            }
+            "o" => {
+                if self.view == View::Detail && self.detail_url().is_some() {
+                    KeyAction::OpenDetailExternal
+                } else {
+                    KeyAction::None
+                }
+            }
+            "w" => {
+                if self.view != View::Detail {
+                    KeyAction::None
+                } else if self.can_mark_consumed() {
+                    KeyAction::MarkDetailConsumed
+                } else {
+                    self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+                    KeyAction::None
+                }
+            }
+            "h" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::PositionHint);
+                }
+                KeyAction::None
+            }
+            "g" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::Page);
+                }
+                KeyAction::None
+            }
+            "n" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::Notes);
+                }
+                KeyAction::None
             }
             "/" => {
                 self.cycle_section();
@@ -2459,7 +4822,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
-            View::Reader | View::Review | View::Settings => Vec::new(),
+            View::Reader | View::Review | View::Detail | View::Settings => Vec::new(),
         }
     }
 
@@ -2467,7 +4830,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
-            View::Reader | View::Review | View::Settings => {}
+            View::Reader | View::Review | View::Detail | View::Settings => {}
         }
     }
 
@@ -2489,6 +4852,39 @@ impl Controller {
         if !inbox_valid {
             self.inbox_selection = self.inbox.first().map(|item| item.id);
         }
+    }
+
+    fn prune_inbox_batch(&mut self) {
+        self.inbox_batch
+            .retain(|id| self.inbox.iter().any(|item| item.id == *id));
+    }
+
+    fn clamp_lane_picker(&mut self) {
+        if self.palette_triage.is_some()
+            && self
+                .lane_picker
+                .is_none_or(|id| !self.sections.iter().any(|section| section.id == id))
+        {
+            self.abort_palette_triage(Some(
+                "The triage lane disappeared. Search restored.".to_owned(),
+            ));
+            return;
+        }
+        let Some(id) = self.lane_picker else {
+            return;
+        };
+        if self.sections.iter().any(|section| section.id == id) {
+            return;
+        }
+        self.lane_picker = self.sections.first().map(|section| section.id);
+    }
+
+    fn sync_focus_committed(&mut self) {
+        self.focus_committed = self
+            .sections
+            .iter()
+            .find(|section| section.is_focus)
+            .map(|section| section.id);
     }
 
     fn update_extraction_flags(&mut self) {
@@ -2559,7 +4955,40 @@ impl Controller {
     }
 }
 
+/// The next focus value for a toggle.
+///
+/// Shared by the synchronous controller and the native background action so
+/// both shipped and test paths make the same decision.
+#[must_use]
+pub fn focus_toggle_target(current: Option<SectionId>, target: SectionId) -> Option<SectionId> {
+    if current == Some(target) {
+        None
+    } else {
+        Some(target)
+    }
+}
+
 /// Map the key characters GPUI reports for control keys onto action names.
+/// Accept only `http` and `https` links for the system opener.
+///
+/// # Errors
+///
+/// Returns a user-facing notice for any other scheme, a missing host,
+/// whitespace or control characters.
+pub fn external_open_url(url: &str) -> Result<&str, &'static str> {
+    const REFUSED: &str = "Only http and https links can be opened externally.";
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .ok_or(REFUSED)?;
+    if rest.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(REFUSED);
+    }
+    Ok(url)
+}
+
 fn normalized_key(key: &str) -> &str {
     match key {
         "\n" | "\r" => "enter",

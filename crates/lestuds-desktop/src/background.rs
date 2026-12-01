@@ -7,14 +7,15 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, Moment, Section, SystemClock};
+use lestuds_core::{ItemId, Moment, Section, SectionId, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::InsertOutcome;
+use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
 
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
-use crate::service::{DesktopError, DesktopService, ReaderSnapshot};
+use crate::service::{DesktopError, DesktopService, DetailSnapshot, ReaderSnapshot, SearchRow};
+use crate::settings::SettingsService;
 
 /// Read the bench, inbox and sections used by a session.
 ///
@@ -170,6 +171,99 @@ pub fn triage(
     Ok((section, collect(service, moment, now)?))
 }
 
+/// File a batch of inbox items, then read the refreshed collections.
+///
+/// The returned lane is recorded as the last-used default by awaiting
+/// [`SettingsService::remember_default_section`]. This is the shipped path: it
+/// must never call the blocking helper from a background/async task.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub async fn triage_many(
+    service: &DesktopService,
+    ids: &[ItemId],
+    section: &str,
+    estimate: Option<u32>,
+    settings: Option<&SettingsService>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(usize, Section, Refresh), DesktopError> {
+    let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    if let Some(settings) = settings {
+        let _ = settings.remember_default_section(section.id).await;
+    }
+    Ok((count, section, collect(service, moment, now)?))
+}
+
+/// Synchronous batch triage for the controller's test path.
+///
+/// The native shell uses the async [`triage_many`] instead, so no background
+/// task ever blocks on the tokio config lock.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub fn triage_many_blocking(
+    service: &DesktopService,
+    ids: &[ItemId],
+    section: &str,
+    estimate: Option<u32>,
+    settings: Option<&SettingsService>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(usize, Section, Refresh), DesktopError> {
+    let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    if let Some(settings) = settings {
+        let _ = settings.remember_default_section_blocking(section.id);
+    }
+    Ok((count, section, collect(service, moment, now)?))
+}
+
+/// Set or clear the single focus section, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a focus or read error.
+pub fn set_focus(
+    service: &DesktopService,
+    section: Option<SectionId>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    service.set_focus(section)?;
+    collect(service, moment, now)
+}
+
+/// Move one queued item and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a reorder or read error.
+pub fn move_item(
+    service: &DesktopService,
+    id: ItemId,
+    direction: MoveDirection,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(MoveOutcome, Refresh), DesktopError> {
+    let outcome = service.move_item(id, direction)?;
+    Ok((outcome, collect(service, moment, now)?))
+}
+
+/// Run one palette search off the render thread.
+///
+/// # Errors
+///
+/// Returns a search or read error.
+pub fn search(
+    service: &DesktopService,
+    query: &str,
+    limit: u32,
+) -> Result<Vec<SearchRow>, DesktopError> {
+    service.search(query, limit)
+}
+
 /// Open an article and read the refreshed collections.
 ///
 /// # Errors
@@ -184,6 +278,85 @@ pub fn open(
     let snapshot = service.open_article(id, now)?;
     let refresh = collect(service, moment, now)?;
     Ok((snapshot, refresh))
+}
+
+/// Load one non-article item and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a detail or read error.
+pub fn detail(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    let snapshot = service.detail(id)?;
+    Ok((snapshot, collect(service, moment, now)?))
+}
+
+/// Save one detail field and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_position_hint(
+    service: &DesktopService,
+    id: ItemId,
+    hint: Option<&str>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_position_hint(id, hint, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Save a book's page and total and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_pages(
+    service: &DesktopService,
+    id: ItemId,
+    page: u32,
+    total_pages: u32,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_pages(id, page, total_pages, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Save project notes and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_notes(
+    service: &DesktopService,
+    id: ItemId,
+    notes: Option<&str>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_detail_notes(id, notes, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Mark a video or paper watched/read and return the refreshed item.
+///
+/// # Errors
+///
+/// Returns the progress or read error.
+pub fn detail_mark_consumed(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.mark_consumed(id, now)?;
+    detail(service, id, moment, now)
 }
 
 /// Save an optional final progress write and mark an item complete.

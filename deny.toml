@@ -39,29 +39,29 @@ allow = [
 # GPUI's transitive graph: these crates carry licences outside the workspace allow list.
 # Each exception is pinned to the exact version in Cargo.lock.
 [[licenses.exceptions]]
-crate = "ar_archive_writer@=0.5.5"
+crate = "ar_archive_writer@0.5.5"
 allow = ["Apache-2.0 WITH LLVM-exception"]
 
 [[licenses.exceptions]]
-crate = "foldhash@=0.1.5"
+crate = "foldhash@0.1.5"
 allow = ["Zlib"]
 
 [[licenses.exceptions]]
-crate = "foldhash@=0.2.0"
+crate = "foldhash@0.2.0"
 allow = ["Zlib"]
 
 [[licenses.exceptions]]
-crate = "nanorand@=0.7.0"
+crate = "nanorand@0.7.0"
 allow = ["Zlib"]
 
 [[licenses.exceptions]]
-crate = "slotmap@=1.1.1"
+crate = "slotmap@1.1.1"
 allow = ["Zlib"]
 
 [[licenses.exceptions]]
-crate = "hexf-parse@=0.2.1"
+crate = "hexf-parse@0.2.1"
 allow = ["CC0-1.0"]
 
 [[licenses.exceptions]]
-crate = "libfuzzer-sys@=0.4.13"
+crate = "libfuzzer-sys@0.4.13"
 allow = ["NCSA"]

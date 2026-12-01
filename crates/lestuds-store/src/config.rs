@@ -164,6 +164,126 @@ pub struct CaptureDestination {
     pub stale_default: Option<SectionId>,
 }
 
+/// Reader body text size.
+///
+/// The three steps are deliberately coarse: the reader persists one of them,
+/// and the native view maps each to a concrete point size. `S`/`M`/`L` are the
+/// stored values so an existing config stays readable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReaderFontSize {
+    /// Small.
+    #[serde(rename = "s")]
+    Small,
+    /// Medium (the default).
+    #[serde(rename = "m")]
+    #[default]
+    Medium,
+    /// Large.
+    #[serde(rename = "l")]
+    Large,
+}
+
+impl ReaderFontSize {
+    /// Every step, smallest first.
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    /// The short control label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Small => "S",
+            Self::Medium => "M",
+            Self::Large => "L",
+        }
+    }
+
+    /// The next larger step, saturated at `Large`.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Small => Self::Medium,
+            Self::Medium | Self::Large => Self::Large,
+        }
+    }
+
+    /// The next smaller step, saturated at `Small`.
+    #[must_use]
+    pub const fn previous(self) -> Self {
+        match self {
+            Self::Small | Self::Medium => Self::Small,
+            Self::Large => Self::Medium,
+        }
+    }
+
+    /// The reader body size in points.
+    #[must_use]
+    pub const fn points(self) -> f32 {
+        match self {
+            Self::Small => 14.0,
+            Self::Medium => 17.0,
+            Self::Large => 20.0,
+        }
+    }
+}
+
+/// Reader measure (line width).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReaderLineWidth {
+    /// Narrow.
+    #[serde(rename = "narrow")]
+    Narrow,
+    /// Medium (the default).
+    #[serde(rename = "medium")]
+    #[default]
+    Medium,
+    /// Wide.
+    #[serde(rename = "wide")]
+    Wide,
+}
+
+impl ReaderLineWidth {
+    /// Every step, narrowest first.
+    pub const ALL: [Self; 3] = [Self::Narrow, Self::Medium, Self::Wide];
+
+    /// The control label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Narrow => "Narrow",
+            Self::Medium => "Medium",
+            Self::Wide => "Wide",
+        }
+    }
+
+    /// The next wider step, saturated at `Wide`.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Narrow => Self::Medium,
+            Self::Medium | Self::Wide => Self::Wide,
+        }
+    }
+
+    /// The next narrower step, saturated at `Narrow`.
+    #[must_use]
+    pub const fn previous(self) -> Self {
+        match self {
+            Self::Narrow | Self::Medium => Self::Narrow,
+            Self::Wide => Self::Medium,
+        }
+    }
+
+    /// The reader column width in points.
+    #[must_use]
+    pub const fn points(self) -> f32 {
+        match self {
+            Self::Narrow => 560.0,
+            Self::Medium => 680.0,
+            Self::Wide => 820.0,
+        }
+    }
+}
+
 /// User-visible configuration shared by the desktop app, API and CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -183,6 +303,12 @@ pub struct Config {
     /// The default MCP surface only reads and proposes. Setting this to `true`
     /// adds `accept_suggestion`, `accept_verdict` and `dismiss_verdict`.
     pub allow_review_actions: bool,
+    /// Offline reader body text size.
+    #[serde(default)]
+    pub reader_font_size: ReaderFontSize,
+    /// Offline reader column width.
+    #[serde(default)]
+    pub reader_line_width: ReaderLineWidth,
 }
 
 impl Default for Config {
@@ -194,6 +320,8 @@ impl Default for Config {
             paired_origins: Vec::new(),
             section_commands: BTreeMap::new(),
             allow_review_actions: false,
+            reader_font_size: ReaderFontSize::Medium,
+            reader_line_width: ReaderLineWidth::Medium,
         }
     }
 }

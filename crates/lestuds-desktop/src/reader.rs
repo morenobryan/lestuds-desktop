@@ -1,7 +1,7 @@
 //! Native reader presentation over the inert reader document.
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, rgb, AnyElement, Context, IntoElement};
 use lestuds_desktop::{Block, Inline};
 
 use crate::{action_button, Shell};
@@ -23,8 +23,17 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .reader_progress()
         .unwrap_or(snapshot.progress);
     let progress_label = format!("{:.0}% read", progress * 100.0);
+    let font = shell.controller.reader_font_size();
+    let width = shell.controller.reader_line_width();
+    let meta = format!("{medium} · {estimate} · {progress_label}");
+    let settings = format!("{} · {}", font.label(), width.label());
 
-    let mut content = div().flex().flex_col().gap_3();
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .max_w(px(width.points()))
+        .text_size(px(font.points()));
     if blocks.is_empty() {
         content = content.child(
             div()
@@ -45,49 +54,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .flex_1()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .px_4()
-                .py_2()
-                .bg(rgb(0x18_1818))
-                .border_b_1()
-                .border_color(rgb(0x2a_2a2a))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .child(action_button(
-                            "← Bench",
-                            "close-reader",
-                            cx,
-                            |this, cx| {
-                                this.close_reader_async(cx);
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_lg().child(title))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(0x9a_9a9a))
-                                        .child(format!("{medium} · {estimate} · {progress_label}")),
-                                ),
-                        ),
-                )
-                .child(action_button("Done", "reader-done", cx, |this, cx| {
-                    this.complete_async(cx);
-                })),
-        )
+        .child(header(cx, title, meta, settings))
         .child(
             div()
                 .id("reader-scroll")
@@ -99,9 +66,86 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .on_scroll_wheel(cx.listener(|this, _, _, cx| {
                     this.schedule_scroll_flush(cx);
                 }))
-                .child(content),
+                .child(div().w_full().flex().justify_center().child(content)),
         )
         .into_any_element()
+}
+
+/// The reader's top bar: back, title and meta line, typography controls and Done.
+fn header(cx: &Context<Shell>, title: String, meta: String, settings: String) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .px_4()
+        .py_2()
+        .bg(rgb(0x18_1818))
+        .border_b_1()
+        .border_color(rgb(0x2a_2a2a))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(action_button(
+                    "← Bench",
+                    "close-reader",
+                    cx,
+                    |this, cx| {
+                        this.close_reader_async(cx);
+                    },
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_lg().child(title))
+                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(font_button("A−", "reader-font-smaller", cx, false))
+                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(settings))
+                .child(font_button("A+", "reader-font-larger", cx, true))
+                .child(width_button("‹›", "reader-width-narrower", cx, false))
+                .child(width_button("›‹", "reader-width-wider", cx, true)),
+        )
+        .child(action_button("Done", "reader-done", cx, |this, cx| {
+            this.complete_async(cx);
+        }))
+        .into_any_element()
+}
+
+fn font_button(
+    label: &'static str,
+    id: &'static str,
+    cx: &Context<Shell>,
+    larger: bool,
+) -> AnyElement {
+    action_button(label, id, cx, move |this, cx| {
+        this.controller.step_reader_font(larger);
+        this.persist_reader_settings(cx);
+    })
+}
+
+fn width_button(
+    label: &'static str,
+    id: &'static str,
+    cx: &Context<Shell>,
+    wider: bool,
+) -> AnyElement {
+    action_button(label, id, cx, move |this, cx| {
+        this.controller.step_reader_line_width(wider);
+        this.persist_reader_settings(cx);
+    })
 }
 
 fn block_element(block: Block) -> AnyElement {

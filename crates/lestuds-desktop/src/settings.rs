@@ -22,7 +22,10 @@ use lestuds_api::{
     set_auto_file as set_shared_auto_file, set_port as set_shared_port, update_config, ConfigLock,
 };
 use lestuds_core::{Section, SectionId};
-use lestuds_store::config::{validate_executable_path, CommandSpec, Config, ConfigError, Token};
+use lestuds_store::config::{
+    validate_executable_path, CommandSpec, Config, ConfigError, ReaderFontSize, ReaderLineWidth,
+    Token,
+};
 use lestuds_store::RunKind;
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -71,8 +74,21 @@ pub enum SettingsAction {
     RemoveOrigin,
     /// Toggling auto-file.
     AutoFile,
+    /// Saving reader typography; the controller owns the live values.
+    ReaderTypography,
     /// Copying the token; the clipboard write itself stays native.
     Copy,
+}
+
+impl SettingsAction {
+    /// Whether completing this action rebuilds the section-command editor.
+    ///
+    /// Only a plain refresh reloads the stored argv; every other completion
+    /// must leave a half-edited command alone.
+    #[must_use]
+    pub const fn rebuilds_command_editor(self) -> bool {
+        matches!(self, Self::Refresh)
+    }
 }
 
 /// The next action the port editor wants the shell to perform.
@@ -254,6 +270,7 @@ impl SettingsUi {
             SettingsAction::Refresh
             | SettingsAction::RemoveOrigin
             | SettingsAction::AutoFile
+            | SettingsAction::ReaderTypography
             | SettingsAction::Copy => {}
         }
     }
@@ -368,6 +385,10 @@ pub struct SettingsState {
     pub default_section: Option<SectionId>,
     /// Direct argv commands keyed by section id.
     pub section_commands: BTreeMap<String, CommandSpec>,
+    /// Offline reader body text size.
+    pub reader_font_size: ReaderFontSize,
+    /// Offline reader column width.
+    pub reader_line_width: ReaderLineWidth,
 }
 
 impl SettingsState {
@@ -381,6 +402,8 @@ impl SettingsState {
             auto_file: config.auto_file_captures,
             default_section: config.default_section_id,
             section_commands: config.section_commands.clone(),
+            reader_font_size: config.reader_font_size,
+            reader_line_width: config.reader_line_width,
         }
     }
 }
@@ -976,6 +999,40 @@ impl SettingsService {
         set_shared_auto_file(&self.home, &self.config, &self.config_lock, enabled)
             .await
             .map_err(SettingsError::Save)?;
+        Ok(self.snapshot().await)
+    }
+
+    /// Persist the reader's body text size under the shared config lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub async fn set_reader_font_size(
+        &self,
+        size: ReaderFontSize,
+    ) -> Result<SettingsState, SettingsError> {
+        update_config(&self.home, &self.config, &self.config_lock, |config| {
+            config.reader_font_size = size;
+        })
+        .await
+        .map_err(SettingsError::Save)?;
+        Ok(self.snapshot().await)
+    }
+
+    /// Persist the reader's column width under the shared config lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub async fn set_reader_line_width(
+        &self,
+        width: ReaderLineWidth,
+    ) -> Result<SettingsState, SettingsError> {
+        update_config(&self.home, &self.config, &self.config_lock, |config| {
+            config.reader_line_width = width;
+        })
+        .await
+        .map_err(SettingsError::Save)?;
         Ok(self.snapshot().await)
     }
 

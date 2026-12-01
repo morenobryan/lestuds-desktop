@@ -11,7 +11,9 @@
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind, UuidGen,
 };
-use lestuds_store::{InsertOutcome, ItemFilter, MetadataPatch, Store, StoreError};
+use lestuds_store::{
+    InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Store, StoreError,
+};
 use rusqlite::Connection;
 use time::OffsetDateTime;
 
@@ -1192,4 +1194,840 @@ fn update_metadata_does_not_touch_state_columns() {
     assert_eq!(updated.est_minutes, Some(12));
     assert_eq!(updated.notes.as_deref(), Some("trigger-safe notes"));
     assert_eq!(updated.state, ItemState::Queued);
+}
+
+/// Insert a queued item into `section` at `priority` and return its id.
+fn queued_item(
+    store: &Store,
+    section: SectionId,
+    priority: f64,
+    updated_at: OffsetDateTime,
+) -> ItemId {
+    let mut item = make_item(ItemId::new(), updated_at);
+    item.section_id = Some(section);
+    item.state = ItemState::Queued;
+    item.priority = priority;
+    store.insert_item(&item).expect("insert");
+    item.id
+}
+
+/// The lane's item ids in the order the bench shows them.
+fn lane_order(store: &Store, section: SectionId) -> Vec<ItemId> {
+    store
+        .lane_items(section)
+        .expect("lane")
+        .into_iter()
+        .map(|item| item.id)
+        .collect()
+}
+
+/// Insert a queued item with a known estimate and return its id.
+fn queued_estimated_item(
+    store: &Store,
+    section: SectionId,
+    priority: f64,
+    est_minutes: u32,
+    updated_at: OffsetDateTime,
+) -> ItemId {
+    let mut item = make_item(ItemId::new(), updated_at);
+    item.section_id = Some(section);
+    item.state = ItemState::Queued;
+    item.priority = priority;
+    item.est_minutes = Some(est_minutes);
+    store.insert_item(&item).expect("insert");
+    item.id
+}
+
+fn read_item(store: &Store, id: ItemId) -> Item {
+    store.get_item(id).expect("get").expect("item")
+}
+
+#[test]
+fn move_item_moves_a_queued_item_down_then_up() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let first = queued_item(&store, sec, 1.0, base);
+    let second = queued_item(&store, sec, 2.0, base);
+    let third = queued_item(&store, sec, 3.0, base);
+    assert_eq!(lane_order(&store, sec), [first, second, third]);
+    let original_updated_at = read_item(&store, first).updated_at;
+
+    assert_eq!(
+        store.move_item(first, MoveDirection::Down).expect("down"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(lane_order(&store, sec), [second, first, third]);
+    // The new priority lands strictly between the new neighbours; no renumber.
+    let moved = read_item(&store, first).priority;
+    assert!(moved > 2.0 && moved < 3.0);
+
+    assert_eq!(
+        store.move_item(first, MoveDirection::Up).expect("up"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(lane_order(&store, sec), [first, second, third]);
+    // Moving to the head of the lane steps below the new neighbour.
+    assert!(read_item(&store, first).priority < 2.0);
+
+    // Reordering is a position-only write: no request instant exists, so
+    // `updated_at` must not move and re-sort "recently updated" views.
+    assert_eq!(read_item(&store, first).updated_at, original_updated_at);
+}
+
+#[test]
+fn move_item_at_lane_edges_is_a_noop() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let first = queued_item(&store, sec, 1.0, base);
+    let second = queued_item(&store, sec, 2.0, base);
+    let before = [
+        (first, read_item(&store, first).priority),
+        (second, read_item(&store, second).priority),
+    ];
+    let updated_at = read_item(&store, first).updated_at;
+
+    assert_eq!(
+        store.move_item(first, MoveDirection::Up).expect("head up"),
+        MoveOutcome::AtLaneEdge
+    );
+    assert_eq!(
+        store
+            .move_item(second, MoveDirection::Down)
+            .expect("tail down"),
+        MoveOutcome::AtLaneEdge
+    );
+
+    assert_eq!(lane_order(&store, sec), [first, second]);
+    let after = [
+        (first, read_item(&store, first).priority),
+        (second, read_item(&store, second).priority),
+    ];
+    assert_eq!(before, after);
+    assert_eq!(read_item(&store, first).updated_at, updated_at);
+}
+
+#[test]
+fn move_item_refuses_to_cross_the_estimate_group_boundary() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let known_first = queued_estimated_item(&store, sec, 1.0, 10, base);
+    let known_second = queued_estimated_item(&store, sec, 2.0, 20, base);
+    let unknown = queued_item(&store, sec, 3.0, base);
+    // Known estimates display first regardless of priority.
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
+    let known_priority = read_item(&store, known_second).priority;
+    let unknown_priority = read_item(&store, unknown).priority;
+
+    // A priority change cannot reorder across the group boundary, so the store
+    // reports it instead of writing a value that changes nothing on screen.
+    assert_eq!(
+        store
+            .move_item(known_second, MoveDirection::Down)
+            .expect("boundary down"),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        store
+            .move_item(unknown, MoveDirection::Up)
+            .expect("boundary up"),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
+    assert_eq!(read_item(&store, known_second).priority, known_priority);
+    assert_eq!(read_item(&store, unknown).priority, unknown_priority);
+
+    // Moves inside a group still work.
+    assert_eq!(
+        store
+            .move_item(known_first, MoveDirection::Down)
+            .expect("known down"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_second, known_first, unknown]
+    );
+    assert_eq!(
+        store
+            .move_item(known_first, MoveDirection::Up)
+            .expect("known up"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
+}
+
+#[test]
+fn move_item_renumbers_an_exhausted_gap_and_retries() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let head = queued_item(&store, sec, 1.0, base);
+    // The next representable double leaves no midpoint between the two.
+    let squeezed = queued_item(&store, sec, f64::from_bits(1.0_f64.to_bits() + 1), base);
+    let tail = queued_item(&store, sec, 2.0, base);
+    assert_eq!(lane_order(&store, sec), [head, squeezed, tail]);
+
+    store.move_item(tail, MoveDirection::Up).expect("up");
+    assert_eq!(lane_order(&store, sec), [head, tail, squeezed]);
+    // The lane was renumbered to whole numbers, then the move retried between
+    // the fresh neighbours.
+    assert_eq!(read_item(&store, head).priority, 1.0);
+    assert_eq!(read_item(&store, squeezed).priority, 2.0);
+    assert_eq!(read_item(&store, tail).priority, 1.5);
+}
+
+#[test]
+fn move_item_rejects_non_queued_items() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("inbox");
+
+    let mut reading = make_item(ItemId::new(), base);
+    reading.section_id = Some(sec);
+    reading.state = ItemState::Reading;
+    reading.last_opened_at = Some(base);
+    store.insert_item(&reading).expect("reading");
+
+    let mut done = make_item(ItemId::new(), base);
+    done.section_id = Some(sec);
+    done.state = ItemState::Done;
+    store.insert_item(&done).expect("done");
+
+    for (id, state) in [
+        (inbox.id, ItemState::Inbox),
+        (reading.id, ItemState::Reading),
+        (done.id, ItemState::Done),
+    ] {
+        let err = store
+            .move_item(id, MoveDirection::Down)
+            .expect_err("non-queued");
+        assert!(matches!(err, StoreError::ReorderNotAllowed(rejected) if rejected == state));
+    }
+
+    let err = store
+        .move_item(ItemId::new(), MoveDirection::Up)
+        .expect_err("unknown");
+    assert!(matches!(err, StoreError::NotFound));
+    assert_eq!(read_item(&store, reading.id).state, ItemState::Reading);
+}
+
+#[test]
+fn move_item_changes_only_the_target_lane() {
+    let (_dir, store) = migrated_store();
+    let first_lane = SectionId::new();
+    let second_lane = SectionId::new();
+    insert_section(&store, first_lane, "First", 0);
+    insert_section(&store, second_lane, "Second", 1);
+    let base = ts(1_700_000_000);
+
+    let head = queued_item(&store, first_lane, 1.0, base);
+    let middle = queued_item(&store, first_lane, 2.0, base);
+    let tail = queued_item(&store, first_lane, 3.0, base);
+    let other_head = queued_item(&store, second_lane, 1.0, base);
+    let other_tail = queued_item(&store, second_lane, 2.0, base);
+
+    let mut pinned = make_item(ItemId::new(), base);
+    pinned.section_id = Some(first_lane);
+    pinned.state = ItemState::Reading;
+    pinned.priority = 9.0;
+    pinned.last_opened_at = Some(base);
+    store.insert_item(&pinned).expect("reading");
+
+    store.move_item(head, MoveDirection::Down).expect("down");
+
+    assert_eq!(
+        lane_order(&store, first_lane),
+        [pinned.id, middle, head, tail]
+    );
+    // Reading items are pinned by `last_opened_at`, not priority.
+    assert_eq!(read_item(&store, pinned.id).priority, 9.0);
+    // The other lane keeps its order and priorities.
+    assert_eq!(lane_order(&store, second_lane), [other_head, other_tail]);
+    assert_eq!(read_item(&store, other_head).priority, 1.0);
+    assert_eq!(read_item(&store, other_tail).priority, 2.0);
+}
+
+#[test]
+fn triage_many_appends_items_at_the_end_of_their_estimate_group_in_input_order() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    // A known estimate keeps the existing item in the leading group; the batch
+    // is appended behind it, in input order, because the batch has an estimate.
+    let mut existing_item = make_item(ItemId::new(), base);
+    existing_item.section_id = Some(sec);
+    existing_item.state = ItemState::Queued;
+    existing_item.priority = 1.0;
+    existing_item.est_minutes = Some(30);
+    store.insert_item(&existing_item).expect("insert");
+    let existing = existing_item.id;
+
+    let mut third = make_item(ItemId::new(), base);
+    third.est_minutes = Some(45);
+    let first = make_item(ItemId::new(), base);
+    let second = make_item(ItemId::new(), base);
+    for item in [&third, &first, &second] {
+        store.insert_item(item).expect("insert");
+    }
+
+    let (filed, section) = store
+        .triage_many(
+            &[third.id, first.id, second.id],
+            "Lane",
+            Some(10),
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect("triage many");
+
+    assert_eq!(filed, 3);
+    // The returned section is the lane the caller records as last used.
+    assert_eq!(section.id, sec);
+    assert_eq!(section.name, "Lane");
+    assert_eq!(
+        lane_order(&store, sec),
+        [existing, third.id, first.id, second.id]
+    );
+    for id in [third.id, first.id, second.id] {
+        let item = read_item(&store, id);
+        assert_eq!(item.state, ItemState::Queued);
+        assert_eq!(item.section_id, Some(sec));
+        assert_eq!(item.est_minutes, Some(10));
+        assert!(item.priority > read_item(&store, existing).priority);
+    }
+}
+
+#[test]
+fn triage_many_tails_each_item_inside_its_own_estimate_group() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    // Priorities deliberately invert the display groups: the known item has
+    // the higher priority, so only group-aware append puts an unknown item at
+    // the end of the unknown group with the small step from its own tail.
+    let known = queued_estimated_item(&store, sec, 5_000.0, 30, base);
+    let unknown = queued_item(&store, sec, 1.0, base);
+    assert_eq!(lane_order(&store, sec), [known, unknown]);
+
+    let mut known_new = make_item(ItemId::new(), base);
+    known_new.est_minutes = Some(15);
+    let unknown_new = make_item(ItemId::new(), base);
+    for item in [&known_new, &unknown_new] {
+        store.insert_item(item).expect("insert");
+    }
+
+    let (filed, section) = store
+        .triage_many(
+            &[known_new.id, unknown_new.id],
+            "Lane",
+            None,
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect("triage many");
+
+    assert_eq!(filed, 2);
+    assert_eq!(section.id, sec);
+    assert_eq!(
+        lane_order(&store, sec),
+        [known, known_new.id, unknown, unknown_new.id]
+    );
+    // Each append steps from its own group's tail, not the whole lane's.
+    assert_eq!(read_item(&store, known_new.id).priority, 6_024.0);
+    assert_eq!(read_item(&store, unknown_new.id).priority, 1_025.0);
+}
+
+#[test]
+fn triage_many_creates_the_named_lane_once() {
+    let (_dir, store) = migrated_store();
+    insert_section(&store, SectionId::new(), "Existing", 0);
+    let base = ts(1_700_000_000);
+    let mut first = make_item(ItemId::new(), base);
+    first.est_minutes = Some(25);
+    let second = make_item(ItemId::new(), base);
+    store.insert_item(&first).expect("first");
+    store.insert_item(&second).expect("second");
+
+    let (filed, section) = store
+        .triage_many(
+            &[first.id, second.id],
+            "  Fresh  ",
+            None,
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect("triage many");
+
+    assert_eq!(filed, 2);
+    assert_eq!(section.name, "Fresh");
+    assert_eq!(section.position, 1);
+    assert_eq!(store.list_sections().expect("list").len(), 2);
+    assert_eq!(lane_order(&store, section.id), [first.id, second.id]);
+    // Without a batch estimate, an item's own estimate survives like
+    // `triage_item` does.
+    assert_eq!(read_item(&store, first.id).est_minutes, Some(25));
+    assert_eq!(read_item(&store, second.id).est_minutes, None);
+}
+
+#[test]
+fn triage_many_writes_nothing_when_an_item_is_not_inbox() {
+    let (_dir, store) = migrated_store();
+    let lane = SectionId::new();
+    insert_section(&store, lane, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("inbox");
+    let queued = queued_item(&store, lane, 4.0, base);
+
+    let err = store
+        .triage_many(
+            &[inbox.id, queued],
+            "Fresh",
+            Some(5),
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect_err("non-inbox item");
+    assert!(matches!(err, StoreError::Transition(_)));
+
+    // Nothing from the batch survives: the inbox item stays put, the queued
+    // item keeps its lane and priority, and the new section is never created.
+    assert_eq!(read_item(&store, inbox.id).state, ItemState::Inbox);
+    assert_eq!(read_item(&store, inbox.id).section_id, None);
+    assert_eq!(read_item(&store, queued).section_id, Some(lane));
+    assert_eq!(read_item(&store, queued).priority, 4.0);
+    assert_eq!(store.list_sections().expect("list").len(), 1);
+}
+
+#[test]
+fn triage_many_rejects_unknown_and_duplicate_items_without_writing() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let inbox = make_item(ItemId::new(), base);
+    store.insert_item(&inbox).expect("inbox");
+
+    let err = store
+        .triage_many(
+            &[inbox.id, ItemId::new()],
+            "Fresh",
+            None,
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect_err("unknown id");
+    assert!(matches!(err, StoreError::NotFound));
+    assert_eq!(read_item(&store, inbox.id).state, ItemState::Inbox);
+    assert_eq!(store.list_sections().expect("list"), Vec::<Section>::new());
+
+    // The same id twice would file the first copy before the second fails;
+    // the transaction must roll that write back too.
+    let err = store
+        .triage_many(
+            &[inbox.id, inbox.id],
+            "Fresh",
+            None,
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect_err("duplicate id");
+    assert!(matches!(err, StoreError::Transition(_)));
+    assert_eq!(read_item(&store, inbox.id).state, ItemState::Inbox);
+    assert_eq!(store.list_sections().expect("list"), Vec::<Section>::new());
+}
+
+#[test]
+fn triage_many_rejects_an_empty_batch_without_creating_a_lane() {
+    let (_dir, store) = migrated_store();
+    let err = store
+        .triage_many(&[], "Fresh", None, &UuidGen, ts(1_700_000_000))
+        .expect_err("empty batch");
+    assert!(matches!(err, StoreError::EmptyBatch));
+    assert_eq!(store.list_sections().expect("list"), Vec::<Section>::new());
+}
+
+#[test]
+fn set_pages_writes_progress_and_position_and_preserves_other_columns() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Reading", 0);
+    let added = ts(1_700_000_000);
+    let saved_at = ts(1_700_000_600);
+
+    let mut book = make_item(ItemId::new(), added);
+    book.medium = Medium::Book;
+    book.section_id = Some(sec);
+    book.state = ItemState::Queued;
+    book.title = "A Book".to_string();
+    book.byline = Some("An Author".to_string());
+    book.est_minutes = Some(600);
+    book.priority = 3.5;
+    book.notes = Some("keep this note".to_string());
+    book.position_hint = Some("opening".to_string());
+    store.insert_item(&book).expect("insert");
+
+    store
+        .set_pages(book.id, 150, 300, saved_at)
+        .expect("set pages");
+
+    let saved = read_item(&store, book.id);
+    assert_eq!(saved.progress, 0.5);
+    assert_eq!(saved.total_pages, Some(300));
+    assert_eq!(saved.position_hint.as_deref(), Some("p. 150 / 300"));
+    assert_eq!(saved.updated_at, saved_at);
+    // Narrow write: every other column keeps what it had.
+    assert_eq!(saved.title, "A Book");
+    assert_eq!(saved.byline.as_deref(), Some("An Author"));
+    assert_eq!(saved.medium, Medium::Book);
+    assert_eq!(saved.section_id, Some(sec));
+    assert_eq!(saved.state, ItemState::Queued);
+    assert_eq!(saved.est_minutes, Some(600));
+    assert_eq!(saved.priority, 3.5);
+    assert_eq!(saved.notes.as_deref(), Some("keep this note"));
+    assert_eq!(saved.added_at, added);
+}
+
+#[test]
+fn set_pages_validates_bounds_and_rejects_archived_items() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Reading", 0);
+    let base = ts(1_700_000_000);
+    let book = queued_item(&store, sec, 1.0, base);
+
+    for (page, total) in [(301, 300), (1, 0), (0, 0), (2, 1)] {
+        let err = store
+            .set_pages(book, page, total, base)
+            .expect_err("invalid pages");
+        assert!(matches!(err, StoreError::InvalidPages));
+    }
+    // A rejected call writes nothing.
+    let after_errors = read_item(&store, book);
+    assert_eq!(after_errors.total_pages, None);
+    assert_eq!(after_errors.progress, 0.0);
+    assert_eq!(after_errors.position_hint, None);
+
+    // Zero is the not-started page and the full total completes the book.
+    store.set_pages(book, 0, 100, base).expect("zero");
+    assert_eq!(read_item(&store, book).progress, 0.0);
+    store.set_pages(book, 100, 100, base).expect("full");
+    assert_eq!(read_item(&store, book).progress, 1.0);
+
+    // Done books may correct their page; archived books are hidden and refused.
+    let mut done_book = make_item(ItemId::new(), base);
+    done_book.medium = Medium::Book;
+    done_book.section_id = Some(sec);
+    done_book.state = ItemState::Done;
+    store.insert_item(&done_book).expect("done book");
+    store
+        .set_pages(done_book.id, 10, 20, base)
+        .expect("done book pages");
+    assert_eq!(read_item(&store, done_book.id).progress, 0.5);
+
+    let mut archived_book = make_item(ItemId::new(), base);
+    archived_book.medium = Medium::Book;
+    archived_book.section_id = Some(sec);
+    archived_book.state = ItemState::Archived;
+    store.insert_item(&archived_book).expect("archived book");
+    let err = store
+        .set_pages(archived_book.id, 1, 10, base)
+        .expect_err("archived");
+    assert!(matches!(
+        err,
+        StoreError::PagesNotAllowed(ItemState::Archived)
+    ));
+
+    let err = store
+        .set_pages(ItemId::new(), 1, 10, base)
+        .expect_err("unknown");
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn set_pages_keeps_a_newer_updated_at() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Reading", 0);
+    let added = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut book = make_item(ItemId::new(), added);
+    book.medium = Medium::Book;
+    book.section_id = Some(sec);
+    book.state = ItemState::Queued;
+    book.updated_at = later;
+    store.insert_item(&book).expect("insert");
+
+    store.set_pages(book.id, 20, 200, added).expect("set pages");
+    assert_eq!(read_item(&store, book.id).updated_at, later);
+    assert_eq!(read_item(&store, book.id).progress, 0.1);
+}
+
+#[test]
+fn set_position_hint_writes_only_the_hint_and_clears_it() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let added = ts(1_700_000_000);
+    let saved_at = ts(1_700_000_600);
+
+    let mut video = make_item(ItemId::new(), added);
+    video.medium = Medium::Video;
+    video.section_id = Some(sec);
+    video.state = ItemState::Queued;
+    video.title = "A Talk".to_string();
+    video.est_minutes = Some(45);
+    video.priority = 2.5;
+    video.progress = 0.25;
+    video.notes = Some("keep this note".to_string());
+    store.insert_item(&video).expect("insert");
+
+    let saved = store
+        .set_position_hint(video.id, Some("12:30"), saved_at)
+        .expect("set hint");
+    assert_eq!(saved.position_hint.as_deref(), Some("12:30"));
+    assert_eq!(saved.updated_at, saved_at);
+    assert_eq!(saved.progress, 0.25);
+    assert_eq!(saved.title, "A Talk");
+    assert_eq!(saved.est_minutes, Some(45));
+    assert_eq!(saved.priority, 2.5);
+    assert_eq!(saved.notes.as_deref(), Some("keep this note"));
+
+    // Whitespace normalizes to clearing the column.
+    let cleared = store
+        .set_position_hint(video.id, Some("   "), ts(1_700_000_900))
+        .expect("clear hint");
+    assert_eq!(cleared.position_hint, None);
+
+    let cleared = store
+        .set_position_hint(video.id, None, ts(1_700_001_000))
+        .expect("clear hint explicitly");
+    assert_eq!(cleared.position_hint, None);
+}
+
+#[test]
+fn set_position_hint_bounds_size_and_rejects_control_text() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let video = make_item(ItemId::new(), base);
+    store.insert_item(&video).expect("insert");
+
+    let too_long = "x".repeat(300);
+    let err = store
+        .set_position_hint(video.id, Some(&too_long), base)
+        .expect_err("oversized hint");
+    assert!(matches!(err, StoreError::InvalidPositionHint));
+
+    for bad in ["line\nbreak", "tab\tstop", "nul\0byte"] {
+        let err = store
+            .set_position_hint(video.id, Some(bad), base)
+            .expect_err("control character");
+        assert!(matches!(err, StoreError::InvalidPositionHint));
+    }
+    assert_eq!(read_item(&store, video.id).position_hint, None);
+
+    let err = store
+        .set_position_hint(ItemId::new(), Some("p. 1"), base)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn set_position_hint_allows_live_states_and_rejects_done_and_archived() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+
+    for state in [ItemState::Inbox, ItemState::Queued, ItemState::Reading] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        if state != ItemState::Inbox {
+            video.section_id = Some(sec);
+        }
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        store
+            .set_position_hint(video.id, Some("p. 2"), base)
+            .expect("live state");
+        assert_eq!(
+            read_item(&store, video.id).position_hint.as_deref(),
+            Some("p. 2")
+        );
+    }
+
+    for state in [ItemState::Done, ItemState::Archived] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        video.section_id = Some(sec);
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        let err = store
+            .set_position_hint(video.id, Some("p. 3"), base)
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::PositionHintNotAllowed(actual) if actual == state));
+        assert_eq!(read_item(&store, video.id).position_hint, None);
+    }
+}
+
+#[test]
+fn set_position_hint_keeps_a_newer_updated_at() {
+    let (_dir, store) = migrated_store();
+    let added = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut paper = make_item(ItemId::new(), added);
+    paper.medium = Medium::Paper;
+    paper.updated_at = later;
+    store.insert_item(&paper).expect("insert");
+
+    store
+        .set_position_hint(paper.id, Some("§3"), added)
+        .expect("set hint");
+    assert_eq!(read_item(&store, paper.id).updated_at, later);
+    assert_eq!(
+        read_item(&store, paper.id).position_hint.as_deref(),
+        Some("§3")
+    );
+}
+
+#[test]
+fn set_notes_normalizes_blank_text_and_preserves_other_columns() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Build", 0);
+    let added = ts(1_700_000_000);
+    let mut project = make_item(ItemId::new(), added);
+    project.medium = Medium::Project;
+    project.section_id = Some(sec);
+    project.state = ItemState::Queued;
+    project.title = "Ship It".to_string();
+    project.priority = 3.5;
+    project.progress = 0.25;
+    store.insert_item(&project).expect("insert");
+
+    let saved = store
+        .set_notes(project.id, Some("plan\nsecond line"), ts(1_700_000_600))
+        .expect("set notes");
+    assert_eq!(saved.notes.as_deref(), Some("plan\nsecond line"));
+    assert_eq!(saved.updated_at, ts(1_700_000_600));
+    assert_eq!(saved.title, "Ship It");
+    assert_eq!(saved.priority, 3.5);
+    assert_eq!(saved.progress, 0.25);
+
+    for blank in [Some(""), Some("  \n\t "), None] {
+        store
+            .set_notes(project.id, Some("again"), ts(1_700_000_700))
+            .expect("refill");
+        let cleared = store
+            .set_notes(project.id, blank, ts(1_700_000_800))
+            .expect("clear");
+        assert_eq!(cleared.notes, None, "{blank:?} must store NULL");
+        assert_eq!(read_item(&store, project.id).notes, None);
+    }
+
+    let err = store
+        .set_notes(ItemId::new(), Some("x"), added)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn set_notes_refuses_done_and_archived_inside_the_write() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Build", 0);
+    let base = ts(1_700_000_000);
+    for state in [ItemState::Done, ItemState::Archived] {
+        let mut project = make_item(ItemId::new(), base);
+        project.medium = Medium::Project;
+        project.section_id = Some(sec);
+        project.state = state;
+        project.notes = Some("keep".to_string());
+        store.insert_item(&project).expect("insert");
+        let err = store
+            .set_notes(project.id, Some("late"), base)
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::NotesNotAllowed(actual) if actual == state));
+        assert_eq!(read_item(&store, project.id).notes.as_deref(), Some("keep"));
+    }
+}
+
+#[test]
+fn mark_consumed_opens_a_queued_item_and_completes_progress_in_one_write() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+    let at = ts(1_700_000_600);
+
+    let mut queued = make_item(ItemId::new(), base);
+    queued.medium = Medium::Video;
+    queued.section_id = Some(sec);
+    queued.state = ItemState::Queued;
+    store.insert_item(&queued).expect("insert");
+    let item = store.mark_consumed(queued.id, at).expect("queued");
+    assert_eq!(item.state, ItemState::Reading);
+    assert_eq!(item.progress, 1.0);
+    assert_eq!(item.last_opened_at, Some(at));
+    assert_eq!(item.started_at, Some(at));
+
+    // Already reading: only progress changes.
+    let again = store
+        .mark_consumed(queued.id, ts(1_700_000_900))
+        .expect("reading");
+    assert_eq!(again.state, ItemState::Reading);
+    assert_eq!(again.progress, 1.0);
+    assert_eq!(again.started_at, Some(at));
+}
+
+#[test]
+fn mark_consumed_rejects_other_states_without_writing_anything() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+    for state in [ItemState::Inbox, ItemState::Done, ItemState::Archived] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        if state != ItemState::Inbox {
+            video.section_id = Some(sec);
+        }
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        let err = store
+            .mark_consumed(video.id, ts(1_700_000_600))
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::ProgressNotAllowed(actual) if actual == state));
+        let after = read_item(&store, video.id);
+        assert_eq!(after.state, state);
+        assert_eq!(after.progress, 0.0);
+        assert_eq!(after.last_opened_at, None);
+    }
+    let err = store
+        .mark_consumed(ItemId::new(), base)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
 }

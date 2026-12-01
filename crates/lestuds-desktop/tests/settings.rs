@@ -25,7 +25,7 @@ use lestuds_desktop::settings::{
     SettingsUi,
 };
 use lestuds_desktop::{Controller, HostedApi};
-use lestuds_store::config::{init, CommandSpec, Config, Token};
+use lestuds_store::config::{init, CommandSpec, Config, ReaderFontSize, ReaderLineWidth, Token};
 use lestuds_store::{paths, RunKind, Store};
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
@@ -300,6 +300,8 @@ fn sample_state(port: u16) -> SettingsState {
         auto_file: false,
         default_section: None,
         section_commands: std::collections::BTreeMap::new(),
+        reader_font_size: ReaderFontSize::Medium,
+        reader_line_width: ReaderLineWidth::Medium,
     }
 }
 
@@ -1197,4 +1199,57 @@ fn command_fields_route_modifiers_and_append_pasted_text() {
         Some(""),
         "pasting into the focused field must not touch another section"
     );
+}
+
+#[test]
+fn reader_settings_persist_under_the_shared_lock_and_reload() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (settings, config, _token) = service(home.path());
+
+    let state = block_on(settings.snapshot());
+    assert_eq!(state.reader_font_size, ReaderFontSize::Medium);
+    assert_eq!(state.reader_line_width, ReaderLineWidth::Medium);
+
+    let state =
+        block_on(settings.set_reader_font_size(ReaderFontSize::Large)).expect("persist font size");
+    assert_eq!(state.reader_font_size, ReaderFontSize::Large);
+    assert_eq!(
+        config.try_read().expect("live config").reader_font_size,
+        ReaderFontSize::Large
+    );
+
+    let state = block_on(settings.set_reader_line_width(ReaderLineWidth::Narrow))
+        .expect("persist line width");
+    assert_eq!(state.reader_line_width, ReaderLineWidth::Narrow);
+
+    let stored = Config::load(home.path()).expect("reload config");
+    assert_eq!(stored.reader_font_size, ReaderFontSize::Large);
+    assert_eq!(stored.reader_line_width, ReaderLineWidth::Narrow);
+
+    // A fresh service over the same files sees both fields, so an app restart
+    // keeps the typography.
+    let (restarted, _, _) = service(home.path());
+    let snapshot = block_on(restarted.snapshot());
+    assert_eq!(snapshot.reader_font_size, ReaderFontSize::Large);
+    assert_eq!(snapshot.reader_line_width, ReaderLineWidth::Narrow);
+}
+
+#[test]
+fn a_new_controller_loads_persisted_reader_settings() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (settings, _config, _token) = service(home.path());
+    block_on(settings.set_reader_font_size(ReaderFontSize::Small)).expect("persist font size");
+    block_on(settings.set_reader_line_width(ReaderLineWidth::Wide)).expect("persist width");
+
+    let controller = Controller::open(home.path()).expect("controller");
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Small);
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Wide);
+}
+
+#[test]
+fn a_reader_typography_save_never_rebuilds_the_command_editor() {
+    use lestuds_desktop::SettingsAction;
+    assert!(SettingsAction::Refresh.rebuilds_command_editor());
+    assert!(!SettingsAction::ReaderTypography.rebuilds_command_editor());
+    assert!(!SettingsAction::AutoFile.rebuilds_command_editor());
 }

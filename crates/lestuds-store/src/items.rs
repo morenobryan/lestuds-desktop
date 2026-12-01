@@ -24,6 +24,12 @@ const DEFAULT_LIMIT: u32 = 100;
 /// Upper bound on a page size; anything larger is clamped down to this.
 const MAX_LIMIT: u32 = 500;
 
+/// Upper bound on a manual position hint, in Unicode scalar values.
+///
+/// Hints are short display strings ("12:30", "p. 42", "§3"), so a bounded
+/// column keeps detail-screen edits from becoming an unbounded note field.
+pub const MAX_POSITION_HINT_CHARS: usize = 200;
+
 /// The `items` columns, in the order [`item_from_row`] reads them.
 const ITEM_COLS: &str = "id, url, title, byline, site, medium, section_id, est_minutes, \
      total_minutes, state, priority, progress, position_hint, total_pages, snoozed_until, \
@@ -42,7 +48,7 @@ pub enum InsertOutcome {
 /// How an insert should treat duplicates, lane ordering and named sections.
 #[derive(Clone, Copy)]
 struct InsertOptions<'a> {
-    /// Captures append at a lane tail and enqueue extraction.
+    /// Captures append at the end of their estimate group and enqueue extraction.
     capture: bool,
     /// Re-arm a duplicate's extraction when it has no live job.
     recover_duplicate: bool,
@@ -112,6 +118,56 @@ impl Default for ItemFilter {
     }
 }
 
+/// Which way [`Store::move_item`] moves a queued item within its lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveDirection {
+    /// Move the item one place towards the lane head.
+    Up,
+    /// Move the item one place towards the end of its estimate group.
+    Down,
+}
+
+/// What [`Store::move_item`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveOutcome {
+    /// The item moved; a new fractional priority was written.
+    Moved,
+    /// The item is already at the requested end of its estimate group.
+    AtLaneEdge,
+    /// The neighbour is in the other estimate group.
+    ///
+    /// Queued display groups known estimates before unknown ones, so a priority
+    /// change could not alter the order: nothing was written. Callers can show
+    /// this as a notice instead of a silent no-op.
+    EstimateGroupBoundary,
+}
+
+/// One queued row in lane order, with the group that governs its position.
+struct LaneEntry {
+    id: ItemId,
+    priority: f64,
+    /// Whether the row has a known estimate and therefore leads the lane.
+    known_estimate: bool,
+}
+
+/// What [`move_item_on`] should write, if anything.
+enum MovePlan {
+    /// Write this priority.
+    Write(f64),
+    /// The move would leave the lane.
+    AtEdge,
+    /// The neighbour belongs to the other estimate group.
+    Boundary,
+}
+
+/// The priority bounds around the slot a move targets.
+struct TargetSlot {
+    prev: Option<f64>,
+    next: Option<f64>,
+    /// The target slot's index in the lane.
+    index: usize,
+}
+
 /// One page of [`Item`]s, plus the cursor for the next page if any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -177,7 +233,7 @@ impl Store {
         Ok(result.outcome)
     }
 
-    /// Save a capture at the queued lane tail (if applicable) and enqueue extraction
+    /// Save a capture at the end of its queued estimate group (if applicable) and enqueue extraction
     /// atomically. With `recover_duplicate`, a duplicate in need of extraction is
     /// re-armed if it has no live job.
     ///
@@ -278,7 +334,9 @@ impl Store {
         };
 
         let priority = match (options.capture, item.state, item.section_id) {
-            (true, ItemState::Queued, Some(section)) => append_priority(&tx, section)?,
+            (true, ItemState::Queued, Some(section)) => {
+                append_priority(&tx, section, item.est_minutes)?
+            }
             _ => item.priority,
         };
 
@@ -318,8 +376,9 @@ impl Store {
         .ok_or(StoreError::NotFound)
     }
 
-    /// Move an inbox item to the end of a section's queue, creating the section
-    /// if needed. The id may be a full UUID or an unambiguous UUID prefix.
+    /// Move an inbox item to the end of the section's estimate group (or, for
+    /// an unestimated item, to the end of the section's unknown-estimate
+    /// group). The id may be a full UUID or an unambiguous UUID prefix.
     ///
     /// # Errors
     ///
@@ -350,10 +409,54 @@ impl Store {
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
-        item.priority = append_priority(&tx, section.id)?;
+        item.priority = append_priority(&tx, section.id, item.est_minutes)?;
         update_item_on(&tx, &item)?;
         tx.commit()?;
         Ok((id, section))
+    }
+
+    /// File several inbox items into one lane in a single transaction.
+    ///
+    /// The section is found or created once, then each item is triaged in the
+    /// given order. Each item lands at the end of its own estimate group (known
+    /// estimates lead the display, so a mixed batch can end up split between
+    /// the two groups while keeping the input order inside each group).
+    /// The whole batch is atomic: a missing or non-inbox item rolls back every
+    /// write from the batch, including a newly created section.
+    ///
+    /// The returned section is the lane that was filed into. The store crate
+    /// can load and save `config.json` but does not own the shared `ConfigLock`
+    /// that guards the live configuration, so the caller records the last-used
+    /// lane under that lock (as the API's `update_config` does for
+    /// [`Store::triage_item`]): set `config.default_section_id =
+    /// Some(section.id)` after a successful batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::EmptyBatch`] for an empty slice,
+    /// [`StoreError::NotFound`] if an item is missing,
+    /// [`StoreError::Transition`] if an item is not in the inbox,
+    /// [`StoreError::InvalidSectionName`] if the name is blank after trimming,
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    // Keep the batch check, section creation and every item write in one write
+    // transaction so a partial batch can never commit.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn triage_many(
+        &self,
+        item_ids: &[ItemId],
+        section_name: &str,
+        est_minutes: Option<u32>,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(usize, Section), StoreError> {
+        if item_ids.is_empty() {
+            return Err(StoreError::EmptyBatch);
+        }
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = triage_many_on(&tx, item_ids, section_name, est_minutes, ids, now)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     /// Mark a queued or reading item complete using the core state rules.
@@ -448,6 +551,173 @@ impl Store {
         set_progress_on(&tx, id, fraction, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Move a queued item one place up or down within its estimate group.
+    ///
+    /// The neighbour is found in the same order [`Store::lane_items`] uses:
+    /// known estimates before unknown ones, then `priority`, then `id`. The
+    /// move writes one fractional priority computed with
+    /// [`lestuds_core::priority_between`]; when the gap between the neighbours
+    /// cannot hold a value (exhaustion, or a duplicate-priority tie), the lane
+    /// is renumbered once and the move retried.
+    ///
+    /// The result says what happened: [`MoveOutcome::Moved`] when a priority
+    /// was written, [`MoveOutcome::AtLaneEdge`] at the end of the group, and
+    /// [`MoveOutcome::EstimateGroupBoundary`] when the neighbour is in the
+    /// other estimate group (a priority change could not reorder across the
+    /// boundary, so nothing is written). Only `priority` is written, so titles,
+    /// notes and timestamps written by another handle survive; no request
+    /// instant is supplied, so `updated_at` is untouched. Reading items are
+    /// pinned by `last_opened_at` and rejected, as are inbox, done and archived
+    /// items.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::ReorderNotAllowed`] if it is not queued,
+    /// [`StoreError::PriorityExhausted`] if the lane still has no allocatable
+    /// priority after renumbering, or [`StoreError::Sqlite`] if the
+    /// transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn move_item(
+        &self,
+        id: ItemId,
+        direction: MoveDirection,
+    ) -> Result<MoveOutcome, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let outcome = move_item_on(&tx, id, direction)?;
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    /// Record a book's current page and total, deriving its progress.
+    ///
+    /// This is the book path: video and paper detail screens set a manual
+    /// `position_hint` through metadata instead. `page` may be `0` (not
+    /// started) and must not exceed a positive `total_pages`.
+    ///
+    /// Only `progress`, `position_hint`, `total_pages` and `updated_at` are
+    /// written, so another handle's edits to every other column survive;
+    /// `updated_at` keeps whichever is later. `position_hint` is clobbered with
+    /// the derived display string `p. <page> / <total>` (any manual hint is
+    /// replaced) so bench rows and the detail screen agree on the same value.
+    ///
+    /// A done book may still correct its page count. Archived books are
+    /// rejected: they are hidden from every view, so their progress no longer
+    /// has a surface.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidPages`] when `total_pages` is zero or
+    /// `page > total_pages`, [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::PagesNotAllowed`] if it is archived, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_pages(
+        &self,
+        id: ItemId,
+        page: u32,
+        total_pages: u32,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        set_pages_on(&tx, id, page, total_pages, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Set or clear a video's or paper's manual position hint.
+    ///
+    /// This is the non-book path: books derive their hint from
+    /// [`Store::set_pages`]. A hint is trimmed; an empty or whitespace-only
+    /// value clears the column. A non-empty hint is limited to
+    /// [`MAX_POSITION_HINT_CHARS`] scalar values and may not contain control
+    /// characters. Only `position_hint` and `updated_at` are written, so edits
+    /// to every other column survive, and `updated_at` keeps whichever is
+    /// later.
+    ///
+    /// Inbox, queued and reading items may record a hint. Done items have
+    /// finished their consumption and archived items are hidden from every
+    /// view, so both are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidPositionHint`] for oversized or control
+    /// text, [`StoreError::PositionHintNotAllowed`] for done or archived items,
+    /// [`StoreError::NotFound`] if the item is missing, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_position_hint(
+        &self,
+        id: ItemId,
+        hint: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = set_position_hint_on(&tx, id, hint, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Set or clear an item's plain-text notes.
+    ///
+    /// An empty or whitespace-only value stores NULL; any other text is kept
+    /// exactly as given. The state check and the write share one immediate
+    /// transaction, so a concurrent completion cannot slip between them. Only
+    /// `notes` and `updated_at` are written (`updated_at` keeps whichever is
+    /// later). Done and archived items are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::NotesNotAllowed`] for done or archived items, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_notes(
+        &self,
+        id: ItemId,
+        notes: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = set_notes_on(&tx, id, notes, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Mark a video or paper consumed: reading with full progress, atomically.
+    ///
+    /// A queued item takes the core open transition first; a reading item only
+    /// gains progress. The state check, the open and the progress write share
+    /// one immediate transaction, so a failure can never leave a reading item
+    /// without its progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::ProgressNotAllowed`] for inbox, done or archived items, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn mark_consumed(&self, id: ItemId, now: OffsetDateTime) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        match item.state {
+            ItemState::Queued => {
+                open_item_on(&tx, id, now)?;
+            }
+            ItemState::Reading => {}
+            state => return Err(StoreError::ProgressNotAllowed(state)),
+        }
+        set_progress_on(&tx, id, 1.0, now)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        tx.commit()?;
+        Ok(item)
     }
 
     /// Resolve a full UUID or an unambiguous UUID prefix to an item id.
@@ -620,7 +890,7 @@ pub fn list_items_on(conn: &Connection, f: &ItemFilter) -> Result<Page, StoreErr
 /// Write one fully-formed item row, its full-text seed and, when requested, an
 /// extraction job, reusing the caller's transaction.
 ///
-/// `priority` is passed separately because lane-tail allocation happens in the
+/// `priority` is passed separately because estimate-group tail allocation happens in the
 /// caller's transaction. The canonical URL is stored as both `url` and
 /// `url_key`; manual items pass `None`.
 pub fn insert_item_row_on(
@@ -877,6 +1147,224 @@ fn set_progress_on(
     Ok(())
 }
 
+/// File every item in `item_ids` into the named lane, using the caller's
+/// immediate transaction.
+fn triage_many_on(
+    conn: &Connection,
+    item_ids: &[ItemId],
+    section_name: &str,
+    est_minutes: Option<u32>,
+    ids: &dyn IdGen,
+    now: OffsetDateTime,
+) -> Result<(usize, Section), StoreError> {
+    let section = ensure_section_on(conn, section_name, ids)?;
+    for id in item_ids {
+        // Read each item fresh: a repeated id is caught as non-inbox after its
+        // first write in this transaction.
+        let mut item = get_item_on(conn, *id)?.ok_or(StoreError::NotFound)?;
+        if item.state != ItemState::Inbox {
+            return Err(TransitionError::Illegal {
+                from: item.state,
+                event: ItemEvent::Triage,
+            }
+            .into());
+        }
+        item.section_id = Some(section.id);
+        item.est_minutes = est_minutes.or(item.est_minutes);
+        apply(&mut item, ItemEvent::Triage, now)?;
+        item.priority = append_priority(conn, section.id, item.est_minutes)?;
+        update_item_on(conn, &item)?;
+    }
+    Ok((item_ids.len(), section))
+}
+
+fn move_item_on(
+    conn: &Connection,
+    id: ItemId,
+    direction: MoveDirection,
+) -> Result<MoveOutcome, StoreError> {
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if item.state != ItemState::Queued {
+        return Err(StoreError::ReorderNotAllowed(item.state));
+    }
+    // The schema requires a section for every queued item; a row that breaks
+    // that is corruption, not a user-facing state conflict.
+    let Some(section) = item.section_id else {
+        return Err(StoreError::Invariant("queued item has no section"));
+    };
+
+    match plan_move(conn, section, id, item.est_minutes.is_some(), direction)? {
+        MovePlan::AtEdge => Ok(MoveOutcome::AtLaneEdge),
+        MovePlan::Boundary => Ok(MoveOutcome::EstimateGroupBoundary),
+        MovePlan::Write(priority) => {
+            let changed = conn.execute(
+                "UPDATE items SET priority = ?2 WHERE id = ?1 AND state = 'queued'",
+                params![id.to_string(), priority],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(MoveOutcome::Moved)
+        }
+    }
+}
+
+/// Decide what a move would write, without writing it.
+///
+/// Renumbers the lane once when the neighbours leave no representable priority
+/// and retries; renumbering preserves both estimate groups and their relative
+/// order, so the boundary decision cannot change.
+fn plan_move(
+    conn: &Connection,
+    section: SectionId,
+    id: ItemId,
+    known_estimate: bool,
+    direction: MoveDirection,
+) -> Result<MovePlan, StoreError> {
+    let lane = queued_lane_on(conn, section)?;
+    let Some(slot) = neighbour_bounds(&lane, id, direction) else {
+        return Ok(MovePlan::AtEdge);
+    };
+    if lane.get(slot.index).map(|entry| entry.known_estimate) != Some(known_estimate) {
+        return Ok(MovePlan::Boundary);
+    }
+    if let Ok(priority) = priority_between(slot.prev, slot.next) {
+        return Ok(MovePlan::Write(priority));
+    }
+
+    renumber_lane_on(conn, section)?;
+    let lane = queued_lane_on(conn, section)?;
+    let Some(slot) = neighbour_bounds(&lane, id, direction) else {
+        return Ok(MovePlan::AtEdge);
+    };
+    if lane.get(slot.index).map(|entry| entry.known_estimate) != Some(known_estimate) {
+        return Ok(MovePlan::Boundary);
+    }
+    priority_between(slot.prev, slot.next)
+        .map(MovePlan::Write)
+        .map_err(|_| StoreError::PriorityExhausted)
+}
+
+/// The priority bounds around the slot `id` would move into.
+///
+/// `None` when the move would leave the lane.
+fn neighbour_bounds(
+    lane: &[LaneEntry],
+    id: ItemId,
+    direction: MoveDirection,
+) -> Option<TargetSlot> {
+    let index = lane.iter().position(|entry| entry.id == id)?;
+    let target = match direction {
+        MoveDirection::Up => index.checked_sub(1)?,
+        MoveDirection::Down => index.checked_add(1)?,
+    };
+    let neighbour = lane.get(target)?.priority;
+    let slot = match direction {
+        MoveDirection::Up => {
+            let prev = target
+                .checked_sub(1)
+                .and_then(|before| lane.get(before))
+                .map(|entry| entry.priority);
+            TargetSlot {
+                prev,
+                next: Some(neighbour),
+                index: target,
+            }
+        }
+        MoveDirection::Down => {
+            let next = target
+                .checked_add(1)
+                .and_then(|after| lane.get(after))
+                .map(|entry| entry.priority);
+            TargetSlot {
+                prev: Some(neighbour),
+                next,
+                index: target,
+            }
+        }
+    };
+    Some(slot)
+}
+
+fn set_pages_on(
+    conn: &Connection,
+    id: ItemId,
+    page: u32,
+    total_pages: u32,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    if total_pages == 0 || page > total_pages {
+        return Err(StoreError::InvalidPages);
+    }
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if item.state == ItemState::Archived {
+        return Err(StoreError::PagesNotAllowed(item.state));
+    }
+
+    let progress = f64::from(page) / f64::from(total_pages);
+    let position_hint = format!("p. {page} / {total_pages}");
+    let changed = conn.execute(
+        "UPDATE items SET progress = ?2, position_hint = ?3, total_pages = ?4, \
+         updated_at = MAX(updated_at, ?5) WHERE id = ?1",
+        params![
+            id.to_string(),
+            progress,
+            position_hint,
+            total_pages,
+            ts_to_text(now)
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+/// Validate and write free-form notes on the caller's connection.
+fn set_notes_on(
+    conn: &Connection,
+    id: ItemId,
+    notes: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    let normalized = notes.filter(|text| !text.trim().is_empty());
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if matches!(item.state, ItemState::Done | ItemState::Archived) {
+        return Err(StoreError::NotesNotAllowed(item.state));
+    }
+    conn.execute(
+        "UPDATE items SET notes = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), normalized, ts_to_text(now)],
+    )?;
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
+/// Validate and write one manual position hint on the caller's connection.
+fn set_position_hint_on(
+    conn: &Connection,
+    id: ItemId,
+    hint: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    let normalized = hint.map(str::trim).filter(|hint| !hint.is_empty());
+    if let Some(hint) = normalized {
+        if hint.chars().count() > MAX_POSITION_HINT_CHARS || hint.chars().any(char::is_control) {
+            return Err(StoreError::InvalidPositionHint);
+        }
+    }
+
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if matches!(item.state, ItemState::Done | ItemState::Archived) {
+        return Err(StoreError::PositionHintNotAllowed(item.state));
+    }
+
+    conn.execute(
+        "UPDATE items SET position_hint = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), normalized, ts_to_text(now)],
+    )?;
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
 impl Store {
     /// List a section's reading and queued items in lane order.
     ///
@@ -926,11 +1414,23 @@ impl Store {
     }
 }
 
-pub fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, StoreError> {
+/// The priority that appends to the end of an item's estimate group.
+///
+/// Queued display groups known estimates before unknown ones, so "tail" is the
+/// end of the group the new item will join, not the end of the whole lane: a
+/// known-estimate item appended after a mixed lane still displays before the
+/// unknown group. Every queued insert path (captures, freshness suggestions and
+/// triage) uses this one definition.
+pub fn append_priority(
+    conn: &Connection,
+    section: SectionId,
+    est_minutes: Option<u32>,
+) -> Result<f64, StoreError> {
     let tail = || {
         conn.query_row(
-            "SELECT MAX(priority) FROM items WHERE section_id = ?1 AND state = 'queued'",
-            [section.to_string()],
+            "SELECT MAX(priority) FROM items \
+             WHERE section_id = ?1 AND state = 'queued' AND (est_minutes IS NULL) = ?2",
+            params![section.to_string(), est_minutes.is_none()],
             |row| row.get(0),
         )
     };
@@ -941,24 +1441,45 @@ pub fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, Sto
     priority_between(tail()?, None).map_err(|_| StoreError::PriorityExhausted)
 }
 
-fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreError> {
-    let ids = {
-        let mut stmt = conn.prepare(
-            "SELECT id FROM items \
-                 WHERE section_id = ?1 AND state = 'queued' \
-                 ORDER BY (est_minutes IS NULL), priority, id",
-        )?;
-        let ids = stmt.query_map([section.to_string()], |row| row.get::<_, String>(0))?;
-        ids.collect::<Result<Vec<String>, _>>()?
-    };
+/// The lane's queued items in display order, with their priorities and groups.
+///
+/// This is the one ordering definition shared by renumbering and moving, so a
+/// renumber can never shuffle the lane relative to what the UI shows: known
+/// estimates first, then `priority`, then `id`.
+fn queued_lane_on(conn: &Connection, section: SectionId) -> Result<Vec<LaneEntry>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, priority, (est_minutes IS NOT NULL) FROM items \
+         WHERE section_id = ?1 AND state = 'queued' \
+         ORDER BY (est_minutes IS NULL), priority, id",
+    )?;
+    let rows = stmt.query_map([section.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, f64>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (id, priority, known_estimate) = row?;
+        ItemId::from_str(&id)
+            .map(|id| LaneEntry {
+                id,
+                priority,
+                known_estimate,
+            })
+            .map_err(|e| StoreError::Sqlite(id_error(e)))
+    })
+    .collect()
+}
 
-    for (id, priority) in ids.iter().zip(lestuds_core::rebalance(ids.len())) {
+fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreError> {
+    let lane = queued_lane_on(conn, section)?;
+    for (entry, priority) in lane.iter().zip(lestuds_core::rebalance(lane.len())) {
         conn.execute(
             "UPDATE items SET priority = ?1 WHERE id = ?2",
-            params![priority, id],
+            params![priority, entry.id.to_string()],
         )?;
     }
-
     Ok(())
 }
 

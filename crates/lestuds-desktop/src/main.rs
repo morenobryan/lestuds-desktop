@@ -69,11 +69,15 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
 #[cfg(target_os = "macos")]
 mod bench;
 #[cfg(target_os = "macos")]
+mod detail_view;
+#[cfg(target_os = "macos")]
 mod inbox;
 #[cfg(target_os = "macos")]
 mod reader;
 #[cfg(target_os = "macos")]
 mod review_view;
+#[cfg(target_os = "macos")]
+mod search_palette;
 #[cfg(target_os = "macos")]
 mod settings_view;
 
@@ -85,17 +89,18 @@ use gpui::{
     KeyDownEvent, Render, ScrollHandle, Task, Window,
 };
 #[cfg(target_os = "macos")]
-use lestuds_core::{ItemId, Place};
+use lestuds_core::{ItemId, Place, SectionId};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, command_key_route, command_kind_label, BackupService, BackupState, ChangeInbox,
-    CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError,
-    DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers, PairingInbox,
-    PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
-    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
-    SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, ActionTicket, BackupService, BackupState,
+    ChangeInbox, CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller,
+    DesktopError, DesktopService, DetailSnapshot, DetailWrite, ExtractionTicket, HostedApi,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket,
+    RunNotice, RunUpdate, SearchActivation, SectionCommandsState, SettingsAction, SettingsError,
+    SettingsState, SettingsUi, SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SEARCH_DEBOUNCE, SEARCH_LIMIT, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -122,6 +127,10 @@ type SettingsTask = Task<Result<SettingsState, SettingsError>>;
 /// One section command save running off the render thread.
 #[cfg(target_os = "macos")]
 type SectionCommandsTask = Task<Result<SectionCommandsState, SettingsError>>;
+
+/// One detail load or write plus the refreshed snapshots it produced.
+#[cfg(target_os = "macos")]
+type DetailTask = Task<Result<(DetailSnapshot, Refresh, ActionTicket), DesktopError>>;
 
 /// One review decision plus the refreshed collections it produced.
 #[cfg(target_os = "macos")]
@@ -409,7 +418,11 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok(state) => {
-                        if action == SettingsAction::Refresh {
+                        // The controller's live typography is the authority; a
+                        // snapshot only seeds it while no persist is pending.
+                        this.controller
+                            .sync_reader_settings(state.reader_font_size, state.reader_line_width);
+                        if action.rebuilds_command_editor() {
                             this.settings_ui.section_commands = SectionCommandsState::from_commands(
                                 this.controller.sections(),
                                 &state.section_commands,
@@ -729,6 +742,92 @@ impl Shell {
         Self::apply_settings_task(cx, task, SettingsAction::AutoFile, Some(notice));
     }
 
+    /// Persist the reader typography already applied in the controller.
+    ///
+    /// The controller changes the size/width synchronously so the open reader
+    /// re-renders immediately; this only writes both values through the shared
+    /// config lock on the background executor.
+    pub(crate) fn persist_reader_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(values) = self.controller.request_reader_persist() else {
+            return;
+        };
+        self.spawn_reader_persist(values, cx);
+    }
+
+    /// Write one typography value; the next queued value follows on completion.
+    ///
+    /// Exactly one write is in flight, so disk always ends on the controller's
+    /// newest value. This never uses a settings refresh, so a half-edited
+    /// section command survives.
+    fn spawn_reader_persist(
+        &mut self,
+        (font, width): (
+            lestuds_store::config::ReaderFontSize,
+            lestuds_store::config::ReaderLineWidth,
+        ),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.controller.finish_reader_persist();
+            self.settings_ui
+                .apply_failure("Reader settings could not be saved: settings are unavailable.");
+            cx.notify();
+            return;
+        };
+        let task: SettingsTask = cx.background_executor().spawn(async move {
+            settings.set_reader_font_size(font).await?;
+            settings.set_reader_line_width(width).await
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                let next = this.controller.finish_reader_persist();
+                match result {
+                    Ok(state) => this.settings_ui.apply_success(
+                        SettingsAction::ReaderTypography,
+                        state,
+                        Some("Reader typography saved."),
+                    ),
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
+                }
+                if let Some(next) = next {
+                    this.spawn_reader_persist(next, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn settings_set_reader_font(
+        &mut self,
+        size: lestuds_store::config::ReaderFontSize,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.set_reader_font_size(size);
+        self.persist_reader_settings(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn settings_set_reader_width(
+        &mut self,
+        width: lestuds_store::config::ReaderLineWidth,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.set_reader_line_width(width);
+        self.persist_reader_settings(cx);
+        cx.notify();
+    }
+
+    /// Toggle one lane's focus from the Settings star.
+    pub(crate) fn settings_toggle_section_focus(&mut self, section: SectionId, cx: &Context<Self>) {
+        let Some(next) = self.controller.focus_toggle_request(section) else {
+            return;
+        };
+        self.spawn_focus(next.value(), cx);
+    }
+
     pub(crate) fn settings_copy_token(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = self.hosted.settings().cloned() else {
             self.settings_ui.apply_failure("settings are unavailable");
@@ -1003,6 +1102,9 @@ impl Shell {
         estimate: Option<u32>,
         cx: &Context<Self>,
     ) {
+        if !self.controller.palette_triage_pointer_allowed() {
+            return;
+        }
         if !self.controller.begin_item_action(id) {
             return;
         }
@@ -1039,10 +1141,182 @@ impl Shell {
         .detach();
     }
 
+    pub(crate) fn toggle_focus_async(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.controller.require_focus_target() else {
+            cx.notify();
+            return;
+        };
+        let Some(next) = self.controller.focus_toggle_request(target) else {
+            return;
+        };
+        self.spawn_focus(next.value(), cx);
+    }
+
+    fn spawn_focus(&mut self, next: Option<SectionId>, cx: &Context<Self>) {
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::set_focus(&service, next, &moment, now).map(|refresh| (refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, generation)) => {
+                        if let Some(queued) = this
+                            .controller
+                            .apply_focus_commit(generation, refresh, next)
+                        {
+                            this.spawn_focus(queued.value(), cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.controller.report_focus_error(generation, &error, next);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn move_selected_async(
+        &mut self,
+        direction: lestuds_store::MoveDirection,
+        cx: &Context<Self>,
+    ) {
+        let Some(id) = self.controller.selected_bench_id() else {
+            return;
+        };
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::move_item(&service, id, direction, &moment, now)
+                .map(|(outcome, refresh)| (outcome, refresh, generation, id))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((outcome, refresh, generation, id)) => {
+                        this.controller.apply_move_commit(
+                            generation,
+                            refresh,
+                            id,
+                            outcome,
+                            Some(id),
+                        );
+                    }
+                    Err(error) => {
+                        this.controller.report_move_error(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn triage_batch_async(
+        &mut self,
+        section: SectionId,
+        from_pointer: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.controller.require_inbox_batch() {
+            self.controller.fail_palette_triage(None, &[]);
+            cx.notify();
+            return;
+        }
+        let ids = self.controller.inbox_batch_ids();
+        let Some(name) = self
+            .controller
+            .sections()
+            .iter()
+            .find(|candidate| candidate.id == section)
+            .map(|candidate| candidate.name.clone())
+        else {
+            self.controller.fail_palette_triage(None, &ids);
+            cx.notify();
+            return;
+        };
+        if !self
+            .controller
+            .prepare_triage_batch_submit(section, from_pointer)
+        {
+            cx.notify();
+            return;
+        }
+        let committed = ids.clone();
+        let requested_selection = self.controller.selected_inbox_id();
+        let request_picker_generation = self.controller.lane_picker_generation();
+        let old_index = requested_selection.and_then(|id| {
+            self.controller
+                .inbox()
+                .iter()
+                .position(|item| item.id == id)
+        });
+        let generation = self.controller.begin_action();
+        self.controller.note_palette_triage_ticket(generation);
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let settings = self.hosted.settings().cloned();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::triage_many(&service, &ids, &name, None, settings.as_ref(), &moment, now)
+                .await
+                .map(|(_, _, refresh)| (refresh, generation, old_index))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, generation, old_index)) => {
+                        let applied = this.controller.apply_triage_many_commit(
+                            generation,
+                            refresh,
+                            &committed,
+                            requested_selection,
+                            old_index,
+                            request_picker_generation,
+                        );
+                        if !applied {
+                            // The write landed but a newer action superseded
+                            // this snapshot; reload the normal collections.
+                            this.refresh_async(cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.controller
+                            .fail_palette_triage(Some(generation), &committed);
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn open_async(&mut self, cx: &Context<Self>) {
         let Some(id) = self.controller.selected_bench_id() else {
             return;
         };
+        let medium = self.controller.bench().row(id).map(|row| row.medium);
+        if medium.is_some_and(|medium| medium != lestuds_core::Medium::Article) {
+            self.open_detail_async(id, cx);
+            return;
+        }
         if !self.controller.begin_item_action(id) {
             return;
         }
@@ -1082,6 +1356,351 @@ impl Shell {
         .detach();
     }
 
+    /// Load one non-article item's detail screen off the render thread.
+    pub(crate) fn open_detail_async(&mut self, id: ItemId, cx: &Context<Self>) {
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::detail(&service, id, &moment, now)
+                .map(|(snapshot, refresh)| (snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_commit(generation, snapshot, refresh);
+                        this.restore_for = None;
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Persist the active detail field off the render thread.
+    pub(crate) fn detail_save_async(&mut self, cx: &mut Context<Self>) {
+        let Some(write) = self.controller.prepare_detail_write() else {
+            cx.notify();
+            return;
+        };
+        let id = write.id();
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            let (snapshot, refresh) = match write {
+                DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
+                    &service,
+                    id,
+                    Some(hint.as_str()),
+                    &moment,
+                    now,
+                )?,
+                DetailWrite::Pages { id, page, total } => {
+                    background::detail_set_pages(&service, id, page, total, &moment, now)?
+                }
+                DetailWrite::Notes { id, notes } => {
+                    background::detail_set_notes(&service, id, Some(notes.as_str()), &moment, now)?
+                }
+            };
+            Ok((snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_write_commit(generation, snapshot, refresh);
+                    }
+                    Err(error) => this.controller.report_detail_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Mark a video or paper watched/read off the render thread.
+    pub(crate) fn detail_mark_consumed_async(&mut self, cx: &Context<Self>) {
+        let Some(id) = self.controller.detail_item() else {
+            return;
+        };
+        if !self.controller.can_mark_consumed() {
+            return;
+        }
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::detail_mark_consumed(&service, id, &moment, now)
+                .map(|(snapshot, refresh)| (snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_write_commit(generation, snapshot, refresh);
+                    }
+                    Err(error) => this.controller.report_detail_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Open the detail item's URL in the system browser or PDF viewer.
+    ///
+    /// Only `http`/`https` links are opened. The opener runs on the background
+    /// executor and is waited on there, so the child is reaped and the UI
+    /// thread never blocks on a process.
+    pub(crate) fn detail_open_external(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.controller.detail_external_target() else {
+            cx.notify();
+            return;
+        };
+        let task = cx.background_executor().spawn(async move {
+            std::process::Command::new("open")
+                .arg(&url)
+                .status()
+                .map_err(|error| error.to_string())
+                .and_then(|status| {
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!("open exited with {status}"))
+                    }
+                })
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.controller.clear_error(),
+                    Err(error) => this
+                        .controller
+                        .report_message_error(format!("Could not open externally: {error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Debounce palette typing and run the newest query off the render thread.
+    pub(crate) fn schedule_search(&self, cx: &Context<Self>) {
+        if !self.controller.search_palette_open()
+            || self.controller.search_palette().query.trim().is_empty()
+        {
+            return;
+        }
+        let revision = self.controller.search_revision();
+        let delay = std::time::Duration::from_millis(
+            u64::try_from(SEARCH_DEBOUNCE.whole_milliseconds()).unwrap_or(120),
+        );
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            weak.update(cx, |this, cx| {
+                if this.controller.search_palette_open()
+                    && this.controller.search_revision() == revision
+                {
+                    this.search_palette_async(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Run the current palette query on the background executor.
+    pub(crate) fn search_palette_async(&self, cx: &Context<Self>) {
+        if !self.controller.search_palette_open() {
+            return;
+        }
+        let query = self.controller.search_palette().query.clone();
+        if query.trim().is_empty() {
+            return;
+        }
+        let revision = self.controller.search_revision();
+        let home = self.controller.home().to_path_buf();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::search(&service, &query, SEARCH_LIMIT).map(|rows| (revision, rows))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((revision, rows)) => {
+                        this.controller.apply_search_results(revision, rows);
+                    }
+                    Err(error) => {
+                        this.controller
+                            .apply_search_error(revision, error.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Route Enter on the selected palette result.
+    pub(crate) fn search_activate_async(&mut self, cx: &mut Context<Self>) {
+        match self.controller.prepare_search_activation() {
+            None => {}
+            Some(SearchActivation::Detail(id)) => {
+                // Leaving the reader for a detail screen goes through the
+                // normal close path so its progress is not lost.
+                self.record_scroll_now();
+                let write = self
+                    .controller
+                    .close_reader_for_palette(OffsetDateTime::now_utc());
+                if let Some(write) = write {
+                    self.flush_progress_async(write, cx);
+                }
+                self.controller.dismiss_search();
+                self.restore_for = None;
+                self.open_detail_async(id, cx);
+                return;
+            }
+            Some(SearchActivation::Reader(id)) => {
+                if !self.controller.begin_item_action(id) {
+                    return;
+                }
+                let generation = self.controller.begin_action();
+                let home = self.controller.home().to_path_buf();
+                let moment = self.controller.moment();
+                let now = OffsetDateTime::now_utc();
+                self.record_scroll_now();
+                let write = self.controller.close_reader_for_palette(now);
+                let task = cx.background_executor().spawn(async move {
+                    let service = DesktopService::open(&home)?;
+                    background::save_progress(&service, write)?;
+                    background::open(&service, id, &moment, now)
+                        .map(|(snapshot, refresh)| (snapshot, refresh, generation))
+                });
+                cx.spawn(async move |weak, cx| {
+                    let result = task.await;
+                    weak.update(cx, |this, cx| {
+                        match result {
+                            Ok((snapshot, refresh, generation)) => {
+                                let open_id = snapshot.item.id;
+                                let progress = snapshot.progress;
+                                if this
+                                    .controller
+                                    .apply_open_commit(generation, snapshot, refresh)
+                                {
+                                    this.controller.dismiss_search();
+                                    this.scroll.set_offset(point(px(0.0), px(0.0)));
+                                    this.restore_for = Some((open_id, progress));
+                                }
+                            }
+                            Err(error) => {
+                                this.controller.report_error_generation(generation, &error);
+                            }
+                        }
+                        this.controller.finish_item_action(id);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Complete the selected palette result.
+    pub(crate) fn search_complete_async(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.controller.search_palette().selected else {
+            cx.notify();
+            return;
+        };
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let old_index = self.controller.bench_position(id);
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        self.record_scroll_now();
+        let write = self.controller.close_reader_for_palette_item(id, now);
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::complete(&service, id, write, &moment, now)
+                .map(|refresh| (refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, generation)) => {
+                        if this
+                            .controller
+                            .apply_complete_commit(generation, refresh, old_index)
+                        {
+                            this.controller.remove_search_result(id);
+                        }
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Paste clipboard text into the palette query.
+    pub(crate) fn paste_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            if self.controller.append_search_text(&text) {
+                self.schedule_search(cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn complete_async(&mut self, cx: &Context<Self>) {
         let view = self.controller.view();
         if matches!(view, View::Inbox) {
@@ -1118,6 +1737,9 @@ impl Shell {
                             .controller
                             .apply_complete_commit(generation, refresh, old_index)
                         {
+                            if view == View::Detail {
+                                this.controller.close_detail();
+                            }
                             this.restore_for = None;
                         }
                     }
@@ -1421,6 +2043,34 @@ impl Shell {
             self.open_settings(cx);
             return;
         }
+        if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("k") {
+            self.controller.toggle_search();
+            window.focus(&self.root_focus);
+            cx.notify();
+            return;
+        }
+        if self.controller.search_palette_open() {
+            if event.keystroke.modifiers.platform && key.eq_ignore_ascii_case("v") {
+                self.paste_search(cx);
+                return;
+            }
+            let modifiers = KeyModifiers {
+                command: event.keystroke.modifiers.platform,
+                control: event.keystroke.modifiers.control,
+                alt: event.keystroke.modifiers.alt,
+                shift: event.keystroke.modifiers.shift,
+            };
+            self.record_scroll_now();
+            let action = self
+                .controller
+                .handle_key(&key, false, modifiers, event.is_held);
+            if let Some(write) = self.controller.take_deferred_progress_write() {
+                self.flush_progress_async(write, cx);
+            }
+            self.dispatch_key(action, window, cx);
+            cx.notify();
+            return;
+        }
         if self.controller.view() == View::Settings {
             let command_active = self.settings_ui.section_commands.active().is_some();
             if (command_active || self.settings_ui.port_editing)
@@ -1453,16 +2103,29 @@ impl Shell {
             command: event.keystroke.modifiers.platform,
             control: event.keystroke.modifiers.control,
             alt: event.keystroke.modifiers.alt,
+            shift: event.keystroke.modifiers.shift,
         };
         if modifiers.command && key.eq_ignore_ascii_case("v") {
-            self.paste_url(window, cx);
+            if self.controller.detail_active().is_some() {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.controller.append_detail_text(&text);
+                }
+                cx.notify();
+            } else {
+                self.paste_url(window, cx);
+            }
             return;
         }
         let editing = self.controller.url_editing();
-        match self
+        let action = self
             .controller
-            .handle_key(&key, editing, modifiers, event.is_held)
-        {
+            .handle_key(&key, editing, modifiers, event.is_held);
+        self.dispatch_key(action, window, cx);
+        cx.notify();
+    }
+
+    fn dispatch_key(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
             KeyAction::None => {}
             KeyAction::RefreshMoment => self.refresh_async(cx),
             KeyAction::CaptureUrl => self.capture_async(cx),
@@ -1481,8 +2144,20 @@ impl Shell {
             KeyAction::ReviewAccept => self.review_accept_async(cx),
             KeyAction::ReviewReject => self.review_reject_async(cx),
             KeyAction::ReviewConfirmDelete => self.review_confirm_delete_async(cx),
+            KeyAction::MoveSelected(direction) => self.move_selected_async(direction, cx),
+            KeyAction::ToggleFocus => self.toggle_focus_async(cx),
+            KeyAction::TriageBatch(section) => self.triage_batch_async(section, false, cx),
+            KeyAction::SearchPalette => self.schedule_search(cx),
+            KeyAction::SearchActivate => self.search_activate_async(cx),
+            KeyAction::SearchComplete => self.search_complete_async(cx),
+            KeyAction::ReaderFontSmaller
+            | KeyAction::ReaderFontLarger
+            | KeyAction::ReaderWidthNarrower
+            | KeyAction::ReaderWidthWider => self.persist_reader_settings(cx),
+            KeyAction::OpenDetailExternal => self.detail_open_external(cx),
+            KeyAction::MarkDetailConsumed => self.detail_mark_consumed_async(cx),
+            KeyAction::SaveDetailField => self.detail_save_async(cx),
         }
-        cx.notify();
     }
 
     fn paste_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1780,9 +2455,15 @@ impl Render for Shell {
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
             View::Review => review_view::render(self, cx),
+            View::Detail => detail_view::render(self, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
+        let palette = if self.controller.search_palette_open() {
+            Some(search_palette::render(self, cx))
+        } else {
+            None
+        };
         let mut root = div()
             .id("shell")
             .track_focus(&self.root_focus)
@@ -1795,6 +2476,9 @@ impl Render for Shell {
             .text_color(rgb(0xe6_e6e6))
             .child(self.header(cx))
             .child(body);
+        if let Some(palette) = palette {
+            root = root.child(palette);
+        }
         if let Some(modal) = modal {
             root = root.child(modal);
         }
