@@ -1128,6 +1128,7 @@ impl Shell {
 
     pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &mut Context<Self>) {
         if !self.controller.require_inbox_batch() {
+            self.controller.fail_palette_triage();
             cx.notify();
             return;
         }
@@ -1139,6 +1140,8 @@ impl Shell {
             .find(|candidate| candidate.id == section)
             .map(|candidate| candidate.name.clone())
         else {
+            self.controller.fail_palette_triage();
+            cx.notify();
             return;
         };
         let committed = ids.clone();
@@ -1176,6 +1179,7 @@ impl Shell {
                         );
                     }
                     Err(error) => {
+                        this.controller.fail_palette_triage();
                         this.controller.report_error_generation(generation, &error);
                     }
                 }

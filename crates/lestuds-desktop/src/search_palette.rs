@@ -6,7 +6,7 @@
 
 use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, AnyElement, Context, IntoElement, SharedString};
-use lestuds_desktop::{medium_label, SearchPalettePhase};
+use lestuds_desktop::{medium_label, SearchPalettePhase, SEARCH_PALETTE_HINTS};
 
 use crate::{action_button, Shell};
 
@@ -22,7 +22,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let rows = palette.rows.clone();
     let palette_error = palette.error.clone();
     let global_error = shell.controller.error().map(str::to_owned);
-    let notice = shell.controller.notice().map(str::to_owned);
+    let notice = palette.notice.clone();
     let count = rows.len();
 
     let field = if query.is_empty() {
@@ -37,7 +37,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let count_label = match phase {
         SearchPalettePhase::Blank => "type to search".to_owned(),
         SearchPalettePhase::Searching => "searching…".to_owned(),
+        SearchPalettePhase::Error => "search failed".to_owned(),
         SearchPalettePhase::NoMatches => "no matches".to_owned(),
+        SearchPalettePhase::NoMoreResults => "no remaining results".to_owned(),
         SearchPalettePhase::Results => {
             format!("{count} result{}", if count == 1 { "" } else { "s" })
         }
@@ -54,7 +56,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         let message = match phase {
             SearchPalettePhase::Blank => "Type to search your saved items.",
             SearchPalettePhase::Searching => "Searching local titles and text…",
+            SearchPalettePhase::Error => "Search failed; edit the query or retry.",
             SearchPalettePhase::NoMatches => "No matches for this query.",
+            SearchPalettePhase::NoMoreResults => {
+                "No remaining results. Completed items leave the palette."
+            }
             SearchPalettePhase::Results => "",
         };
         list = list.child(
@@ -197,7 +203,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0x8a_8a8a))
-                                .child("Enter open · ⌘T triage · ⌘X done · Esc close"),
+                                .child(SEARCH_PALETTE_HINTS),
                         )
                         .child(
                             div()

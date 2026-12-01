@@ -833,6 +833,54 @@ fn desktop_search_hides_done_and_archived_items() {
     assert_eq!(rows.first().map(|row| row.item_id), Some(live.id));
 }
 
+#[test]
+fn desktop_search_does_not_shrink_the_page_when_dead_hits_lead() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    // Dense dead matches must not consume the two live result slots.
+    for (index, title) in ["Rust Rust Done", "Rust Rust Archived", "Rust Done"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut item = queued(
+            &section,
+            title,
+            Some(9),
+            f64::from(u32::try_from(index).unwrap_or(0)),
+            NOW,
+        );
+        item.state = if index == 1 {
+            ItemState::Archived
+        } else {
+            ItemState::Done
+        };
+        store.insert_item(&item).unwrap();
+        store
+            .put_content(
+                item.id,
+                &lestuds_store::Content {
+                    html: "<p>rust</p>".to_owned(),
+                    text: "rust rust rust rust rust".to_owned(),
+                    word_count: 5,
+                },
+            )
+            .unwrap();
+    }
+    let first_live = queued(&section, "Rust Live One", Some(9), 10.0, NOW);
+    let second_live = queued(&section, "Rust Live Two", Some(9), 11.0, NOW);
+    for item in [&first_live, &second_live] {
+        store.insert_item(item).unwrap();
+    }
+
+    let rows = desktop.search("rust", 2).unwrap();
+    assert_eq!(rows.len(), 2, "the page stays full: {rows:?}");
+    assert_eq!(rows.first().map(|row| row.item_id), Some(first_live.id));
+    assert!(rows.iter().any(|row| row.item_id == second_live.id));
+}
+
 fn article(url: &str) -> Item {
     Item::new(
         ItemId::new(),

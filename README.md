@@ -74,8 +74,8 @@ while the window is open need **Refresh** (or a moment change) before they appea
 
 The search palette (`Cmd+K`) searches local titles and stored text; plain letters
 type into the query. `Enter` opens the selected result (articles in the reader,
-other media on their detail screen), `Cmd+T` triages the selected inbox row through
-the lane picker, `Cmd+X` marks it done, and `Esc` closes the palette and restores
+other media on their detail screen), `Cmd/Ctrl+T` triages the selected inbox row through
+the lane picker, `Cmd/Ctrl+X` marks it done, and `Esc` closes the palette and restores
 the screen it was opened over. The palette shows whether it is blank, searching, out
 of matches or showing results, and repeats notices and errors inside the card.
 

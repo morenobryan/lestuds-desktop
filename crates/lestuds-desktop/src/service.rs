@@ -130,6 +130,12 @@ impl BenchSnapshot {
 /// The most results a search palette query may show.
 pub const SEARCH_LIMIT: u32 = 20;
 
+/// Extra rows fetched so filtering Done/Archived cannot shrink a full page.
+const SEARCH_FETCH_EXTRA: u32 = 20;
+
+/// Upper bound on one enriched search fetch.
+const SEARCH_FETCH_MAX: u32 = 100;
+
 /// One enriched full-text search result for the command palette.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchRow {
@@ -343,18 +349,28 @@ impl DesktopService {
         if query.trim().is_empty() {
             return Ok(Vec::new());
         }
-        let hits = self.store.search(query, limit)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let fetch_limit = limit
+            .saturating_add(SEARCH_FETCH_EXTRA)
+            .min(SEARCH_FETCH_MAX.max(limit));
+        let hits = self.store.search(query, fetch_limit)?;
         if hits.is_empty() {
             return Ok(Vec::new());
         }
+        let wanted = usize::try_from(limit).unwrap_or(0);
         let sections: HashMap<SectionId, String> = self
             .store
             .list_sections()?
             .into_iter()
             .map(|section| (section.id, section.name))
             .collect();
-        let mut rows = Vec::with_capacity(hits.len());
+        let mut rows = Vec::with_capacity(wanted.min(hits.len()));
         for hit in hits {
+            if rows.len() >= wanted {
+                break;
+            }
             let Some(item) = self.store.get_item(hit.item_id)? else {
                 continue;
             };

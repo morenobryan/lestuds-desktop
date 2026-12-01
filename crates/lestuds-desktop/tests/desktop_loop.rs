@@ -24,7 +24,8 @@ use lestuds_core::{
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
     background, focus_toggle_target, medium_label, Controller, DesktopError, DesktopService,
-    FocusChange, KeyAction, KeyModifiers, SearchPalettePhase, View, SNOOZE_WINDOW,
+    FocusChange, KeyAction, KeyModifiers, Refresh, SearchPalettePhase, View, SEARCH_PALETTE_HINTS,
+    SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config};
@@ -2912,9 +2913,10 @@ fn palette_triage_rejects_items_outside_the_inbox_with_a_notice() {
     assert!(controller.search_palette_open());
     assert!(!controller.lane_picker_open());
     assert_eq!(
-        controller.notice(),
+        controller.search_palette().notice.as_deref(),
         Some("Only inbox items can be triaged from search.")
     );
+    assert_eq!(controller.notice(), None);
 }
 
 #[test]
@@ -2943,6 +2945,10 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
     assert_eq!(
         store.get_item(book.id).unwrap().expect("book").state,
         ItemState::Done
+    );
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::NoMoreResults
     );
 
     // Re-running the same query must not resurface the completed row.
@@ -3176,10 +3182,7 @@ fn palette_search_errors_are_stale_gated_and_keep_unrelated_errors() {
         controller.search_palette().error.as_deref(),
         Some("search failed")
     );
-    assert_eq!(
-        controller.search_palette_phase(),
-        SearchPalettePhase::NoMatches
-    );
+    assert_eq!(controller.search_palette_phase(), SearchPalettePhase::Error);
 }
 
 #[test]
@@ -3310,6 +3313,211 @@ fn palette_triage_keeps_the_rest_of_an_existing_batch_after_commit() {
     let filed = store.get_item(third.id).unwrap().expect("filed item");
     assert_eq!(filed.state, ItemState::Queued);
     assert_eq!(filed.section_id, Some(section.id));
+}
+
+#[test]
+fn palette_triage_submits_once_for_held_or_repeated_enter() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(controller.lane_picker_open());
+
+    // A held Enter does not submit; the first deliberate Enter does.
+    assert_eq!(
+        controller.handle_key("enter", false, KeyModifiers::default(), true),
+        KeyAction::None
+    );
+    assert!(!controller.palette_triage_submitting());
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    assert!(controller.palette_triage_submitting());
+
+    // Repeated Enter while the write is in flight is inert.
+    assert_eq!(press(&mut controller, "enter", false), KeyAction::None);
+    assert_eq!(
+        controller.handle_key("enter", false, KeyModifiers::default(), true),
+        KeyAction::None
+    );
+
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+    assert!(!controller.lane_picker_open());
+    assert!(!controller.palette_triage_submitting());
+    assert!(!controller.item_action_in_flight(capture.id));
+}
+
+#[test]
+fn palette_triage_failure_keeps_the_picker_retryable() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    assert!(controller.palette_triage_submitting());
+
+    // An unknown lane fails the write; the picker stays open and retryable.
+    assert!(controller.triage_batch(SectionId::new(), now).is_err());
+    assert!(controller.error().is_some());
+    assert!(controller.lane_picker_open());
+    assert!(!controller.palette_triage_submitting());
+    assert!(controller.item_action_in_flight(capture.id));
+
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert!(!controller.lane_picker_open());
+    assert!(!controller.item_action_in_flight(capture.id));
+}
+
+#[test]
+fn a_refresh_that_removes_the_palette_triage_lane_restores_the_palette() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(controller.lane_picker_open());
+
+    let refresh = Refresh {
+        bench: controller.bench().clone(),
+        inbox: controller.inbox().to_vec(),
+        sections: Vec::new(),
+        inbox_extraction: std::collections::HashMap::new(),
+        reviews: controller.review().queue.clone(),
+    };
+    controller.apply_refresh(refresh);
+
+    assert!(!controller.lane_picker_open());
+    assert!(controller.search_palette_open());
+    assert_eq!(controller.view(), View::Inbox);
+    assert!(!controller.item_action_in_flight(capture.id));
+    assert!(controller.inbox_batch_ids().is_empty());
+    assert!(controller
+        .search_palette()
+        .notice
+        .as_deref()
+        .is_some_and(|notice| notice.contains("lane")));
+}
+
+#[test]
+fn palette_triage_without_a_lane_restores_the_palette_and_previous_view() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    assert_eq!(controller.view(), View::Bench);
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+
+    assert!(!controller.search_triage_selected());
+    assert!(controller.search_palette_open());
+    assert_eq!(controller.view(), View::Bench);
+    assert_eq!(controller.search_palette().previous_view, Some(View::Bench));
+    assert!(!controller.lane_picker_open());
+    assert!(!controller.item_action_in_flight(capture.id));
+    assert_eq!(
+        controller.search_palette().notice.as_deref(),
+        Some("Create a lane before batch triage.")
+    );
+}
+
+#[test]
+fn palette_does_not_copy_an_unrelated_notice_and_hints_use_cmd() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    store
+        .insert_capture(
+            &inbox_item("Rust Inbox", "https://example.test/rust", now),
+            false,
+        )
+        .unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.notice().is_some());
+    controller.open_search();
+    assert!(controller.search_palette().notice.is_none());
+    assert!(SEARCH_PALETTE_HINTS.contains("Cmd/Ctrl+T"));
+    assert!(SEARCH_PALETTE_HINTS.contains("Cmd/Ctrl+X"));
+}
+
+#[test]
+fn leaving_detail_clears_the_route_id() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let book = queued_item("Rust Book", &section, 240, 1.0, now);
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(book.id);
+    controller.activate_search_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(controller.view(), View::Bench);
+    assert_eq!(controller.detail_item(), None);
+
+    controller.set_view(View::Inbox);
+    assert_eq!(controller.detail_item(), None);
 }
 
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
