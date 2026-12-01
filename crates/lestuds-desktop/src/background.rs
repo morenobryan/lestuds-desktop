@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
-use crate::service::{DesktopError, DesktopService, ReaderSnapshot};
+use crate::service::{DesktopError, DesktopService, ReaderSnapshot, SearchRow};
 use crate::settings::SettingsService;
 
 /// Read the bench, inbox and sections used by a session.
@@ -249,6 +249,19 @@ pub fn move_item(
 ) -> Result<(MoveOutcome, Refresh), DesktopError> {
     let outcome = service.move_item(id, direction)?;
     Ok((outcome, collect(service, moment, now)?))
+}
+
+/// Run one palette search off the render thread.
+///
+/// # Errors
+///
+/// Returns a search or read error.
+pub fn search(
+    service: &DesktopService,
+    query: &str,
+    limit: u32,
+) -> Result<Vec<SearchRow>, DesktopError> {
+    service.search(query, limit)
 }
 
 /// Open an article and read the refreshed collections.

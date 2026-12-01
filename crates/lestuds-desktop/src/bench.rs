@@ -190,7 +190,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .text_sm()
                 .text_color(rgb(0x8a_8a8a))
                 .child(format!(
-                    "j/k move · Shift+J/K reorder · Enter open · x done · s snooze · f focus · / lanes · i inbox · {excluded} excluded by place · {snoozed} snoozed"
+                    "j/k move · Shift+J/K reorder · Enter open · x done · s snooze · f focus · / lanes · i inbox · ⌘K search · {excluded} excluded by place · {snoozed} snoozed"
                 )),
         )
         .into_any_element()

@@ -127,6 +127,28 @@ impl BenchSnapshot {
     }
 }
 
+/// The most results a search palette query may show.
+pub const SEARCH_LIMIT: u32 = 20;
+
+/// One enriched full-text search result for the command palette.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchRow {
+    /// The matching item.
+    pub item_id: ItemId,
+    /// The item's current title.
+    pub title: String,
+    /// The section display name, when the item is filed.
+    pub section: Option<String>,
+    /// The medium, used to route activation.
+    pub medium: Medium,
+    /// Estimated minutes, if known.
+    pub est_minutes: Option<u32>,
+    /// The stored body fragment surrounding the match.
+    pub snippet: String,
+    /// Relevance score; higher is a better match.
+    pub score: f64,
+}
+
 /// The desktop interface to the shared SQLite store.
 ///
 /// These methods are synchronous and should be called off the UI thread.
@@ -306,6 +328,47 @@ impl DesktopService {
     /// Returns an error if the run cannot be read.
     pub fn run(&self, id: RunId) -> Result<Option<Run>, DesktopError> {
         Ok(self.reviews.run(id)?)
+    }
+
+    /// Search titles and extracted bodies, enriching each hit for the palette.
+    ///
+    /// The FTS query itself fixes relevance order and the snippet; item rows and
+    /// section names only supply display fields. Callers run this off the render
+    /// thread. A blank query returns no rows without touching the database.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the search, an item read or the section list fails.
+    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchRow>, DesktopError> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let hits = self.store.search(query, limit)?;
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sections: HashMap<SectionId, String> = self
+            .store
+            .list_sections()?
+            .into_iter()
+            .map(|section| (section.id, section.name))
+            .collect();
+        let mut rows = Vec::with_capacity(hits.len());
+        for hit in hits {
+            let Some(item) = self.store.get_item(hit.item_id)? else {
+                continue;
+            };
+            rows.push(SearchRow {
+                item_id: hit.item_id,
+                title: hit.title,
+                section: item.section_id.and_then(|id| sections.get(&id).cloned()),
+                medium: item.medium,
+                est_minutes: item.est_minutes,
+                snippet: hit.snippet,
+                score: hit.score,
+            });
+        }
+        Ok(rows)
     }
 
     /// Compose the bench for `moment` from every queued and reading item.

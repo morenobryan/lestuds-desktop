@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
-use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
+use lestuds_core::{Bench, Item, ItemId, ItemState, Medium, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
 use lestuds_store::{
     InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
@@ -24,6 +24,7 @@ use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
     BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
+    SearchRow, SEARCH_LIMIT,
 };
 use crate::settings::SettingsService;
 
@@ -32,6 +33,9 @@ pub const MAX_EXTRACTION_JOBS: usize = 4;
 
 /// Minimum quiet time before a recorded scroll position is persisted.
 pub const SCROLL_DEBOUNCE: Duration = Duration::milliseconds(500);
+
+/// Quiet time after the last palette keystroke before the query runs.
+pub const SEARCH_DEBOUNCE: Duration = Duration::milliseconds(120);
 
 /// How far a keyboard snooze pushes an item.
 pub const SNOOZE_WINDOW: Duration = Duration::hours(24);
@@ -47,6 +51,8 @@ pub enum View {
     Reader,
     /// The freshness suggestion and audit verdict queue.
     Review,
+    /// One non-article item's detail screen.
+    Detail,
     /// Connection, token and capture settings.
     Settings,
 }
@@ -285,6 +291,40 @@ pub enum KeyAction {
     ToggleFocus,
     /// Confirm the lane picker and triage the batch into this section.
     TriageBatch(SectionId),
+    /// Run the current palette query on the background executor.
+    SearchPalette,
+    /// Open the selected palette result by its medium.
+    SearchActivate,
+    /// Mark the selected palette result done.
+    SearchComplete,
+}
+
+/// Interactive state for the command-K search palette.
+///
+/// The palette is an overlay: `previous_view` is the screen to restore on Esc.
+/// Rows are snapshots from the store's FTS search; the render path only reads
+/// them and never opens the database.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchPaletteState {
+    /// Whether the overlay is visible.
+    pub open: bool,
+    /// The current query text.
+    pub query: String,
+    /// The newest result snapshot, best match first.
+    pub rows: Vec<SearchRow>,
+    /// The selected row, stable by item id.
+    pub selected: Option<ItemId>,
+    /// The screen the palette was opened over.
+    pub previous_view: Option<View>,
+}
+
+/// How Enter should route the selected search result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchActivation {
+    /// Open an article in the offline reader.
+    Reader(ItemId),
+    /// Show a non-article detail screen, a Task 4 view.
+    Detail(ItemId),
 }
 
 /// A consistent read of every collection the session displays.
@@ -411,6 +451,9 @@ pub struct Controller {
     review_in_flight: Option<ReviewTicket>,
     run_trigger: Option<RunTrigger>,
     active_run: Option<RunId>,
+    palette: SearchPaletteState,
+    search_revision: u64,
+    detail_item: Option<ItemId>,
 }
 
 impl Controller {
@@ -466,6 +509,9 @@ impl Controller {
             review_in_flight: None,
             run_trigger: None,
             active_run: None,
+            palette: SearchPaletteState::default(),
+            search_revision: 0,
+            detail_item: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -567,6 +613,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
+            View::Detail => self.detail_item,
             View::Review | View::Settings => None,
         }
     }
@@ -581,6 +628,12 @@ impl Controller {
     #[must_use]
     pub fn reader_id(&self) -> Option<ItemId> {
         self.reader.as_ref().map(|reader| reader.snapshot.item.id)
+    }
+
+    /// The item shown on the non-article detail route, if any.
+    #[must_use]
+    pub const fn detail_item(&self) -> Option<ItemId> {
+        self.detail_item
     }
 
     /// The newest progress the reader would resume from.
@@ -1953,7 +2006,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Settings => Ok(()),
+            View::Inbox | View::Review | View::Detail | View::Settings => Ok(()),
         }
     }
 
@@ -2029,7 +2082,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Settings => Ok(()),
+            View::Inbox | View::Review | View::Detail | View::Settings => Ok(()),
         }
     }
 
@@ -2061,6 +2114,310 @@ impl Controller {
         }
         self.view = view;
         self.ensure_selections();
+    }
+
+    /// The command palette's interactive state.
+    #[must_use]
+    pub const fn search_palette(&self) -> &SearchPaletteState {
+        &self.palette
+    }
+
+    /// Whether the command palette is visible.
+    #[must_use]
+    pub const fn search_palette_open(&self) -> bool {
+        self.palette.open
+    }
+
+    /// The current query revision, used to ignore stale search snapshots.
+    #[must_use]
+    pub const fn search_revision(&self) -> u64 {
+        self.search_revision
+    }
+
+    /// Open the palette over the current screen with an empty query.
+    ///
+    /// Opening never reads the database. It also ends URL editing and closes
+    /// the lane picker so exactly one overlay owns the keyboard.
+    pub fn open_search(&mut self) {
+        if self.palette.open {
+            return;
+        }
+        self.palette = SearchPaletteState {
+            open: true,
+            previous_view: Some(self.view),
+            ..SearchPaletteState::default()
+        };
+        self.search_revision = self.search_revision.wrapping_add(1);
+        self.close_lane_picker();
+        self.url_editing = false;
+        self.error = None;
+    }
+
+    /// Hide the palette without changing the underlying screen.
+    ///
+    /// Selecting a palette result already navigated somewhere else; the row is
+    /// cleared so the next open starts fresh.
+    pub fn dismiss_search(&mut self) {
+        self.palette = SearchPaletteState::default();
+        self.search_revision = self.search_revision.wrapping_add(1);
+    }
+
+    /// Close the palette and restore the screen it was opened over.
+    pub fn close_search(&mut self) {
+        if !self.palette.open {
+            return;
+        }
+        let previous = self.palette.previous_view;
+        self.dismiss_search();
+        if let Some(view) = previous {
+            self.set_view(view);
+        }
+    }
+
+    /// Open the palette, or close it when it is already visible.
+    pub fn toggle_search(&mut self) {
+        if self.palette.open {
+            self.close_search();
+        } else {
+            self.open_search();
+        }
+    }
+
+    /// Replace the query and clear the previous result snapshot.
+    ///
+    /// Returns whether a search should run. A blank query clears rows and never
+    /// touches the database.
+    pub fn set_search_query(&mut self, query: &str) -> bool {
+        query.clone_into(&mut self.palette.query);
+        self.reset_search_results();
+        !self.palette.query.trim().is_empty()
+    }
+
+    /// Append printable clipboard text to the query.
+    ///
+    /// Returns whether a search should run; control characters are dropped.
+    pub fn append_search_text(&mut self, text: &str) -> bool {
+        for character in text.chars() {
+            if !character.is_control() {
+                self.palette.query.push(character);
+            }
+        }
+        self.reset_search_results();
+        !self.palette.query.trim().is_empty()
+    }
+
+    fn reset_search_results(&mut self) {
+        self.search_revision = self.search_revision.wrapping_add(1);
+        self.palette.rows.clear();
+        self.palette.selected = None;
+    }
+
+    /// Run the current query through local FTS and apply its snapshot.
+    ///
+    /// This is the synchronous test/controller path. Native views call
+    /// [`crate::background::search`] on their executor and then
+    /// [`Controller::apply_search_results`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the search or read error.
+    pub fn search(&mut self, _now: OffsetDateTime) -> Result<usize, DesktopError> {
+        if !self.palette.open || self.palette.query.trim().is_empty() {
+            self.palette.rows.clear();
+            self.palette.selected = None;
+            return Ok(0);
+        }
+        let revision = self.search_revision;
+        match background::search(&self.service, &self.palette.query, SEARCH_LIMIT) {
+            Ok(rows) => {
+                let count = rows.len();
+                self.apply_search_results(revision, rows);
+                Ok(count)
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a background search snapshot only if the query is still current.
+    pub fn apply_search_results(&mut self, revision: u64, rows: Vec<SearchRow>) -> bool {
+        if !self.palette.open || revision != self.search_revision {
+            return false;
+        }
+        self.palette.selected = self
+            .palette
+            .selected
+            .filter(|id| rows.iter().any(|row| row.item_id == *id))
+            .or_else(|| rows.first().map(|row| row.item_id));
+        self.palette.rows = rows;
+        self.error = None;
+        true
+    }
+
+    /// The selected palette row, if any.
+    #[must_use]
+    pub fn search_selected_row(&self) -> Option<&SearchRow> {
+        let id = self.palette.selected?;
+        self.palette.rows.iter().find(|row| row.item_id == id)
+    }
+
+    /// Select a palette row by stable id, if it is in the snapshot.
+    pub fn search_select(&mut self, id: ItemId) {
+        if self.palette.rows.iter().any(|row| row.item_id == id) {
+            self.palette.selected = Some(id);
+        }
+    }
+
+    /// Move the palette selection to the next row, wrapping at the end.
+    pub fn search_select_next(&mut self) {
+        if self.palette.rows.is_empty() {
+            return;
+        }
+        let current = self
+            .palette
+            .selected
+            .and_then(|id| self.palette.rows.iter().position(|row| row.item_id == id));
+        let next = current.map_or(0, |index| (index + 1) % self.palette.rows.len());
+        self.palette.selected = self.palette.rows.get(next).map(|row| row.item_id);
+    }
+
+    /// Move the palette selection to the previous row, wrapping at the start.
+    pub fn search_select_prev(&mut self) {
+        if self.palette.rows.is_empty() {
+            return;
+        }
+        let last = self.palette.rows.len().saturating_sub(1);
+        let current = self
+            .palette
+            .selected
+            .and_then(|id| self.palette.rows.iter().position(|row| row.item_id == id));
+        let previous = current.map_or(0, |index| index.checked_sub(1).unwrap_or(last));
+        self.palette.selected = self.palette.rows.get(previous).map(|row| row.item_id);
+    }
+
+    /// Decide where Enter should route the selected result.
+    ///
+    /// Articles open in the reader; every other medium asks for the Task 4
+    /// detail screen, whose route is applied here so the shell only has to
+    /// render it. Detail activation is local and never reads the database.
+    pub fn prepare_search_activation(&mut self) -> Option<SearchActivation> {
+        let row = self.search_selected_row()?.clone();
+        if row.medium == Medium::Article {
+            return Some(SearchActivation::Reader(row.item_id));
+        }
+        self.detail_item = Some(row.item_id);
+        self.dismiss_search();
+        self.view = View::Detail;
+        self.error = None;
+        Some(SearchActivation::Detail(row.item_id))
+    }
+
+    /// Activate the selected palette result synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::open_article`] or a refresh
+    /// error; a non-article route never fails.
+    pub fn activate_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        match self.prepare_search_activation() {
+            None | Some(SearchActivation::Detail(_)) => Ok(()),
+            Some(SearchActivation::Reader(id)) => {
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
+                let result = background::open(&self.service, id, &self.moment, now);
+                self.finish_item_action(id);
+                match result {
+                    Ok((snapshot, refresh)) => {
+                        self.apply_open(snapshot, refresh);
+                        self.dismiss_search();
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Route the selected palette result into a one-item lane-picker batch.
+    ///
+    /// Only inbox rows can be filed; anything else leaves the palette open with
+    /// a notice. Reusing the existing picker keeps batch triage semantics.
+    pub fn search_triage_selected(&mut self) -> bool {
+        if !self.palette.open {
+            return false;
+        }
+        let Some(id) = self.palette.selected else {
+            self.notice = Some("Select a search result to triage.".to_owned());
+            return false;
+        };
+        if !self.inbox.iter().any(|item| item.id == id) {
+            self.notice = Some("Only inbox items can be triaged from search.".to_owned());
+            return false;
+        }
+        self.dismiss_search();
+        self.inbox_batch.clear();
+        self.inbox_batch.insert(id);
+        self.inbox_selection = Some(id);
+        self.set_view(View::Inbox);
+        self.open_lane_picker()
+    }
+
+    /// Mark the selected palette result done and drop its row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the completion or refresh error; the palette stays open.
+    pub fn complete_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        if !self.palette.open {
+            return Ok(());
+        }
+        let Some(id) = self.palette.selected else {
+            self.notice = Some("Select a search result to complete.".to_owned());
+            return Ok(());
+        };
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let old_index = self.bench_index(id);
+        let result = background::complete(&self.service, id, None, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok(refresh) => {
+                self.apply_complete(refresh, old_index);
+                self.remove_search_result(id);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Drop one row from the palette and select its successor.
+    pub fn remove_search_result(&mut self, id: ItemId) {
+        let Some(index) = self.palette.rows.iter().position(|row| row.item_id == id) else {
+            return;
+        };
+        self.palette.rows.remove(index);
+        if self.palette.selected == Some(id) {
+            self.palette.selected = self
+                .palette
+                .rows
+                .get(index)
+                .or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|previous| self.palette.rows.get(previous))
+                })
+                .map(|row| row.item_id);
+        }
     }
 
     /// Select a bench row by stable id, if it is on the current bench.
@@ -2113,6 +2470,17 @@ impl Controller {
         modifiers: KeyModifiers,
         repeat: bool,
     ) -> KeyAction {
+        // Cmd+K toggles the palette from any screen and any focus.
+        if (modifiers.command || modifiers.control) && normalized_key(key).eq_ignore_ascii_case("k")
+        {
+            self.toggle_search();
+            return KeyAction::None;
+        }
+        // While the palette is open it owns the keyboard: printable keys edit the
+        // query and Enter/t/x/Esc are palette commands, never bench shortcuts.
+        if self.palette.open {
+            return self.palette_key(key, modifiers, repeat);
+        }
         // Command/Control/Alt combinations are never session shortcuts. Paste is
         // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
         // and friends inert, and stops modified characters entering the URL.
@@ -2175,6 +2543,61 @@ impl Controller {
                 if let (Some(character), None) = (chars.next(), chars.next()) {
                     if !character.is_control() {
                         self.url_input.push(character);
+                    }
+                }
+                KeyAction::None
+            }
+        }
+    }
+
+    fn palette_key(&mut self, key: &str, modifiers: KeyModifiers, repeat: bool) -> KeyAction {
+        if modifiers.command || modifiers.control || modifiers.alt {
+            return KeyAction::None;
+        }
+        match normalized_key(key).to_ascii_lowercase().as_str() {
+            "escape" => {
+                self.close_search();
+                KeyAction::None
+            }
+            "enter" => {
+                if repeat {
+                    KeyAction::None
+                } else {
+                    KeyAction::SearchActivate
+                }
+            }
+            "up" => {
+                self.search_select_prev();
+                KeyAction::None
+            }
+            "down" => {
+                self.search_select_next();
+                KeyAction::None
+            }
+            "t" if !repeat => {
+                self.search_triage_selected();
+                KeyAction::None
+            }
+            "x" if !repeat => KeyAction::SearchComplete,
+            "backspace" => {
+                self.palette.query.pop();
+                self.reset_search_results();
+                if self.palette.query.trim().is_empty() {
+                    KeyAction::None
+                } else {
+                    KeyAction::SearchPalette
+                }
+            }
+            _ => {
+                let mut chars = key.chars();
+                if let (Some(character), None) = (chars.next(), chars.next()) {
+                    if !character.is_control() {
+                        self.palette.query.push(character);
+                        self.reset_search_results();
+                        if self.palette.query.trim().is_empty() {
+                            return KeyAction::None;
+                        }
+                        return KeyAction::SearchPalette;
                     }
                 }
                 KeyAction::None
@@ -3118,7 +3541,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
-            View::Reader | View::Review | View::Settings => Vec::new(),
+            View::Reader | View::Review | View::Detail | View::Settings => Vec::new(),
         }
     }
 
@@ -3126,7 +3549,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
-            View::Reader | View::Review | View::Settings => {}
+            View::Reader | View::Review | View::Detail | View::Settings => {}
         }
     }
 

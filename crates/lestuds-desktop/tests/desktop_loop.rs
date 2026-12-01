@@ -2731,6 +2731,319 @@ fn editable_focus_suppresses_new_shortcuts_from_the_inbox() {
     assert_eq!(controller.view(), View::Inbox);
 }
 
+fn press_cmd(controller: &mut Controller, key: &str) -> KeyAction {
+    controller.handle_key(
+        key,
+        controller.url_editing(),
+        KeyModifiers {
+            command: true,
+            ..KeyModifiers::default()
+        },
+        false,
+    )
+}
+
+#[test]
+fn cmd_k_opens_the_palette_and_escape_restores_the_previous_view() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+
+    assert_eq!(press_cmd(&mut controller, "k"), KeyAction::None);
+    assert!(controller.search_palette_open());
+    assert_eq!(controller.search_palette().previous_view, Some(View::Inbox));
+    assert!(controller.search_palette().query.is_empty());
+    assert!(controller.search_palette().rows.is_empty());
+
+    // Palette keys own input; bench shortcuts are suppressed even though the
+    // remembered bench view is underneath.
+    let minutes = controller.moment().minutes;
+    assert_eq!(press(&mut controller, "1", false), KeyAction::SearchPalette);
+    assert_eq!(controller.moment().minutes, minutes);
+    assert_eq!(controller.search_palette().query, "1");
+
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert!(!controller.search_palette_open());
+    assert_eq!(controller.view(), View::Inbox);
+    assert!(controller.search_palette().query.is_empty());
+}
+
+#[test]
+fn palette_search_lists_enriched_rows_and_arrows_select_by_id() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let article = article_queued_item("Rust Ownership", &section, 9, 1.0, now);
+    let book = queued_item("Rust Book", &section, 240, 2.0, now);
+    store.insert_item(&article).unwrap();
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    assert_eq!(controller.search(now).unwrap(), 2);
+
+    let palette = controller.search_palette();
+    assert_eq!(palette.rows.len(), 2);
+    let first = palette.rows.first().expect("first row").item_id;
+    let second = palette.rows.get(1).expect("second row").item_id;
+    assert_eq!(palette.selected, Some(first));
+
+    let article_row = palette
+        .rows
+        .iter()
+        .find(|row| row.item_id == article.id)
+        .expect("article row");
+    assert_eq!(article_row.title, "Rust Ownership");
+    assert_eq!(article_row.medium, Medium::Article);
+    assert_eq!(article_row.est_minutes, Some(9));
+    assert_eq!(article_row.section.as_deref(), Some("Study"));
+    assert!(article_row.score.is_finite());
+
+    assert_eq!(press(&mut controller, "down", false), KeyAction::None);
+    assert_eq!(controller.search_palette().selected, Some(second));
+    assert_eq!(press(&mut controller, "up", false), KeyAction::None);
+    assert_eq!(controller.search_palette().selected, Some(first));
+
+    // Selecting by id is authoritative even when the kind of medium differs.
+    controller.search_select(second);
+    assert_eq!(controller.search_palette().selected, Some(second));
+}
+
+#[test]
+fn palette_enter_routes_articles_to_the_reader_and_other_media_to_detail() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let article = article_queued_item("Rust Ownership", &section, 9, 1.0, now);
+    let book = queued_item("Rust Book", &section, 240, 2.0, now);
+    store.insert_item(&article).unwrap();
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(article.id);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SearchActivate
+    );
+
+    controller.activate_search_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), Some(article.id));
+    assert!(!controller.search_palette_open());
+
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(book.id);
+    controller.activate_search_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+    assert!(!controller.search_palette_open());
+}
+
+#[test]
+fn palette_t_triages_the_selected_inbox_row_through_the_lane_picker() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox Item", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(!controller.search_palette_open());
+    assert_eq!(controller.view(), View::Inbox);
+    assert!(controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 1);
+    assert!(controller.inbox_batch_contains(capture.id));
+
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+    let filed = store.get_item(capture.id).unwrap().expect("filed item");
+    assert_eq!(filed.state, ItemState::Queued);
+    assert_eq!(filed.section_id, Some(section.id));
+    assert!(controller.inbox().is_empty());
+}
+
+#[test]
+fn palette_triage_rejects_items_outside_the_inbox_with_a_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let book = queued_item("Rust Book", &section, 240, 2.0, now);
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(book.id);
+
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.search_palette_open());
+    assert!(!controller.lane_picker_open());
+    assert_eq!(
+        controller.notice(),
+        Some("Only inbox items can be triaged from search.")
+    );
+}
+
+#[test]
+fn palette_x_completes_the_selected_result_and_removes_its_row() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let book = queued_item("Rust Book", &section, 240, 2.0, now);
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(book.id);
+
+    assert_eq!(
+        press(&mut controller, "x", false),
+        KeyAction::SearchComplete
+    );
+    controller.complete_search_selected(now).unwrap();
+    assert!(controller.search_palette_open());
+    assert!(controller.search_palette().rows.is_empty());
+    assert_eq!(controller.search_palette().selected, None);
+    assert_eq!(
+        store.get_item(book.id).unwrap().expect("book").state,
+        ItemState::Done
+    );
+}
+
+#[test]
+fn palette_editing_requests_a_debounced_search_without_querying_inline() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+
+    // A key only edits the query and asks the shell to run the search later.
+    assert_eq!(press(&mut controller, "r", false), KeyAction::SearchPalette);
+    assert_eq!(controller.search_palette().query, "r");
+    assert!(controller.search_palette().rows.is_empty());
+
+    assert_eq!(press(&mut controller, "u", false), KeyAction::SearchPalette);
+    assert_eq!(controller.search_palette().query, "ru");
+
+    assert_eq!(
+        press(&mut controller, "backspace", false),
+        KeyAction::SearchPalette
+    );
+    assert_eq!(controller.search_palette().query, "r");
+    assert_eq!(press(&mut controller, "backspace", false), KeyAction::None);
+    assert!(controller.search_palette().query.is_empty());
+    assert!(!controller.set_search_query("   "));
+
+    // A stale async snapshot is ignored: the newer query keeps the palette.
+    assert!(controller.set_search_query("rust"));
+    let stale = controller.search_revision();
+    assert!(controller.set_search_query("borrow"));
+    assert!(!controller.apply_search_results(stale, Vec::new()));
+    assert!(controller.search_palette().rows.is_empty());
+    assert_eq!(controller.search_palette().query, "borrow");
+}
+
+#[test]
+fn palette_suppresses_bench_shortcuts_until_it_closes() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = queued_item("First", &section, 5, 1.0, now);
+    let second = queued_item("Second", &section, 5, 2.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    controller.open_search();
+
+    // j/k would move the bench selection; in the palette they are query text.
+    assert_eq!(press(&mut controller, "j", false), KeyAction::SearchPalette);
+    assert_eq!(press(&mut controller, "down", false), KeyAction::None);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    assert_eq!(controller.search_palette().query, "j");
+
+    controller.close_search();
+    assert_eq!(press(&mut controller, "j", false), KeyAction::None);
+    assert_eq!(controller.selected_bench_id(), Some(second.id));
+}
+
+#[test]
+fn palette_complete_reports_a_store_error_and_keeps_the_row() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+
+    assert_eq!(
+        press(&mut controller, "x", false),
+        KeyAction::SearchComplete
+    );
+    assert!(controller.complete_search_selected(now).is_err());
+    assert!(controller.error().is_some());
+    assert_eq!(controller.search_palette().rows.len(), 1);
+    assert_eq!(
+        store
+            .get_item(capture.id)
+            .unwrap()
+            .expect("inbox item")
+            .state,
+        ItemState::Inbox
+    );
+}
+
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
     let (config, token) = init(home).unwrap();
     let config = Arc::new(RwLock::new(config));

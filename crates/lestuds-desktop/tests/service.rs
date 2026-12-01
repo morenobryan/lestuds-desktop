@@ -1,6 +1,6 @@
 //! File-backed interoperability between the desktop service and the CLI store path.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use std::sync::Barrier;
 use std::thread;
@@ -712,6 +712,104 @@ fn desktop_triage_many_writes_no_lane_when_an_item_is_invalid() {
         store.get_item(queued_item.id).unwrap().unwrap().state,
         ItemState::Queued
     );
+}
+
+#[test]
+fn desktop_search_enriches_fts_hits_with_display_fields() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    let title = "Rust Ownership Notes";
+    let article = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.test/rust".to_owned()),
+            title: title.to_owned(),
+            medium: Medium::Article,
+            section_id: Some(section.id),
+            est_minutes: Some(18),
+        },
+        NOW,
+    )
+    .unwrap();
+    store.insert_item(&article).unwrap();
+    store
+        .put_content(
+            article.id,
+            &lestuds_store::Content {
+                html: "<p>ownership</p>".to_owned(),
+                text: "Ownership and borrowing keep the heap honest.".to_owned(),
+                word_count: 8,
+            },
+        )
+        .unwrap();
+
+    let book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "The Rust Book".to_owned(),
+            medium: Medium::Book,
+            section_id: Some(section.id),
+            est_minutes: Some(240),
+        },
+        NOW,
+    )
+    .unwrap();
+    store.insert_item(&book).unwrap();
+
+    let rows = desktop.search("rust", 20).unwrap();
+    assert_eq!(rows.len(), 2, "two enriched hits: {rows:?}");
+
+    let article_row = rows
+        .iter()
+        .find(|row| row.item_id == article.id)
+        .expect("article hit");
+    assert_eq!(article_row.title, title);
+    assert_eq!(article_row.medium, Medium::Article);
+    assert_eq!(article_row.est_minutes, Some(18));
+    assert_eq!(article_row.section.as_deref(), Some("Study"));
+    assert!(
+        article_row.snippet.to_lowercase().contains("ownership"),
+        "snippet keeps the body context: {:?}",
+        article_row.snippet
+    );
+    assert!(article_row.score.is_finite());
+
+    let book_row = rows
+        .iter()
+        .find(|row| row.item_id == book.id)
+        .expect("book hit");
+    assert_eq!(book_row.medium, Medium::Book);
+    assert_eq!(book_row.est_minutes, Some(240));
+    assert_eq!(book_row.section.as_deref(), Some("Study"));
+}
+
+#[test]
+fn desktop_search_is_empty_for_blank_queries_and_honors_the_limit() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    assert!(desktop.search("   ", 20).unwrap().is_empty());
+
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    for title in ["alpha one", "beta one", "gamma one"] {
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: None,
+                title: title.to_owned(),
+                medium: Medium::Project,
+                section_id: None,
+                est_minutes: None,
+            },
+            NOW,
+        )
+        .unwrap();
+        store.insert_item(&item).unwrap();
+    }
+    assert_eq!(desktop.search("one", 2).unwrap().len(), 2);
 }
 
 fn article(url: &str) -> Item {

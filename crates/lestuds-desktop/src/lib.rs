@@ -14,14 +14,15 @@ pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use controller::{
     focus_toggle_target, ActionTicket, Controller, ExtractionTicket, FocusChange, KeyAction,
     KeyModifiers, ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket, RunNotice,
-    RunUpdate, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    RunUpdate, SearchActivation, SearchPaletteState, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SEARCH_DEBOUNCE, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
 pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};
 pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,
-    ReaderSnapshot,
+    ReaderSnapshot, SearchRow, SEARCH_LIMIT,
 };
 pub use settings::{
     command_key_route, command_kind_label, offline_settings_warning, parse_command_argv, port_note,
