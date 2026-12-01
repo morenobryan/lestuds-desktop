@@ -1,6 +1,7 @@
 //! Settings state, config mutation and token rotation, without GPUI.
 
 #![allow(
+    clippy::assert_is_empty,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
@@ -15,15 +16,21 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use lestuds_api::{install_config_read_hook, ConfigLock};
+use lestuds_core::{Section, SectionKind, UuidGen};
 use lestuds_desktop::settings::{
-    offline_settings_warning, port_note, port_saved_notice, remove_origin_help,
-    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, PortKeyAction,
-    PortNote, SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
+    offline_settings_warning, parse_command_argv, port_note, port_saved_notice, remove_origin_help,
+    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, CommandField,
+    CommandKeyAction, PortKeyAction, PortNote, SectionCommandsState, SettingsAction, SettingsError,
+    SettingsService, SettingsState, SettingsUi,
 };
 use lestuds_desktop::{Controller, HostedApi};
-use lestuds_store::config::{init, Config, Token};
+use lestuds_store::config::{init, CommandSpec, Config, Token};
+use lestuds_store::{paths, RunKind, Store};
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
+
+/// Serializes tests that install the process-wide config read hook.
+static CONFIG_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
@@ -188,6 +195,9 @@ fn rotate_token_requires_confirmation_then_swaps_the_live_token() {
 
 #[test]
 fn settings_pairing_and_capture_writers_preserve_every_field() {
+    let _serial = CONFIG_HOOK_LOCK
+        .lock()
+        .expect("serialize config hook tests");
     let home = tempfile::tempdir().expect("tempdir");
     let controller = Controller::open(home.path()).expect("controller");
     let mut config = Config::load(home.path()).expect("config");
@@ -288,6 +298,7 @@ fn sample_state(port: u16) -> SettingsState {
         paired_origins: vec!["chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()],
         auto_file: false,
         default_section: None,
+        section_commands: std::collections::BTreeMap::new(),
     }
 }
 
@@ -483,4 +494,425 @@ fn desktop_triage_remembers_the_last_section_in_config() {
         .expect("Study section")
         .id;
     assert_eq!(stored.default_section_id, Some(expected));
+}
+
+fn seeded_sections(home: &Path) -> Vec<Section> {
+    let mut store = Store::open(&paths::database_path(home)).expect("store");
+    store.migrate().expect("migrate");
+    for name in ["Alpha", "Beta"] {
+        store
+            .insert_section_with_kind(name, SectionKind::FastMoving, &UuidGen)
+            .expect("section");
+    }
+    store.list_sections().expect("sections")
+}
+
+fn named<'a>(sections: &'a [Section], name: &str) -> &'a Section {
+    sections
+        .iter()
+        .find(|section| section.name == name)
+        .expect("named section")
+}
+
+const fn command_field(section: &Section, kind: RunKind) -> CommandField {
+    CommandField {
+        section: section.id,
+        kind,
+    }
+}
+
+#[test]
+fn section_commands_round_trip_refresh_and_audit() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+
+    let state = block_on(service.section_commands(&sections)).expect("load commands");
+    assert_eq!(state.rows().len(), sections.len());
+    let row = state.row(alpha.id).expect("alpha row");
+    assert_eq!(row.name, "Alpha");
+    assert!(row.refresh_input.is_empty());
+    assert!(row.audit_input.is_empty());
+
+    let state = block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        " /usr/bin/true --fast ",
+    ))
+    .expect("save refresh");
+    let row = state.row(alpha.id).expect("alpha row");
+    assert_eq!(row.refresh_input, "/usr/bin/true --fast");
+    assert!(row.audit_input.is_empty());
+    assert!(!row.is_dirty(RunKind::Refresh));
+    assert!(!state.has_unsaved());
+
+    let stored = Config::load(home.path()).expect("reload config");
+    let spec = stored
+        .section_commands
+        .get(&alpha.id.to_string())
+        .expect("stored commands");
+    assert_eq!(spec.refresh, vec!["/usr/bin/true", "--fast"]);
+    assert!(spec.audit.is_empty());
+
+    let state = block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Audit),
+        "python3 audit.py --deep",
+    ))
+    .expect("save audit");
+    let row = state.row(alpha.id).expect("alpha row");
+    assert_eq!(row.refresh_input, "/usr/bin/true --fast");
+    assert_eq!(row.audit_input, "python3 audit.py --deep");
+
+    let snapshot = block_on(service.snapshot());
+    let spec = snapshot
+        .section_commands
+        .get(&alpha.id.to_string())
+        .expect("snapshot commands");
+    assert_eq!(spec.refresh, vec!["/usr/bin/true", "--fast"]);
+    assert_eq!(spec.audit, vec!["python3", "audit.py", "--deep"]);
+}
+
+#[test]
+fn empty_section_command_input_clears_only_that_command() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+
+    block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        "/usr/bin/refresh --now",
+    ))
+    .expect("save refresh");
+    block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Audit),
+        "audit-tool --deep",
+    ))
+    .expect("save audit");
+
+    let state = block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        "   ",
+    ))
+    .expect("clear refresh");
+    let row = state.row(alpha.id).expect("alpha row");
+    assert!(row.refresh_input.is_empty());
+    assert_eq!(row.audit_input, "audit-tool --deep");
+    let stored = Config::load(home.path()).expect("reload config");
+    let spec = stored
+        .section_commands
+        .get(&alpha.id.to_string())
+        .expect("audit remains");
+    assert!(spec.refresh.is_empty());
+    assert_eq!(spec.audit, vec!["audit-tool", "--deep"]);
+
+    let state =
+        block_on(service.save_section_command(&sections, command_field(alpha, RunKind::Audit), ""))
+            .expect("clear audit");
+    let row = state.row(alpha.id).expect("alpha row");
+    assert!(row.refresh_input.is_empty());
+    assert!(row.audit_input.is_empty());
+    let stored = Config::load(home.path()).expect("reload config");
+    assert!(
+        !stored.section_commands.contains_key(&alpha.id.to_string()),
+        "a section with no commands must not keep an empty entry"
+    );
+}
+
+#[test]
+fn saving_one_section_leaves_other_commands_untouched() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+    let beta = named(&sections, "Beta");
+
+    block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        "/usr/bin/alpha-refresh",
+    ))
+    .expect("alpha refresh");
+    block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Audit),
+        "alpha-audit --one",
+    ))
+    .expect("alpha audit");
+    block_on(service.save_section_command(
+        &sections,
+        command_field(beta, RunKind::Refresh),
+        "beta-refresh --two",
+    ))
+    .expect("beta refresh");
+
+    let state = block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        "/usr/bin/alpha-refresh --changed",
+    ))
+    .expect("change alpha refresh");
+    let alpha_row = state.row(alpha.id).expect("alpha row");
+    assert_eq!(alpha_row.refresh_input, "/usr/bin/alpha-refresh --changed");
+    assert_eq!(alpha_row.audit_input, "alpha-audit --one");
+    let beta_row = state.row(beta.id).expect("beta row");
+    assert_eq!(beta_row.refresh_input, "beta-refresh --two");
+    assert!(beta_row.audit_input.is_empty());
+
+    let stored = Config::load(home.path()).expect("reload config");
+    assert_eq!(
+        stored.section_commands[&beta.id.to_string()].refresh,
+        vec!["beta-refresh", "--two"]
+    );
+    assert_eq!(
+        stored.section_commands[&alpha.id.to_string()].audit,
+        vec!["alpha-audit", "--one"]
+    );
+}
+
+#[test]
+fn relative_executable_paths_are_rejected_without_writing() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+    let path = Config::path(home.path());
+    let before = std::fs::read(&path).expect("read config");
+
+    for input in ["./script.sh --flag", "bin/tool", "scripts/run"] {
+        let error = block_on(service.save_section_command(
+            &sections,
+            command_field(alpha, RunKind::Refresh),
+            input,
+        ))
+        .expect_err("relative paths are invalid");
+        assert!(
+            matches!(error, SettingsError::InvalidCommand(_)),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("read config"),
+            before,
+            "an invalid command must not rewrite config.json"
+        );
+    }
+
+    let state = block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Refresh),
+        "bare-command --flag",
+    ))
+    .expect("bare executable is allowed");
+    assert_eq!(
+        state.row(alpha.id).expect("row").refresh_input,
+        "bare-command --flag"
+    );
+
+    block_on(service.save_section_command(
+        &sections,
+        command_field(alpha, RunKind::Audit),
+        "/usr/local/bin/audit --deep",
+    ))
+    .expect("absolute executable is allowed");
+    assert_eq!(
+        Config::load(home.path()).expect("config").section_commands[&alpha.id.to_string()].audit,
+        vec!["/usr/local/bin/audit", "--deep"]
+    );
+}
+
+#[test]
+fn section_command_parsing_splits_on_whitespace_only() {
+    assert!(parse_command_argv("  ").expect("empty").is_empty());
+    assert_eq!(
+        parse_command_argv("/bin/echo \"two words\"").expect("parse"),
+        vec!["/bin/echo", "\"two", "words\""],
+        "quotes are literal because no shell parses the input"
+    );
+    assert!(parse_command_argv("./relative").is_err());
+    assert!(parse_command_argv("bare\t--tabbed\n--lines").is_ok());
+}
+
+#[test]
+fn loading_section_commands_reads_the_current_config() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+
+    let mut config = Config::load(home.path()).expect("config");
+    config.section_commands.insert(
+        alpha.id.to_string(),
+        CommandSpec {
+            refresh: vec!["external".to_string(), "--edit".to_string()],
+            audit: vec![],
+        },
+    );
+    config.save(home.path()).expect("save external config");
+
+    let state = block_on(service.section_commands(&sections)).expect("load commands");
+    assert_eq!(
+        state.row(alpha.id).expect("alpha row").refresh_input,
+        "external --edit"
+    );
+}
+
+#[test]
+fn concurrent_section_command_and_settings_writes_preserve_every_field() {
+    let _serial = CONFIG_HOOK_LOCK
+        .lock()
+        .expect("serialize config hook tests");
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+    let field = command_field(alpha, RunKind::Refresh);
+
+    // Every writer pauses after reading config and before saving. A missing
+    // ConfigLock makes all three read the same old document and lose fields.
+    let _hook = install_config_read_hook(|| std::thread::sleep(Duration::from_millis(60)));
+    let barrier = Arc::new(Barrier::new(3));
+    std::thread::scope(|scope| {
+        let commands = {
+            let service = service.clone();
+            let sections = sections.clone();
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                block_on(service.save_section_command(
+                    &sections,
+                    field,
+                    "/usr/bin/refresh --concurrent",
+                ))
+                .expect("save section command");
+            })
+        };
+        let port = {
+            let service = service.clone();
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                block_on(service.set_port(19235)).expect("save port");
+            })
+        };
+        let auto_file = {
+            let service = service.clone();
+            let barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                block_on(service.set_auto_file(true)).expect("save auto-file");
+            })
+        };
+
+        commands.join().expect("commands");
+        port.join().expect("port");
+        auto_file.join().expect("auto-file");
+    });
+
+    let stored = Config::load(home.path()).expect("reload config");
+    assert_eq!(stored.port, 19235);
+    assert!(stored.auto_file_captures);
+    assert_eq!(
+        stored.section_commands[&alpha.id.to_string()].refresh,
+        vec!["/usr/bin/refresh", "--concurrent"]
+    );
+}
+
+#[test]
+fn section_commands_ui_edits_one_field_and_tracks_unsaved_changes() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let alpha = named(&sections, "Alpha");
+    let beta = named(&sections, "Beta");
+    let mut state =
+        SectionCommandsState::from_commands(&sections, &Config::default().section_commands);
+
+    assert_eq!(state.rows().len(), 2);
+    assert_eq!(state.row(alpha.id).expect("alpha").name, "Alpha");
+    assert_eq!(state.row(beta.id).expect("beta").name, "Beta");
+    assert!(!state.has_unsaved());
+
+    let alpha_refresh = command_field(alpha, RunKind::Refresh);
+    let beta_refresh = command_field(beta, RunKind::Refresh);
+    let beta_audit = command_field(beta, RunKind::Audit);
+    state.begin_edit(alpha_refresh);
+    assert_eq!(state.active(), Some(alpha_refresh));
+    for character in "alpha-tool --flag".chars() {
+        assert_eq!(
+            state.input_key(&character.to_string()),
+            CommandKeyAction::None
+        );
+    }
+    assert_eq!(
+        state.input_for(alpha_refresh),
+        Some("alpha-tool --flag"),
+        "typing edits the focused field"
+    );
+    assert_eq!(state.input_for(beta_refresh), Some(""));
+    assert_eq!(state.input_for(beta_audit), Some(""));
+    assert!(state.has_unsaved());
+    assert_eq!(
+        state.input_key("Enter"),
+        CommandKeyAction::Save(alpha_refresh)
+    );
+    state.mark_saved(alpha_refresh, "Refresh command saved.");
+    assert_eq!(state.active(), None);
+    assert!(!state.has_unsaved());
+    assert_eq!(
+        state.row(alpha.id).expect("alpha").notice.as_deref(),
+        Some("Refresh command saved.")
+    );
+
+    state.begin_edit(beta_audit);
+    assert_eq!(state.active(), Some(beta_audit));
+    state.set_input(beta_audit, "beta-audit --deep");
+    assert_eq!(state.input_for(beta_audit), Some("beta-audit --deep"));
+    assert_eq!(
+        state.input_for(alpha_refresh),
+        Some("alpha-tool --flag"),
+        "editing one section must not touch another"
+    );
+    assert!(state.row(beta.id).expect("beta").is_dirty(RunKind::Audit));
+    assert!(!state
+        .row(alpha.id)
+        .expect("alpha")
+        .is_dirty(RunKind::Refresh));
+    state.mark_saved(alpha_refresh, "Refresh command saved again.");
+    assert!(
+        state.row(beta.id).expect("beta").is_dirty(RunKind::Audit),
+        "saving one field must not discard another section's unsaved edit"
+    );
+    assert_eq!(state.input_key("Escape"), CommandKeyAction::Cancel);
+    assert_eq!(state.active(), None);
+
+    state.set_row_error(alpha_refresh, "invalid executable");
+    assert_eq!(
+        state.row(alpha.id).expect("alpha").error.as_deref(),
+        Some("invalid executable")
+    );
+    assert!(state.row(beta.id).expect("beta").error.is_none());
+}
+
+#[test]
+fn invalid_section_command_sets_only_that_sections_error() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sections = seeded_sections(home.path());
+    let (service, _config, _token) = service(home.path());
+    let alpha = named(&sections, "Alpha");
+    let beta = named(&sections, "Beta");
+    let field = command_field(alpha, RunKind::Refresh);
+    let mut state =
+        SectionCommandsState::from_commands(&sections, &Config::default().section_commands);
+
+    let error = block_on(service.save_section_command(&sections, field, "bin/tool"))
+        .expect_err("relative path");
+    state.set_row_error(field, error.to_string());
+
+    assert!(state.row(alpha.id).expect("alpha").error.is_some());
+    assert!(state.row(beta.id).expect("beta").error.is_none());
+    assert!(!state.has_unsaved());
 }

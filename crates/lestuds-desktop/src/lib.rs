@@ -22,7 +22,9 @@ pub use service::{
     ReaderSnapshot,
 };
 pub use settings::{
-    offline_settings_warning, port_note, port_saved_notice, remove_origin_help,
-    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, PortKeyAction,
-    PortNote, SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
+    command_kind_label, offline_settings_warning, parse_command_argv, port_note, port_saved_notice,
+    remove_origin_help, remove_origin_success_notice, rotate_confirmation, rotate_success_notice,
+    CommandField, CommandKeyAction, PortKeyAction, PortNote, SectionCommandRow,
+    SectionCommandsState, SettingsAction, SettingsError, SettingsService, SettingsState,
+    SettingsUi,
 };

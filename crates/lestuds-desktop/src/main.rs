@@ -90,9 +90,10 @@ use lestuds_core::{ItemId, Place};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket,
-    RunNotice, RunUpdate, SettingsAction, SettingsError, SettingsState, SettingsUi, View,
+    background, command_kind_label, ChangeInbox, CommandField, CommandKeyAction, Controller,
+    DesktopError, DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers,
+    PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
+    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi, View,
     MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
@@ -116,6 +117,10 @@ type ExtractionTask = Task<
 /// One settings read or mutation running off the render thread.
 #[cfg(target_os = "macos")]
 type SettingsTask = Task<Result<SettingsState, SettingsError>>;
+
+/// One section command save running off the render thread.
+#[cfg(target_os = "macos")]
+type SectionCommandsTask = Task<Result<SectionCommandsState, SettingsError>>;
 
 /// One review decision plus the refreshed collections it produced.
 #[cfg(target_os = "macos")]
@@ -142,6 +147,7 @@ pub(crate) struct Shell {
     pub(crate) hosted: HostedApi,
     pub(crate) settings_ui: SettingsUi,
     pub(crate) settings_port_focus: FocusHandle,
+    pub(crate) settings_command_focus: FocusHandle,
 }
 
 #[cfg(target_os = "macos")]
@@ -155,6 +161,7 @@ impl Shell {
         let root_focus = cx.focus_handle();
         let url_focus = cx.focus_handle();
         let settings_port_focus = cx.focus_handle();
+        let settings_command_focus = cx.focus_handle();
         window.focus(&root_focus);
         let mut hosted = hosted;
         // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
@@ -193,6 +200,7 @@ impl Shell {
             hosted,
             settings_ui: SettingsUi::default(),
             settings_port_focus,
+            settings_command_focus,
         };
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
@@ -251,7 +259,15 @@ impl Shell {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok(state) => this.settings_ui.apply_success(action, state, notice),
+                    Ok(state) => {
+                        if action == SettingsAction::Refresh {
+                            this.settings_ui.section_commands = SectionCommandsState::from_commands(
+                                this.controller.sections(),
+                                &state.section_commands,
+                            );
+                        }
+                        this.settings_ui.apply_success(action, state, notice);
+                    }
                     Err(error) => this.settings_ui.apply_failure(error.to_string()),
                 }
                 cx.notify();
@@ -537,6 +553,104 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(token));
                 this.settings_ui
                     .apply_copy_success("Token copied to the clipboard.");
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn settings_begin_command_edit(
+        &mut self,
+        field: CommandField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.section_commands.begin_edit(field);
+        window.focus(&self.settings_command_focus);
+        cx.notify();
+    }
+
+    fn settings_command_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings_ui.section_commands.input_key(key) {
+            CommandKeyAction::Save(field) => self.settings_save_command_async(field, cx),
+            CommandKeyAction::Cancel => {
+                window.focus(&self.root_focus);
+                cx.notify();
+            }
+            CommandKeyAction::None => cx.notify(),
+        }
+    }
+
+    pub(crate) fn settings_save_command_async(
+        &mut self,
+        field: CommandField,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self
+            .settings_ui
+            .section_commands
+            .input_for(field)
+            .map_or_else(String::new, str::to_owned);
+        self.settings_save_command(field, input, cx);
+    }
+
+    pub(crate) fn settings_clear_command_async(
+        &mut self,
+        field: CommandField,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_save_command(field, String::new(), cx);
+    }
+
+    fn settings_save_command(
+        &mut self,
+        field: CommandField,
+        input: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui
+                .section_commands
+                .set_row_error(field, "settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let sections = self.controller.sections().to_vec();
+        let task: SectionCommandsTask = cx.background_executor().spawn(async move {
+            settings
+                .save_section_command(&sections, field, &input)
+                .await
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(state) => {
+                        let name = state
+                            .row(field.section)
+                            .map_or_else(|| "section".to_owned(), |row| row.name.clone());
+                        if let Some(saved_input) = state
+                            .row(field.section)
+                            .map(|row| row.input(field.kind).to_owned())
+                        {
+                            this.settings_ui
+                                .section_commands
+                                .set_input(field, &saved_input);
+                        }
+                        this.settings_ui.section_commands.mark_saved(
+                            field,
+                            format!(
+                                "{} command saved for {name}.",
+                                command_kind_label(field.kind)
+                            ),
+                        );
+                    }
+                    Err(error) => this
+                        .settings_ui
+                        .section_commands
+                        .set_row_error(field, error.to_string()),
+                }
                 cx.notify();
             })
             .ok();
@@ -1108,7 +1222,9 @@ impl Shell {
             return;
         }
         if self.controller.view() == View::Settings {
-            if self.settings_ui.port_editing {
+            if self.settings_ui.section_commands.active().is_some() {
+                self.settings_command_key(&key, window, cx);
+            } else if self.settings_ui.port_editing {
                 self.settings_port_key(&key, cx);
             } else if key.eq_ignore_ascii_case("escape") {
                 self.controller.set_view(View::Bench);
