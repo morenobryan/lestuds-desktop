@@ -1135,17 +1135,6 @@ impl Shell {
         from_pointer: bool,
         cx: &mut Context<Self>,
     ) {
-        if from_pointer && self.controller.palette_triage_submitting() {
-            cx.notify();
-            return;
-        }
-        if self.controller.palette_triage_active()
-            && !self.controller.palette_triage_submitting()
-            && !self.controller.begin_palette_triage_submit(section)
-        {
-            cx.notify();
-            return;
-        }
         if !self.controller.require_inbox_batch() {
             self.controller.fail_palette_triage(None, &[]);
             cx.notify();
@@ -1163,6 +1152,13 @@ impl Shell {
             cx.notify();
             return;
         };
+        if !self
+            .controller
+            .prepare_triage_batch_submit(section, from_pointer)
+        {
+            cx.notify();
+            return;
+        }
         let committed = ids.clone();
         let requested_selection = self.controller.selected_inbox_id();
         let request_picker_generation = self.controller.lane_picker_generation();

@@ -3884,6 +3884,147 @@ fn a_pointer_submitted_palette_triage_restores_on_success() {
     controller.close_lane_picker();
 }
 
+#[test]
+fn a_lingering_palette_guard_does_not_block_an_inbox_batch() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    for item in [&first, &second] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.open_search();
+    assert!(controller.set_search_query("first"));
+    controller.search(now).unwrap();
+    controller.search_select(first.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    let first_ticket = controller.begin_action();
+    controller.note_palette_triage_ticket(first_ticket);
+    assert_eq!(press_cmd(&mut controller, "k"), KeyAction::None);
+    assert!(!controller.palette_triage_pending());
+    assert!(controller.item_action_in_flight(first.id));
+    controller.close_search();
+
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(second.id);
+    assert!(controller.prepare_triage_batch_submit(section.id, false));
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+    assert_eq!(
+        store.get_item(second.id).unwrap().expect("second").state,
+        ItemState::Queued
+    );
+    assert!(controller.item_action_in_flight(first.id));
+
+    controller.fail_palette_triage(Some(first_ticket), &[first.id]);
+    assert!(!controller.item_action_in_flight(first.id));
+}
+
+#[test]
+fn a_pruned_palette_batch_does_not_lock_the_palette() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(controller.lane_picker_open());
+
+    // Prune the one-item batch while the picker is open, then submit.
+    controller.toggle_batch(capture.id);
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert!(controller.begin_palette_triage_submit(section.id));
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 0);
+    assert!(!controller.palette_triage_submitting());
+    assert!(!controller.item_action_in_flight(capture.id));
+
+    // Keys work again; Enter closes the empty picker.
+    assert_eq!(press(&mut controller, "enter", false), KeyAction::None);
+    assert!(!controller.lane_picker_open());
+}
+
+#[test]
+fn a_palette_commit_without_its_restored_selection_falls_back() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    let third = inbox_item("Third Inbox", "https://example.test/third", now);
+    for item in [&first, &second, &third] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.select_inbox(third.id);
+    controller.open_search();
+    assert!(controller.set_search_query("third"));
+    controller.search(now).unwrap();
+    controller.search_select(third.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+
+    assert_ne!(controller.selected_inbox_id(), Some(third.id));
+    assert!(controller.selected_inbox_id().is_some());
+}
+
+#[test]
+fn the_shell_pointer_gate_is_inert_and_does_not_resubmit() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+
+    assert!(controller.prepare_triage_batch_submit(section.id, true));
+    assert!(controller.palette_triage_submitting());
+    assert!(!controller.prepare_triage_batch_submit(section.id, true));
+    assert!(controller.prepare_triage_batch_submit(section.id, false));
+    assert!(!controller.begin_palette_triage_submit(section.id));
+    assert!(controller.palette_triage_submitting());
+}
+
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
     let (config, token) = init(home).unwrap();
     let config = Arc::new(RwLock::new(config));

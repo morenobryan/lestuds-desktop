@@ -1758,6 +1758,9 @@ impl Controller {
         {
             self.select_inbox_successor(old_index);
         }
+        if owned.is_some() && self.inbox_selection.is_none() && !self.inbox.is_empty() {
+            self.select_inbox_successor(old_index);
+        }
         self.error = None;
         true
     }
@@ -2552,6 +2555,28 @@ impl Controller {
         !self.palette_triage_submitting()
     }
 
+    /// Whether a palette triage is pending (not merely holding a stale guard).
+    #[must_use]
+    pub const fn palette_triage_pending(&self) -> bool {
+        self.palette_triage.is_some()
+    }
+
+    /// The shell's triage-submit gate for keyboard Enter and pointer clicks.
+    ///
+    /// Only a pending palette triage is special: a pointer click is inert while
+    /// it submits, and a non-submitting pending triage begins its transition.
+    /// A lingering guard with no pending triage (for example after Cmd+K during
+    /// an in-flight write) never blocks an ordinary inbox batch.
+    pub fn prepare_triage_batch_submit(&mut self, section: SectionId, from_pointer: bool) -> bool {
+        if self.palette_triage.is_none() {
+            return true;
+        }
+        if self.palette_triage_submitting() {
+            return !from_pointer;
+        }
+        self.begin_palette_triage_submit(section)
+    }
+
     /// Whether a palette triage is pending or still owns a guard.
     #[must_use]
     pub const fn palette_triage_active(&self) -> bool {
@@ -2633,7 +2658,13 @@ impl Controller {
         committed: &[ItemId],
     ) -> Option<ItemId> {
         if let Some(pending) = &self.palette_triage {
-            if !pending.submitting || !committed.contains(&pending.id) {
+            if !pending.submitting {
+                return None;
+            }
+            if committed.is_empty() && ticket.is_none() && pending.ticket.is_none() {
+                return Some(pending.id);
+            }
+            if !committed.contains(&pending.id) {
                 return None;
             }
             if let (Some(stored), Some(given)) = (pending.ticket, ticket) {
