@@ -69,6 +69,8 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
 #[cfg(target_os = "macos")]
 mod bench;
 #[cfg(target_os = "macos")]
+mod detail_view;
+#[cfg(target_os = "macos")]
 mod inbox;
 #[cfg(target_os = "macos")]
 mod reader;
@@ -92,13 +94,13 @@ use lestuds_core::{ItemId, Place, SectionId};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, command_key_route, command_kind_label, BackupService, BackupState, ChangeInbox,
-    CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError,
-    DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers, PairingInbox,
-    PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate, SearchActivation,
-    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
-    SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_LIMIT,
-    SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, ActionTicket, BackupService, BackupState,
+    ChangeInbox, CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller,
+    DesktopError, DesktopService, DetailSnapshot, DetailWrite, ExtractionTicket, HostedApi,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket,
+    RunNotice, RunUpdate, SearchActivation, SectionCommandsState, SettingsAction, SettingsError,
+    SettingsState, SettingsUi, SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SEARCH_DEBOUNCE, SEARCH_LIMIT, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -125,6 +127,10 @@ type SettingsTask = Task<Result<SettingsState, SettingsError>>;
 /// One section command save running off the render thread.
 #[cfg(target_os = "macos")]
 type SectionCommandsTask = Task<Result<SectionCommandsState, SettingsError>>;
+
+/// One detail load or write plus the refreshed snapshots it produced.
+#[cfg(target_os = "macos")]
+type DetailTask = Task<Result<(DetailSnapshot, Refresh, ActionTicket), DesktopError>>;
 
 /// One review decision plus the refreshed collections it produced.
 #[cfg(target_os = "macos")]
@@ -412,7 +418,11 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok(state) => {
-                        if action == SettingsAction::Refresh {
+                        // The controller's live typography is the authority; a
+                        // snapshot only seeds it while no persist is pending.
+                        this.controller
+                            .sync_reader_settings(state.reader_font_size, state.reader_line_width);
+                        if action.rebuilds_command_editor() {
                             this.settings_ui.section_commands = SectionCommandsState::from_commands(
                                 this.controller.sections(),
                                 &state.section_commands,
@@ -730,6 +740,92 @@ impl Shell {
             "New captures will land in the inbox."
         };
         Self::apply_settings_task(cx, task, SettingsAction::AutoFile, Some(notice));
+    }
+
+    /// Persist the reader typography already applied in the controller.
+    ///
+    /// The controller changes the size/width synchronously so the open reader
+    /// re-renders immediately; this only writes both values through the shared
+    /// config lock on the background executor.
+    pub(crate) fn persist_reader_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(values) = self.controller.request_reader_persist() else {
+            return;
+        };
+        self.spawn_reader_persist(values, cx);
+    }
+
+    /// Write one typography value; the next queued value follows on completion.
+    ///
+    /// Exactly one write is in flight, so disk always ends on the controller's
+    /// newest value. This never uses a settings refresh, so a half-edited
+    /// section command survives.
+    fn spawn_reader_persist(
+        &mut self,
+        (font, width): (
+            lestuds_store::config::ReaderFontSize,
+            lestuds_store::config::ReaderLineWidth,
+        ),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.controller.finish_reader_persist();
+            self.settings_ui
+                .apply_failure("Reader settings could not be saved: settings are unavailable.");
+            cx.notify();
+            return;
+        };
+        let task: SettingsTask = cx.background_executor().spawn(async move {
+            settings.set_reader_font_size(font).await?;
+            settings.set_reader_line_width(width).await
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                let next = this.controller.finish_reader_persist();
+                match result {
+                    Ok(state) => this.settings_ui.apply_success(
+                        SettingsAction::ReaderTypography,
+                        state,
+                        Some("Reader typography saved."),
+                    ),
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
+                }
+                if let Some(next) = next {
+                    this.spawn_reader_persist(next, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn settings_set_reader_font(
+        &mut self,
+        size: lestuds_store::config::ReaderFontSize,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.set_reader_font_size(size);
+        self.persist_reader_settings(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn settings_set_reader_width(
+        &mut self,
+        width: lestuds_store::config::ReaderLineWidth,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.set_reader_line_width(width);
+        self.persist_reader_settings(cx);
+        cx.notify();
+    }
+
+    /// Toggle one lane's focus from the Settings star.
+    pub(crate) fn settings_toggle_section_focus(&mut self, section: SectionId, cx: &Context<Self>) {
+        let Some(next) = self.controller.focus_toggle_request(section) else {
+            return;
+        };
+        self.spawn_focus(next.value(), cx);
     }
 
     pub(crate) fn settings_copy_token(&mut self, cx: &mut Context<Self>) {
@@ -1211,6 +1307,11 @@ impl Shell {
         let Some(id) = self.controller.selected_bench_id() else {
             return;
         };
+        let medium = self.controller.bench().row(id).map(|row| row.medium);
+        if medium.is_some_and(|medium| medium != lestuds_core::Medium::Article) {
+            self.open_detail_async(id, cx);
+            return;
+        }
         if !self.controller.begin_item_action(id) {
             return;
         }
@@ -1248,6 +1349,144 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    /// Load one non-article item's detail screen off the render thread.
+    pub(crate) fn open_detail_async(&mut self, id: ItemId, cx: &Context<Self>) {
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::detail(&service, id, &moment, now)
+                .map(|(snapshot, refresh)| (snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_commit(generation, snapshot, refresh);
+                        this.restore_for = None;
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Persist the active detail field off the render thread.
+    pub(crate) fn detail_save_async(&mut self, cx: &mut Context<Self>) {
+        let Some(write) = self.controller.prepare_detail_write() else {
+            cx.notify();
+            return;
+        };
+        let id = write.id();
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            let (snapshot, refresh) = match write {
+                DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
+                    &service,
+                    id,
+                    Some(hint.as_str()),
+                    &moment,
+                    now,
+                )?,
+                DetailWrite::Pages { id, page, total } => {
+                    background::detail_set_pages(&service, id, page, total, &moment, now)?
+                }
+                DetailWrite::Notes { id, notes } => {
+                    background::detail_set_notes(&service, id, Some(notes.as_str()), &moment, now)?
+                }
+            };
+            Ok((snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_write_commit(generation, snapshot, refresh);
+                    }
+                    Err(error) => this.controller.report_detail_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Mark a video or paper watched/read off the render thread.
+    pub(crate) fn detail_mark_consumed_async(&mut self, cx: &Context<Self>) {
+        let Some(id) = self.controller.detail_item() else {
+            return;
+        };
+        if !self.controller.can_mark_consumed() {
+            return;
+        }
+        if !self.controller.begin_item_action(id) {
+            return;
+        }
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task: DetailTask = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::detail_mark_consumed(&service, id, &moment, now)
+                .map(|(snapshot, refresh)| (snapshot, refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((snapshot, refresh, generation)) => {
+                        this.controller
+                            .apply_detail_write_commit(generation, snapshot, refresh);
+                    }
+                    Err(error) => this.controller.report_detail_error(&error),
+                }
+                this.controller.finish_item_action(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Open the detail item's URL in the system browser or PDF viewer.
+    pub(crate) fn detail_open_external(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.controller.detail_url().map(str::to_owned) else {
+            return;
+        };
+        match std::process::Command::new("open").arg(&url).spawn() {
+            Ok(_) => self.controller.clear_error(),
+            Err(error) => self
+                .controller
+                .report_message_error(format!("Could not open externally: {error}")),
+        }
+        cx.notify();
     }
 
     /// Debounce palette typing and run the newest query off the render thread.
@@ -1313,8 +1552,11 @@ impl Shell {
     pub(crate) fn search_activate_async(&mut self, cx: &mut Context<Self>) {
         match self.controller.prepare_search_activation() {
             None => {}
-            Some(SearchActivation::Detail(_)) => {
+            Some(SearchActivation::Detail(id)) => {
+                self.controller.dismiss_search();
                 self.restore_for = None;
+                self.open_detail_async(id, cx);
+                return;
             }
             Some(SearchActivation::Reader(id)) => {
                 if !self.controller.begin_item_action(id) {
@@ -1450,6 +1692,9 @@ impl Shell {
                             .controller
                             .apply_complete_commit(generation, refresh, old_index)
                         {
+                            if view == View::Detail {
+                                this.controller.close_detail();
+                            }
                             this.restore_for = None;
                         }
                     }
@@ -1812,7 +2057,14 @@ impl Shell {
             shift: event.keystroke.modifiers.shift,
         };
         if modifiers.command && key.eq_ignore_ascii_case("v") {
-            self.paste_url(window, cx);
+            if self.controller.detail_active().is_some() {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.controller.append_detail_text(&text);
+                }
+                cx.notify();
+            } else {
+                self.paste_url(window, cx);
+            }
             return;
         }
         let editing = self.controller.url_editing();
@@ -1849,6 +2101,13 @@ impl Shell {
             KeyAction::SearchPalette => self.schedule_search(cx),
             KeyAction::SearchActivate => self.search_activate_async(cx),
             KeyAction::SearchComplete => self.search_complete_async(cx),
+            KeyAction::ReaderFontSmaller
+            | KeyAction::ReaderFontLarger
+            | KeyAction::ReaderWidthNarrower
+            | KeyAction::ReaderWidthWider => self.persist_reader_settings(cx),
+            KeyAction::OpenDetailExternal => self.detail_open_external(cx),
+            KeyAction::MarkDetailConsumed => self.detail_mark_consumed_async(cx),
+            KeyAction::SaveDetailField => self.detail_save_async(cx),
         }
     }
 
@@ -2147,7 +2406,7 @@ impl Render for Shell {
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
             View::Review => review_view::render(self, cx),
-            View::Detail => detail_placeholder(self, cx),
+            View::Detail => detail_view::render(self, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
@@ -2176,35 +2435,6 @@ impl Render for Shell {
         }
         root
     }
-}
-
-/// A Task 4 placeholder for the non-article detail route.
-#[cfg(target_os = "macos")]
-fn detail_placeholder(shell: &Shell, _cx: &Context<Shell>) -> AnyElement {
-    let item = shell
-        .controller
-        .detail_item()
-        .map_or_else(|| "No item selected".to_owned(), |id| id.to_string());
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_6()
-        .flex_1()
-        .child(div().text_lg().child("Detail"))
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(0x9a_9a9a))
-                .child(format!("{item} · the detail screen lands in Task 4.")),
-        )
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(0x8a_8a8a))
-                .child("Esc returns to the bench."),
-        )
-        .into_any_element()
 }
 
 #[cfg(target_os = "macos")]

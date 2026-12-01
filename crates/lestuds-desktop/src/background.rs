@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
-use crate::service::{DesktopError, DesktopService, ReaderSnapshot, SearchRow};
+use crate::service::{DesktopError, DesktopService, DetailSnapshot, ReaderSnapshot, SearchRow};
 use crate::settings::SettingsService;
 
 /// Read the bench, inbox and sections used by a session.
@@ -278,6 +278,85 @@ pub fn open(
     let snapshot = service.open_article(id, now)?;
     let refresh = collect(service, moment, now)?;
     Ok((snapshot, refresh))
+}
+
+/// Load one non-article item and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a detail or read error.
+pub fn detail(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    let snapshot = service.detail(id)?;
+    Ok((snapshot, collect(service, moment, now)?))
+}
+
+/// Save one detail field and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_position_hint(
+    service: &DesktopService,
+    id: ItemId,
+    hint: Option<&str>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_position_hint(id, hint, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Save a book's page and total and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_pages(
+    service: &DesktopService,
+    id: ItemId,
+    page: u32,
+    total_pages: u32,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_pages(id, page, total_pages, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Save project notes and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_notes(
+    service: &DesktopService,
+    id: ItemId,
+    notes: Option<&str>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_detail_notes(id, notes, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Mark a video or paper watched/read and return the refreshed item.
+///
+/// # Errors
+///
+/// Returns the progress or read error.
+pub fn detail_mark_consumed(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.mark_consumed(id, now)?;
+    detail(service, id, moment, now)
 }
 
 /// Save an optional final progress write and mark an item complete.

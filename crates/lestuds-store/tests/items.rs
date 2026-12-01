@@ -1784,3 +1784,250 @@ fn set_pages_keeps_a_newer_updated_at() {
     assert_eq!(read_item(&store, book.id).updated_at, later);
     assert_eq!(read_item(&store, book.id).progress, 0.1);
 }
+
+#[test]
+fn set_position_hint_writes_only_the_hint_and_clears_it() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let added = ts(1_700_000_000);
+    let saved_at = ts(1_700_000_600);
+
+    let mut video = make_item(ItemId::new(), added);
+    video.medium = Medium::Video;
+    video.section_id = Some(sec);
+    video.state = ItemState::Queued;
+    video.title = "A Talk".to_string();
+    video.est_minutes = Some(45);
+    video.priority = 2.5;
+    video.progress = 0.25;
+    video.notes = Some("keep this note".to_string());
+    store.insert_item(&video).expect("insert");
+
+    let saved = store
+        .set_position_hint(video.id, Some("12:30"), saved_at)
+        .expect("set hint");
+    assert_eq!(saved.position_hint.as_deref(), Some("12:30"));
+    assert_eq!(saved.updated_at, saved_at);
+    assert_eq!(saved.progress, 0.25);
+    assert_eq!(saved.title, "A Talk");
+    assert_eq!(saved.est_minutes, Some(45));
+    assert_eq!(saved.priority, 2.5);
+    assert_eq!(saved.notes.as_deref(), Some("keep this note"));
+
+    // Whitespace normalizes to clearing the column.
+    let cleared = store
+        .set_position_hint(video.id, Some("   "), ts(1_700_000_900))
+        .expect("clear hint");
+    assert_eq!(cleared.position_hint, None);
+
+    let cleared = store
+        .set_position_hint(video.id, None, ts(1_700_001_000))
+        .expect("clear hint explicitly");
+    assert_eq!(cleared.position_hint, None);
+}
+
+#[test]
+fn set_position_hint_bounds_size_and_rejects_control_text() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let video = make_item(ItemId::new(), base);
+    store.insert_item(&video).expect("insert");
+
+    let too_long = "x".repeat(300);
+    let err = store
+        .set_position_hint(video.id, Some(&too_long), base)
+        .expect_err("oversized hint");
+    assert!(matches!(err, StoreError::InvalidPositionHint));
+
+    for bad in ["line\nbreak", "tab\tstop", "nul\0byte"] {
+        let err = store
+            .set_position_hint(video.id, Some(bad), base)
+            .expect_err("control character");
+        assert!(matches!(err, StoreError::InvalidPositionHint));
+    }
+    assert_eq!(read_item(&store, video.id).position_hint, None);
+
+    let err = store
+        .set_position_hint(ItemId::new(), Some("p. 1"), base)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn set_position_hint_allows_live_states_and_rejects_done_and_archived() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+
+    for state in [ItemState::Inbox, ItemState::Queued, ItemState::Reading] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        if state != ItemState::Inbox {
+            video.section_id = Some(sec);
+        }
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        store
+            .set_position_hint(video.id, Some("p. 2"), base)
+            .expect("live state");
+        assert_eq!(
+            read_item(&store, video.id).position_hint.as_deref(),
+            Some("p. 2")
+        );
+    }
+
+    for state in [ItemState::Done, ItemState::Archived] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        video.section_id = Some(sec);
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        let err = store
+            .set_position_hint(video.id, Some("p. 3"), base)
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::PositionHintNotAllowed(actual) if actual == state));
+        assert_eq!(read_item(&store, video.id).position_hint, None);
+    }
+}
+
+#[test]
+fn set_position_hint_keeps_a_newer_updated_at() {
+    let (_dir, store) = migrated_store();
+    let added = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut paper = make_item(ItemId::new(), added);
+    paper.medium = Medium::Paper;
+    paper.updated_at = later;
+    store.insert_item(&paper).expect("insert");
+
+    store
+        .set_position_hint(paper.id, Some("§3"), added)
+        .expect("set hint");
+    assert_eq!(read_item(&store, paper.id).updated_at, later);
+    assert_eq!(
+        read_item(&store, paper.id).position_hint.as_deref(),
+        Some("§3")
+    );
+}
+
+#[test]
+fn set_notes_normalizes_blank_text_and_preserves_other_columns() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Build", 0);
+    let added = ts(1_700_000_000);
+    let mut project = make_item(ItemId::new(), added);
+    project.medium = Medium::Project;
+    project.section_id = Some(sec);
+    project.state = ItemState::Queued;
+    project.title = "Ship It".to_string();
+    project.priority = 3.5;
+    project.progress = 0.25;
+    store.insert_item(&project).expect("insert");
+
+    let saved = store
+        .set_notes(project.id, Some("plan\nsecond line"), ts(1_700_000_600))
+        .expect("set notes");
+    assert_eq!(saved.notes.as_deref(), Some("plan\nsecond line"));
+    assert_eq!(saved.updated_at, ts(1_700_000_600));
+    assert_eq!(saved.title, "Ship It");
+    assert_eq!(saved.priority, 3.5);
+    assert_eq!(saved.progress, 0.25);
+
+    for blank in [Some(""), Some("  \n\t "), None] {
+        store
+            .set_notes(project.id, Some("again"), ts(1_700_000_700))
+            .expect("refill");
+        let cleared = store
+            .set_notes(project.id, blank, ts(1_700_000_800))
+            .expect("clear");
+        assert_eq!(cleared.notes, None, "{blank:?} must store NULL");
+        assert_eq!(read_item(&store, project.id).notes, None);
+    }
+
+    let err = store
+        .set_notes(ItemId::new(), Some("x"), added)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn set_notes_refuses_done_and_archived_inside_the_write() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Build", 0);
+    let base = ts(1_700_000_000);
+    for state in [ItemState::Done, ItemState::Archived] {
+        let mut project = make_item(ItemId::new(), base);
+        project.medium = Medium::Project;
+        project.section_id = Some(sec);
+        project.state = state;
+        project.notes = Some("keep".to_string());
+        store.insert_item(&project).expect("insert");
+        let err = store
+            .set_notes(project.id, Some("late"), base)
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::NotesNotAllowed(actual) if actual == state));
+        assert_eq!(read_item(&store, project.id).notes.as_deref(), Some("keep"));
+    }
+}
+
+#[test]
+fn mark_consumed_opens_a_queued_item_and_completes_progress_in_one_write() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+    let at = ts(1_700_000_600);
+
+    let mut queued = make_item(ItemId::new(), base);
+    queued.medium = Medium::Video;
+    queued.section_id = Some(sec);
+    queued.state = ItemState::Queued;
+    store.insert_item(&queued).expect("insert");
+    let item = store.mark_consumed(queued.id, at).expect("queued");
+    assert_eq!(item.state, ItemState::Reading);
+    assert_eq!(item.progress, 1.0);
+    assert_eq!(item.last_opened_at, Some(at));
+    assert_eq!(item.started_at, Some(at));
+
+    // Already reading: only progress changes.
+    let again = store
+        .mark_consumed(queued.id, ts(1_700_000_900))
+        .expect("reading");
+    assert_eq!(again.state, ItemState::Reading);
+    assert_eq!(again.progress, 1.0);
+    assert_eq!(again.started_at, Some(at));
+}
+
+#[test]
+fn mark_consumed_rejects_other_states_without_writing_anything() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Watch", 0);
+    let base = ts(1_700_000_000);
+    for state in [ItemState::Inbox, ItemState::Done, ItemState::Archived] {
+        let mut video = make_item(ItemId::new(), base);
+        video.medium = Medium::Video;
+        if state != ItemState::Inbox {
+            video.section_id = Some(sec);
+        }
+        video.state = state;
+        store.insert_item(&video).expect("insert");
+        let err = store
+            .mark_consumed(video.id, ts(1_700_000_600))
+            .expect_err("closed state");
+        assert!(matches!(err, StoreError::ProgressNotAllowed(actual) if actual == state));
+        let after = read_item(&store, video.id);
+        assert_eq!(after.state, state);
+        assert_eq!(after.progress, 0.0);
+        assert_eq!(after.last_opened_at, None);
+    }
+    let err = store
+        .mark_consumed(ItemId::new(), base)
+        .expect_err("missing item");
+    assert!(matches!(err, StoreError::NotFound));
+}

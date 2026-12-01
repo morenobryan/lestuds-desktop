@@ -11,6 +11,7 @@ use lestuds_desktop::settings::{
     command_kind_label, offline_settings_warning, port_note, remove_origin_help,
     rotate_confirmation, CommandField, PortNote, SectionCommandRow,
 };
+use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 use lestuds_store::RunKind;
 
 use crate::{action_button, Shell};
@@ -351,6 +352,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child("Auto-file sends captures to the last used lane; with it off they land in the inbox."),
                 ),
         )
+        .child(reader_card(shell, cx))
+        .child(section_focus_card(shell, cx))
         .child(backup_card(shell, cx));
 
     let commands = &ui.section_commands;
@@ -572,6 +575,166 @@ fn command_editor_row(
             ))
         });
     editor.into_any_element()
+}
+
+fn reader_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let mut sizes = div().flex().flex_row().items_center().gap_2();
+    for size in ReaderFontSize::ALL {
+        let selected = shell.controller.reader_font_size() == size;
+        sizes = sizes.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(action_button(
+                    size.label(),
+                    format!("reader-font-{}", size.label()),
+                    cx,
+                    move |this, cx| {
+                        this.settings_set_reader_font(size, cx);
+                    },
+                ))
+                // Always reserve the marker row so selected and unselected cells align.
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if selected {
+                            rgb(0x9f_c97a)
+                        } else {
+                            rgb(0x20_2020)
+                        })
+                        .child("●"),
+                ),
+        );
+    }
+    let mut widths = div().flex().flex_row().items_center().gap_2();
+    for width in ReaderLineWidth::ALL {
+        let selected = shell.controller.reader_line_width() == width;
+        widths = widths.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(action_button(
+                    width.label(),
+                    format!("reader-width-{}", width.label()),
+                    cx,
+                    move |this, cx| {
+                        this.settings_set_reader_width(width, cx);
+                    },
+                ))
+                // Always reserve the marker row so selected and unselected cells align.
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if selected {
+                            rgb(0x9f_c97a)
+                        } else {
+                            rgb(0x20_2020)
+                        })
+                        .child("●"),
+                ),
+        );
+    }
+    card("Reader")
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x8a_8a8a))
+                .child("Typography applies immediately and is kept across items and restarts."),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child("Text size"),
+                )
+                .child(sizes),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child("Line width"),
+                )
+                .child(widths),
+        )
+        .into_any_element()
+}
+
+fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let mut rows = div().flex().flex_col().gap_2();
+    if shell.controller.sections().is_empty() {
+        rows = rows.child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x9a_9a9a))
+                .child("No sections yet."),
+        );
+    }
+    for section in shell.controller.sections() {
+        let section_id = section.id;
+        let focused = section.is_focus;
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(0x1d_1d1d))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0xee_eeee))
+                                .child(section.name.clone()),
+                        )
+                        .when(focused, |label| {
+                            label.child(div().text_sm().text_color(rgb(0x9f_c97a)).child("★ focus"))
+                        }),
+                )
+                .child(action_button(
+                    if focused { "Clear focus" } else { "Focus" },
+                    format!("focus-{section_id}"),
+                    cx,
+                    move |this, cx| {
+                        this.settings_toggle_section_focus(section_id, cx);
+                    },
+                )),
+        );
+    }
+    card("Section focus")
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x8a_8a8a))
+                .child("Exactly one lane can be the focus; clicking the active star clears it."),
+        )
+        .child(rows)
+        .into_any_element()
 }
 
 fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {

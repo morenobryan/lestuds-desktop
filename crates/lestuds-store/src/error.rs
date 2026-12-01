@@ -120,6 +120,18 @@ pub enum StoreError {
     #[error("cannot set pages for an item in the {0:?} state")]
     PagesNotAllowed(ItemState),
 
+    /// A manual position hint was empty, oversized, or contained control text.
+    #[error("invalid position hint")]
+    InvalidPositionHint,
+
+    /// A position hint cannot be written in the item's current state.
+    #[error("cannot set a position hint for an item in the {0:?} state")]
+    PositionHintNotAllowed(ItemState),
+
+    /// Project notes cannot be written in the item's current state.
+    #[error("cannot set notes for an item in the {0:?} state")]
+    NotesNotAllowed(ItemState),
+
     /// The item cannot be reordered in its current state.
     #[error("cannot reorder an item in the {0:?} state")]
     ReorderNotAllowed(ItemState),

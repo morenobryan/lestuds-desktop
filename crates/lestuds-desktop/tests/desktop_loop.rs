@@ -24,11 +24,11 @@ use lestuds_core::{
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
     background, focus_toggle_target, medium_label, Controller, DesktopError, DesktopService,
-    FocusChange, KeyAction, KeyModifiers, Refresh, SearchPalettePhase, View, SEARCH_PALETTE_HINTS,
-    SNOOZE_WINDOW,
+    DetailField, FocusChange, KeyAction, KeyModifiers, Refresh, SearchPalettePhase, View,
+    SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
-use lestuds_store::config::{init, Config};
+use lestuds_store::config::{init, Config, ReaderFontSize, ReaderLineWidth};
 use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome, Store, StoreError};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
@@ -4050,6 +4050,742 @@ fn attach_settings(controller: &mut Controller, home: &std::path::Path) -> Arc<R
     config
 }
 
+#[test]
+fn reader_typography_applies_immediately_and_survives_item_switches() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = article_queued_item("First", &lane, 5, 1.0, now);
+    let second = article_queued_item("Second", &lane, 5, 2.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Medium);
+
+    controller.select_bench(first.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(
+        press(&mut controller, "-", false),
+        KeyAction::ReaderFontSmaller
+    );
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Small);
+    assert_eq!(
+        press(&mut controller, "=", false),
+        KeyAction::ReaderFontLarger
+    );
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
+    assert_eq!(
+        press(&mut controller, "+", false),
+        KeyAction::ReaderFontLarger
+    );
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Large);
+    assert_eq!(
+        press(&mut controller, "[", false),
+        KeyAction::ReaderWidthNarrower
+    );
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Narrow);
+    assert_eq!(
+        press(&mut controller, "]", false),
+        KeyAction::ReaderWidthWider
+    );
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Medium);
+    assert_eq!(
+        press(&mut controller, "]", false),
+        KeyAction::ReaderWidthWider
+    );
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Wide);
+
+    controller.close_reader(now + Duration::seconds(1)).unwrap();
+    controller.select_bench(second.id);
+    controller
+        .open_selected(now + Duration::seconds(2))
+        .unwrap();
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Large);
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Wide);
+
+    controller.set_reader_font_size(ReaderFontSize::Small);
+    controller.set_reader_line_width(ReaderLineWidth::Narrow);
+    controller.close_reader(now + Duration::seconds(3)).unwrap();
+    controller.select_bench(first.id);
+    controller
+        .open_selected(now + Duration::seconds(4))
+        .unwrap();
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Small);
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Narrow);
+}
+
+#[test]
+fn open_routes_articles_to_the_reader_and_other_media_to_detail() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let article = article_queued_item("Article", &lane, 5, 1.0, now);
+    let book = queued_medium_item("Book", Medium::Book, None, &lane, 240, 2.0, now);
+    store.insert_item(&article).unwrap();
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(article.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+    assert!(controller.detail().is_none());
+
+    controller.close_reader(now + Duration::seconds(1)).unwrap();
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(book.id);
+    controller
+        .open_selected(now + Duration::seconds(2))
+        .unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+    let detail = controller.detail().expect("book detail");
+    assert_eq!(detail.item.id, book.id);
+    assert_eq!(detail.section_name.as_deref(), Some("Study"));
+    assert_eq!(detail.item.est_minutes, Some(240));
+    assert_eq!(detail.item.state, ItemState::Queued);
+    assert!((detail.item.priority - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn detail_routes_from_the_live_selection_not_a_stale_id() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_medium_item("First Book", Medium::Book, None, &lane, 240, 1.0, now);
+    let second = queued_medium_item("Second Book", Medium::Book, None, &lane, 240, 2.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(first.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.detail_item(), Some(first.id));
+
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(controller.view(), View::Bench);
+    assert_eq!(controller.detail_item(), None);
+
+    controller.select_bench(second.id);
+    controller
+        .open_selected(now + Duration::seconds(1))
+        .unwrap();
+    assert_eq!(controller.detail_item(), Some(second.id));
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.title.clone()),
+        Some("Second Book".to_owned())
+    );
+}
+
+#[test]
+fn video_detail_opens_external_marks_watched_and_saves_a_hint() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Watch", 0);
+    store.insert_section(&lane).unwrap();
+    let video = queued_medium_item(
+        "A Talk",
+        Medium::Video,
+        Some("https://example.test/talk"),
+        &lane,
+        45,
+        1.0,
+        now,
+    );
+    store.insert_item(&video).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(video.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_url(), Some("https://example.test/talk"));
+    assert_eq!(
+        press(&mut controller, "o", false),
+        KeyAction::OpenDetailExternal
+    );
+
+    assert_eq!(
+        press(&mut controller, "w", false),
+        KeyAction::MarkDetailConsumed
+    );
+    controller
+        .detail_mark_consumed(now + Duration::seconds(1))
+        .unwrap();
+    let consumed = store.get_item(video.id).unwrap().expect("video");
+    assert_eq!(consumed.state, ItemState::Reading);
+    assert!((consumed.progress - 1.0).abs() < 1e-9);
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.progress),
+        Some(1.0)
+    );
+
+    assert_eq!(press(&mut controller, "h", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::PositionHint));
+    for key in ["1", "2", ":", "3", "0"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::None);
+    }
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SaveDetailField
+    );
+    controller
+        .detail_save_active(now + Duration::seconds(2))
+        .unwrap();
+    let hinted = store.get_item(video.id).unwrap().expect("video");
+    assert_eq!(hinted.position_hint.as_deref(), Some("12:30"));
+    assert_eq!(
+        controller
+            .detail()
+            .map(|detail| detail.position_input.clone()),
+        Some("12:30".to_owned())
+    );
+
+    // The hint survives a fresh route through the live selection.
+    controller.close_detail();
+    controller
+        .open_selected(now + Duration::seconds(3))
+        .unwrap();
+    assert_eq!(
+        controller
+            .detail()
+            .map(|detail| detail.position_input.clone()),
+        Some("12:30".to_owned())
+    );
+}
+
+#[test]
+fn book_detail_saves_page_progress_and_rejects_invalid_bounds() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Read", 0);
+    store.insert_section(&lane).unwrap();
+    let book = queued_medium_item("A Book", Medium::Book, None, &lane, 600, 1.0, now);
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(book.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::Page));
+    for key in ["1", "5", "0"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::None);
+    }
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), None);
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    // A cancelled edit restarts from the committed (empty) value.
+    assert_eq!(
+        controller.detail().map(|detail| detail.page_input.clone()),
+        Some(String::new())
+    );
+    for key in ["1", "5", "0"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::None);
+    }
+    controller.detail_begin_edit(DetailField::TotalPages);
+    for key in ["3", "0", "0"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::None);
+    }
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SaveDetailField
+    );
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+
+    let saved = store.get_item(book.id).unwrap().expect("book");
+    assert_eq!(saved.total_pages, Some(300));
+    assert!((saved.progress - 0.5).abs() < 1e-9);
+    assert_eq!(saved.position_hint.as_deref(), Some("p. 150 / 300"));
+    let detail = controller.detail().expect("book detail");
+    assert_eq!(detail.item.total_pages, Some(300));
+    assert!((detail.item.progress - 0.5).abs() < 1e-9);
+
+    // A page beyond the total is rejected before any write.
+    controller.detail_begin_edit(DetailField::Page);
+    controller.detail_mut().unwrap().page_input = "400".to_owned();
+    controller
+        .detail_save_active(now + Duration::seconds(2))
+        .unwrap();
+    assert!(controller.detail().unwrap().error.is_some());
+    let unchanged = store.get_item(book.id).unwrap().expect("book");
+    assert_eq!(unchanged.total_pages, Some(300));
+    assert!((unchanged.progress - 0.5).abs() < 1e-9);
+    assert_eq!(controller.detail_active(), Some(DetailField::Page));
+}
+
+#[test]
+fn project_detail_saves_notes_and_completes_back_to_the_bench() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Build", 0);
+    store.insert_section(&lane).unwrap();
+    let project = queued_medium_item("Ship It", Medium::Project, None, &lane, 30, 1.0, now);
+    store.insert_item(&project).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(project.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(press(&mut controller, "n", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::Notes));
+    for key in ["S", "h", "i", "p", " ", "v", "1"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::None);
+    }
+    // While a field owns the keyboard, `x` is text, not a completion.
+    assert_eq!(press(&mut controller, "x", false), KeyAction::None);
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SaveDetailField
+    );
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+    assert!(controller.error().is_none());
+    let saved = store.get_item(project.id).unwrap().expect("project");
+    assert_eq!(saved.notes.as_deref(), Some("Ship v1x"));
+
+    // A fresh controller reloads the note into the detail inputs.
+    let mut reopened = Controller::open(&home).unwrap();
+    reopened.set_minutes(None);
+    refresh_moment(&mut reopened, now);
+    reopened.select_bench(project.id);
+    reopened.open_selected(now + Duration::seconds(2)).unwrap();
+    assert_eq!(
+        reopened.detail().map(|detail| detail.notes_input.clone()),
+        Some("Ship v1x".to_owned())
+    );
+
+    assert_eq!(
+        press(&mut reopened, "x", false),
+        KeyAction::CompleteSelected
+    );
+    reopened
+        .complete_selected(now + Duration::seconds(3))
+        .unwrap();
+    assert_eq!(reopened.view(), View::Bench);
+    assert!(reopened.detail_item().is_none());
+    assert_eq!(
+        store.get_item(project.id).unwrap().expect("project").state,
+        ItemState::Done
+    );
+}
+
+#[test]
+fn detail_writes_refuse_done_and_archived_items() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Build", 0);
+    store.insert_section(&lane).unwrap();
+    let mut done = queued_medium_item("Done Project", Medium::Project, None, &lane, 30, 1.0, now);
+    done.state = ItemState::Done;
+    let mut archived = queued_medium_item("Archived Book", Medium::Book, None, &lane, 60, 2.0, now);
+    archived.state = ItemState::Archived;
+    archived.notes = Some("keep".to_owned());
+    store.insert_item(&done).unwrap();
+    store.insert_item(&archived).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_detail(done.id, now).unwrap();
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.state),
+        Some(ItemState::Done)
+    );
+    controller.detail_begin_edit(DetailField::Notes);
+    controller.detail_mut().unwrap().notes_input = "late note".to_owned();
+    let error = controller
+        .detail_save_active(now + Duration::seconds(1))
+        .expect_err("done notes are refused");
+    assert!(matches!(
+        error,
+        DesktopError::DetailWriteNotAllowed(ItemState::Done)
+    ));
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.state),
+        Some(ItemState::Done)
+    );
+    assert_eq!(store.get_item(done.id).unwrap().expect("done").notes, None);
+
+    // Archived items are inspectable but every detail write is refused.
+    controller.open_detail(archived.id, now).unwrap();
+    controller.detail_begin_edit(DetailField::Page);
+    controller.detail_mut().unwrap().page_input = "1".to_owned();
+    controller.detail_mut().unwrap().total_input = "10".to_owned();
+    let error = controller
+        .detail_save_active(now + Duration::seconds(2))
+        .expect_err("archived pages are refused");
+    assert!(matches!(
+        error,
+        DesktopError::Store(StoreError::PagesNotAllowed(ItemState::Archived))
+    ));
+    let item = store.get_item(archived.id).unwrap().expect("archived");
+    assert_eq!(item.total_pages, None);
+    assert_eq!(item.notes.as_deref(), Some("keep"));
+}
+
+#[test]
+fn settings_focus_star_sets_and_clears_the_single_focus() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first = section("Study", 0);
+    let second = section("Read", 1);
+    store.insert_section(&first).unwrap();
+    store.insert_section(&second).unwrap();
+    let item = queued_item("Work", &first, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    assert!(controller.focus_section().is_none());
+    controller.toggle_section_focus(first.id, now).unwrap();
+    assert_eq!(
+        controller.focus_section().map(|section| section.id),
+        Some(first.id)
+    );
+    assert_eq!(
+        controller
+            .sections()
+            .iter()
+            .filter(|section| section.is_focus)
+            .count(),
+        1
+    );
+
+    controller.toggle_section_focus(second.id, now).unwrap();
+    assert_eq!(
+        controller.focus_section().map(|section| section.id),
+        Some(second.id)
+    );
+    assert_eq!(
+        controller
+            .sections()
+            .iter()
+            .filter(|section| section.is_focus)
+            .count(),
+        1
+    );
+
+    controller.toggle_section_focus(second.id, now).unwrap();
+    assert!(controller.focus_section().is_none());
+    assert!(controller
+        .sections()
+        .iter()
+        .all(|section| !section.is_focus));
+}
+
+fn detail_book_controller(
+    now: OffsetDateTime,
+) -> (tempfile::TempDir, Store, Controller, Item, Item) {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Read", 0);
+    store.insert_section(&lane).unwrap();
+    let book = queued_medium_item("A Book", Medium::Book, None, &lane, 600, 1.0, now);
+    let other = queued_medium_item("Other Book", Medium::Book, None, &lane, 300, 2.0, now);
+    store.insert_item(&book).unwrap();
+    store.insert_item(&other).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    (dir, store, controller, book, other)
+}
+
+#[test]
+fn mark_consumed_is_inert_for_books_and_projects() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Mixed", 0);
+    store.insert_section(&lane).unwrap();
+    let book = queued_medium_item("A Book", Medium::Book, None, &lane, 240, 1.0, now);
+    let project = queued_medium_item("A Project", Medium::Project, None, &lane, 30, 2.0, now);
+    store.insert_item(&book).unwrap();
+    store.insert_item(&project).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(None);
+    controller.set_place(Place::Phone);
+    refresh_moment(&mut controller, now);
+    for id in [book.id, project.id] {
+        controller.open_detail(id, now).unwrap();
+        // The key arm never asks the shell to write for these media.
+        assert_eq!(press(&mut controller, "w", false), KeyAction::None);
+        controller
+            .detail_mark_consumed(now + Duration::seconds(1))
+            .unwrap();
+        let after = store.get_item(id).unwrap().expect("item");
+        assert_eq!(after.state, ItemState::Queued);
+        assert!(after.progress.abs() < 1e-9);
+        assert_eq!(after.last_opened_at, None);
+    }
+}
+
+#[test]
+fn the_service_refuses_mark_consumed_for_non_video_paper_media() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Mixed", 0);
+    store.insert_section(&lane).unwrap();
+    let book = queued_medium_item("A Book", Medium::Book, None, &lane, 240, 1.0, now);
+    let article = article_queued_item("An Article", &lane, 5, 2.0, now);
+    let video = queued_medium_item(
+        "A Talk",
+        Medium::Video,
+        Some("https://example.test/talk"),
+        &lane,
+        30,
+        3.0,
+        now,
+    );
+    for item in [&book, &article, &video] {
+        store.insert_item(item).unwrap();
+    }
+    let service = DesktopService::open(&home).unwrap();
+    for id in [book.id, article.id] {
+        let error = service.mark_consumed(id, now).expect_err("wrong medium");
+        assert!(matches!(error, DesktopError::DetailActionNotAllowed(_)));
+        assert_eq!(
+            store.get_item(id).unwrap().expect("item").state,
+            ItemState::Queued
+        );
+    }
+    service.mark_consumed(video.id, now).unwrap();
+    let consumed = store.get_item(video.id).unwrap().expect("video");
+    assert_eq!(consumed.state, ItemState::Reading);
+    assert!((consumed.progress - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_detail_write_commit_after_leaving_detail_never_reenters_it() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, book, _other) = detail_book_controller(now);
+    controller.open_detail(book.id, now).unwrap();
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(controller.home()).unwrap();
+    let (snapshot, refresh) = background::detail_set_pages(
+        &service,
+        book.id,
+        10,
+        100,
+        &controller.moment(),
+        now + Duration::seconds(1),
+    )
+    .unwrap();
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(controller.view(), View::Bench);
+    assert!(!controller.apply_detail_write_commit(ticket, snapshot, refresh));
+    assert_eq!(controller.view(), View::Bench);
+    assert!(controller.detail().is_none());
+    // The write itself did land.
+    assert_eq!(
+        store.get_item(book.id).unwrap().expect("book").total_pages,
+        Some(100)
+    );
+}
+
+#[test]
+fn a_detail_load_commit_after_switching_screens_is_dropped() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, _store, mut controller, book, _other) = detail_book_controller(now);
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(controller.home()).unwrap();
+    let (snapshot, refresh) =
+        background::detail(&service, book.id, &controller.moment(), now).unwrap();
+    controller.set_view(View::Inbox);
+    assert!(!controller.apply_detail_commit(ticket, snapshot, refresh));
+    assert_eq!(controller.view(), View::Inbox);
+    assert!(controller.detail().is_none());
+}
+
+#[test]
+fn closing_detail_with_the_back_action_invalidates_an_in_flight_load() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, _store, mut controller, book, _other) = detail_book_controller(now);
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(controller.home()).unwrap();
+    let (snapshot, refresh) =
+        background::detail(&service, book.id, &controller.moment(), now).unwrap();
+    controller.close_detail();
+    assert!(!controller.apply_detail_commit(ticket, snapshot, refresh));
+    assert_eq!(controller.view(), View::Bench);
+    assert!(controller.detail().is_none());
+}
+
+#[test]
+fn a_write_for_item_a_cannot_touch_item_b_detail() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, _store, mut controller, book, other) = detail_book_controller(now);
+    controller.open_detail(book.id, now).unwrap();
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(controller.home()).unwrap();
+    let (snapshot, refresh) = background::detail_set_pages(
+        &service,
+        book.id,
+        10,
+        100,
+        &controller.moment(),
+        now + Duration::seconds(1),
+    )
+    .unwrap();
+    controller
+        .open_detail(other.id, now + Duration::seconds(2))
+        .unwrap();
+    assert!(!controller.apply_detail_write_commit(ticket, snapshot, refresh));
+    assert_eq!(controller.detail_item(), Some(other.id));
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.total_pages),
+        Some(None)
+    );
+}
+
+#[test]
+fn pasted_text_goes_to_the_active_detail_field_without_newlines() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, _store, mut controller, book, _other) = detail_book_controller(now);
+    controller.open_detail(book.id, now).unwrap();
+    // Nothing is active: the paste is not consumed and nothing is edited.
+    assert!(!controller.append_detail_text("123"));
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    assert!(controller.append_detail_text("1\n2\r\n3"));
+    assert_eq!(
+        controller.detail().map(|detail| detail.page_input.clone()),
+        Some("123".to_owned())
+    );
+    assert!(controller.url_input().is_empty());
+    assert!(!controller.url_editing());
+}
+
+#[test]
+fn a_rejected_page_edit_restarts_from_the_committed_values() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, store, mut controller, book, _other) = detail_book_controller(now);
+    controller.open_detail(book.id, now).unwrap();
+    store.set_pages(book.id, 40, 200, now).unwrap();
+    controller
+        .open_detail(book.id, now + Duration::seconds(1))
+        .unwrap();
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    controller.detail_mut().unwrap().page_input = "999".to_owned();
+    controller.detail_mut().unwrap().total_input = "5".to_owned();
+    controller
+        .detail_save_active(now + Duration::seconds(2))
+        .unwrap();
+    assert!(controller.detail().unwrap().error.is_some());
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    let detail = controller.detail().expect("detail");
+    assert_eq!(detail.page_input, "40");
+    assert_eq!(detail.total_input, "200");
+}
+
+#[test]
+fn blank_project_notes_are_stored_as_null() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Build", 0);
+    store.insert_section(&lane).unwrap();
+    let mut project = queued_medium_item("Ship It", Medium::Project, None, &lane, 30, 1.0, now);
+    project.notes = Some("old".to_owned());
+    store.insert_item(&project).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_detail(project.id, now).unwrap();
+    assert_eq!(press(&mut controller, "n", false), KeyAction::None);
+    controller.detail_mut().unwrap().notes_input = "  \n ".to_owned();
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+    assert_eq!(store.get_item(project.id).unwrap().expect("p").notes, None);
+    assert_eq!(
+        controller.detail().map(|detail| detail.item.notes.clone()),
+        Some(None)
+    );
+}
+
+#[test]
+fn reader_typography_persists_latest_wins_with_one_write_in_flight() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
+
+    controller.set_reader_font_size(ReaderFontSize::Large);
+    let first = controller.request_reader_persist().expect("first write");
+    assert_eq!(first.0, ReaderFontSize::Large);
+
+    // Two more quick steps queue behind the in-flight write.
+    controller.set_reader_font_size(ReaderFontSize::Small);
+    assert_eq!(controller.request_reader_persist(), None);
+    controller.set_reader_font_size(ReaderFontSize::Medium);
+    assert_eq!(controller.request_reader_persist(), None);
+
+    // A stale settings snapshot (the in-flight value) cannot clobber the live value.
+    assert!(!controller.sync_reader_settings(ReaderFontSize::Large, ReaderLineWidth::Medium));
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
+
+    // Completion promotes the newest value exactly once.
+    let next = controller.finish_reader_persist().expect("queued write");
+    assert_eq!(next.0, ReaderFontSize::Medium);
+    assert_eq!(controller.finish_reader_persist(), None);
+
+    // Idle again: a config snapshot is authoritative.
+    assert!(controller.sync_reader_settings(ReaderFontSize::Small, ReaderLineWidth::Wide));
+    assert_eq!(controller.reader_font_size(), ReaderFontSize::Small);
+    assert_eq!(controller.reader_line_width(), ReaderLineWidth::Wide);
+}
+
 fn section(name: &str, position: i32) -> Section {
     Section {
         id: SectionId::new(),
@@ -4058,6 +4794,31 @@ fn section(name: &str, position: i32) -> Section {
         position,
         is_focus: false,
     }
+}
+
+fn queued_medium_item(
+    title: &str,
+    medium: Medium,
+    url: Option<&str>,
+    section: &Section,
+    est_minutes: u32,
+    priority: f64,
+    at: OffsetDateTime,
+) -> Item {
+    let mut item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: url.map(str::to_owned),
+            title: title.to_owned(),
+            medium,
+            section_id: Some(section.id),
+            est_minutes: Some(est_minutes),
+        },
+        at,
+    )
+    .unwrap();
+    item.priority = priority;
+    item
 }
 
 fn queued_item(

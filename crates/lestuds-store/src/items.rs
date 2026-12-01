@@ -24,6 +24,12 @@ const DEFAULT_LIMIT: u32 = 100;
 /// Upper bound on a page size; anything larger is clamped down to this.
 const MAX_LIMIT: u32 = 500;
 
+/// Upper bound on a manual position hint, in Unicode scalar values.
+///
+/// Hints are short display strings ("12:30", "p. 42", "§3"), so a bounded
+/// column keeps detail-screen edits from becoming an unbounded note field.
+pub const MAX_POSITION_HINT_CHARS: usize = 200;
+
 /// The `items` columns, in the order [`item_from_row`] reads them.
 const ITEM_COLS: &str = "id, url, title, byline, site, medium, section_id, est_minutes, \
      total_minutes, state, priority, progress, position_hint, total_pages, snoozed_until, \
@@ -621,6 +627,97 @@ impl Store {
         set_pages_on(&tx, id, page, total_pages, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Set or clear a video's or paper's manual position hint.
+    ///
+    /// This is the non-book path: books derive their hint from
+    /// [`Store::set_pages`]. A hint is trimmed; an empty or whitespace-only
+    /// value clears the column. A non-empty hint is limited to
+    /// [`MAX_POSITION_HINT_CHARS`] scalar values and may not contain control
+    /// characters. Only `position_hint` and `updated_at` are written, so edits
+    /// to every other column survive, and `updated_at` keeps whichever is
+    /// later.
+    ///
+    /// Inbox, queued and reading items may record a hint. Done items have
+    /// finished their consumption and archived items are hidden from every
+    /// view, so both are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidPositionHint`] for oversized or control
+    /// text, [`StoreError::PositionHintNotAllowed`] for done or archived items,
+    /// [`StoreError::NotFound`] if the item is missing, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_position_hint(
+        &self,
+        id: ItemId,
+        hint: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = set_position_hint_on(&tx, id, hint, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Set or clear an item's plain-text notes.
+    ///
+    /// An empty or whitespace-only value stores NULL; any other text is kept
+    /// exactly as given. The state check and the write share one immediate
+    /// transaction, so a concurrent completion cannot slip between them. Only
+    /// `notes` and `updated_at` are written (`updated_at` keeps whichever is
+    /// later). Done and archived items are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::NotesNotAllowed`] for done or archived items, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_notes(
+        &self,
+        id: ItemId,
+        notes: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = set_notes_on(&tx, id, notes, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// Mark a video or paper consumed: reading with full progress, atomically.
+    ///
+    /// A queued item takes the core open transition first; a reading item only
+    /// gains progress. The state check, the open and the progress write share
+    /// one immediate transaction, so a failure can never leave a reading item
+    /// without its progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::ProgressNotAllowed`] for inbox, done or archived items, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn mark_consumed(&self, id: ItemId, now: OffsetDateTime) -> Result<Item, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        match item.state {
+            ItemState::Queued => {
+                open_item_on(&tx, id, now)?;
+            }
+            ItemState::Reading => {}
+            state => return Err(StoreError::ProgressNotAllowed(state)),
+        }
+        set_progress_on(&tx, id, 1.0, now)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        tx.commit()?;
+        Ok(item)
     }
 
     /// Resolve a full UUID or an unambiguous UUID prefix to an item id.
@@ -1221,6 +1318,51 @@ fn set_pages_on(
         return Err(StoreError::NotFound);
     }
     Ok(())
+}
+
+/// Validate and write free-form notes on the caller's connection.
+fn set_notes_on(
+    conn: &Connection,
+    id: ItemId,
+    notes: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    let normalized = notes.filter(|text| !text.trim().is_empty());
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if matches!(item.state, ItemState::Done | ItemState::Archived) {
+        return Err(StoreError::NotesNotAllowed(item.state));
+    }
+    conn.execute(
+        "UPDATE items SET notes = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), normalized, ts_to_text(now)],
+    )?;
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
+/// Validate and write one manual position hint on the caller's connection.
+fn set_position_hint_on(
+    conn: &Connection,
+    id: ItemId,
+    hint: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    let normalized = hint.map(str::trim).filter(|hint| !hint.is_empty());
+    if let Some(hint) = normalized {
+        if hint.chars().count() > MAX_POSITION_HINT_CHARS || hint.chars().any(char::is_control) {
+            return Err(StoreError::InvalidPositionHint);
+        }
+    }
+
+    let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    if matches!(item.state, ItemState::Done | ItemState::Archived) {
+        return Err(StoreError::PositionHintNotAllowed(item.state));
+    }
+
+    conn.execute(
+        "UPDATE items SET position_hint = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        params![id.to_string(), normalized, ts_to_text(now)],
+    )?;
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
 }
 
 impl Store {

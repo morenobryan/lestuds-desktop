@@ -137,6 +137,18 @@ impl ApiError {
                 "pages_not_allowed",
                 format!("cannot set pages for an item in the {state:?} state"),
             ),
+            StoreError::InvalidPositionHint => Self::bad_request(
+                "invalid_position_hint",
+                "position hint is empty, oversized, or contains control text",
+            ),
+            StoreError::PositionHintNotAllowed(state) => Self::conflict(
+                "position_hint_not_allowed",
+                format!("cannot set a position hint for an item in the {state:?} state"),
+            ),
+            StoreError::NotesNotAllowed(state) => Self::conflict(
+                "notes_not_allowed",
+                format!("cannot set notes for an item in the {state:?} state"),
+            ),
             StoreError::ReorderNotAllowed(state) => Self::conflict(
                 "reorder_not_allowed",
                 format!("cannot reorder an item in the {state:?} state"),

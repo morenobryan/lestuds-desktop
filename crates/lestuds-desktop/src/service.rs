@@ -54,6 +54,12 @@ pub enum DesktopError {
     /// Progress cannot be saved in the item's current lifecycle state.
     #[error("cannot save progress for an item in the {0:?} state")]
     ProgressNotAllowed(ItemState),
+    /// A non-article detail screen may not write in this lifecycle state.
+    #[error("cannot change a detail item in the {0:?} state")]
+    DetailWriteNotAllowed(ItemState),
+    /// This detail action does not apply to the item's medium.
+    #[error("this action does not apply to a {0:?} item")]
+    DetailActionNotAllowed(Medium),
     /// No section is available as a refresh/audit target.
     #[error("no section is available")]
     NoSection,
@@ -76,6 +82,15 @@ pub struct ReaderSnapshot {
     pub progress: f64,
     /// Whether the store had extracted HTML/text for this item.
     pub has_content: bool,
+}
+
+/// Everything a non-article detail screen displays at open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailSnapshot {
+    /// The current item row.
+    pub item: Item,
+    /// The section display name, when the item is filed and the lane exists.
+    pub section_name: Option<String>,
 }
 
 /// Per-item extraction state for row badges.
@@ -527,6 +542,108 @@ impl DesktopService {
             document,
             has_content,
         })
+    }
+
+    /// Load one item for a non-article detail screen.
+    ///
+    /// Archived items are still readable here: they never appear on the bench or
+    /// in search, but the controller refuses every write on them, so an explicit
+    /// route cannot bypass the state rules. Every state is otherwise
+    /// inspectable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::ItemNotFound`] when the item is missing, or a
+    /// store error if the row or its section cannot be read.
+    pub fn detail(&self, id: ItemId) -> Result<DetailSnapshot, DesktopError> {
+        let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        let section_name = match item.section_id {
+            Some(section) => self.store.get_section(section)?.map(|section| section.name),
+            None => None,
+        };
+        Ok(DetailSnapshot { item, section_name })
+    }
+
+    /// Persist a video's or paper's manual position hint.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's validation, state or missing-row error.
+    pub fn set_position_hint(
+        &self,
+        id: ItemId,
+        hint: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, DesktopError> {
+        Ok(self.store.set_position_hint(id, hint, now)?)
+    }
+
+    /// Persist a book's current page and total.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's bounds, state or missing-row error.
+    pub fn set_pages(
+        &self,
+        id: ItemId,
+        page: u32,
+        total_pages: u32,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.set_pages(id, page, total_pages, now)?;
+        Ok(())
+    }
+
+    /// Persist a project's plain-text notes.
+    ///
+    /// Done and archived items are refused inside the store write's own
+    /// transaction, matching the position-hint rule, and blank text clears the
+    /// column. Only `notes` and the update timestamp are written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::DetailWriteNotAllowed`] for done or archived
+    /// items, [`DesktopError::ItemNotFound`] when missing, or a store error.
+    pub fn set_detail_notes(
+        &self,
+        id: ItemId,
+        notes: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Item, DesktopError> {
+        self.store
+            .set_notes(id, notes, now)
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                StoreError::NotesNotAllowed(state) => DesktopError::DetailWriteNotAllowed(state),
+                other => DesktopError::Store(other),
+            })
+    }
+
+    /// Mark a video or paper watched/read by recording full progress.
+    ///
+    /// Only videos and papers accept this; any other medium is refused before
+    /// the store is touched. A queued item moves to reading and gains progress
+    /// in one store transaction, so a failure cannot leave a reading item
+    /// without progress. Done, archived and inbox items are refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::DetailActionNotAllowed`] for other media,
+    /// [`DesktopError::DetailWriteNotAllowed`] for done, archived and inbox
+    /// items, [`DesktopError::ItemNotFound`] when missing, or a store error.
+    pub fn mark_consumed(&self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        if !matches!(item.medium, Medium::Video | Medium::Paper) {
+            return Err(DesktopError::DetailActionNotAllowed(item.medium));
+        }
+        self.store
+            .mark_consumed(id, now)
+            .map(|_| ())
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                StoreError::ProgressNotAllowed(state) => DesktopError::DetailWriteNotAllowed(state),
+                other => DesktopError::Store(other),
+            })
     }
 
     /// Persist reading progress for an item.

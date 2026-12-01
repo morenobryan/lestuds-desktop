@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
 use lestuds_core::{Bench, Item, ItemId, ItemState, Medium, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
+use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
 use lestuds_store::{
     InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
     VerdictAction,
@@ -23,8 +24,8 @@ use crate::background;
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
-    BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
-    SearchRow, SEARCH_LIMIT,
+    BenchSnapshot, DesktopError, DesktopService, DetailSnapshot, ExtractionView, ProgressBuffer,
+    ReaderSnapshot, SearchRow, SEARCH_LIMIT,
 };
 use crate::settings::SettingsService;
 
@@ -297,6 +298,20 @@ pub enum KeyAction {
     SearchActivate,
     /// Mark the selected palette result done.
     SearchComplete,
+    /// Persist the reader's new, already-applied smaller body size.
+    ReaderFontSmaller,
+    /// Persist the reader's new, already-applied larger body size.
+    ReaderFontLarger,
+    /// Persist the reader's new, already-applied narrower column.
+    ReaderWidthNarrower,
+    /// Persist the reader's new, already-applied wider column.
+    ReaderWidthWider,
+    /// Open the detail item's URL in the system browser or PDF viewer.
+    OpenDetailExternal,
+    /// Mark the detail item watched/read.
+    MarkDetailConsumed,
+    /// Persist the active detail field.
+    SaveDetailField,
 }
 
 /// Interactive state for the command-K search palette.
@@ -416,6 +431,161 @@ impl ReaderState {
     }
 }
 
+/// One editable field on a non-article detail screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailField {
+    /// A video's or paper's manual position hint.
+    PositionHint,
+    /// A book's current page.
+    Page,
+    /// A book's total pages.
+    TotalPages,
+    /// A project's plain-text notes.
+    Notes,
+}
+
+/// The interactive state of one non-article detail screen.
+///
+/// The item is a snapshot taken when the screen opened or after a committed
+/// write; the render path never reads SQLite. Inputs hold the editable text and
+/// are only reset after a successful write or a fresh route, so a rejected
+/// value keeps its text for correction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailState {
+    /// The current item row.
+    pub item: Item,
+    /// The section display name, when the item is filed.
+    pub section_name: Option<String>,
+    /// The field that currently owns keyboard input, if any.
+    pub active: Option<DetailField>,
+    /// Editable position hint text.
+    pub position_input: String,
+    /// Editable current-page text.
+    pub page_input: String,
+    /// Editable total-pages text.
+    pub total_input: String,
+    /// Editable notes text.
+    pub notes_input: String,
+    /// A field-level validation or write error.
+    pub error: Option<String>,
+}
+
+impl DetailState {
+    /// Build a detail state from one service snapshot.
+    #[must_use]
+    pub fn from_snapshot(snapshot: DetailSnapshot) -> Self {
+        let mut state = Self {
+            item: snapshot.item,
+            section_name: snapshot.section_name,
+            active: None,
+            position_input: String::new(),
+            page_input: String::new(),
+            total_input: String::new(),
+            notes_input: String::new(),
+            error: None,
+        };
+        state.reset_inputs();
+        state
+    }
+
+    /// Replace the item after a committed write and clear the active field.
+    fn apply_item(&mut self, item: Item, section_name: Option<String>) {
+        self.item = item;
+        self.section_name = section_name;
+        self.active = None;
+        self.error = None;
+        self.reset_inputs();
+    }
+
+    fn committed_total(&self) -> String {
+        self.item
+            .total_pages
+            .map_or_else(String::new, |total| total.to_string())
+    }
+
+    fn committed_page(&self) -> String {
+        self.item.total_pages.map_or_else(String::new, |total| {
+            let page = (self.item.progress * f64::from(total)).round();
+            format!("{page:.0}")
+        })
+    }
+
+    fn reset_inputs(&mut self) {
+        self.position_input = self.item.position_hint.clone().unwrap_or_default();
+        self.total_input = self.committed_total();
+        self.page_input = self.committed_page();
+        self.notes_input = self.item.notes.clone().unwrap_or_default();
+    }
+
+    /// The editable text for one field.
+    #[must_use]
+    pub fn input(&self, field: DetailField) -> &str {
+        match field {
+            DetailField::PositionHint => &self.position_input,
+            DetailField::Page => &self.page_input,
+            DetailField::TotalPages => &self.total_input,
+            DetailField::Notes => &self.notes_input,
+        }
+    }
+
+    const fn input_mut(&mut self, field: DetailField) -> &mut String {
+        match field {
+            DetailField::PositionHint => &mut self.position_input,
+            DetailField::Page => &mut self.page_input,
+            DetailField::TotalPages => &mut self.total_input,
+            DetailField::Notes => &mut self.notes_input,
+        }
+    }
+
+    /// Whether this medium has the given detail field.
+    #[must_use]
+    pub fn supports(&self, field: DetailField) -> bool {
+        match field {
+            DetailField::PositionHint => matches!(self.item.medium, Medium::Video | Medium::Paper),
+            DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
+            DetailField::Notes => self.item.medium == Medium::Project,
+        }
+    }
+}
+
+/// One validated detail write prepared for a background task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailWrite {
+    /// Save a video's or paper's manual position hint.
+    PositionHint {
+        /// The item being edited.
+        id: ItemId,
+        /// The trimmed hint text; an empty value clears the column.
+        hint: String,
+    },
+    /// Save a book's page and total.
+    Pages {
+        /// The item being edited.
+        id: ItemId,
+        /// The current page.
+        page: u32,
+        /// The positive total.
+        total: u32,
+    },
+    /// Save a project's plain-text notes.
+    Notes {
+        /// The item being edited.
+        id: ItemId,
+        /// The notes text; an empty value clears them.
+        notes: String,
+    },
+}
+
+impl DetailWrite {
+    /// The item this write targets.
+    #[must_use]
+    pub const fn id(&self) -> ItemId {
+        match self {
+            Self::PositionHint { id, .. } | Self::Pages { id, .. } | Self::Notes { id, .. } => *id,
+        }
+    }
+}
+
 /// The inbox batch and selection displaced by a one-off palette triage.
 ///
 /// The lane picker normally operates on the inbox multi-select. A palette
@@ -508,7 +678,13 @@ pub struct Controller {
     active_run: Option<RunId>,
     palette: SearchPaletteState,
     search_revision: u64,
-    detail_item: Option<ItemId>,
+    detail: Option<DetailState>,
+    /// Detail results whose action ticket is not newer than this are dropped.
+    detail_floor: u64,
+    reader_font_size: ReaderFontSize,
+    reader_line_width: ReaderLineWidth,
+    reader_persist_pending: bool,
+    reader_persist_queued: bool,
     palette_triage: Option<PaletteTriage>,
     palette_triage_guard: Option<ItemId>,
     palette_triage_ticket: Option<ActionTicket>,
@@ -524,6 +700,10 @@ impl Controller {
         let service = DesktopService::open(home)?;
         let now = OffsetDateTime::now_utc();
         service.rearm_failed_extractions(now)?;
+        // Reader typography is presentation state, not store state. Load it at
+        // startup so a restart keeps the configured values; an unreadable config
+        // falls back to the documented defaults rather than failing the app.
+        let config = Config::load(home).unwrap_or_default();
         let mut controller = Self {
             home: home.to_path_buf(),
             service,
@@ -569,7 +749,12 @@ impl Controller {
             active_run: None,
             palette: SearchPaletteState::default(),
             search_revision: 0,
-            detail_item: None,
+            detail: None,
+            detail_floor: 0,
+            reader_font_size: config.reader_font_size,
+            reader_line_width: config.reader_line_width,
+            reader_persist_pending: false,
+            reader_persist_queued: false,
             palette_triage: None,
             palette_triage_guard: None,
             palette_triage_ticket: None,
@@ -674,7 +859,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
-            View::Detail => self.detail_item,
+            View::Detail => self.detail_item(),
             View::Review | View::Settings => None,
         }
     }
@@ -691,10 +876,92 @@ impl Controller {
         self.reader.as_ref().map(|reader| reader.snapshot.item.id)
     }
 
-    /// The item shown on the non-article detail route, if any.
+    /// The item shown on the non-article detail route.
+    ///
+    /// This is the loaded detail snapshot's id, never a separately stored route
+    /// value, so leaving Detail (which drops the snapshot) cannot leave a stale
+    /// id behind.
     #[must_use]
-    pub const fn detail_item(&self) -> Option<ItemId> {
-        self.detail_item
+    pub fn detail_item(&self) -> Option<ItemId> {
+        self.detail.as_ref().map(|detail| detail.item.id)
+    }
+
+    /// The open non-article detail state, if any.
+    #[must_use]
+    pub const fn detail(&self) -> Option<&DetailState> {
+        self.detail.as_ref()
+    }
+
+    /// Mutable access for native text controls and tests.
+    #[must_use]
+    pub const fn detail_mut(&mut self) -> Option<&mut DetailState> {
+        self.detail.as_mut()
+    }
+
+    /// The active detail field, if the screen owns a text editor.
+    #[must_use]
+    pub fn detail_active(&self) -> Option<DetailField> {
+        self.detail.as_ref().and_then(|detail| detail.active)
+    }
+
+    /// The detail item's URL, the target of the external-open action.
+    #[must_use]
+    pub fn detail_url(&self) -> Option<&str> {
+        self.detail
+            .as_ref()
+            .and_then(|detail| detail.item.url.as_deref())
+    }
+
+    /// The reader body text size.
+    #[must_use]
+    pub const fn reader_font_size(&self) -> ReaderFontSize {
+        self.reader_font_size
+    }
+
+    /// The reader column width.
+    #[must_use]
+    pub const fn reader_line_width(&self) -> ReaderLineWidth {
+        self.reader_line_width
+    }
+
+    /// Apply a reader size immediately, returning whether it changed.
+    pub fn set_reader_font_size(&mut self, size: ReaderFontSize) -> bool {
+        let changed = self.reader_font_size != size;
+        self.reader_font_size = size;
+        changed
+    }
+
+    /// Apply a reader width immediately, returning whether it changed.
+    pub fn set_reader_line_width(&mut self, width: ReaderLineWidth) -> bool {
+        let changed = self.reader_line_width != width;
+        self.reader_line_width = width;
+        changed
+    }
+
+    /// Apply both persisted reader settings, for a settings snapshot.
+    pub const fn set_reader_settings(&mut self, size: ReaderFontSize, width: ReaderLineWidth) {
+        self.reader_font_size = size;
+        self.reader_line_width = width;
+    }
+
+    /// Step the reader body size one notch and return the applied value.
+    pub const fn step_reader_font(&mut self, larger: bool) -> ReaderFontSize {
+        self.reader_font_size = if larger {
+            self.reader_font_size.next()
+        } else {
+            self.reader_font_size.previous()
+        };
+        self.reader_font_size
+    }
+
+    /// Step the reader width one notch and return the applied value.
+    pub const fn step_reader_line_width(&mut self, wider: bool) -> ReaderLineWidth {
+        self.reader_line_width = if wider {
+            self.reader_line_width.next()
+        } else {
+            self.reader_line_width.previous()
+        };
+        self.reader_line_width
     }
 
     /// The newest progress the reader would resume from.
@@ -770,6 +1037,11 @@ impl Controller {
     /// Record an error for display.
     pub fn report_error(&mut self, error: &DesktopError) {
         self.error = Some(error.to_string());
+    }
+
+    /// Record a shell-level error, such as a failed external open.
+    pub fn report_message_error(&mut self, message: impl Into<String>) {
+        self.error = Some(message.into());
     }
 
     /// Record a background (non-extraction) failure without touching extraction state.
@@ -1309,7 +1581,24 @@ impl Controller {
         let Some(target) = self.require_focus_target() else {
             return Ok(());
         };
-        let Some(mut next) = self.focus_toggle_request(target) else {
+        self.toggle_section_focus(target, now)
+    }
+
+    /// Toggle focus for one explicit lane, used by the Settings star.
+    ///
+    /// This shares the same committed/pending/queued request path as the bench
+    /// key, so a star click and an `f` press can never write two different focus
+    /// values from stale snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Returns a focus or refresh error.
+    pub fn toggle_section_focus(
+        &mut self,
+        section: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        let Some(mut next) = self.focus_toggle_request(section) else {
             return Ok(());
         };
         loop {
@@ -1792,16 +2081,27 @@ impl Controller {
         self.assign_selection(ids.get(previous).copied());
     }
 
-    /// Open the selected bench item in the offline reader.
+    /// Open the selected bench item by its medium.
+    ///
+    /// Articles open in the offline reader; every other medium loads its
+    /// detail screen from the selected row's id, so the route can never reuse a
+    /// previous detail item.
     ///
     /// # Errors
     ///
     /// Returns [`DesktopError::NoSelection`] without a bench selection, the same
-    /// errors as [`DesktopService::open_article`], or a refresh error.
+    /// errors as [`DesktopService::open_article`] or
+    /// [`Controller::open_detail`], or a refresh error.
     pub fn open_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
+        let Some(medium) = self.bench.row(id).map(|row| row.medium) else {
+            return Err(DesktopError::NoSelection);
+        };
+        if medium != Medium::Article {
+            return self.open_detail(id, now);
+        }
         if !self.begin_item_action(id) {
             return Ok(());
         }
@@ -1814,6 +2114,371 @@ impl Controller {
             }
             Err(error) => {
                 self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Load a non-article item's detail screen by id.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`DesktopService::detail`] or a refresh error.
+    pub fn open_detail(&mut self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = background::detail(&self.service, id, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a detail-load snapshot only if its ticket is still current.
+    ///
+    /// The store refresh always lands for a current ticket, but the detail
+    /// route is applied only when nothing has left Detail since the load began;
+    /// a commit never changes the view on its own authority.
+    pub fn apply_detail_commit(
+        &mut self,
+        ticket: ActionTicket,
+        snapshot: DetailSnapshot,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if ticket.action <= self.detail_floor {
+            return false;
+        }
+        self.detail = Some(DetailState::from_snapshot(snapshot));
+        self.view = View::Detail;
+        self.dismiss_search();
+        self.error = None;
+        true
+    }
+
+    /// Drop the detail route and invalidate every detail result in flight.
+    fn drop_detail(&mut self) {
+        self.detail = None;
+        self.detail_floor = self.action_generation;
+    }
+
+    /// Whether the open detail item accepts mark watched/read.
+    #[must_use]
+    pub fn can_mark_consumed(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|detail| matches!(detail.item.medium, Medium::Video | Medium::Paper))
+    }
+
+    /// Append pasted text to the active detail field.
+    ///
+    /// Detail fields are single-line, so every control character (newlines
+    /// included) is dropped. Returns `false` when no field owns the keyboard,
+    /// leaving the caller free to route the paste elsewhere.
+    pub fn append_detail_text(&mut self, text: &str) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        let Some(field) = detail.active else {
+            return false;
+        };
+        detail
+            .input_mut(field)
+            .extend(text.chars().filter(|character| !character.is_control()));
+        detail.error = None;
+        true
+    }
+
+    /// Ask to persist the live reader typography.
+    ///
+    /// The controller's size and width are the authority. At most one write is
+    /// in flight; a request made meanwhile only marks a follow-up, so a burst of
+    /// steps ends with disk and controller on the newest value. Returns the
+    /// values to write now, or `None` when queued behind the in-flight write.
+    pub const fn request_reader_persist(&mut self) -> Option<(ReaderFontSize, ReaderLineWidth)> {
+        if self.reader_persist_pending {
+            self.reader_persist_queued = true;
+            return None;
+        }
+        self.reader_persist_pending = true;
+        Some((self.reader_font_size, self.reader_line_width))
+    }
+
+    /// Finish the in-flight typography write, returning the newest values when
+    /// a request arrived behind it.
+    pub const fn finish_reader_persist(&mut self) -> Option<(ReaderFontSize, ReaderLineWidth)> {
+        self.reader_persist_pending = false;
+        if self.reader_persist_queued {
+            self.reader_persist_queued = false;
+            self.reader_persist_pending = true;
+            return Some((self.reader_font_size, self.reader_line_width));
+        }
+        None
+    }
+
+    /// Adopt typography from a stored config snapshot, unless a write is pending.
+    ///
+    /// A snapshot can predate a newer in-memory choice, so it never overrides the
+    /// live values while a persist is in flight or queued. Returns whether it
+    /// was applied.
+    pub const fn sync_reader_settings(
+        &mut self,
+        size: ReaderFontSize,
+        width: ReaderLineWidth,
+    ) -> bool {
+        if self.reader_persist_pending || self.reader_persist_queued {
+            return false;
+        }
+        self.reader_font_size = size;
+        self.reader_line_width = width;
+        true
+    }
+
+    /// Leave the detail screen without a store write.
+    pub fn close_detail(&mut self) {
+        self.drop_detail();
+        if self.view == View::Detail {
+            self.view = View::Bench;
+        }
+    }
+
+    /// Focus one editable detail field, if the medium has it.
+    ///
+    /// The input is restored from the committed item, so a cancelled or
+    /// rejected edit starts again from the stored value.
+    pub fn detail_begin_edit(&mut self, field: DetailField) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if !detail.supports(field) {
+            return false;
+        }
+        let switching_pages = matches!(
+            detail.active,
+            Some(DetailField::Page | DetailField::TotalPages)
+        ) && matches!(field, DetailField::Page | DetailField::TotalPages);
+        detail.active = Some(field);
+        detail.error = None;
+        match field {
+            DetailField::PositionHint => {
+                detail.position_input = detail.item.position_hint.clone().unwrap_or_default();
+            }
+            DetailField::Notes => {
+                detail.notes_input = detail.item.notes.clone().unwrap_or_default();
+            }
+            DetailField::Page | DetailField::TotalPages => {
+                // Page and total are one write: a fresh edit restarts both from
+                // the committed item, but moving between them keeps what was typed.
+                if !switching_pages {
+                    detail.page_input = detail.committed_page();
+                    detail.total_input = detail.committed_total();
+                }
+            }
+        }
+        true
+    }
+
+    /// Stop editing the active detail field without discarding the item.
+    pub fn detail_cancel_edit(&mut self) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.active = None;
+            detail.error = None;
+        }
+    }
+
+    /// Handle one key while a detail field owns the keyboard.
+    pub fn detail_input_key(&mut self, key: &str) -> KeyAction {
+        let Some(detail) = self.detail.as_mut() else {
+            return KeyAction::None;
+        };
+        let Some(field) = detail.active else {
+            return KeyAction::None;
+        };
+        match normalized_key(key) {
+            "enter" | "Enter" => KeyAction::SaveDetailField,
+            "escape" | "Escape" => {
+                detail.active = None;
+                detail.error = None;
+                KeyAction::None
+            }
+            "backspace" | "Backspace" => {
+                detail.input_mut(field).pop();
+                KeyAction::None
+            }
+            _ => {
+                let mut chars = key.chars();
+                if let (Some(character), None) = (chars.next(), chars.next()) {
+                    if !character.is_control() {
+                        detail.input_mut(field).push(character);
+                        detail.error = None;
+                    }
+                }
+                KeyAction::None
+            }
+        }
+    }
+
+    /// Persist the active detail field through the narrow store method.
+    ///
+    /// Page fields are validated before any write: both values must parse,
+    /// the total must be positive, and the page may not exceed it. A rejected
+    /// value records an inline error and leaves the editor open with its text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store write or the refresh read.
+    pub fn detail_save_active(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(write) = self.prepare_detail_write() else {
+            return Ok(());
+        };
+        let id = write.id();
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = match write {
+            DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
+                &self.service,
+                id,
+                Some(hint.as_str()),
+                &self.moment,
+                now,
+            ),
+            DetailWrite::Pages { id, page, total } => {
+                background::detail_set_pages(&self.service, id, page, total, &self.moment, now)
+            }
+            DetailWrite::Notes { id, notes } => background::detail_set_notes(
+                &self.service,
+                id,
+                Some(notes.as_str()),
+                &self.moment,
+                now,
+            ),
+        };
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_write_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_detail_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Validate and prepare the active detail field for a background write.
+    ///
+    /// Returns `None` when no field is active or the page fields do not parse;
+    /// a page validation failure is recorded inline and writes nothing. The
+    /// native shell calls this on the render thread, then runs the returned
+    /// write on its executor.
+    #[must_use]
+    pub fn prepare_detail_write(&mut self) -> Option<DetailWrite> {
+        let (field, id, hint, notes, page_text, total_text) = {
+            let detail = self.detail.as_ref()?;
+            (
+                detail.active?,
+                detail.item.id,
+                detail.position_input.trim().to_owned(),
+                detail.notes_input.clone(),
+                detail.page_input.trim().to_owned(),
+                detail.total_input.trim().to_owned(),
+            )
+        };
+        match field {
+            DetailField::PositionHint => Some(DetailWrite::PositionHint { id, hint }),
+            DetailField::Notes => Some(DetailWrite::Notes { id, notes }),
+            DetailField::Page | DetailField::TotalPages => {
+                let (Ok(page), Ok(total)) = (page_text.parse::<u32>(), total_text.parse::<u32>())
+                else {
+                    self.set_detail_error("Enter whole numbers for page and total.");
+                    return None;
+                };
+                if total == 0 || page > total {
+                    self.set_detail_error("The page must be between 0 and the total.");
+                    return None;
+                }
+                Some(DetailWrite::Pages { id, page, total })
+            }
+        }
+    }
+
+    /// Record a detail write failure inline and in the error banner.
+    pub fn report_detail_error(&mut self, error: &DesktopError) {
+        self.report_error(error);
+        self.set_detail_error(error.to_string());
+    }
+
+    fn set_detail_error(&mut self, message: impl Into<String>) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.error = Some(message.into());
+        }
+    }
+
+    /// Apply a committed detail write if its ticket is still current.
+    pub fn apply_detail_write_commit(
+        &mut self,
+        ticket: ActionTicket,
+        snapshot: DetailSnapshot,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if ticket.action <= self.detail_floor {
+            return false;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if detail.item.id != snapshot.item.id {
+            return false;
+        }
+        detail.apply_item(snapshot.item, snapshot.section_name);
+        self.error = None;
+        true
+    }
+
+    /// Mark a video or paper watched/read at full progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state, progress or refresh error.
+    pub fn detail_mark_consumed(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(detail) = self.detail.as_ref() else {
+            return Ok(());
+        };
+        if !matches!(detail.item.medium, Medium::Video | Medium::Paper) {
+            self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+            return Ok(());
+        }
+        let id = detail.item.id;
+        if !self.begin_item_action(id) {
+            return Ok(());
+        }
+        let ticket = self.begin_action();
+        let result = background::detail_mark_consumed(&self.service, id, &self.moment, now);
+        self.finish_item_action(id);
+        match result {
+            Ok((snapshot, refresh)) => {
+                self.apply_detail_write_commit(ticket, snapshot, refresh);
+                Ok(())
+            }
+            Err(error) => {
+                self.report_detail_error(&error);
                 Err(error)
             }
         }
@@ -1837,7 +2502,7 @@ impl Controller {
         }
         self.reader = Some(ReaderState::new(snapshot));
         self.view = View::Reader;
-        self.detail_item = None;
+        self.drop_detail();
         self.error = None;
         true
     }
@@ -1991,7 +2656,7 @@ impl Controller {
         }
         self.view = target;
         if target != View::Detail {
-            self.detail_item = None;
+            self.drop_detail();
         }
         self.error = None;
         true
@@ -2015,7 +2680,7 @@ impl Controller {
             .progress
             .flush(&self.service, reader.snapshot.item.id, now);
         self.view = View::Bench;
-        self.detail_item = None;
+        self.drop_detail();
         result
     }
 
@@ -2033,7 +2698,7 @@ impl Controller {
         reader.progress.close();
         self.view = target;
         if target != View::Detail {
-            self.detail_item = None;
+            self.drop_detail();
         }
         let id = reader.snapshot.item.id;
         if let Some((sequence, fraction)) = reader.progress.take_due() {
@@ -2108,7 +2773,31 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Detail | View::Settings => Ok(()),
+            View::Detail => {
+                let Some(id) = self.detail_item() else {
+                    return Ok(());
+                };
+                if !self.begin_item_action(id) {
+                    return Ok(());
+                }
+                let old_index = self.bench_index(id);
+                let result = background::complete(&self.service, id, None, &self.moment, now);
+                self.finish_item_action(id);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_detail_complete(refresh, old_index);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        if let Some(detail) = self.detail.as_mut() {
+                            detail.error = Some(error.to_string());
+                        }
+                        Err(error)
+                    }
+                }
+            }
+            View::Inbox | View::Review | View::Settings => Ok(()),
         }
     }
 
@@ -2130,6 +2819,26 @@ impl Controller {
         }
         self.select_bench_successor(old_index);
         self.error = None;
+        true
+    }
+
+    /// Apply a detail completion performed by a background task.
+    pub fn apply_detail_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
+        let generation = self.begin_action();
+        self.apply_detail_complete_commit(generation, refresh, old_index);
+    }
+
+    /// Apply a detail completion only if its ticket is still current.
+    pub fn apply_detail_complete_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        old_index: Option<usize>,
+    ) -> bool {
+        if !self.apply_complete_commit(ticket, refresh, old_index) {
+            return false;
+        }
+        self.set_view(View::Bench);
         true
     }
 
@@ -2215,7 +2924,7 @@ impl Controller {
             self.close_lane_picker();
         }
         if view != View::Detail {
-            self.detail_item = None;
+            self.drop_detail();
         }
         self.view = view;
         self.ensure_selections();
@@ -2450,29 +3159,29 @@ impl Controller {
 
     /// Decide where Enter should route the selected result.
     ///
-    /// Articles open in the reader; every other medium asks for the Task 4
-    /// detail screen, whose route is applied here so the shell only has to
-    /// render it. Detail activation is local and never reads the database.
+    /// Articles open in the reader; every other medium loads its detail screen.
+    /// This only classifies the route and never reads the database, so the
+    /// native shell can discard the palette and load the detail item on its
+    /// background executor.
     pub fn prepare_search_activation(&mut self) -> Option<SearchActivation> {
-        let row = self.search_selected_row()?.clone();
+        let row = self.search_selected_row()?;
         if row.medium == Medium::Article {
-            return Some(SearchActivation::Reader(row.item_id));
+            Some(SearchActivation::Reader(row.item_id))
+        } else {
+            Some(SearchActivation::Detail(row.item_id))
         }
-        self.detail_item = Some(row.item_id);
-        self.dismiss_search();
-        self.set_view(View::Detail);
-        Some(SearchActivation::Detail(row.item_id))
     }
 
     /// Activate the selected palette result synchronously.
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`DesktopService::open_article`] or a refresh
-    /// error; a non-article route never fails.
+    /// Returns the same errors as [`DesktopService::open_article`],
+    /// [`Controller::open_detail`], or a refresh error.
     pub fn activate_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         match self.prepare_search_activation() {
-            None | Some(SearchActivation::Detail(_)) => Ok(()),
+            None => Ok(()),
+            Some(SearchActivation::Detail(id)) => self.open_detail(id, now),
             Some(SearchActivation::Reader(id)) => {
                 if !self.begin_item_action(id) {
                     return Ok(());
@@ -2857,6 +3566,11 @@ impl Controller {
         if modifiers.any() {
             return KeyAction::None;
         }
+        // A focused detail field owns printable keys, Enter and Escape. This
+        // runs before every bench/detail shortcut so `x` types, not completes.
+        if self.view == View::Detail && self.detail_active().is_some() {
+            return self.detail_input_key(key);
+        }
         if self.view == View::Settings && !editing {
             if normalized_key(key).eq_ignore_ascii_case("escape") {
                 self.set_view(View::Bench);
@@ -3109,7 +3823,7 @@ impl Controller {
                 }
             }
             "x" => {
-                if matches!(self.view, View::Bench | View::Reader) {
+                if matches!(self.view, View::Bench | View::Reader | View::Detail) {
                     KeyAction::CompleteSelected
                 } else {
                     KeyAction::None
@@ -3121,6 +3835,73 @@ impl Controller {
                 } else {
                     KeyAction::None
                 }
+            }
+            "-" => {
+                if self.view == View::Reader {
+                    self.step_reader_font(false);
+                    KeyAction::ReaderFontSmaller
+                } else {
+                    KeyAction::None
+                }
+            }
+            "+" | "=" => {
+                if self.view == View::Reader {
+                    self.step_reader_font(true);
+                    KeyAction::ReaderFontLarger
+                } else {
+                    KeyAction::None
+                }
+            }
+            "[" => {
+                if self.view == View::Reader {
+                    self.step_reader_line_width(false);
+                    KeyAction::ReaderWidthNarrower
+                } else {
+                    KeyAction::None
+                }
+            }
+            "]" => {
+                if self.view == View::Reader {
+                    self.step_reader_line_width(true);
+                    KeyAction::ReaderWidthWider
+                } else {
+                    KeyAction::None
+                }
+            }
+            "o" => {
+                if self.view == View::Detail && self.detail_url().is_some() {
+                    KeyAction::OpenDetailExternal
+                } else {
+                    KeyAction::None
+                }
+            }
+            "w" => {
+                if self.view != View::Detail {
+                    KeyAction::None
+                } else if self.can_mark_consumed() {
+                    KeyAction::MarkDetailConsumed
+                } else {
+                    self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+                    KeyAction::None
+                }
+            }
+            "h" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::PositionHint);
+                }
+                KeyAction::None
+            }
+            "g" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::Page);
+                }
+                KeyAction::None
+            }
+            "n" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::Notes);
+                }
+                KeyAction::None
             }
             "/" => {
                 self.cycle_section();

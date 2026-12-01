@@ -1,11 +1,12 @@
 //! Native reader presentation over the inert reader document.
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, rgb, AnyElement, Context, IntoElement};
 use lestuds_desktop::{Block, Inline};
 
 use crate::{action_button, Shell};
 
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let Some(snapshot) = shell.controller.reader() else {
         return div().p_6().child("No article is open.").into_any_element();
@@ -23,8 +24,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .reader_progress()
         .unwrap_or(snapshot.progress);
     let progress_label = format!("{:.0}% read", progress * 100.0);
+    let font = shell.controller.reader_font_size();
+    let width = shell.controller.reader_line_width();
 
-    let mut content = div().flex().flex_col().gap_3();
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .max_w(px(width.points()))
+        .text_size(px(font.points()));
     if blocks.is_empty() {
         content = content.child(
             div()
@@ -84,6 +92,22 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                                 ),
                         ),
                 )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(font_button("A−", "reader-font-smaller", cx, false))
+                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(format!(
+                            "{} · {}",
+                            font.label(),
+                            width.label()
+                        )))
+                        .child(font_button("A+", "reader-font-larger", cx, true))
+                        .child(width_button("‹›", "reader-width-narrower", cx, false))
+                        .child(width_button("›‹", "reader-width-wider", cx, true)),
+                )
                 .child(action_button("Done", "reader-done", cx, |this, cx| {
                     this.complete_async(cx);
                 })),
@@ -99,9 +123,33 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .on_scroll_wheel(cx.listener(|this, _, _, cx| {
                     this.schedule_scroll_flush(cx);
                 }))
-                .child(content),
+                .child(div().w_full().flex().justify_center().child(content)),
         )
         .into_any_element()
+}
+
+fn font_button(
+    label: &'static str,
+    id: &'static str,
+    cx: &Context<Shell>,
+    larger: bool,
+) -> AnyElement {
+    action_button(label, id, cx, move |this, cx| {
+        this.controller.step_reader_font(larger);
+        this.persist_reader_settings(cx);
+    })
+}
+
+fn width_button(
+    label: &'static str,
+    id: &'static str,
+    cx: &Context<Shell>,
+    wider: bool,
+) -> AnyElement {
+    action_button(label, id, cx, move |this, cx| {
+        this.controller.step_reader_line_width(wider);
+        this.persist_reader_settings(cx);
+    })
 }
 
 fn block_element(block: Block) -> AnyElement {
