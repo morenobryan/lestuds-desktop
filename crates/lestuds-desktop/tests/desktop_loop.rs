@@ -4894,3 +4894,211 @@ fn capture_rejects_invalid_urls_without_losing_the_inbox() {
     controller.clear_error();
     assert!(controller.error().is_none());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let study = section("Study", 0);
+    let read = section("Read", 1);
+    store.insert_section(&study).unwrap();
+    store.insert_section(&read).unwrap();
+    let first = queued_item("alpha", &study, 5, 1.0, now);
+    let second = queued_item("bravo", &study, 5, 2.0, now);
+    let third = queued_item("charlie", &study, 5, 3.0, now);
+    let book = queued_medium_item("Zebra Book", Medium::Book, None, &read, 600, 1.0, now);
+    let project = queued_medium_item("Yak Project", Medium::Project, None, &read, 30, 2.0, now);
+    for item in [&first, &second, &third, &book, &project] {
+        store.insert_item(item).unwrap();
+    }
+    let inbox_a = inbox_item("Inbox A", "https://example.test/a", now);
+    let inbox_b = inbox_item(
+        "Inbox B",
+        "https://example.test/b",
+        now + Duration::seconds(1),
+    );
+    let inbox_c = inbox_item(
+        "Inbox C",
+        "https://example.test/c",
+        now + Duration::seconds(2),
+    );
+    for item in [&inbox_a, &inbox_b, &inbox_c] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let config = attach_settings(&mut controller, &home);
+    controller.set_minutes(Some(60));
+    refresh_moment(&mut controller, now);
+
+    // 1. Focus the Read lane from a selected row with `f`.
+    controller.select_bench(project.id);
+    assert_eq!(press(&mut controller, "f", false), KeyAction::ToggleFocus);
+    controller.toggle_focus(now).unwrap();
+    let sections = store.list_sections().unwrap();
+    assert_eq!(sections.iter().filter(|s| s.is_focus).count(), 1);
+    assert!(sections.iter().find(|s| s.id == read.id).unwrap().is_focus);
+    assert_eq!(
+        controller.focus_section().map(|s| s.name.as_str()),
+        Some("Read")
+    );
+    assert!(controller.error().is_none());
+
+    // 2. Shift+J moves a queued Study item down; Shift+K moves it back.
+    controller.select_bench(first.id);
+    assert_eq!(
+        press_shift(&mut controller, "J"),
+        KeyAction::MoveSelected(MoveDirection::Down)
+    );
+    assert_eq!(
+        controller.move_selected(MoveDirection::Down, now).unwrap(),
+        MoveOutcome::Moved
+    );
+    let lane_ids = |store: &Store| -> Vec<ItemId> {
+        store
+            .lane_items(study.id)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect()
+    };
+    assert_eq!(lane_ids(&store), vec![second.id, first.id, third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    assert_eq!(
+        press_shift(&mut controller, "K"),
+        KeyAction::MoveSelected(MoveDirection::Up)
+    );
+    controller.move_selected(MoveDirection::Up, now).unwrap();
+    assert_eq!(lane_ids(&store), vec![first.id, second.id, third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    controller.select_bench(first.id);
+    assert_eq!(
+        controller.move_selected(MoveDirection::Down, now).unwrap(),
+        MoveOutcome::Moved
+    );
+    assert_eq!(lane_ids(&store), vec![second.id, first.id, third.id]);
+
+    // 3. Batch-triage the two newest (inbox lists newest first) inbox items into Study via Space + t + picker.
+    controller.set_view(View::Inbox);
+    assert_eq!(press(&mut controller, "space", false), KeyAction::None);
+    assert_eq!(press(&mut controller, "j", false), KeyAction::None);
+    assert_eq!(press(&mut controller, "space", false), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.lane_picker_open());
+    assert_eq!(
+        controller
+            .lane_picker_section()
+            .map(|section| section.name.as_str()),
+        Some("Study")
+    );
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(study.id)
+    );
+    assert_eq!(controller.triage_batch(study.id, now).unwrap(), 2);
+    assert_eq!(controller.inbox().len(), 1);
+    assert_eq!(controller.inbox().first().map(|i| i.id), Some(inbox_a.id));
+    for id in [inbox_c.id, inbox_b.id] {
+        let stored = store.get_item(id).unwrap().expect("triaged item");
+        assert_eq!(stored.section_id, Some(study.id));
+        assert_eq!(stored.state, ItemState::Queued);
+    }
+    let untouched = store.get_item(inbox_a.id).unwrap().expect("inbox item");
+    assert_eq!(untouched.state, ItemState::Inbox);
+    assert_eq!(untouched.section_id, None);
+    assert_eq!(config.blocking_read().default_section_id, Some(study.id));
+    assert!(controller.error().is_none());
+
+    // 4. Cmd+K opens the palette; plain typing searches.
+    controller.set_view(View::Bench);
+    assert_eq!(press_cmd(&mut controller, "k"), KeyAction::None);
+    assert!(controller.search_palette_open());
+    for key in ["z", "e", "b", "r", "a"] {
+        assert_eq!(press(&mut controller, key, false), KeyAction::SearchPalette);
+    }
+    assert_eq!(controller.search_palette().query, "zebra");
+    assert_eq!(controller.search(now).unwrap(), 1);
+    assert_eq!(controller.search_palette().selected, Some(book.id));
+
+    // 5. Enter opens the book in Detail; update pages and total.
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::SearchActivate
+    );
+    controller.activate_search_selected(now).unwrap();
+    assert!(!controller.search_palette_open());
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+    controller.detail_begin_edit(DetailField::TotalPages);
+    for key in ["2", "0", "0"] {
+        press(&mut controller, key, false);
+    }
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+    controller.detail_begin_edit(DetailField::Page);
+    for key in ["5", "0"] {
+        press(&mut controller, key, false);
+    }
+    controller
+        .detail_save_active(now + Duration::seconds(2))
+        .unwrap();
+    let saved = store.get_item(book.id).unwrap().expect("book");
+    assert_eq!(saved.total_pages, Some(200));
+    assert!((saved.progress - 0.25).abs() < 1e-9);
+    assert_eq!(saved.position_hint.as_deref(), Some("p. 50 / 200"));
+    assert_eq!(controller.detail_item(), Some(book.id));
+    assert!(controller.error().is_none());
+
+    // 6. Back to the bench, open the project, and edit its notes.
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert_eq!(controller.view(), View::Bench);
+    controller.select_bench(project.id);
+    assert_eq!(controller.selected_bench_id(), Some(project.id));
+    controller
+        .open_selected(now + Duration::seconds(3))
+        .unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(project.id));
+    assert_eq!(press(&mut controller, "n", false), KeyAction::None);
+    for key in ["d", "o", "n", "e"] {
+        press(&mut controller, key, false);
+    }
+    controller
+        .detail_save_active(now + Duration::seconds(4))
+        .unwrap();
+    let noted = store.get_item(project.id).unwrap().expect("project");
+    assert_eq!(noted.notes.as_deref(), Some("done"));
+    assert_eq!(noted.state, ItemState::Queued);
+
+    // 7. Complete the project with `x`.
+    assert_eq!(
+        press(&mut controller, "x", false),
+        KeyAction::CompleteSelected
+    );
+    controller
+        .complete_selected(now + Duration::seconds(5))
+        .unwrap();
+    assert_eq!(controller.view(), View::Bench);
+    assert!(controller.detail_item().is_none());
+    let done = store.get_item(project.id).unwrap().expect("project");
+    assert_eq!(done.state, ItemState::Done);
+    assert!(!entry_ids(&controller).contains(&project.id));
+    assert_eq!(
+        store.get_item(book.id).unwrap().expect("book").state,
+        ItemState::Queued
+    );
+    assert!(controller.error().is_none());
+    // Earlier work is intact after completion.
+    assert_eq!(lane_ids(&store).len(), 5);
+    assert!(store
+        .list_sections()
+        .unwrap()
+        .iter()
+        .any(|s| s.id == read.id && s.is_focus));
+}

@@ -37,8 +37,8 @@ Milestones:
   logs or browser storage other than the extension's local token.
 - Narrow, transactional writes; preserve concurrent edits; the core state machine is the
   authority for item state.
-- Use DeepSeek V4.1 Flash 1017 for implementation and review subagents unless Bryan asks for
-  a different model.
+- Use Opus for implementation plans and final reviews; use Sonnet for implementation,
+  intermediate review and other subagent work, unless Bryan asks otherwise.
 
 ## Pointers
 

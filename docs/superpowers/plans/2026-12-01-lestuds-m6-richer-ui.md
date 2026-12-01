@@ -84,9 +84,9 @@ MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, &dyn 
 
 **Files:** Modify `desktop_loop.rs` acceptance tests, README; screenshots.
 
-- [ ] Write failing end-to-end controller flow: focus a lane, reorder, batch triage two inbox items, open search, open a book, update pages, edit project notes, complete; assert store and selection.
-- [ ] Run `just gate`, `RUSTFLAGS='-D warnings' cargo check --workspace --all-targets --all-features`; record coverage; capture screenshots of focus/search/book detail/reader settings.
-- [ ] Update README (keys, focus, batch triage, search, detail screens); commit `test: M6 desktop acceptance and gates`.
+- [x] Write failing end-to-end controller flow: focus a lane, reorder, batch triage two inbox items, open search, open a book, update pages, edit project notes, complete; assert store and selection.
+- [x] Run `just gate`, `RUSTFLAGS='-D warnings' cargo check --workspace --all-targets --all-features`; record coverage; capture screenshots of focus/search/book detail/reader settings.
+- [x] Update README (keys, focus, batch triage, search, detail screens); commit `test: M6 desktop acceptance and gates`.
 
 ## Coverage and Handoff
 
