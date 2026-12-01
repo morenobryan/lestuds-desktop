@@ -23,6 +23,10 @@ struct Cli {
 enum Command {
     /// Capture a URL into the inbox or a section.
     Add(commands::add::AddArgs),
+    /// Trigger a section's refresh command and wait for its proposals.
+    Suggest(commands::suggest::SuggestArgs),
+    /// Trigger a section's audit command and wait for its verdicts.
+    Audit(commands::audit::AuditArgs),
     /// Show items, newest first.
     List(commands::list::ListArgs),
     /// Full-text search over titles and bodies.
@@ -47,6 +51,8 @@ fn run() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     match cli.command {
         Command::Add(args) => commands::add::run(&args),
+        Command::Suggest(args) => commands::suggest::run(&args),
+        Command::Audit(args) => commands::audit::run(&args),
         Command::List(args) => commands::list::run(&args),
         Command::Search(args) => commands::search::run(&args),
         Command::Triage(args) => commands::triage::run(&args),

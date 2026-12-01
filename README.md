@@ -184,6 +184,41 @@ itself contains only these values:
 - `LESTUDS_SECTION` — the section display name
 - `LESTUDS_SECTION_KIND` — `evergreen` or `fast-moving`
 
+`lestuds suggest NAME` and `lestuds audit NAME` are the CLI over that contract.
+They require the API to be running (`lestuds` or `lestuds serve`); if it is
+unreachable they exit 1 with `start lestuds or lestuds serve` and never execute
+the configured command locally. An unknown section lists the available names; a
+`409 no_command` or `409 already_running` prints the API message and exits 1.
+The trigger is followed by `GET /api/v1/runs/{id}` every 250 ms with a 300 s
+deadline. A finished run exits 0 and prints its proposal count; a failed run
+prints the same line, writes its `log_excerpt` tail to stderr, and exits 1.
+
+A minimal refresh fixture reads the documented environment and posts a batch:
+
+```python
+import json, os, urllib.request
+
+run = os.environ["LESTUDS_RUN_ID"]
+request = urllib.request.Request(
+    os.environ["LESTUDS_API_URL"] + "/api/v1/suggestions",
+    data=json.dumps({"run_id": run, "items": [{
+        "url": "https://example.com/new",
+        "title": "A new proposal",
+        "medium": "article",
+        "rationale": "Why this is worth reading.",
+    }]}).encode(),
+    headers={"Authorization": "Bearer " + os.environ["LESTUDS_TOKEN"],
+             "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    assert response.status == 201
+```
+
+Configure it with the absolute interpreter path (section commands run with a
+cleared environment, so a bare `python3` shim may not work) and run
+`lestuds suggest "AI fundamentals"`.
+
 Stdout and stderr are retained as a bounded 8 KiB tail in `log_excerpt`. A
 command has 120 seconds, after which the directly spawned process is killed and
 the run is marked failed; descendants it started are not guaranteed to be
@@ -237,6 +272,8 @@ settings screen states this whenever the app is not serving.
 | Command | What it does |
 |---|---|
 | `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL. Direct mode drains up to four due extraction jobs; HTTP mode polls the running worker for up to 15 s. `--no-fetch` queues the capture without waiting for extraction, but the job may still run later in either mode. Prints `added <id>` and the item's outcome: `pending`, `retry scheduled`, `ok`, `manual`, or `failed`. A duplicate prints the existing ID and, unless `--no-fetch`, re-arms and drains/polls its extraction. |
+| `lestuds suggest <section>` | Ask the running API to execute the section's configured refresh command. Resolves the section by trimmed, case-insensitive name, polls the run every 250 ms for up to 300 s, and prints `run <id>: finished\|failed (<n> proposals)`. Requires `lestuds` or `lestuds serve`; it never runs commands directly. |
+| `lestuds audit <section>` | Like `suggest`, but triggers the section's audit command and counts verdicts. Failed runs print the bounded log tail and exit 1. |
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |

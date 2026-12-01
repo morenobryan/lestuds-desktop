@@ -13,7 +13,10 @@ use std::{path::Path, time::Duration};
 
 use anyhow::Context as _;
 use lestuds_core::{ExtractionStatus, Item, ItemState, Medium, Section, SectionId};
-use lestuds_store::config::{self, Token};
+use lestuds_store::{
+    config::{self, Token},
+    RunKind, RunStatus,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Deadline for the unauthenticated health probe.
@@ -27,6 +30,12 @@ pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Maximum time an HTTP `add` waits for extraction to settle.
 pub const POLL_DEADLINE: Duration = Duration::from_secs(15);
+
+/// Delay between freshness-run polls.
+pub const RUN_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Maximum time `suggest`/`audit` wait for a triggered run to settle.
+pub const RUN_POLL_DEADLINE: Duration = Duration::from_secs(300);
 
 /// A typed failure from the loopback API.
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +77,13 @@ pub enum ApiClientError {
     /// A request payload could not be encoded as JSON.
     #[error("could not encode the API request: {0}")]
     Encode(#[source] serde_json::Error),
+
+    /// A triggered run was still running when the polling deadline elapsed.
+    #[error("run {id} did not finish before the polling deadline")]
+    RunTimeout {
+        /// The run that was still in flight.
+        id: String,
+    },
 }
 
 /// A capture payload sent to `POST /api/v1/items`.
@@ -138,6 +154,23 @@ struct ItemPage {
 #[derive(Debug, Deserialize)]
 struct SearchPage {
     items: Vec<SearchHit>,
+}
+
+/// A freshness run as returned by the API.
+///
+/// Only the fields the CLI needs are decoded; the API's timestamps are ignored.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Run {
+    /// Unique run identifier.
+    pub id: String,
+    /// `running`, `finished` or `failed`.
+    pub status: RunStatus,
+    /// Suggestions or verdicts the command recorded.
+    #[serde(default)]
+    pub proposal_count: u32,
+    /// The bounded command-output tail, when the command wrote anything.
+    #[serde(default)]
+    pub log_excerpt: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -329,6 +362,86 @@ impl ApiClient {
         decode(status, &body)
     }
 
+    /// Trigger the configured refresh or audit command for a section.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiClientError::Api`] with `no_command`, `invalid_command` or
+    /// `already_running` when the API refuses the trigger.
+    pub fn trigger_run(&self, kind: RunKind, section_id: SectionId) -> Result<Run, ApiClientError> {
+        let action = match kind {
+            RunKind::Refresh => "refresh",
+            RunKind::Audit => "audit",
+        };
+        let request = self.authenticated(self.agent.post(format!(
+            "{}/api/v1/sections/{section_id}/{action}",
+            self.base
+        )));
+        let (status, body) = self.execute(request.send_empty())?;
+        decode(status, &body)
+    }
+
+    /// Read one run by id.
+    ///
+    /// # Errors
+    ///
+    /// Returns the typed API or transport error for the request.
+    #[expect(
+        dead_code,
+        reason = "documented client surface; polling uses the deadline-aware variant"
+    )]
+    pub fn run(&self, id: &str) -> Result<Run, ApiClientError> {
+        self.run_with_timeout(id, REQUEST_TIMEOUT)
+    }
+
+    fn run_with_timeout(&self, id: &str, timeout: Duration) -> Result<Run, ApiClientError> {
+        let request = self
+            .agent
+            .get(format!("{}/api/v1/runs/{id}", self.base))
+            .config()
+            .timeout_global(Some(timeout))
+            .build();
+        let (status, body) = self.execute(self.authenticated(request).call())?;
+        decode(status, &body)
+    }
+
+    /// Poll a triggered run every [`RUN_POLL_INTERVAL`] until it settles or
+    /// [`RUN_POLL_DEADLINE`] elapses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiClientError::RunTimeout`] when the run is still `running` at
+    /// the deadline, and the typed API or transport error for a failed poll.
+    pub fn wait_for_run(&self, run: Run) -> Result<Run, ApiClientError> {
+        self.wait_for_run_until(run, std::time::Instant::now() + RUN_POLL_DEADLINE)
+    }
+
+    /// The deadline-parameterized form, so tests can prove the bound cheaply.
+    fn wait_for_run_until(
+        &self,
+        mut run: Run,
+        deadline: std::time::Instant,
+    ) -> Result<Run, ApiClientError> {
+        loop {
+            if run.status != RunStatus::Running {
+                return Ok(run);
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err(ApiClientError::RunTimeout { id: run.id });
+            }
+            run = self.run_with_timeout(&run.id, deadline - now)?;
+            if run.status != RunStatus::Running {
+                return Ok(run);
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err(ApiClientError::RunTimeout { id: run.id });
+            }
+            std::thread::sleep((deadline - now).min(RUN_POLL_INTERVAL));
+        }
+    }
+
     /// File an inbox item into a section, creating the section when needed.
     ///
     /// # Errors
@@ -495,5 +608,68 @@ const fn state_name(state: ItemState) -> &'static str {
         ItemState::Reading => "reading",
         ItemState::Done => "done",
         ItemState::Archived => "archived",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
+
+    use std::{sync::Arc, thread};
+
+    use tiny_http::{Response, Server};
+
+    use super::*;
+
+    #[test]
+    fn waiting_for_a_run_stops_at_the_deadline() {
+        let server = Arc::new(Server::http("127.0.0.1:0").expect("run server"));
+        let port = server.server_addr().to_ip().expect("IP listener").port();
+        let running = r#"{"id":"run-1","status":"running","proposal_count":0}"#;
+        let worker = {
+            let server = Arc::clone(&server);
+            thread::spawn(move || {
+                while let Ok(request) = server.recv() {
+                    let _ = request.respond(Response::from_string(running));
+                }
+            })
+        };
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let token = Token::load_or_create(home.path()).expect("token");
+        let client = ApiClient::new(port, token);
+        let run = Run {
+            id: "run-1".to_string(),
+            status: RunStatus::Running,
+            proposal_count: 0,
+            log_excerpt: None,
+        };
+
+        let started = std::time::Instant::now();
+        let error = client
+            .wait_for_run_until(run, started + Duration::from_millis(450))
+            .expect_err("a run that stays running must hit the deadline");
+        assert!(
+            matches!(error, ApiClientError::RunTimeout { ref id } if id == "run-1"),
+            "unexpected error: {error:?}"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(400),
+            "the poll must wait for its deadline (took {:?})",
+            started.elapsed()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the poll must not exceed its deadline by much (took {:?})",
+            started.elapsed()
+        );
+
+        server.unblock();
+        worker.join().expect("join run server");
     }
 }

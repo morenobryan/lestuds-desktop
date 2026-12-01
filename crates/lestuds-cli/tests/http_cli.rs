@@ -12,7 +12,9 @@
 )]
 
 use std::fs;
+use std::net::TcpListener;
 use std::path::Path;
+use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::thread;
@@ -22,9 +24,12 @@ use assert_cmd::Command;
 use lestuds_api::{
     start, ApiConfig, ApiHandle, ApiMode, ExtractionGate, ExtractionWorker, WORKER_INTERVAL,
 };
-use lestuds_core::{Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, SystemClock};
-use lestuds_store::config::{Config, Token};
-use lestuds_store::{Content, Store};
+use lestuds_core::{
+    Clock, ExtractionStatus, Item, ItemId, Medium, NewItem, SectionId, SectionKind, SystemClock,
+    UuidGen,
+};
+use lestuds_store::config::{CommandSpec, Config, Token};
+use lestuds_store::{Content, RunKind, Store};
 use tiny_http::{Header, Response, Server};
 use tokio::sync::{broadcast, Notify, RwLock};
 
@@ -799,5 +804,392 @@ fn slow_item_poll_is_bounded_by_the_fifteen_second_deadline() {
     assert!(
         elapsed < Duration::from_secs(19),
         "the per-request timeout must fit inside the 15 s deadline (took {elapsed:?})"
+    );
+}
+
+// --- M4 CLI suggest/audit: real `lestuds serve` plus Python fixtures. ---
+
+/// A suggestion command that records two proposals for its own run.
+const SUGGEST_FIXTURE: &str = r#"
+import json, os, sys, urllib.request
+
+run = os.environ["LESTUDS_RUN_ID"]
+base = os.environ["LESTUDS_API_URL"]
+token = os.environ["LESTUDS_TOKEN"]
+section = os.environ["LESTUDS_SECTION"]
+if section.strip().lower() != "ai":
+    print(f"unexpected section: {section}", file=sys.stderr)
+    sys.exit(2)
+
+items = [
+    {
+        "url": f"https://example.com/{run}/one",
+        "title": f"Fixture one {run}",
+        "medium": "article",
+        "rationale": "The fixture proves the refresh command ran.",
+    },
+    {
+        "url": f"https://example.com/{run}/two",
+        "title": f"Fixture two {run}",
+        "medium": "paper",
+        "rationale": "A second proposal checks the counted batch.",
+    },
+]
+body = json.dumps({"run_id": run, "items": items}).encode()
+request = urllib.request.Request(
+    base + "/api/v1/suggestions",
+    data=body,
+    headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    assert response.status == 201, response.status
+"#;
+
+/// An audit command that records one verdict for the embedded item.
+const AUDIT_FIXTURE: &str = r#"
+import json, os, sys, urllib.request
+
+run = os.environ["LESTUDS_RUN_ID"]
+base = os.environ["LESTUDS_API_URL"]
+token = os.environ["LESTUDS_TOKEN"]
+item = "__ITEM_ID__"
+body = json.dumps({
+    "run_id": run,
+    "verdicts": [
+        {
+            "item_id": item,
+            "grade": "fresh",
+            "reason": "The fixture judged the item fresh.",
+            "proposed_action": "none",
+        }
+    ],
+}).encode()
+request = urllib.request.Request(
+    base + "/api/v1/audits",
+    data=body,
+    headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    assert response.status == 201, response.status
+"#;
+
+/// A command that fails and writes a recognisable log line.
+const FAILING_FIXTURE: &str = r#"
+import sys
+
+print("fixture exploded while refreshing", file=sys.stderr)
+sys.exit(3)
+"#;
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
+    listener.local_addr().expect("addr").port()
+}
+
+fn health_check(port: u16) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_millis(250)))
+        .build()
+        .into();
+    agent
+        .get(format!("http://127.0.0.1:{port}/api/v1/health"))
+        .call()
+        .is_ok_and(|response| response.status() == 200)
+}
+
+/// A child `lestuds serve` that kills itself when the test ends.
+struct ServeProcess {
+    child: Child,
+}
+
+impl ServeProcess {
+    fn start(home: &Path, port: u16) -> Self {
+        let child = ProcessCommand::new(env!("CARGO_BIN_EXE_lestuds"))
+            .args(["serve", "--port", &port.to_string()])
+            .env("LESTUDS_HOME", home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn serve");
+        let mut serve = Self { child };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if health_check(port) {
+                return serve;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let _ = serve.child.kill();
+        let _ = serve.child.wait();
+        panic!("serve did not answer /health");
+    }
+}
+
+impl Drop for ServeProcess {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let pid = self.child.id().to_string();
+            let _ = ProcessCommand::new("kill").args(["-INT", &pid]).status();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Create a home with an `AI` section, a fixed port and a token.
+fn freshness_home(port: u16) -> (tempfile::TempDir, SectionId) {
+    let home = tempfile::tempdir().expect("tempdir");
+    let store = open_store(home.path());
+    let section = store
+        .insert_section_with_kind("AI", SectionKind::Evergreen, &UuidGen)
+        .expect("insert section");
+    drop(store);
+
+    let mut config = Config::load(home.path()).expect("load config");
+    config.port = port;
+    config.save(home.path()).expect("save config");
+    Token::load_or_create(home.path()).expect("create token");
+    (home, section.id)
+}
+
+/// Add or replace one section command in the home's config.
+fn configure_command(home: &Path, section: SectionId, kind: RunKind, argv: Vec<String>) {
+    let mut config = Config::load(home).expect("load config");
+    let spec = config
+        .section_commands
+        .entry(section.to_string())
+        .or_insert_with(|| CommandSpec {
+            refresh: Vec::new(),
+            audit: Vec::new(),
+        });
+    match kind {
+        RunKind::Refresh => spec.refresh = argv,
+        RunKind::Audit => spec.audit = argv,
+    }
+    config.save(home).expect("save config");
+}
+
+/// Write a fixture script into the serve home and return its path.
+fn write_fixture(home: &Path, name: &str, contents: &str) -> String {
+    let path = home.join(name);
+    fs::write(&path, contents).expect("write fixture");
+    path.to_string_lossy().into_owned()
+}
+
+/// Insert a queued item into `section` and return its id.
+fn seed_section_item(home: &Path, section: SectionId) -> ItemId {
+    let store = open_store(home);
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.com/audit-target".to_string()),
+            title: "Audit target".to_string(),
+            medium: Medium::Article,
+            section_id: Some(section),
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .expect("build item");
+    store.insert_item(&item).expect("insert item");
+    item.id
+}
+
+/// The real interpreter behind any Python shim.
+///
+/// Section commands run with a cleared environment, so a bare `python3` that is
+/// an asdf/pyenv shim fails; the absolute interpreter path is portable.
+fn python_executable() -> String {
+    let output = ProcessCommand::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .expect("run python3");
+    assert!(output.status.success(), "python3 must be installed");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn python_argv(script: String) -> Vec<String> {
+    vec![python_executable(), script]
+}
+
+#[test]
+fn suggest_resolves_section_polls_and_prints_the_proposal_count() {
+    let port = free_port();
+    let (home, section) = freshness_home(port);
+    let script = write_fixture(home.path(), "suggest.py", SUGGEST_FIXTURE);
+    configure_command(home.path(), section, RunKind::Refresh, python_argv(script));
+    let _serve = ServeProcess::start(home.path(), port);
+
+    let output = cli(home.path())
+        .args(["suggest", "  ai  "])
+        .output()
+        .expect("run suggest");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("run "), "stdout: {stdout}");
+    assert!(
+        stdout.contains("finished (2 proposals)"),
+        "stdout: {stdout}"
+    );
+
+    let store = open_store(home.path());
+    let suggestions = store
+        .list_suggestions(None, None)
+        .expect("list suggestions");
+    assert_eq!(suggestions.len(), 2, "the fixture posted two proposals");
+}
+
+#[test]
+fn audit_resolves_section_polls_and_prints_the_verdict_count() {
+    let port = free_port();
+    let (home, section) = freshness_home(port);
+    let item = seed_section_item(home.path(), section);
+    let script = write_fixture(
+        home.path(),
+        "audit.py",
+        &AUDIT_FIXTURE.replace("__ITEM_ID__", &item.to_string()),
+    );
+    configure_command(home.path(), section, RunKind::Audit, python_argv(script));
+    let _serve = ServeProcess::start(home.path(), port);
+
+    let output = cli(home.path())
+        .args(["audit", "AI"])
+        .output()
+        .expect("run audit");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("finished (1 proposals)"),
+        "stdout: {stdout}"
+    );
+
+    let store = open_store(home.path());
+    assert_eq!(
+        store
+            .list_verdicts(None, None)
+            .expect("list verdicts")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn suggest_without_a_command_reports_the_api_conflict_and_exits_one() {
+    let port = free_port();
+    let (home, _section) = freshness_home(port);
+    let _serve = ServeProcess::start(home.path(), port);
+
+    let output = cli(home.path())
+        .args(["suggest", "AI"])
+        .output()
+        .expect("run suggest");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no command is configured for this section"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn suggest_with_an_unknown_section_lists_the_available_names() {
+    let port = free_port();
+    let (home, _section) = freshness_home(port);
+    let _serve = ServeProcess::start(home.path(), port);
+
+    let output = cli(home.path())
+        .args(["suggest", "Missing"])
+        .output()
+        .expect("run suggest");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown section"), "stderr: {stderr}");
+    assert!(stderr.contains("AI"), "stderr: {stderr}");
+}
+
+#[test]
+fn suggest_requires_the_api_and_never_falls_back_to_direct_execution() {
+    let port = free_port();
+    let (home, section) = freshness_home(port);
+    let marker = home.path().join("ran-directly");
+    let script = write_fixture(
+        home.path(),
+        "marker.py",
+        &format!(
+            "from pathlib import Path\nPath({:?}).write_text('ran')\n",
+            marker.to_string_lossy()
+        ),
+    );
+    configure_command(home.path(), section, RunKind::Refresh, python_argv(script));
+
+    let output = cli(home.path())
+        .args(["suggest", "AI"])
+        .output()
+        .expect("run suggest");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("start lestuds or lestuds serve"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !marker.exists(),
+        "the CLI must not run a section command without the API"
+    );
+}
+
+#[test]
+fn suggest_with_a_mismatched_token_exits_one() {
+    let port = free_port();
+    let (serve_home, _section) = freshness_home(port);
+    let _serve = ServeProcess::start(serve_home.path(), port);
+
+    let cli_home = cli_home_with_wrong_token(port);
+    let output = cli(cli_home.path())
+        .args(["suggest", "AI"])
+        .output()
+        .expect("run suggest");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("token mismatch"), "stderr: {stderr}");
+}
+
+#[test]
+fn a_failed_run_prints_its_log_tail_and_exits_one() {
+    let port = free_port();
+    let (home, section) = freshness_home(port);
+    let script = write_fixture(home.path(), "fail.py", FAILING_FIXTURE);
+    configure_command(home.path(), section, RunKind::Refresh, python_argv(script));
+    let _serve = ServeProcess::start(home.path(), port);
+
+    let output = cli(home.path())
+        .args(["suggest", "AI"])
+        .output()
+        .expect("run suggest");
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("failed (0 proposals)"), "stdout: {stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("fixture exploded while refreshing"),
+        "stderr: {stderr}"
     );
 }
