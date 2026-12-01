@@ -307,11 +307,11 @@ impl Store {
 
     /// Mark every running run as failed for the canonical host at startup.
     ///
-    /// The primary host owns command execution on this database. A crash and
+    /// The canonical host owns command execution on this database. A crash and
     /// fast relaunch leaves orphaned `running` rows younger than the age
     /// threshold, so the canonical host reconciles all of them. Secondary hosts
-    /// (an explicit `serve --port` override) use age-based reconciliation and
-    /// leave a fresh run that the primary may still own.
+    /// (a different or ephemeral `serve --port`) use age-based reconciliation
+    /// and leave a fresh run that the canonical host may still own.
     ///
     /// # Errors
     ///

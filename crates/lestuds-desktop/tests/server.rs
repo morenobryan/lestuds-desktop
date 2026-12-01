@@ -13,10 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lestuds_api::{ChangeEvent, ChangeKind};
-use lestuds_core::ExtractionStatus;
+use lestuds_core::{Clock, ExtractionStatus, SectionKind, SystemClock, UuidGen};
 use lestuds_desktop::server::{ChangeInbox, HostedApi, ServerState};
 use lestuds_desktop::Controller;
 use lestuds_store::config::Config;
+use lestuds_store::RunKind;
 use time::OffsetDateTime;
 use tiny_http::{Header, Response, Server};
 use tokio::sync::broadcast;
@@ -202,6 +203,36 @@ fn pairing_inbox_forwards_prompts_and_clears_after_denial() {
         cleared.expect("cleared snapshot"),
         Vec::<lestuds_api::PairPrompt>::new()
     );
+}
+
+#[test]
+fn canonical_desktop_start_reconciles_a_fresh_running_run() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = port;
+    config.save(home.path()).expect("save config");
+
+    let controller = Controller::open(home.path()).expect("controller opens");
+    let store = controller.store();
+    let section = store
+        .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
+        .expect("section");
+    let run = store
+        .create_run(RunKind::Refresh, section.id, SystemClock.now())
+        .expect("running run");
+
+    let mut hosted = HostedApi::start(home.path(), Arc::clone(&store));
+    assert!(
+        matches!(hosted.state(), ServerState::Running(_)),
+        "the free configured port must bind"
+    );
+    let run = store.get_run(run.id).expect("get run").expect("run");
+    assert_eq!(run.status, lestuds_store::RunStatus::Failed);
+    assert_eq!(run.log_excerpt.as_deref(), Some("interrupted"));
+    hosted.shutdown();
 }
 
 #[test]

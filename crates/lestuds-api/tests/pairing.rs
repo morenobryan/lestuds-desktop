@@ -121,7 +121,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
         mode,
         pairing,
         command_timeout: lestuds_api::COMMAND_TIMEOUT,
-        reconcile_all_runs: false,
+        canonical_port: None,
     })
     .expect("start api");
 

@@ -59,13 +59,22 @@ pub struct ApiConfig {
     pub pairing: Option<PairingManager>,
     /// Maximum wall-clock time for one configured section command.
     pub command_timeout: Duration,
-    /// Whether this is the canonical host and may reconcile every running run.
+    /// The configured port captured before any `--port` override.
     ///
-    /// Desktop and normal `serve` bind the configured port and set this. An
-    /// explicit `serve --port` override is a secondary host: it only reconciles
-    /// runs old enough to be abandoned, leaving a fresh run owned by the
-    /// canonical host untouched.
-    pub reconcile_all_runs: bool,
+    /// Canonicality is decided after binding: a nonzero bound port equal to this
+    /// value is the canonical host and may reconcile every running run. Any
+    /// other binding is a secondary host and only reconciles stale runs.
+    /// Desktop passes the configured port; `serve` passes the pre-persist port.
+    pub canonical_port: Option<u16>,
+}
+
+/// Whether a successful bind at `bound_port` is the canonical host.
+///
+/// Port `0` is never canonical because the bound port is unknown until after the
+/// bind, and an ephemeral binding cannot prove ownership of the configured port.
+#[must_use]
+pub fn is_canonical_host(bound_port: u16, canonical_port: Option<u16>) -> bool {
+    bound_port != 0 && canonical_port == Some(bound_port)
 }
 
 /// State cloned into middleware and route handlers.
@@ -239,10 +248,10 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
 
     let state = AppState::from_config(&config, addr);
     // The canonical host owns command execution on this database, so a crash
-    // and quick relaunch must clear every orphaned running row. A secondary
-    // host (an explicit port override) only clears runs old enough to be
-    // abandoned, leaving a fresh run that the canonical host may still own.
-    if config.reconcile_all_runs {
+    // and quick relaunch must clear every orphaned running row. Decide after
+    // binding: the same configured port reached through an explicit --port is
+    // still canonical, while a genuinely different or ephemeral bind is not.
+    if is_canonical_host(addr.port(), config.canonical_port) {
         state
             .store
             .fail_all_running_runs(SystemClock.now())
@@ -337,7 +346,7 @@ mod tests {
             mode: ApiMode::Desktop,
             pairing: None,
             command_timeout: crate::commands::COMMAND_TIMEOUT,
-            reconcile_all_runs: true,
+            canonical_port: None,
         };
 
         let state = AppState::from_config(&api, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));

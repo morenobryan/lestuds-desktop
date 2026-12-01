@@ -54,7 +54,7 @@ pub use pairing::{
     is_valid_extension_origin, PairPoll, PairPrompt, PairRequestCreated, PairingError,
     PairingManager, MAX_CLIENT_NAME_BYTES, MAX_PENDING_REQUESTS, PAIRING_WINDOW, RATE_LIMIT_WINDOW,
 };
-pub use state::{start, ApiConfig, ApiHandle, ApiMode, StartError};
+pub use state::{is_canonical_host, start, ApiConfig, ApiHandle, ApiMode, StartError};
 pub use worker::{
     run_worker_gated, run_worker_loop, worker_status_channel, ExtractionGate, ExtractionWorker,
     WorkerStartError, WorkerTrigger, WORKER_INTERVAL,

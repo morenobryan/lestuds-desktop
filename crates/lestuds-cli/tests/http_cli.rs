@@ -317,7 +317,7 @@ impl ApiServer {
             mode: ApiMode::Headless,
             pairing: None,
             command_timeout: lestuds_api::COMMAND_TIMEOUT,
-            reconcile_all_runs: false,
+            canonical_port: None,
         })
         .expect("start API");
 

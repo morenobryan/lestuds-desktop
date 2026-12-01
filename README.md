@@ -189,12 +189,19 @@ command has 120 seconds, after which the directly spawned process is killed and
 the run is marked failed; descendants it started are not guaranteed to be
 terminated. On exit the run records `finished` or `failed` and the number of
 suggestions or verdicts the command posted for that run. The database assumes
-one active host. The canonical host (the desktop app, or `lestuds serve` without
-a `--port` override) marks every run left `running` by a previous process as
-`failed` with the log `interrupted` at startup, so a crash and quick relaunch
-cannot block triggers. A secondary host (`lestuds serve --port …`) only
-reconciles runs older than the command timeout plus a 180 s safety margin,
-leaving a fresh run that the canonical host may still be executing.
+one active host. The canonical host is the process that successfully binds the
+configured port: the desktop app, or `lestuds serve` when the bound port equals
+the port from `config.json` (including `--port <configured-port>`). A canonical
+start is exclusive: it marks every run left `running` as `failed` with the log
+`interrupted`, which aborts live command runs hosted by a secondary process. Do
+not run a secondary host while the canonical host starts.
+
+A secondary host (`lestuds serve --port <other-port>`) only reconciles runs older
+than the command timeout plus a 180 s safety margin, leaving a fresh run that the
+canonical host may still be executing. `--port 0` is always a secondary host: the
+bound ephemeral port cannot equal the configured port, so it cannot auto-recover
+fresh orphaned runs after a crash. A relative executable path such as `./script`
+is rejected; bare names and absolute paths are allowed.
 
 ### Single-process configuration
 

@@ -18,6 +18,14 @@ pub struct ServeArgs {
     pub port: Option<u16>,
 }
 
+/// The requested bind port and the pre-override configured port.
+///
+/// The API decides canonicality after binding by comparing the bound port with
+/// `canonical_port`, so `--port <configured>` still counts as canonical.
+fn serve_binding(args: &ServeArgs, configured_port: u16) -> (u16, Option<u16>) {
+    (args.port.unwrap_or(configured_port), Some(configured_port))
+}
+
 /// Run `lestuds serve` until Ctrl-C or SIGTERM, returning the process exit code.
 ///
 /// # Errors
@@ -28,10 +36,7 @@ pub struct ServeArgs {
 pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
     let home = paths::resolve_home().context("resolve the data directory")?;
     let (config, token) = config::init(&home).context("initialize config and token")?;
-    let port = args.port.unwrap_or(config.port);
-    // An explicit --port binds a secondary host; only the configured port is
-    // the canonical owner that may clear every orphaned running run.
-    let reconcile_all_runs = args.port.is_none();
+    let (port, canonical_port) = serve_binding(args, config.port);
     let mut persisted = config.clone();
 
     // Persist a concrete `--port` before the listener answers, so a CLI probe that
@@ -79,7 +84,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         mode: ApiMode::Headless,
         pairing: None,
         command_timeout: lestuds_api::COMMAND_TIMEOUT,
-        reconcile_all_runs,
+        canonical_port,
     })
     .context("start the API")?;
 
@@ -107,6 +112,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         "lestuds serve listening on http://{} (token in the data directory)",
         api.addr
     );
+
     println!("pairing is unavailable in serve mode; start the lestuds app to pair an extension");
 
     let worker = ExtractionWorker::start(
@@ -171,4 +177,45 @@ async fn wait_for_shutdown() -> anyhow::Result<()> {
         tokio::signal::ctrl_c().await.context("listen for Ctrl-C")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(port: Option<u16>) -> ServeArgs {
+        ServeArgs { port }
+    }
+
+    #[test]
+    fn serve_without_an_override_is_canonical() {
+        let (port, canonical) = serve_binding(&args(None), 8765);
+        assert_eq!(port, 8765);
+        assert_eq!(canonical, Some(8765));
+        assert!(lestuds_api::is_canonical_host(port, canonical));
+    }
+
+    #[test]
+    fn serve_with_the_configured_port_override_is_still_canonical() {
+        let (port, canonical) = serve_binding(&args(Some(8765)), 8765);
+        assert_eq!(port, 8765);
+        assert_eq!(canonical, Some(8765));
+        assert!(lestuds_api::is_canonical_host(port, canonical));
+    }
+
+    #[test]
+    fn serve_with_a_different_or_ephemeral_override_is_secondary() {
+        let (port, canonical) = serve_binding(&args(Some(9123)), 8765);
+        assert_eq!(port, 9123);
+        assert_eq!(canonical, Some(8765));
+        assert!(!lestuds_api::is_canonical_host(port, canonical));
+
+        let (port, canonical) = serve_binding(&args(Some(0)), 8765);
+        assert_eq!(port, 0);
+        assert_eq!(canonical, Some(8765));
+        assert!(
+            !lestuds_api::is_canonical_host(49_152, canonical),
+            "an ephemeral bind is never canonical"
+        );
+    }
 }

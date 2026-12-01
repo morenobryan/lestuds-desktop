@@ -191,7 +191,7 @@ fn api_config(home: &Path, command_timeout: Duration) -> (ApiConfig, String) {
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout,
-        reconcile_all_runs: false,
+        canonical_port: None,
     };
     (api, exposed)
 }
@@ -298,6 +298,11 @@ fn string(value: impl Into<String>) -> String {
 
 fn run_body(kind: &str, section: SectionId) -> Value {
     serde_json::json!({ "kind": kind, "section_id": section.to_string() })
+}
+
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind a free port");
+    listener.local_addr().expect("local addr").port()
 }
 
 fn wait_for_file(path: &Path) {
@@ -753,7 +758,7 @@ fn secondary_start_preserves_fresh_runs_and_fails_stale_ones() {
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout: COMMAND_TIMEOUT,
-        reconcile_all_runs: false,
+        canonical_port: None,
     })
     .expect("start api");
 
@@ -804,10 +809,11 @@ fn primary_start_fails_a_fresh_running_run() {
     let exposed = token.expose().to_string();
     let config = Config::load(home.path()).expect("config");
     let (events, _receiver) = broadcast::channel(16);
+    let port = free_port();
     let handle = start(ApiConfig {
         home: home.path().to_path_buf(),
         store: Arc::clone(&store),
-        port: 0,
+        port,
         token: Arc::new(RwLock::new(token)),
         config: Arc::new(RwLock::new(config)),
         config_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -817,7 +823,7 @@ fn primary_start_fails_a_fresh_running_run() {
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout: COMMAND_TIMEOUT,
-        reconcile_all_runs: true,
+        canonical_port: Some(port),
     })
     .expect("start api");
 

@@ -94,7 +94,7 @@ fn api_config_with(
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout: lestuds_api::COMMAND_TIMEOUT,
-        reconcile_all_runs: false,
+        canonical_port: None,
     };
     (config, exposed)
 }
