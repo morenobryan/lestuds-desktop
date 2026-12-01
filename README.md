@@ -390,6 +390,43 @@ backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
 day. Both the desktop daily check and `lestuds backup` use the same store code.
 Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backup.
 
+### Exports (M5)
+
+Exports are read-only snapshots for portability; they never contain the API token
+or the configuration. `lestuds export` reads the database directly, so no server
+needs to be running. Exactly one of `--json <file>` or `--markdown <dir>` is
+required, and `--include-text` is valid only with `--json`.
+
+```console
+$ lestuds export --json ~/Desktop/lestuds.json
+exported 42 items, 5 sections, 1 files to /Users/you/Desktop/lestuds.json
+
+$ lestuds export --json ~/Desktop/lestuds.json --include-text
+
+$ lestuds export --markdown ~/Desktop/lestuds-export
+exported 42 items, 5 sections, 42 files to /Users/you/Desktop/lestuds-export
+```
+
+JSON is one versioned document: `format` is `"lestuds-export"`, `version` is
+`1`, and `exported_at` is an RFC 3339 timestamp. `sections` and `items` carry
+the same shapes the API returns; each item entry is `{ "item": { … } }`, with a
+`content` object (`html`, `text`, `word_count`) added only when
+`--include-text` is set. An item with no stored content has no `content` key even
+then. Items are ordered by id and sections by position, so exporting the same
+data twice is byte-identical. The destination's parent directory must already
+exist, and an existing file is refused rather than overwritten; a failure leaves
+no temporary or partial file.
+
+Markdown creates the target directory when it does not exist and refuses an
+existing directory that is not empty. Each item becomes `NNNN-slug.md`: `NNNN`
+is a running index, so duplicate titles still produce distinct files, and the
+slug is lowercase ASCII letters, digits and hyphens. Names are truncated to 80
+bytes and cannot contain a path separator, so an export can never write outside
+its target directory. YAML front matter records `id`, `url`, `title`, `medium`,
+`section`, `state`, `est_minutes`, `progress` and `added_at`. The body is the
+stored text when content exists, otherwise the item's URL (or its title for a
+manual item). Files are written atomically.
+
 ## Command surface
 
 | Command | What it does |
@@ -401,6 +438,7 @@ Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backu
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
 | `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. A backup error prints its message and exits 1; a prune-only failure prints a warning, keeps the path, and exits 0. |
+| `lestuds export --json <file> [--include-text]` / `--markdown <dir>` | Export the library directly from the store (no server). Exactly one destination is required; `--include-text` is JSON-only. JSON is a versioned document that never includes the token or config. Markdown writes one `NNNN-slug.md` per item with YAML front matter and the stored body or a URL/title fallback. Neither form overwrites an existing destination, and errors exit 1. |
 
 ```console
 $ lestuds add https://example.com/post

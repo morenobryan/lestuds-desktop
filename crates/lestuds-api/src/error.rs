@@ -199,6 +199,9 @@ impl ApiError {
             | StoreError::ExtractionJobCancelled
             | StoreError::InvalidBackupPath(_)
             | StoreError::BackupVerification(_)
+            | StoreError::ExportExists(_)
+            | StoreError::ExportDirectoryNotEmpty(_)
+            | StoreError::Export(_)
             | StoreError::Sqlite(_)
             | StoreError::Io(_)
             | StoreError::Migration(_) => {

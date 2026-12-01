@@ -5,6 +5,7 @@ use std::str::FromStr;
 use lestuds_core::{ItemId, JobId};
 use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::Serialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
@@ -16,7 +17,7 @@ use crate::{lock, Store};
 const MAX_SEARCH_LIMIT: u32 = 500;
 
 /// Stored extracted content for an item.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Content {
     /// The original, raw HTML as extracted from the source.
     pub html: String,

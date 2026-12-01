@@ -26,6 +26,18 @@ pub enum StoreError {
     #[error("backup verification failed: {0}")]
     BackupVerification(String),
 
+    /// An export destination already exists and is never overwritten.
+    #[error("export destination already exists: {0}")]
+    ExportExists(String),
+
+    /// A Markdown export target exists and is not an empty directory.
+    #[error("export directory is not empty: {0}")]
+    ExportDirectoryNotEmpty(String),
+
+    /// An export could not be prepared or serialised.
+    #[error("export failed: {0}")]
+    Export(String),
+
     /// A section with this name already exists.
     #[error("a section with this name already exists")]
     DuplicateSection,

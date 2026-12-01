@@ -17,6 +17,7 @@ pub mod backup;
 pub mod config;
 mod content;
 mod error;
+pub mod export;
 pub mod freshness;
 mod items;
 mod jobs;
@@ -29,6 +30,7 @@ pub use backup::{
 pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
+pub use export::{ExportOptions, ExportSummary};
 pub use freshness::{
     NewSuggestion, NewVerdict, ReviewFilter, ReviewQueue, Run, RunId, RunKind, RunStatus,
     Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade, VerdictId,
