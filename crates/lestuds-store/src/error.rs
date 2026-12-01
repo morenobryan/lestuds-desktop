@@ -128,6 +128,10 @@ pub enum StoreError {
     #[error("no items were supplied for batch triage")]
     EmptyBatch,
 
+    /// A stored row violates an invariant the store relies on.
+    #[error("store invariant violated: {0}")]
+    Invariant(&'static str),
+
     /// A metadata priority was not a finite number.
     #[error("priority must be finite")]
     InvalidPriority,

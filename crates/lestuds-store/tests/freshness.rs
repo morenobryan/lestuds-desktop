@@ -1095,7 +1095,7 @@ fn title_similarity_dedups_against_a_pending_proposal() {
 }
 
 #[test]
-fn accepting_a_suggestion_creates_a_queued_item_at_the_lane_tail() {
+fn accepting_a_suggestion_creates_a_queued_item_at_the_end_of_its_estimate_group() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");
     let existing = queued_item(&store, section, "https://a.test/old", "Old item");
@@ -1121,7 +1121,13 @@ fn accepting_a_suggestion_creates_a_queued_item_at_the_lane_tail() {
     assert_eq!(created.section_id, Some(section));
     assert_eq!(created.state, ItemState::Queued);
     assert_eq!(created.url.as_deref(), Some("https://a.test/new"));
-    assert!(created.priority > existing.priority);
+    // The suggestion carries an estimate, so it leads the unestimated existing
+    // item regardless of numeric priority.
+    let lane = store.lane_items(section).expect("lane");
+    assert_eq!(
+        lane.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![created_id, existing.id]
+    );
 
     let job: i64 = store
         .with_reader(|conn| {

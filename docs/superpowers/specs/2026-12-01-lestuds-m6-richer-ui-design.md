@@ -18,10 +18,11 @@ videos, papers and projects without leaving the app.
 
 1. **Focus a lane.** Exactly one section can be the focus; the bench already favours it. Set
    or clear it from the bench/section UI.
-2. **Reorder within a lane.** Move a queued item up or down; the store writes one fractional
-   priority and renumbers only on exhaustion.
-3. **Batch triage.** Multi-select inbox items and file them into one lane at the tail in one
-   action.
+2. **Reorder within a lane.** Move a queued item up or down within its estimate group; the
+   store writes one fractional priority, renumbers only on exhaustion, and reports when a move
+   would cross into the other estimate group.
+3. **Batch triage.** Multi-select inbox items and file them into one lane at the end of their
+   estimate group in one action.
 4. **Search palette.** `Cmd+K` searches stored text and titles, opens results in the reader or
    detail screen, and can triage or complete from the keyboard.
 5. **Reader settings.** Font size and line width, persisted, applied without a restart.
@@ -76,14 +77,18 @@ reads `is_focus`.
 
 `Store::move_item(ItemId, MoveDirection::{Up,Down})`: only `queued` items in a lane; find the
 neighbour in lane order, compute `priority_between`, and on `Exhausted` renumber the lane then
-retry. Reading items are pinned by `last_opened_at` and cannot be reordered. UI keys
+retry. Reading items are pinned by `last_opened_at` and cannot be reordered. Queued display
+groups known estimates before unknown ones, so a neighbour in the other group cannot be reached
+by a priority change: the move returns `MoveOutcome::EstimateGroupBoundary` without writing so
+the UI can show a notice, and the lane end returns `MoveOutcome::AtLaneEdge`. UI keys
 `Shift+K`/`Shift+J` and row buttons; the controller keeps selection by id.
 
 ## 9. Batch triage
 
 `Store::triage_many(&[ItemId], section_name, est_minutes: Option<u32>, ids, now)` runs in one
-immediate transaction: ensure the section, require every item is inbox, assign lane-tail
-priorities in input order, update the last-used lane under the config lock. UI: Space toggles
+immediate transaction: ensure the section, require every item is inbox, append each item at the
+end of its own estimate group (known estimates lead the lane) in input order, and return the
+section so the caller records the last-used lane under the config lock. UI: Space toggles
 selection in the inbox, `t` opens the lane picker, Enter confirms; selected count shown.
 
 ## 10. Search palette
@@ -115,8 +120,9 @@ the view by medium when not an article.
 
 ## 13. Testing
 
-- Store: focus exclusivity/clear/archived; reorder up/down/edges/exhaustion/reading rejection;
-  batch triage atomicity (one invalid → none), order, last-used lane; set_pages bounds.
+- Store: focus exclusivity/clear/archived; reorder up/down/edges/estimate-group boundary/
+  exhaustion/reading rejection; batch triage atomicity (one invalid → none), group-aware order,
+  last-used lane; set_pages bounds.
 - Controller: selection, focus action, reorder keys, batch selection/triage, search palette
   open/query/open/triage/complete/escape, detail actions per medium, reader settings.
 - Native: screenshots of bench with focus, search palette, book detail, reader settings; state

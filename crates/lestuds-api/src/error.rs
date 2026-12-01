@@ -215,6 +215,7 @@ impl ApiError {
             ),
             StoreError::ExtractionSourceChanged
             | StoreError::ExtractionJobCancelled
+            | StoreError::Invariant(_)
             | StoreError::InvalidBackupPath(_)
             | StoreError::BackupVerification(_)
             | StoreError::HardLinksUnsupported(_)

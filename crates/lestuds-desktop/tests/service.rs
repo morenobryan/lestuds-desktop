@@ -89,12 +89,18 @@ fn concurrent_desktop_and_cli_capture_leave_one_canonical_item_and_extract_job()
     let queued = cli.get_item(item.id).unwrap().unwrap();
     assert_eq!(queued.state, ItemState::Queued);
     assert_eq!(queued.section_id, Some(section.id));
-    assert!(queued.priority > preceding.priority);
+    // The estimated desktop item leads; the unestimated CLI item follows in
+    // the unknown-estimate group.
+    let lane = cli.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![item.id, preceding.id]
+    );
     assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());
 }
 
 #[test]
-fn concurrent_triage_appends_to_the_existing_lane_tail() {
+fn concurrent_triage_files_each_item_in_its_estimate_group() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();
     let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
@@ -139,7 +145,13 @@ fn concurrent_triage_appends_to_the_existing_lane_tail() {
     assert_eq!(saved.updated_at, later);
     assert_eq!(other.section_id, Some(section.id));
     assert_eq!(other.state, ItemState::Queued);
-    assert!(saved.priority > first.priority);
+    // The desktop item has an estimate and leads; the two unestimated items
+    // keep their tail order behind it.
+    let lane = cli.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![saved.id, first.id, other.id]
+    );
     assert!(other.priority > first.priority);
     assert!((saved.priority - other.priority).abs() > f64::EPSILON);
     assert_eq!(desktop.inbox().unwrap(), Vec::<Item>::new());

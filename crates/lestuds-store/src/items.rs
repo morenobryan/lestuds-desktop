@@ -42,7 +42,7 @@ pub enum InsertOutcome {
 /// How an insert should treat duplicates, lane ordering and named sections.
 #[derive(Clone, Copy)]
 struct InsertOptions<'a> {
-    /// Captures append at a lane tail and enqueue extraction.
+    /// Captures append at the end of their estimate group and enqueue extraction.
     capture: bool,
     /// Re-arm a duplicate's extraction when it has no live job.
     recover_duplicate: bool,
@@ -117,8 +117,49 @@ impl Default for ItemFilter {
 pub enum MoveDirection {
     /// Move the item one place towards the lane head.
     Up,
-    /// Move the item one place towards the lane tail.
+    /// Move the item one place towards the end of its estimate group.
     Down,
+}
+
+/// What [`Store::move_item`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveOutcome {
+    /// The item moved; a new fractional priority was written.
+    Moved,
+    /// The item is already at the requested end of its estimate group.
+    AtLaneEdge,
+    /// The neighbour is in the other estimate group.
+    ///
+    /// Queued display groups known estimates before unknown ones, so a priority
+    /// change could not alter the order: nothing was written. Callers can show
+    /// this as a notice instead of a silent no-op.
+    EstimateGroupBoundary,
+}
+
+/// One queued row in lane order, with the group that governs its position.
+struct LaneEntry {
+    id: ItemId,
+    priority: f64,
+    /// Whether the row has a known estimate and therefore leads the lane.
+    known_estimate: bool,
+}
+
+/// What [`move_item_on`] should write, if anything.
+enum MovePlan {
+    /// Write this priority.
+    Write(f64),
+    /// The move would leave the lane.
+    AtEdge,
+    /// The neighbour belongs to the other estimate group.
+    Boundary,
+}
+
+/// The priority bounds around the slot a move targets.
+struct TargetSlot {
+    prev: Option<f64>,
+    next: Option<f64>,
+    /// The target slot's index in the lane.
+    index: usize,
 }
 
 /// One page of [`Item`]s, plus the cursor for the next page if any.
@@ -186,7 +227,7 @@ impl Store {
         Ok(result.outcome)
     }
 
-    /// Save a capture at the queued lane tail (if applicable) and enqueue extraction
+    /// Save a capture at the end of its queued estimate group (if applicable) and enqueue extraction
     /// atomically. With `recover_duplicate`, a duplicate in need of extraction is
     /// re-armed if it has no live job.
     ///
@@ -287,7 +328,9 @@ impl Store {
         };
 
         let priority = match (options.capture, item.state, item.section_id) {
-            (true, ItemState::Queued, Some(section)) => append_priority(&tx, section)?,
+            (true, ItemState::Queued, Some(section)) => {
+                append_priority(&tx, section, item.est_minutes)?
+            }
             _ => item.priority,
         };
 
@@ -327,8 +370,9 @@ impl Store {
         .ok_or(StoreError::NotFound)
     }
 
-    /// Move an inbox item to the end of a section's queue, creating the section
-    /// if needed. The id may be a full UUID or an unambiguous UUID prefix.
+    /// Move an inbox item to the end of the section's estimate group (or, for
+    /// an unestimated item, to the end of the section's unknown-estimate
+    /// group). The id may be a full UUID or an unambiguous UUID prefix.
     ///
     /// # Errors
     ///
@@ -359,7 +403,7 @@ impl Store {
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
-        item.priority = append_priority(&tx, section.id)?;
+        item.priority = append_priority(&tx, section.id, item.est_minutes)?;
         update_item_on(&tx, &item)?;
         tx.commit()?;
         Ok((id, section))
@@ -368,13 +412,18 @@ impl Store {
     /// File several inbox items into one lane in a single transaction.
     ///
     /// The section is found or created once, then each item is triaged in the
-    /// given order, so the batch lands at the lane tail in exactly that order.
+    /// given order. Each item lands at the end of its own estimate group (known
+    /// estimates lead the display, so a mixed batch can end up split between
+    /// the two groups while keeping the input order inside each group).
     /// The whole batch is atomic: a missing or non-inbox item rolls back every
     /// write from the batch, including a newly created section.
     ///
-    /// The returned section is the lane that was filed into. Callers that own
-    /// the shared configuration record it as the last-used lane (the store does
-    /// not own `config.json`), mirroring [`Store::triage_item`].
+    /// The returned section is the lane that was filed into. The store crate
+    /// can load and save `config.json` but does not own the shared `ConfigLock`
+    /// that guards the live configuration, so the caller records the last-used
+    /// lane under that lock (as the API's `update_config` does for
+    /// [`Store::triage_item`]): set `config.default_section_id =
+    /// Some(section.id)` after a successful batch.
     ///
     /// # Errors
     ///
@@ -391,7 +440,7 @@ impl Store {
         item_ids: &[ItemId],
         section_name: &str,
         est_minutes: Option<u32>,
-        ids: &mut dyn IdGen,
+        ids: &dyn IdGen,
         now: OffsetDateTime,
     ) -> Result<(usize, Section), StoreError> {
         if item_ids.is_empty() {
@@ -399,7 +448,7 @@ impl Store {
         }
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let result = triage_many_on(&tx, item_ids, section_name, est_minutes, &*ids, now)?;
+        let result = triage_many_on(&tx, item_ids, section_name, est_minutes, ids, now)?;
         tx.commit()?;
         Ok(result)
     }
@@ -498,20 +547,24 @@ impl Store {
         Ok(())
     }
 
-    /// Move a queued item one place up or down within its lane.
+    /// Move a queued item one place up or down within its estimate group.
     ///
-    /// The neighbour is found in the same order [`Store::lane_items`] uses for
-    /// queued items (known estimates first, then `priority`, then `id`). The
+    /// The neighbour is found in the same order [`Store::lane_items`] uses:
+    /// known estimates before unknown ones, then `priority`, then `id`. The
     /// move writes one fractional priority computed with
     /// [`lestuds_core::priority_between`]; when the gap between the neighbours
     /// cannot hold a value (exhaustion, or a duplicate-priority tie), the lane
     /// is renumbered once and the move retried.
     ///
-    /// A move at a lane edge is a no-op: it writes nothing and returns `Ok`.
-    /// Only `priority` is written, so titles, notes and timestamps written by
-    /// another handle survive; no request instant is supplied, so `updated_at`
-    /// is untouched. Reading items are pinned by `last_opened_at` and rejected,
-    /// as are inbox, done and archived items.
+    /// The result says what happened: [`MoveOutcome::Moved`] when a priority
+    /// was written, [`MoveOutcome::AtLaneEdge`] at the end of the group, and
+    /// [`MoveOutcome::EstimateGroupBoundary`] when the neighbour is in the
+    /// other estimate group (a priority change could not reorder across the
+    /// boundary, so nothing is written). Only `priority` is written, so titles,
+    /// notes and timestamps written by another handle survive; no request
+    /// instant is supplied, so `updated_at` is untouched. Reading items are
+    /// pinned by `last_opened_at` and rejected, as are inbox, done and archived
+    /// items.
     ///
     /// # Errors
     ///
@@ -521,21 +574,29 @@ impl Store {
     /// priority after renumbering, or [`StoreError::Sqlite`] if the
     /// transaction fails.
     #[allow(clippy::significant_drop_tightening)]
-    pub fn move_item(&self, id: ItemId, direction: MoveDirection) -> Result<(), StoreError> {
+    pub fn move_item(
+        &self,
+        id: ItemId,
+        direction: MoveDirection,
+    ) -> Result<MoveOutcome, StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        move_item_on(&tx, id, direction)?;
+        let outcome = move_item_on(&tx, id, direction)?;
         tx.commit()?;
-        Ok(())
+        Ok(outcome)
     }
 
     /// Record a book's current page and total, deriving its progress.
     ///
-    /// `page` may be `0` (not started) and must not exceed a positive
-    /// `total_pages`. Only `progress`, `position_hint`, `total_pages` and
-    /// `updated_at` are written, so another handle's edits to every other
-    /// column survive; `updated_at` keeps whichever is later. `position_hint`
-    /// is rendered as `p. <page> / <total>` for bench rows.
+    /// This is the book path: video and paper detail screens set a manual
+    /// `position_hint` through metadata instead. `page` may be `0` (not
+    /// started) and must not exceed a positive `total_pages`.
+    ///
+    /// Only `progress`, `position_hint`, `total_pages` and `updated_at` are
+    /// written, so another handle's edits to every other column survive;
+    /// `updated_at` keeps whichever is later. `position_hint` is clobbered with
+    /// the derived display string `p. <page> / <total>` (any manual hint is
+    /// replaced) so bench rows and the detail screen agree on the same value.
     ///
     /// A done book may still correct its page count. Archived books are
     /// rejected: they are hidden from every view, so their progress no longer
@@ -732,7 +793,7 @@ pub fn list_items_on(conn: &Connection, f: &ItemFilter) -> Result<Page, StoreErr
 /// Write one fully-formed item row, its full-text seed and, when requested, an
 /// extraction job, reusing the caller's transaction.
 ///
-/// `priority` is passed separately because lane-tail allocation happens in the
+/// `priority` is passed separately because estimate-group tail allocation happens in the
 /// caller's transaction. The canonical URL is stored as both `url` and
 /// `url_key`; manual items pass `None`.
 pub fn insert_item_row_on(
@@ -1014,63 +1075,76 @@ fn triage_many_on(
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
-        item.priority = append_priority(conn, section.id)?;
+        item.priority = append_priority(conn, section.id, item.est_minutes)?;
         update_item_on(conn, &item)?;
     }
     Ok((item_ids.len(), section))
 }
 
-fn move_item_on(conn: &Connection, id: ItemId, direction: MoveDirection) -> Result<(), StoreError> {
+fn move_item_on(
+    conn: &Connection,
+    id: ItemId,
+    direction: MoveDirection,
+) -> Result<MoveOutcome, StoreError> {
     let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
     if item.state != ItemState::Queued {
         return Err(StoreError::ReorderNotAllowed(item.state));
     }
-    // The schema requires a section for every queued item; treat a missing one
-    // as an unorderable item rather than touching anything.
+    // The schema requires a section for every queued item; a row that breaks
+    // that is corruption, not a user-facing state conflict.
     let Some(section) = item.section_id else {
-        return Err(StoreError::ReorderNotAllowed(item.state));
+        return Err(StoreError::Invariant("queued item has no section"));
     };
 
-    let Some(priority) = neighbour_priority(conn, section, id, direction)? else {
-        // At the head moving up, or the tail moving down: nothing to do.
-        return Ok(());
-    };
-
-    let changed = conn.execute(
-        "UPDATE items SET priority = ?2 WHERE id = ?1 AND state = 'queued'",
-        params![id.to_string(), priority],
-    )?;
-    if changed == 0 {
-        return Err(StoreError::NotFound);
+    match plan_move(conn, section, id, item.est_minutes.is_some(), direction)? {
+        MovePlan::AtEdge => Ok(MoveOutcome::AtLaneEdge),
+        MovePlan::Boundary => Ok(MoveOutcome::EstimateGroupBoundary),
+        MovePlan::Write(priority) => {
+            let changed = conn.execute(
+                "UPDATE items SET priority = ?2 WHERE id = ?1 AND state = 'queued'",
+                params![id.to_string(), priority],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(MoveOutcome::Moved)
+        }
     }
-    Ok(())
 }
 
-/// The priority that places `id` next to its neighbour in `direction`.
+/// Decide what a move would write, without writing it.
 ///
-/// Returns `None` at a lane edge. When the neighbours leave no representable
-/// value in between, the lane is renumbered once and the calculation retried.
-fn neighbour_priority(
+/// Renumbers the lane once when the neighbours leave no representable priority
+/// and retries; renumbering preserves both estimate groups and their relative
+/// order, so the boundary decision cannot change.
+fn plan_move(
     conn: &Connection,
     section: SectionId,
     id: ItemId,
+    known_estimate: bool,
     direction: MoveDirection,
-) -> Result<Option<f64>, StoreError> {
+) -> Result<MovePlan, StoreError> {
     let lane = queued_lane_on(conn, section)?;
-    let Some(bounds) = neighbour_bounds(&lane, id, direction) else {
-        return Ok(None);
+    let Some(slot) = neighbour_bounds(&lane, id, direction) else {
+        return Ok(MovePlan::AtEdge);
     };
-    if let Ok(priority) = priority_between(bounds.0, bounds.1) {
-        return Ok(Some(priority));
+    if lane.get(slot.index).map(|entry| entry.known_estimate) != Some(known_estimate) {
+        return Ok(MovePlan::Boundary);
+    }
+    if let Ok(priority) = priority_between(slot.prev, slot.next) {
+        return Ok(MovePlan::Write(priority));
     }
 
     renumber_lane_on(conn, section)?;
     let lane = queued_lane_on(conn, section)?;
-    let Some(bounds) = neighbour_bounds(&lane, id, direction) else {
-        return Ok(None);
+    let Some(slot) = neighbour_bounds(&lane, id, direction) else {
+        return Ok(MovePlan::AtEdge);
     };
-    priority_between(bounds.0, bounds.1)
-        .map(Some)
+    if lane.get(slot.index).map(|entry| entry.known_estimate) != Some(known_estimate) {
+        return Ok(MovePlan::Boundary);
+    }
+    priority_between(slot.prev, slot.next)
+        .map(MovePlan::Write)
         .map_err(|_| StoreError::PriorityExhausted)
 }
 
@@ -1078,33 +1152,41 @@ fn neighbour_priority(
 ///
 /// `None` when the move would leave the lane.
 fn neighbour_bounds(
-    lane: &[(ItemId, f64)],
+    lane: &[LaneEntry],
     id: ItemId,
     direction: MoveDirection,
-) -> Option<(Option<f64>, Option<f64>)> {
-    let index = lane.iter().position(|(lane_id, _)| *lane_id == id)?;
+) -> Option<TargetSlot> {
+    let index = lane.iter().position(|entry| entry.id == id)?;
     let target = match direction {
         MoveDirection::Up => index.checked_sub(1)?,
         MoveDirection::Down => index.checked_add(1)?,
     };
-    let neighbour = lane.get(target)?.1;
-    let bounds = match direction {
+    let neighbour = lane.get(target)?.priority;
+    let slot = match direction {
         MoveDirection::Up => {
             let prev = target
                 .checked_sub(1)
                 .and_then(|before| lane.get(before))
-                .map(|(_, priority)| *priority);
-            (prev, Some(neighbour))
+                .map(|entry| entry.priority);
+            TargetSlot {
+                prev,
+                next: Some(neighbour),
+                index: target,
+            }
         }
         MoveDirection::Down => {
             let next = target
                 .checked_add(1)
                 .and_then(|after| lane.get(after))
-                .map(|(_, priority)| *priority);
-            (Some(neighbour), next)
+                .map(|entry| entry.priority);
+            TargetSlot {
+                prev: Some(neighbour),
+                next,
+                index: target,
+            }
         }
     };
-    Some(bounds)
+    Some(slot)
 }
 
 fn set_pages_on(
@@ -1190,11 +1272,23 @@ impl Store {
     }
 }
 
-pub fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, StoreError> {
+/// The priority that appends to the end of an item's estimate group.
+///
+/// Queued display groups known estimates before unknown ones, so "tail" is the
+/// end of the group the new item will join, not the end of the whole lane: a
+/// known-estimate item appended after a mixed lane still displays before the
+/// unknown group. Every queued insert path (captures, freshness suggestions and
+/// triage) uses this one definition.
+pub fn append_priority(
+    conn: &Connection,
+    section: SectionId,
+    est_minutes: Option<u32>,
+) -> Result<f64, StoreError> {
     let tail = || {
         conn.query_row(
-            "SELECT MAX(priority) FROM items WHERE section_id = ?1 AND state = 'queued'",
-            [section.to_string()],
+            "SELECT MAX(priority) FROM items \
+             WHERE section_id = ?1 AND state = 'queued' AND (est_minutes IS NULL) = ?2",
+            params![section.to_string(), est_minutes.is_none()],
             |row| row.get(0),
         )
     };
@@ -1205,24 +1299,32 @@ pub fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, Sto
     priority_between(tail()?, None).map_err(|_| StoreError::PriorityExhausted)
 }
 
-/// The lane's queued items in order, paired with their current priorities.
+/// The lane's queued items in display order, with their priorities and groups.
 ///
 /// This is the one ordering definition shared by renumbering and moving, so a
 /// renumber can never shuffle the lane relative to what the UI shows: known
 /// estimates first, then `priority`, then `id`.
-fn queued_lane_on(conn: &Connection, section: SectionId) -> Result<Vec<(ItemId, f64)>, StoreError> {
+fn queued_lane_on(conn: &Connection, section: SectionId) -> Result<Vec<LaneEntry>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, priority FROM items \
+        "SELECT id, priority, (est_minutes IS NOT NULL) FROM items \
          WHERE section_id = ?1 AND state = 'queued' \
          ORDER BY (est_minutes IS NULL), priority, id",
     )?;
     let rows = stmt.query_map([section.to_string()], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, f64>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
     })?;
     rows.map(|row| {
-        let (id, priority) = row?;
+        let (id, priority, known_estimate) = row?;
         ItemId::from_str(&id)
-            .map(|id| (id, priority))
+            .map(|id| LaneEntry {
+                id,
+                priority,
+                known_estimate,
+            })
             .map_err(|e| StoreError::Sqlite(id_error(e)))
     })
     .collect()
@@ -1230,10 +1332,10 @@ fn queued_lane_on(conn: &Connection, section: SectionId) -> Result<Vec<(ItemId, 
 
 fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreError> {
     let lane = queued_lane_on(conn, section)?;
-    for ((id, _), priority) in lane.iter().zip(lestuds_core::rebalance(lane.len())) {
+    for (entry, priority) in lane.iter().zip(lestuds_core::rebalance(lane.len())) {
         conn.execute(
             "UPDATE items SET priority = ?1 WHERE id = ?2",
-            params![priority, id.to_string()],
+            params![priority, entry.id.to_string()],
         )?;
     }
     Ok(())

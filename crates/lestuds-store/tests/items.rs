@@ -11,7 +11,9 @@
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Section, SectionId, SectionKind, UuidGen,
 };
-use lestuds_store::{InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, Store, StoreError};
+use lestuds_store::{
+    InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Store, StoreError,
+};
 use rusqlite::Connection;
 use time::OffsetDateTime;
 
@@ -1219,6 +1221,23 @@ fn lane_order(store: &Store, section: SectionId) -> Vec<ItemId> {
         .collect()
 }
 
+/// Insert a queued item with a known estimate and return its id.
+fn queued_estimated_item(
+    store: &Store,
+    section: SectionId,
+    priority: f64,
+    est_minutes: u32,
+    updated_at: OffsetDateTime,
+) -> ItemId {
+    let mut item = make_item(ItemId::new(), updated_at);
+    item.section_id = Some(section);
+    item.state = ItemState::Queued;
+    item.priority = priority;
+    item.est_minutes = Some(est_minutes);
+    store.insert_item(&item).expect("insert");
+    item.id
+}
+
 fn read_item(store: &Store, id: ItemId) -> Item {
     store.get_item(id).expect("get").expect("item")
 }
@@ -1233,17 +1252,28 @@ fn move_item_moves_a_queued_item_down_then_up() {
     let second = queued_item(&store, sec, 2.0, base);
     let third = queued_item(&store, sec, 3.0, base);
     assert_eq!(lane_order(&store, sec), [first, second, third]);
+    let original_updated_at = read_item(&store, first).updated_at;
 
-    store.move_item(first, MoveDirection::Down).expect("down");
+    assert_eq!(
+        store.move_item(first, MoveDirection::Down).expect("down"),
+        MoveOutcome::Moved
+    );
     assert_eq!(lane_order(&store, sec), [second, first, third]);
     // The new priority lands strictly between the new neighbours; no renumber.
     let moved = read_item(&store, first).priority;
     assert!(moved > 2.0 && moved < 3.0);
 
-    store.move_item(first, MoveDirection::Up).expect("up");
+    assert_eq!(
+        store.move_item(first, MoveDirection::Up).expect("up"),
+        MoveOutcome::Moved
+    );
     assert_eq!(lane_order(&store, sec), [first, second, third]);
     // Moving to the head of the lane steps below the new neighbour.
     assert!(read_item(&store, first).priority < 2.0);
+
+    // Reordering is a position-only write: no request instant exists, so
+    // `updated_at` must not move and re-sort "recently updated" views.
+    assert_eq!(read_item(&store, first).updated_at, original_updated_at);
 }
 
 #[test]
@@ -1258,11 +1288,18 @@ fn move_item_at_lane_edges_is_a_noop() {
         (first, read_item(&store, first).priority),
         (second, read_item(&store, second).priority),
     ];
+    let updated_at = read_item(&store, first).updated_at;
 
-    store.move_item(first, MoveDirection::Up).expect("head up");
-    store
-        .move_item(second, MoveDirection::Down)
-        .expect("tail down");
+    assert_eq!(
+        store.move_item(first, MoveDirection::Up).expect("head up"),
+        MoveOutcome::AtLaneEdge
+    );
+    assert_eq!(
+        store
+            .move_item(second, MoveDirection::Down)
+            .expect("tail down"),
+        MoveOutcome::AtLaneEdge
+    );
 
     assert_eq!(lane_order(&store, sec), [first, second]);
     let after = [
@@ -1270,6 +1307,68 @@ fn move_item_at_lane_edges_is_a_noop() {
         (second, read_item(&store, second).priority),
     ];
     assert_eq!(before, after);
+    assert_eq!(read_item(&store, first).updated_at, updated_at);
+}
+
+#[test]
+fn move_item_refuses_to_cross_the_estimate_group_boundary() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let known_first = queued_estimated_item(&store, sec, 1.0, 10, base);
+    let known_second = queued_estimated_item(&store, sec, 2.0, 20, base);
+    let unknown = queued_item(&store, sec, 3.0, base);
+    // Known estimates display first regardless of priority.
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
+    let known_priority = read_item(&store, known_second).priority;
+    let unknown_priority = read_item(&store, unknown).priority;
+
+    // A priority change cannot reorder across the group boundary, so the store
+    // reports it instead of writing a value that changes nothing on screen.
+    assert_eq!(
+        store
+            .move_item(known_second, MoveDirection::Down)
+            .expect("boundary down"),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        store
+            .move_item(unknown, MoveDirection::Up)
+            .expect("boundary up"),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
+    assert_eq!(read_item(&store, known_second).priority, known_priority);
+    assert_eq!(read_item(&store, unknown).priority, unknown_priority);
+
+    // Moves inside a group still work.
+    assert_eq!(
+        store
+            .move_item(known_first, MoveDirection::Down)
+            .expect("known down"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_second, known_first, unknown]
+    );
+    assert_eq!(
+        store
+            .move_item(known_first, MoveDirection::Up)
+            .expect("known up"),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        lane_order(&store, sec),
+        [known_first, known_second, unknown]
+    );
 }
 
 #[test]
@@ -1369,13 +1468,13 @@ fn move_item_changes_only_the_target_lane() {
 }
 
 #[test]
-fn triage_many_appends_each_item_to_the_lane_tail_in_input_order() {
+fn triage_many_appends_items_at_the_end_of_their_estimate_group_in_input_order() {
     let (_dir, store) = migrated_store();
     let sec = SectionId::new();
     insert_section(&store, sec, "Lane", 0);
     let base = ts(1_700_000_000);
-    // A known estimate keeps the existing item at the head of the lane; the
-    // batch is appended behind it in input order.
+    // A known estimate keeps the existing item in the leading group; the batch
+    // is appended behind it, in input order, because the batch has an estimate.
     let mut existing_item = make_item(ItemId::new(), base);
     existing_item.section_id = Some(sec);
     existing_item.state = ItemState::Queued;
@@ -1397,7 +1496,7 @@ fn triage_many_appends_each_item_to_the_lane_tail_in_input_order() {
             &[third.id, first.id, second.id],
             "Lane",
             Some(10),
-            &mut UuidGen,
+            &UuidGen,
             ts(1_700_000_600),
         )
         .expect("triage many");
@@ -1420,6 +1519,47 @@ fn triage_many_appends_each_item_to_the_lane_tail_in_input_order() {
 }
 
 #[test]
+fn triage_many_tails_each_item_inside_its_own_estimate_group() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    // Priorities deliberately invert the display groups: the known item has
+    // the higher priority, so only group-aware append puts an unknown item at
+    // the end of the unknown group with the small step from its own tail.
+    let known = queued_estimated_item(&store, sec, 5_000.0, 30, base);
+    let unknown = queued_item(&store, sec, 1.0, base);
+    assert_eq!(lane_order(&store, sec), [known, unknown]);
+
+    let mut known_new = make_item(ItemId::new(), base);
+    known_new.est_minutes = Some(15);
+    let unknown_new = make_item(ItemId::new(), base);
+    for item in [&known_new, &unknown_new] {
+        store.insert_item(item).expect("insert");
+    }
+
+    let (filed, section) = store
+        .triage_many(
+            &[known_new.id, unknown_new.id],
+            "Lane",
+            None,
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect("triage many");
+
+    assert_eq!(filed, 2);
+    assert_eq!(section.id, sec);
+    assert_eq!(
+        lane_order(&store, sec),
+        [known, known_new.id, unknown, unknown_new.id]
+    );
+    // Each append steps from its own group's tail, not the whole lane's.
+    assert_eq!(read_item(&store, known_new.id).priority, 6_024.0);
+    assert_eq!(read_item(&store, unknown_new.id).priority, 1_025.0);
+}
+
+#[test]
 fn triage_many_creates_the_named_lane_once() {
     let (_dir, store) = migrated_store();
     insert_section(&store, SectionId::new(), "Existing", 0);
@@ -1435,7 +1575,7 @@ fn triage_many_creates_the_named_lane_once() {
             &[first.id, second.id],
             "  Fresh  ",
             None,
-            &mut UuidGen,
+            &UuidGen,
             ts(1_700_000_600),
         )
         .expect("triage many");
@@ -1467,7 +1607,7 @@ fn triage_many_writes_nothing_when_an_item_is_not_inbox() {
             &[inbox.id, queued],
             "Fresh",
             Some(5),
-            &mut UuidGen,
+            &UuidGen,
             ts(1_700_000_600),
         )
         .expect_err("non-inbox item");
@@ -1494,7 +1634,7 @@ fn triage_many_rejects_unknown_and_duplicate_items_without_writing() {
             &[inbox.id, ItemId::new()],
             "Fresh",
             None,
-            &mut UuidGen,
+            &UuidGen,
             ts(1_700_000_600),
         )
         .expect_err("unknown id");
@@ -1509,7 +1649,7 @@ fn triage_many_rejects_unknown_and_duplicate_items_without_writing() {
             &[inbox.id, inbox.id],
             "Fresh",
             None,
-            &mut UuidGen,
+            &UuidGen,
             ts(1_700_000_600),
         )
         .expect_err("duplicate id");
@@ -1522,7 +1662,7 @@ fn triage_many_rejects_unknown_and_duplicate_items_without_writing() {
 fn triage_many_rejects_an_empty_batch_without_creating_a_lane() {
     let (_dir, store) = migrated_store();
     let err = store
-        .triage_many(&[], "Fresh", None, &mut UuidGen, ts(1_700_000_000))
+        .triage_many(&[], "Fresh", None, &UuidGen, ts(1_700_000_000))
         .expect_err("empty batch");
     assert!(matches!(err, StoreError::EmptyBatch));
     assert_eq!(store.list_sections().expect("list"), Vec::<Section>::new());

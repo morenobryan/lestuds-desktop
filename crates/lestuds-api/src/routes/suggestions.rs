@@ -180,7 +180,7 @@ fn finish_ad_hoc_run(store: &Store, run_id: RunId, count: u32) -> Result<(), Api
     Ok(())
 }
 
-/// `POST /api/v1/suggestions/{id}/accept` — insert a queued item at the lane tail.
+/// `POST /api/v1/suggestions/{id}/accept` — insert a queued item at the end of its estimate group.
 #[allow(clippy::unused_async)]
 pub async fn accept(
     State(state): State<AppState>,

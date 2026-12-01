@@ -1,7 +1,7 @@
 //! GPUI-free freshness review state over the shared store.
 //!
 //! Every decision goes through the store's own methods, so caps, dedup,
-//! lane-tail insertion, archive/delete/replace rules and pending-only guards
+//! lane insertion at the end of the estimate group, archive/delete/replace rules and pending-only guards
 //! are the same ones the HTTP API uses. This module only adds the display
 //! fields the review view needs (section names, the audited item's title and the
 //! proposal, audited-item and replacement URLs the rows expose as links).

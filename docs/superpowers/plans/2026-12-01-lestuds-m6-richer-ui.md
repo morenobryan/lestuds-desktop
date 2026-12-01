@@ -46,19 +46,22 @@ crates/lestuds-desktop/tests/{desktop_loop.rs,...}   controller/view-state tests
 
 **Files:** Modify `crates/lestuds-store/src/sections.rs`, `items.rs`; tests in existing suites.
 
-**Interfaces:** `Store::set_focus(Option<SectionId>)`, `MoveDirection { Up, Down }`, `Store::move_item(ItemId, MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, ids, now) -> usize`, `Store::set_pages(ItemId, page: u32, total_pages: u32, now)`.
+**Interfaces:** `Store::set_focus(Option<SectionId>)`, `MoveDirection { Up, Down }`,
+`MoveOutcome { Moved, AtLaneEdge, EstimateGroupBoundary }`, `Store::move_item(ItemId,
+MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, &dyn IdGen, now) ->
+(usize, Section)`, `Store::set_pages(ItemId, page: u32, total_pages: u32, now)`.
 
-- [ ] Write failing tests: focus sets exactly one (clears previous, rejects archived/unknown, `None` clears); reorder up/down swaps priorities, edges no-op/error, exhausted gap renumbers, reading items rejected, only the lane changes; `triage_many` files all at the tail in order, atomic failure on a non-inbox/unknown item, updates last-used lane; `set_pages` validates page ≤ total > 0, narrow write preserving other fields.
-- [ ] Run tests; expect missing methods.
-- [ ] Implement in immediate transactions, reusing `priority_between`, renumber and lane helpers; config last-used lane under the shared lock.
-- [ ] Run focused suites and `just check`; commit `feat(store): add focus, reorder, batch triage and page progress`.
+- [x] Write failing tests: focus sets exactly one (clears previous, rejects archived/unknown, `None` clears); reorder up/down swaps priorities, edges no-op, estimate-group boundary reported, exhausted gap renumbers, reading items rejected, only the lane changes, `updated_at` untouched; `triage_many` files all at the end of their estimate group in order, atomic failure on a non-inbox/unknown item; `set_pages` validates page ≤ total > 0, narrow write preserving other fields.
+- [x] Run tests; expect missing methods.
+- [x] Implement in immediate transactions, reusing `priority_between`, renumber and lane helpers; return the lane for the caller to record last-used under the config lock.
+- [x] Run focused suites and `just check`; commit `feat(store): add focus, reorder, batch triage and page progress`.
 
 ### Task 2: Desktop — focus, reorder, batch triage
 
 **Files:** Modify `controller.rs`, `bench.rs`, `inbox.rs`, `service.rs`; tests `desktop_loop.rs`.
 
-- [ ] Write failing controller tests: set/clear focus refreshes bench and header; reorder keys (`Shift+K`/`Shift+J`) move the selected queued item and preserve selection; edge no-op; Space multi-selects inbox items, `t` opens the lane picker, Enter triages all and clears selection; editable focus suppresses these keys.
-- [ ] Implement service/controller actions, batch selection state, lane picker, focus control in the bench/section header, and row up/down buttons; all IO off-thread.
+- [ ] Write failing controller tests: set/clear focus refreshes bench and header; reorder keys (`Shift+K`/`Shift+J`) move the selected queued item and preserve selection; edge and estimate-group-boundary outcomes show a notice; Space multi-selects inbox items, `t` opens the lane picker, Enter triages all and clears selection; editable focus suppresses these keys.
+- [ ] Implement service/controller actions, batch selection state, lane picker, focus control in the bench/section header, and row up/down buttons; all IO off-thread. After a successful `triage_many`, record its returned section as `default_section_id` through `update_config` under the shared `ConfigLock` (the store returns the lane; it does not own the lock).
 - [ ] Run tests, native screenshot of focus + multi-select; commit `feat(desktop): steer and reorder the queue`.
 
 ### Task 3: Search palette
