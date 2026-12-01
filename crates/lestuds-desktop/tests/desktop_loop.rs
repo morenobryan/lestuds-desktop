@@ -23,8 +23,8 @@ use lestuds_core::{
 };
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
-    background, focus_toggle_target, Controller, DesktopError, DesktopService, FocusChange,
-    KeyAction, KeyModifiers, View, SNOOZE_WINDOW,
+    background, focus_toggle_target, medium_label, Controller, DesktopError, DesktopService,
+    FocusChange, KeyAction, KeyModifiers, SearchPalettePhase, View, SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config};
@@ -2872,7 +2872,7 @@ fn palette_t_triages_the_selected_inbox_row_through_the_lane_picker() {
     controller.search(now).unwrap();
     controller.search_select(capture.id);
 
-    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
     assert!(!controller.search_palette_open());
     assert_eq!(controller.view(), View::Inbox);
     assert!(controller.lane_picker_open());
@@ -2908,7 +2908,7 @@ fn palette_triage_rejects_items_outside_the_inbox_with_a_notice() {
     controller.search(now).unwrap();
     controller.search_select(book.id);
 
-    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
     assert!(controller.search_palette_open());
     assert!(!controller.lane_picker_open());
     assert_eq!(
@@ -2935,10 +2935,7 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
     controller.search(now).unwrap();
     controller.search_select(book.id);
 
-    assert_eq!(
-        press(&mut controller, "x", false),
-        KeyAction::SearchComplete
-    );
+    assert_eq!(press_cmd(&mut controller, "x"), KeyAction::SearchComplete);
     controller.complete_search_selected(now).unwrap();
     assert!(controller.search_palette_open());
     assert!(controller.search_palette().rows.is_empty());
@@ -2946,6 +2943,14 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
     assert_eq!(
         store.get_item(book.id).unwrap().expect("book").state,
         ItemState::Done
+    );
+
+    // Re-running the same query must not resurface the completed row.
+    assert_eq!(controller.search(now).unwrap(), 0);
+    assert!(controller.search_palette().rows.is_empty());
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::NoMatches
     );
 }
 
@@ -3027,10 +3032,7 @@ fn palette_complete_reports_a_store_error_and_keeps_the_row() {
     controller.search(now).unwrap();
     controller.search_select(capture.id);
 
-    assert_eq!(
-        press(&mut controller, "x", false),
-        KeyAction::SearchComplete
-    );
+    assert_eq!(press_cmd(&mut controller, "x"), KeyAction::SearchComplete);
     assert!(controller.complete_search_selected(now).is_err());
     assert!(controller.error().is_some());
     assert_eq!(controller.search_palette().rows.len(), 1);
@@ -3042,6 +3044,272 @@ fn palette_complete_reports_a_store_error_and_keeps_the_row() {
             .state,
         ItemState::Inbox
     );
+}
+
+#[test]
+fn palette_plain_letters_type_while_commands_need_the_modifier() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+
+    // Plain letters are query text again, including t and x.
+    assert_eq!(press(&mut controller, "t", false), KeyAction::SearchPalette);
+    assert_eq!(press(&mut controller, "x", false), KeyAction::SearchPalette);
+    assert_eq!(controller.search_palette().query, "tx");
+    assert!(controller.search_palette_open());
+
+    // The command forms remain the palette actions.
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(press_cmd(&mut controller, "x"), KeyAction::SearchComplete);
+}
+
+#[test]
+fn palette_triage_restores_an_existing_inbox_batch_when_cancelled() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    let third = inbox_item("Third Search Item", "https://example.test/third", now);
+    for item in [&first, &second, &third] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(first.id);
+    controller.toggle_batch(second.id);
+    controller.select_inbox(first.id);
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert!(controller.inbox_batch_contains(first.id));
+    assert!(controller.inbox_batch_contains(second.id));
+
+    controller.open_search();
+    assert!(controller.set_search_query("third"));
+    controller.search(now).unwrap();
+    controller.search_select(third.id);
+
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 1);
+    assert!(controller.inbox_batch_contains(third.id));
+    assert!(controller.item_action_in_flight(third.id));
+
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert!(!controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert!(controller.inbox_batch_contains(first.id));
+    assert!(controller.inbox_batch_contains(second.id));
+    assert!(!controller.inbox_batch_contains(third.id));
+    assert_eq!(controller.selected_inbox_id(), Some(first.id));
+    assert!(!controller.item_action_in_flight(third.id));
+}
+
+#[test]
+fn palette_reports_blank_searching_no_matches_and_results() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    store
+        .insert_item(&queued_item("Rust Book", &section, 240, 1.0, now))
+        .unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert_eq!(controller.search_palette_phase(), SearchPalettePhase::Blank);
+
+    assert!(controller.set_search_query("rust"));
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::Searching
+    );
+
+    controller.search(now).unwrap();
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::Results
+    );
+
+    assert!(controller.set_search_query("nothing-matches-this"));
+    let revision = controller.search_revision();
+    assert!(controller.apply_search_results(revision, Vec::new()));
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::NoMatches
+    );
+}
+
+#[test]
+fn palette_search_errors_are_stale_gated_and_keep_unrelated_errors() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+
+    assert!(controller.set_search_query("rust"));
+    let stale = controller.search_revision();
+    assert!(controller.set_search_query("book"));
+    let current = controller.search_revision();
+
+    assert!(!controller.apply_search_error(stale, "stale search failure".to_owned()));
+    assert!(controller.search_palette().error.is_none());
+
+    controller.report_error(&DesktopError::NoSelection);
+    assert!(controller.apply_search_results(current, Vec::new()));
+    assert_eq!(
+        controller.error(),
+        Some("no item is selected"),
+        "a successful palette snapshot must not clear an unrelated error"
+    );
+
+    assert!(controller.apply_search_error(current, "search failed".to_owned()));
+    assert_eq!(
+        controller.search_palette().error.as_deref(),
+        Some("search failed")
+    );
+    assert_eq!(
+        controller.search_palette_phase(),
+        SearchPalettePhase::NoMatches
+    );
+}
+
+#[test]
+fn palette_triage_respects_the_item_in_flight_guard() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
+    store.insert_capture(&capture, false).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(capture.id);
+
+    assert!(controller.begin_item_action(capture.id));
+    assert!(!controller.search_triage_selected());
+    assert!(controller.search_palette_open());
+    assert!(!controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_ids(), Vec::<ItemId>::new());
+
+    controller.finish_item_action(capture.id);
+    assert!(controller.search_triage_selected());
+    assert!(controller.lane_picker_open());
+    assert!(controller.item_action_in_flight(capture.id));
+    controller.close_lane_picker();
+    assert!(!controller.item_action_in_flight(capture.id));
+}
+
+#[test]
+fn palette_escape_restores_the_reader_and_detail_views() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let article = article_queued_item("Rust Ownership", &section, 9, 1.0, now);
+    let book = queued_item("Rust Book", &section, 240, 2.0, now);
+    store.insert_item(&article).unwrap();
+    store.insert_item(&book).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.select_bench(article.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Reader);
+
+    controller.open_search();
+    assert_eq!(
+        controller.search_palette().previous_view,
+        Some(View::Reader)
+    );
+    controller.close_search();
+    assert_eq!(controller.view(), View::Reader);
+    assert_eq!(controller.reader_id(), Some(article.id));
+
+    controller.close_reader(now).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("rust"));
+    controller.search(now).unwrap();
+    controller.search_select(book.id);
+    controller.activate_search_selected(now).unwrap();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+
+    controller.open_search();
+    assert_eq!(
+        controller.search_palette().previous_view,
+        Some(View::Detail)
+    );
+    controller.close_search();
+    assert_eq!(controller.view(), View::Detail);
+    assert_eq!(controller.detail_item(), Some(book.id));
+}
+
+#[test]
+fn medium_labels_are_human_readable() {
+    assert_eq!(medium_label(Medium::Article), "Article");
+    assert_eq!(medium_label(Medium::Paper), "Paper");
+    assert_eq!(medium_label(Medium::Video), "Video");
+    assert_eq!(medium_label(Medium::Book), "Book");
+    assert_eq!(medium_label(Medium::Project), "Project");
+}
+
+#[test]
+fn palette_triage_keeps_the_rest_of_an_existing_batch_after_commit() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    let third = inbox_item("Third Search Item", "https://example.test/third", now);
+    for item in [&first, &second, &third] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(first.id);
+    controller.toggle_batch(second.id);
+    controller.select_inbox(third.id);
+    controller.open_search();
+    assert!(controller.set_search_query("third"));
+    controller.search(now).unwrap();
+    controller.search_select(third.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert!(controller.inbox_batch_contains(first.id));
+    assert!(controller.inbox_batch_contains(second.id));
+    assert!(!controller.inbox_batch_contains(third.id));
+    assert!(!controller.item_action_in_flight(third.id));
+    let filed = store.get_item(third.id).unwrap().expect("filed item");
+    assert_eq!(filed.state, ItemState::Queued);
+    assert_eq!(filed.section_id, Some(section.id));
 }
 
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {

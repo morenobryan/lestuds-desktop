@@ -358,6 +358,9 @@ impl DesktopService {
             let Some(item) = self.store.get_item(hit.item_id)? else {
                 continue;
             };
+            if matches!(item.state, ItemState::Done | ItemState::Archived) {
+                continue;
+            }
             rows.push(SearchRow {
                 item_id: hit.item_id,
                 title: hit.title,

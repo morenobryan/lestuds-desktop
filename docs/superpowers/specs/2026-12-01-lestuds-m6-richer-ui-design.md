@@ -95,8 +95,8 @@ selection in the inbox, `t` opens the lane picker, Enter confirms; selected coun
 
 `Cmd+K` opens an overlay backed by the existing FTS search (local store, no API). Results show
 title, section, medium, estimate and snippet. `Enter` opens (article → reader, other →
-detail); `t` triages the selected result; `x` completes; `Esc` closes. Query debounce is local
-and synchronous; result selection by `ItemId`.
+detail); `Cmd+T` triages the selected result; `Cmd+X` completes; `Esc` closes. Plain letters
+type into the query. Query debounce is local and synchronous; result selection by `ItemId`.
 
 ## 11. Reader settings
 

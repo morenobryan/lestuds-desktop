@@ -61,6 +61,7 @@ The window opens on the bench. Use:
 | `/` | Cycle the section filter through all lanes and each lane |
 | `i` | Show the inbox |
 | `u` | Focus the inline **Add URL** field |
+| `Cmd+K` | Open or close the search palette |
 | `Esc` | Return to the bench, or close the reader |
 
 Press `u` or click the **Add URL** field to type a URL; basic characters, backspace,
@@ -70,6 +71,13 @@ field. Capture runs extraction on a background executor and never blocks the ren
 loop. **Extract** re-arms failed/dead inbox extraction and runs
 pending/retry jobs; **Refresh** re-reads the shared database. CLI captures made
 while the window is open need **Refresh** (or a moment change) before they appear.
+
+The search palette (`Cmd+K`) searches local titles and stored text; plain letters
+type into the query. `Enter` opens the selected result (articles in the reader,
+other media on their detail screen), `Cmd+T` triages the selected inbox row through
+the lane picker, `Cmd+X` marks it done, and `Esc` closes the palette and restores
+the screen it was opened over. The palette shows whether it is blank, searching, out
+of matches or showing results, and repeats notices and errors inside the card.
 
 Opening an article uses only stored HTML/text, so it works with no network. While
 the reader is open, scroll progress is written 500 ms after the last scroll event;

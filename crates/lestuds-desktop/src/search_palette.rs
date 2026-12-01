@@ -6,18 +6,23 @@
 
 use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, AnyElement, Context, IntoElement, SharedString};
+use lestuds_desktop::{medium_label, SearchPalettePhase};
 
 use crate::{action_button, Shell};
 
 /// Render the palette overlay for the current controller snapshot.
 // Rendering the palette is one declarative overlay; splitting the field, list and
 // footer would scatter the key-hint layout without a reusable abstraction.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::if_not_else, clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let palette = shell.controller.search_palette();
+    let phase = shell.controller.search_palette_phase();
     let query = palette.query.clone();
     let selected = palette.selected;
     let rows = palette.rows.clone();
+    let palette_error = palette.error.clone();
+    let global_error = shell.controller.error().map(str::to_owned);
+    let notice = shell.controller.notice().map(str::to_owned);
     let count = rows.len();
 
     let field = if query.is_empty() {
@@ -29,6 +34,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         div().text_lg().text_color(rgb(0xee_eeee)).child(query)
     };
 
+    let count_label = match phase {
+        SearchPalettePhase::Blank => "type to search".to_owned(),
+        SearchPalettePhase::Searching => "searching…".to_owned(),
+        SearchPalettePhase::NoMatches => "no matches".to_owned(),
+        SearchPalettePhase::Results => {
+            format!("{count} result{}", if count == 1 { "" } else { "s" })
+        }
+    };
+
     let mut list = div()
         .id("search-results")
         .flex()
@@ -36,55 +50,84 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .gap_1()
         .max_h(px(360.0))
         .overflow_y_scroll();
-    if rows.is_empty() {
+    if phase != SearchPalettePhase::Results {
+        let message = match phase {
+            SearchPalettePhase::Blank => "Type to search your saved items.",
+            SearchPalettePhase::Searching => "Searching local titles and text…",
+            SearchPalettePhase::NoMatches => "No matches for this query.",
+            SearchPalettePhase::Results => "",
+        };
         list = list.child(
             div()
                 .p_3()
                 .text_sm()
                 .text_color(rgb(0x9a_9a9a))
-                .child(if count == 0 {
-                    "No matches yet. Type to search your saved items."
-                } else {
-                    "No matches."
-                }),
+                .child(message),
         );
+    } else {
+        for row in rows {
+            let is_selected = Some(row.item_id) == selected;
+            let section = row.section.unwrap_or_else(|| "—".to_owned());
+            let estimate = row
+                .est_minutes
+                .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
+            let meta = format!("{section} · {} · {estimate}", medium_label(row.medium));
+            let snippet = if row.snippet.is_empty() {
+                row.title.clone()
+            } else {
+                row.snippet.clone()
+            };
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("search-row-{}", row.item_id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(if is_selected {
+                        rgb(0x22_304a)
+                    } else {
+                        rgb(0x1d_1d1d)
+                    })
+                    .when(is_selected, |element| {
+                        element.border_l_2().border_color(rgb(0x6e_a8fe))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.controller.search_select(row.item_id);
+                        cx.notify();
+                    }))
+                    .child(div().text_base().child(row.title))
+                    .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
+                    .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(snippet)),
+            );
+        }
     }
-    for row in rows {
-        let is_selected = Some(row.item_id) == selected;
-        let section = row.section.unwrap_or_else(|| "—".to_owned());
-        let estimate = row
-            .est_minutes
-            .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
-        let meta = format!("{section} · {:?} · {estimate}", row.medium);
-        let snippet = if row.snippet.is_empty() {
-            row.title.clone()
-        } else {
-            row.snippet.clone()
-        };
-        list = list.child(
+
+    let mut messages = div().flex().flex_col().gap_1();
+    if let Some(error) = palette_error.or(global_error) {
+        messages = messages.child(
             div()
-                .id(SharedString::from(format!("search-row-{}", row.item_id)))
-                .flex()
-                .flex_col()
-                .gap_1()
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(if is_selected {
-                    rgb(0x22_304a)
-                } else {
-                    rgb(0x1d_1d1d)
-                })
-                .when(is_selected, |element| {
-                    element.border_l_2().border_color(rgb(0x6e_a8fe))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.controller.search_select(row.item_id);
-                    cx.notify();
-                }))
-                .child(div().text_base().child(row.title))
-                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
-                .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(snippet)),
+                .bg(rgb(0x3a_1a1a))
+                .text_sm()
+                .text_color(rgb(0xf0_a0a0))
+                .child(error),
+        );
+    }
+    if let Some(notice) = notice {
+        messages = messages.child(
+            div()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(0x3a_321a))
+                .text_sm()
+                .text_color(rgb(0xf0_d080))
+                .child(notice),
         );
     }
 
@@ -134,12 +177,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                                 .child(field)
                                 .child(div().text_lg().text_color(rgb(0x6e_a8fe)).child("▌")),
                         )
-                        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(format!(
-                            "{count} result{}",
-                            if count == 1 { "" } else { "s" }
-                        ))),
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x8a_8a8a))
+                                .child(count_label),
+                        ),
                 )
                 .child(list)
+                .child(messages)
                 .child(
                     div()
                         .flex()
@@ -151,7 +197,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0x8a_8a8a))
-                                .child("Enter open · t triage · x done · Esc close"),
+                                .child("Enter open · ⌘T triage · ⌘X done · Esc close"),
                         )
                         .child(
                             div()

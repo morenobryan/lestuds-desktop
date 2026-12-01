@@ -68,7 +68,7 @@ MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, &dyn 
 
 **Files:** Create `crates/lestuds-desktop/src/search_palette.rs`; modify controller/main; tests.
 
-- [x] Write failing tests: `Cmd+K` opens with empty query; typing queries FTS and shows title/section/medium/estimate/snippet; arrows select by id; Enter opens article→reader and other→detail; `t` triages, `x` completes; Esc restores the previous view; no IO on the render thread.
+- [x] Write failing tests: `Cmd+K` opens with empty query; typing queries FTS and shows title/section/medium/estimate/snippet; arrows select by id; Enter opens article→reader and other→detail; `Cmd+T` triages, `Cmd+X` completes; Esc restores the previous view; no IO on the render thread.
 - [x] Implement palette state/actions and a GPUI overlay; debounce in the controller; apply results as snapshots.
 - [x] Run tests + screenshot; commit `feat(desktop): add the command-K search palette`.
 

@@ -12,10 +12,10 @@ pub mod settings;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use controller::{
-    focus_toggle_target, ActionTicket, Controller, ExtractionTicket, FocusChange, KeyAction,
-    KeyModifiers, ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket, RunNotice,
-    RunUpdate, SearchActivation, SearchPaletteState, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SEARCH_DEBOUNCE, SNOOZE_WINDOW,
+    focus_toggle_target, medium_label, ActionTicket, Controller, ExtractionTicket, FocusChange,
+    KeyAction, KeyModifiers, ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket,
+    RunNotice, RunUpdate, SearchActivation, SearchPalettePhase, SearchPaletteState, View,
+    MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};

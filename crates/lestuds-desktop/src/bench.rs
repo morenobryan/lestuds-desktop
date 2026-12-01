@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
 use lestuds_core::ExtractionStatus;
-use lestuds_desktop::BenchRow;
+use lestuds_desktop::{medium_label, BenchRow};
 use lestuds_store::MoveDirection;
 
 use crate::{action_button, Shell};
@@ -54,8 +54,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             _ => "",
         };
         let meta = format!(
-            "{:?} · {estimate} · {settled} · {progress}{extraction}",
-            row.medium,
+            "{} · {estimate} · {settled} · {progress}{extraction}",
+            medium_label(row.medium),
             settled = section,
         );
         let open = action_button("Open", format!("open-{id}"), cx, move |this, cx| {

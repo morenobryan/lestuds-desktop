@@ -1276,7 +1276,10 @@ impl Shell {
                     Ok((revision, rows)) => {
                         this.controller.apply_search_results(revision, rows);
                     }
-                    Err(error) => this.controller.report_background_error(&error),
+                    Err(error) => {
+                        this.controller
+                            .apply_search_error(revision, error.to_string());
+                    }
                 }
                 cx.notify();
             })

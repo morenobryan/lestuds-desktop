@@ -316,6 +316,35 @@ pub struct SearchPaletteState {
     pub selected: Option<ItemId>,
     /// The screen the palette was opened over.
     pub previous_view: Option<View>,
+    /// Whether the current non-blank query is still waiting for its snapshot.
+    pub searching: bool,
+    /// The newest search failure for this query revision, shown inline.
+    pub error: Option<String>,
+}
+
+/// The four visible states of the palette card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchPalettePhase {
+    /// No query yet; the card invites typing.
+    Blank,
+    /// A non-blank query is waiting for its debounced search.
+    Searching,
+    /// The current query completed with no rows.
+    NoMatches,
+    /// The current query has at least one row.
+    Results,
+}
+
+/// A human-readable medium label for palette and bench rows.
+#[must_use]
+pub const fn medium_label(medium: Medium) -> &'static str {
+    match medium {
+        Medium::Article => "Article",
+        Medium::Paper => "Paper",
+        Medium::Video => "Video",
+        Medium::Book => "Book",
+        Medium::Project => "Project",
+    }
 }
 
 /// How Enter should route the selected search result.
@@ -373,6 +402,17 @@ impl ReaderState {
             last_recorded_at: None,
         }
     }
+}
+
+/// The inbox batch and selection displaced by a one-off palette triage.
+///
+/// The lane picker normally operates on the inbox multi-select. A palette
+/// triage seats a single row in the picker, so the real batch is saved here and
+/// restored when the picker closes (cancel, commit or navigation away).
+struct PaletteTriage {
+    id: ItemId,
+    batch: HashSet<ItemId>,
+    selection: Option<ItemId>,
 }
 
 /// A focus value requested by a toggle.
@@ -454,6 +494,7 @@ pub struct Controller {
     palette: SearchPaletteState,
     search_revision: u64,
     detail_item: Option<ItemId>,
+    palette_triage: Option<PaletteTriage>,
 }
 
 impl Controller {
@@ -512,6 +553,7 @@ impl Controller {
             palette: SearchPaletteState::default(),
             search_revision: 0,
             detail_item: None,
+            palette_triage: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -1542,10 +1584,19 @@ impl Controller {
         true
     }
 
-    /// Close the lane picker without triaging.
-    pub const fn close_lane_picker(&mut self) {
+    /// Close the picker, restoring any one-off palette batch that displaced it.
+    pub fn close_lane_picker(&mut self) {
         self.lane_picker = None;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
+        let Some(pending) = self.palette_triage.take() else {
+            return;
+        };
+        self.inbox_batch = pending.batch;
+        self.prune_inbox_batch();
+        self.inbox_selection = pending
+            .selection
+            .filter(|id| self.inbox.iter().any(|item| item.id == *id));
+        self.finish_item_action(pending.id);
     }
 
     /// Highlight the next lane in the picker.
@@ -2134,6 +2185,20 @@ impl Controller {
         self.search_revision
     }
 
+    /// The distinct visible state of the palette card.
+    #[must_use]
+    pub fn search_palette_phase(&self) -> SearchPalettePhase {
+        if self.palette.query.trim().is_empty() {
+            SearchPalettePhase::Blank
+        } else if self.palette.searching {
+            SearchPalettePhase::Searching
+        } else if self.palette.rows.is_empty() {
+            SearchPalettePhase::NoMatches
+        } else {
+            SearchPalettePhase::Results
+        }
+    }
+
     /// Open the palette over the current screen with an empty query.
     ///
     /// Opening never reads the database. It also ends URL editing and closes
@@ -2150,7 +2215,6 @@ impl Controller {
         self.search_revision = self.search_revision.wrapping_add(1);
         self.close_lane_picker();
         self.url_editing = false;
-        self.error = None;
     }
 
     /// Hide the palette without changing the underlying screen.
@@ -2210,6 +2274,8 @@ impl Controller {
         self.search_revision = self.search_revision.wrapping_add(1);
         self.palette.rows.clear();
         self.palette.selected = None;
+        self.palette.searching = !self.palette.query.trim().is_empty();
+        self.palette.error = None;
     }
 
     /// Run the current query through local FTS and apply its snapshot.
@@ -2225,6 +2291,7 @@ impl Controller {
         if !self.palette.open || self.palette.query.trim().is_empty() {
             self.palette.rows.clear();
             self.palette.selected = None;
+            self.palette.searching = false;
             return Ok(0);
         }
         let revision = self.search_revision;
@@ -2235,7 +2302,8 @@ impl Controller {
                 Ok(count)
             }
             Err(error) => {
-                self.report_error(&error);
+                self.palette.searching = false;
+                self.palette.error = Some(error.to_string());
                 Err(error)
             }
         }
@@ -2252,7 +2320,21 @@ impl Controller {
             .filter(|id| rows.iter().any(|row| row.item_id == *id))
             .or_else(|| rows.first().map(|row| row.item_id));
         self.palette.rows = rows;
-        self.error = None;
+        self.palette.searching = false;
+        self.palette.error = None;
+        true
+    }
+
+    /// Apply a search failure only if it belongs to the current query revision.
+    ///
+    /// A stale failure cannot overwrite a newer query, and an unrelated global
+    /// error banner is deliberately left alone.
+    pub fn apply_search_error(&mut self, revision: u64, message: String) -> bool {
+        if !self.palette.open || revision != self.search_revision {
+            return false;
+        }
+        self.palette.searching = false;
+        self.palette.error = Some(message);
         true
     }
 
@@ -2309,8 +2391,7 @@ impl Controller {
         }
         self.detail_item = Some(row.item_id);
         self.dismiss_search();
-        self.view = View::Detail;
-        self.error = None;
+        self.set_view(View::Detail);
         Some(SearchActivation::Detail(row.item_id))
     }
 
@@ -2360,12 +2441,28 @@ impl Controller {
             self.notice = Some("Only inbox items can be triaged from search.".to_owned());
             return false;
         }
+        if !self.begin_item_action(id) {
+            self.notice = Some("That item is already being changed.".to_owned());
+            return false;
+        }
+        let saved = PaletteTriage {
+            id,
+            batch: self.inbox_batch.clone(),
+            selection: self.inbox_selection,
+        };
         self.dismiss_search();
         self.inbox_batch.clear();
         self.inbox_batch.insert(id);
         self.inbox_selection = Some(id);
         self.set_view(View::Inbox);
-        self.open_lane_picker()
+        if !self.open_lane_picker() {
+            self.inbox_batch = saved.batch;
+            self.inbox_selection = saved.selection;
+            self.finish_item_action(id);
+            return false;
+        }
+        self.palette_triage = Some(saved);
+        true
     }
 
     /// Mark the selected palette result done and drop its row.
@@ -2479,6 +2576,16 @@ impl Controller {
         // While the palette is open it owns the keyboard: printable keys edit the
         // query and Enter/t/x/Esc are palette commands, never bench shortcuts.
         if self.palette.open {
+            if (modifiers.command || modifiers.control) && !repeat {
+                match normalized_key(key).to_ascii_lowercase().as_str() {
+                    "t" => {
+                        self.search_triage_selected();
+                        return KeyAction::None;
+                    }
+                    "x" => return KeyAction::SearchComplete,
+                    _ => {}
+                }
+            }
             return self.palette_key(key, modifiers, repeat);
         }
         // Command/Control/Alt combinations are never session shortcuts. Paste is
@@ -2574,11 +2681,6 @@ impl Controller {
                 self.search_select_next();
                 KeyAction::None
             }
-            "t" if !repeat => {
-                self.search_triage_selected();
-                KeyAction::None
-            }
-            "x" if !repeat => KeyAction::SearchComplete,
             "backspace" => {
                 self.palette.query.pop();
                 self.reset_search_results();
@@ -2638,6 +2740,11 @@ impl Controller {
                     return KeyAction::None;
                 }
                 let target = self.lane_picker_section().map(|section| section.id);
+                // A palette triage keeps the picker (and the item's in-flight
+                // guard) until the batch commit or a cancel closes it.
+                if self.palette_triage.is_some() {
+                    return target.map_or(KeyAction::None, KeyAction::TriageBatch);
+                }
                 self.close_lane_picker();
                 target.map_or(KeyAction::None, KeyAction::TriageBatch)
             }

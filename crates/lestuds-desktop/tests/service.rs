@@ -812,6 +812,27 @@ fn desktop_search_is_empty_for_blank_queries_and_honors_the_limit() {
     assert_eq!(desktop.search("one", 2).unwrap().len(), 2);
 }
 
+#[test]
+fn desktop_search_hides_done_and_archived_items() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let section = create_section(&store, "Study", 0);
+
+    let live = queued(&section, "Rust Queued", Some(9), 1.0, NOW);
+    let mut done = queued(&section, "Rust Done", Some(9), 2.0, NOW);
+    done.state = ItemState::Done;
+    let mut archived = queued(&section, "Rust Archived", Some(9), 3.0, NOW);
+    archived.state = ItemState::Archived;
+    for item in [&live, &done, &archived] {
+        store.insert_item(item).unwrap();
+    }
+
+    let rows = desktop.search("rust", 20).unwrap();
+    assert_eq!(rows.len(), 1, "only live rows: {rows:?}");
+    assert_eq!(rows.first().map(|row| row.item_id), Some(live.id));
+}
+
 fn article(url: &str) -> Item {
     Item::new(
         ItemId::new(),
