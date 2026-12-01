@@ -425,7 +425,7 @@ struct PaletteTriage {
     id: ItemId,
     batch: HashSet<ItemId>,
     selection: Option<ItemId>,
-    previous_view: Option<View>,
+    palette: SearchPaletteState,
     submitting: bool,
 }
 
@@ -509,6 +509,7 @@ pub struct Controller {
     search_revision: u64,
     detail_item: Option<ItemId>,
     palette_triage: Option<PaletteTriage>,
+    palette_triage_guard: Option<ItemId>,
 }
 
 impl Controller {
@@ -568,6 +569,7 @@ impl Controller {
             search_revision: 0,
             detail_item: None,
             palette_triage: None,
+            palette_triage_guard: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -1606,7 +1608,9 @@ impl Controller {
             return;
         };
         self.restore_palette_batch(&pending);
-        self.finish_item_action(pending.id);
+        if !pending.submitting {
+            self.release_palette_triage_guard();
+        }
     }
 
     /// Highlight the next lane in the picker.
@@ -1722,12 +1726,19 @@ impl Controller {
     ) -> bool {
         let selection_at_commit = self.inbox_selection;
         if !self.apply_action_refresh(ticket, refresh) {
+            if self.palette_triage.is_some() {
+                self.abort_palette_triage(Some(
+                    "The triage write was superseded. Search restored.".to_owned(),
+                ));
+            }
+            self.release_palette_triage_guard();
             return false;
         }
         self.inbox_batch.retain(|id| !committed.contains(id));
         if self.lane_picker_generation == request_picker_generation {
             self.close_lane_picker();
         }
+        self.release_palette_triage_guard();
         if selection_at_commit == requested_selection
             && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
         {
@@ -2239,9 +2250,14 @@ impl Controller {
         if self.palette.open {
             return;
         }
+        let previous_view = self
+            .palette_triage
+            .as_ref()
+            .and_then(|pending| pending.palette.previous_view)
+            .or(Some(self.view));
         self.palette = SearchPaletteState {
             open: true,
-            previous_view: Some(self.view),
+            previous_view,
             ..SearchPaletteState::default()
         };
         self.search_revision = self.search_revision.wrapping_add(1);
@@ -2485,9 +2501,10 @@ impl Controller {
             id,
             batch: self.inbox_batch.clone(),
             selection: self.inbox_selection,
-            previous_view: self.palette.previous_view,
+            palette: self.palette.clone(),
             submitting: false,
         };
+        self.palette_triage_guard = Some(id);
         self.dismiss_search();
         self.inbox_batch.clear();
         self.inbox_batch.insert(id);
@@ -2510,13 +2527,27 @@ impl Controller {
             .is_some_and(|pending| pending.submitting)
     }
 
+    /// Whether a pointer click may start another palette triage write.
+    #[must_use]
+    pub fn palette_triage_pointer_allowed(&self) -> bool {
+        !self.palette_triage_submitting()
+    }
+
     /// Release a submitted palette triage after a failed write.
     ///
     /// The picker stays open with the one-item batch, so the user can retry or
-    /// cancel without losing the original multi-select.
-    pub const fn fail_palette_triage(&mut self) {
+    /// cancel without losing the original multi-select. The guard is released
+    /// on failure and reacquired by the next Enter.
+    pub fn fail_palette_triage(&mut self) {
         if let Some(pending) = self.palette_triage.as_mut() {
             pending.submitting = false;
+        }
+        self.release_palette_triage_guard();
+    }
+
+    fn release_palette_triage_guard(&mut self) {
+        if let Some(id) = self.palette_triage_guard.take() {
+            self.finish_item_action(id);
         }
     }
 
@@ -2528,18 +2559,20 @@ impl Controller {
         self.restore_palette_batch(&pending);
         self.lane_picker = None;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
-        self.finish_item_action(pending.id);
-        let view = pending.previous_view.unwrap_or(self.view);
+        if !pending.submitting {
+            self.release_palette_triage_guard();
+        }
+        let view = pending.palette.previous_view.unwrap_or(self.view);
         self.view = view;
         self.ensure_selections();
-        self.palette = SearchPaletteState {
-            open: true,
-            previous_view: Some(view),
-            ..SearchPaletteState::default()
-        };
+        let mut palette = pending.palette;
+        palette.open = true;
+        palette.previous_view = Some(view);
+        palette.searching = false;
+        palette.notice = notice;
+        self.palette = palette;
         self.search_revision = self.search_revision.wrapping_add(1);
         self.url_editing = false;
-        self.palette.notice = notice;
         true
     }
 
@@ -2839,6 +2872,16 @@ impl Controller {
                     let Some(target) = target else {
                         return KeyAction::None;
                     };
+                    if self.palette_triage_guard.is_none() {
+                        let Some(id) = self.palette_triage.as_ref().map(|pending| pending.id)
+                        else {
+                            return KeyAction::None;
+                        };
+                        if !self.begin_item_action(id) {
+                            return KeyAction::None;
+                        }
+                        self.palette_triage_guard = Some(id);
+                    }
                     if let Some(pending) = self.palette_triage.as_mut() {
                         pending.submitting = true;
                     }

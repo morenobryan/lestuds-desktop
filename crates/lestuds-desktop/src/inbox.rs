@@ -71,6 +71,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 format!("triage-{}-{target}", item.id),
                 cx,
                 move |this, cx| {
+                    if !this.controller.palette_triage_pointer_allowed() {
+                        return;
+                    }
                     this.triage_async(item.id, target.clone(), estimate, cx);
                 },
             ));
@@ -184,6 +187,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         lane.name
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.controller.palette_triage_pointer_allowed() {
+                            return;
+                        }
                         this.triage_batch_async(lane_id, cx);
                     })),
             );

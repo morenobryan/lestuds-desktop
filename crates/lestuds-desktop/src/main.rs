@@ -1006,6 +1006,9 @@ impl Shell {
         estimate: Option<u32>,
         cx: &Context<Self>,
     ) {
+        if !self.controller.palette_triage_pointer_allowed() {
+            return;
+        }
         if !self.controller.begin_item_action(id) {
             return;
         }
