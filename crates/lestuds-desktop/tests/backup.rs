@@ -290,6 +290,83 @@ fn a_settings_refresh_loads_a_backup_created_outside_the_app() {
 }
 
 #[test]
+fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let first_day = local_instant(2026, Month::December, 1, 9, 0);
+    let (service, clock) = service(home.path(), first_day);
+    let mut state = service.snapshot().expect("snapshot");
+
+    let first = service
+        .probe_daily(&mut state)
+        .expect("probe")
+        .expect("a backup is due on the first probe");
+    assert_eq!(file_name(&first.backup.path), "lestuds-2026-12-01.db");
+    assert!(!state.running);
+    assert_eq!(state.last_backup_label(), "2026-12-01");
+
+    assert!(
+        service
+            .probe_daily(&mut state)
+            .expect("same-day probe")
+            .is_none(),
+        "later probes the same day are cheap no-ops"
+    );
+
+    // A probe must not start a second run while one is running.
+    clock.set(local_instant(2026, Month::December, 2, 9, 0));
+    state.apply_started();
+    assert!(service
+        .probe_daily(&mut state)
+        .expect("probe while running")
+        .is_none());
+    assert!(state.running, "the probe leaves the running flag alone");
+    let backups = std::fs::read_dir(service.backup_dir()).expect("read backups");
+    assert_eq!(backups.count(), 1, "no backup ran under the guard");
+
+    // Once the run finishes the next local day is backed up exactly once.
+    state.running = false;
+    let second = service
+        .probe_daily(&mut state)
+        .expect("probe")
+        .expect("the new local day is due");
+    assert_eq!(file_name(&second.backup.path), "lestuds-2026-12-02.db");
+    assert!(service
+        .probe_daily(&mut state)
+        .expect("same-day probe")
+        .is_none());
+}
+
+#[test]
+fn a_refresh_while_running_cannot_clobber_the_newest_backup() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 10, 0);
+    let (app, _clock) = service(home.path(), now);
+    let mut state = app.snapshot().expect("snapshot");
+
+    // Start the card with an external backup, then mark a manual run in flight.
+    let (external, _external_clock) = service(home.path(), now);
+    external.backup_now().expect("external backup");
+    app.refresh_state(&mut state).expect("initial refresh");
+    let before = state.last_backup.clone().expect("last backup");
+    state.apply_started();
+
+    // Another backup lands while the manual run is still marked running. A
+    // refresh must not replace the card's authoritative entry with it.
+    let later = now + time::Duration::minutes(1);
+    let (other, _other_clock) = service(home.path(), later);
+    other.backup_now().expect("concurrent backup");
+    app.refresh_state(&mut state)
+        .expect("refresh while running");
+
+    assert!(state.running);
+    assert_eq!(
+        state.last_backup,
+        Some(before),
+        "a stale listing must not clobber the running backup"
+    );
+}
+
+#[test]
 fn a_prune_warning_is_shown_without_losing_the_backup() {
     let now = local_instant(2026, Month::December, 1, 10, 0);
     let mut state = BackupState::default();

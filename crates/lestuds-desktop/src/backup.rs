@@ -2,9 +2,11 @@
 //!
 //! [`BackupService`] is the only UI-side entry point to the store's backup
 //! module. It reads the newest backup and retention for Settings, runs the daily
-//! check once per local day, and takes manual backups. Every method is
-//! synchronous and must run on the background executor; the render thread only
-//! applies the resulting [`BackupState`].
+//! check on app start, whenever Settings opens, and once a minute while the app
+//! is running, and takes manual backups. Every method is synchronous and must
+//! run on the background executor; the render thread only applies the resulting
+//! [`BackupState`]. The `running` flag guards every automatic check so a probe
+//! cannot overlap a manual backup.
 //!
 //! The clock is injected through [`BackupClock`]. Production uses
 //! [`SystemBackupClock`], which supplies the local UTC offset so a backup at
@@ -165,17 +167,78 @@ impl BackupService {
     ///
     /// Settings calls this when it opens so a backup taken by the CLI (or a day
     /// that rolled over while the window was elsewhere) appears immediately.
-    /// The running flag and any existing error/warning stay as the card shows
-    /// them.
+    /// While `state.running` is true a backup owns `last_backup`; the stale
+    /// listing is skipped rather than racing the result that is about to land.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Io`] if the backup directory cannot be read.
     pub fn refresh_state(&self, state: &mut BackupState) -> Result<(), StoreError> {
         let snapshot = self.snapshot()?;
+        if state.running {
+            // Field-scoped guard: the running backup is authoritative for the
+            // newest entry; only a finished run may replace it.
+            return Ok(());
+        }
         state.last_backup = snapshot.last_backup;
         state.retention = snapshot.retention;
         Ok(())
+    }
+
+    /// Whether a backup is due for the service clock's local day.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Io`] if the backup directory cannot be read.
+    pub fn backup_due(&self) -> Result<bool, StoreError> {
+        self.store.backup_due(&self.backup_dir(), self.clock.now())
+    }
+
+    /// Run the daily check only when due and no backup is already running.
+    ///
+    /// This is the cheap once-a-minute probe: when `state.running` is set, or
+    /// the current local day already has a backup, it returns `Ok(None)` after
+    /// one directory read. A due check marks the card running and applies the
+    /// same success or failure state as the startup check.
+    ///
+    /// # Errors
+    ///
+    /// Returns and records the store error when the backup or verification
+    /// fails.
+    pub fn probe_daily(&self, state: &mut BackupState) -> Result<Option<BackupRun>, StoreError> {
+        if state.running || !self.backup_due()? {
+            return Ok(None);
+        }
+        state.apply_started();
+        match self.daily_check() {
+            Ok(Some(run)) => {
+                state.apply_run(&run);
+                Ok(Some(run))
+            }
+            Ok(None) => {
+                state.running = false;
+                Ok(None)
+            }
+            Err(error) => {
+                state.apply_failure(error.to_string());
+                Err(error)
+            }
+        }
+    }
+
+    /// Run a due daily check and reload the card for a background probe.
+    ///
+    /// Settings uses this when it opens, and the shell repeats it once a minute
+    /// while the app runs. The `running` flag is the guard for both halves, so
+    /// a manual backup and a probe cannot overlap.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same error as [`BackupService::probe_daily`] or
+    /// [`BackupService::refresh_state`].
+    pub fn check_and_refresh(&self, state: &mut BackupState) -> Result<(), StoreError> {
+        self.probe_daily(state)?;
+        self.refresh_state(state)
     }
 
     /// Take one backup when this local day has none, then prune.

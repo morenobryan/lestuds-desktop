@@ -14,7 +14,8 @@ and exports to JSON and Markdown. Instapaper/Pocket import is explicitly out of 
 
 ## 2. Goals
 
-1. **Daily backups.** On the first app start each day, write a consistent SQLite backup to
+1. **Daily backups.** On app start, whenever Settings opens, and on a once-a-minute due probe
+   while the app runs, write a consistent SQLite backup to
    `backups/lestuds-YYYY-MM-DD.db` using `VACUUM INTO` through a temp file and rename; keep
    the newest 14. A manual “Back up now” in Settings.
 2. **Backup visibility.** Settings shows the last backup time and destination, retention and
@@ -65,9 +66,9 @@ the caller verifies and renames. Backup file naming is date-based; a same-day ma
 adds `-HHMMSS` to avoid clobbering. `Store::list_backups(dir)` returns sorted entries;
 `Store::prune_backups(dir, keep)` deletes only matching files beyond the newest N.
 
-Daily check compares the newest backup's date (local date) with today; the app calls it after
-opening the store on the background executor. Failures are surfaced in Settings and never
-block the study loop.
+Daily check compares the newest backup's date (local date) with today; the app calls it on
+start, whenever Settings opens, and on a cheap once-a-minute due probe while it runs, all on
+the background executor. Failures are surfaced in Settings and never block the study loop.
 
 ## 8. Export
 
@@ -121,7 +122,7 @@ a numeric suffix.
 ## 12. Calls made on the owner's behalf
 
 1. `VACUUM INTO` + temp/rename, verified by opening.
-2. Daily on first app start; manual in Settings and CLI.
+2. Daily on app start/open and once a day while running; manual in Settings and CLI.
 3. Retention 14, date-named files, seconds suffix for same-day manuals.
 4. JSON metadata by default; `--include-text` opt-in; no token/config.
 5. Markdown front matter + stored text; safe unique filenames.

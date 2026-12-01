@@ -208,7 +208,17 @@ impl Shell {
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
         Self::start_daily_backup(cx);
+        Self::start_backup_probe(cx);
         shell
+    }
+
+    /// The service over this shell's home and store.
+    fn backup_service(&self) -> BackupService {
+        BackupService::new(
+            self.controller.home().to_path_buf(),
+            self.controller.store(),
+            SharedArc::new(SystemBackupClock),
+        )
     }
 
     /// Run the once-per-local-day backup after the store is open.
@@ -219,14 +229,13 @@ impl Shell {
     fn start_daily_backup(cx: &Context<Self>) {
         cx.spawn(async move |weak, cx| {
             let service = weak.update(cx, |this, _| {
+                if this.backup_ui.running {
+                    return None;
+                }
                 this.backup_ui.apply_started();
-                BackupService::new(
-                    this.controller.home().to_path_buf(),
-                    this.controller.store(),
-                    SharedArc::new(SystemBackupClock),
-                )
+                Some(this.backup_service())
             });
-            let Ok(service) = service else {
+            let Ok(Some(service)) = service else {
                 return;
             };
             let task = cx.background_executor().spawn(async move {
@@ -251,16 +260,92 @@ impl Shell {
         .detach();
     }
 
+    /// Probe once a minute for a newly due daily backup.
+    ///
+    /// An app that never quits still crosses local midnight, so startup alone is
+    /// not enough. The probe is one cheap directory read off-thread; only a due
+    /// day starts the normal daily check, which is itself guarded by the
+    /// `running` flag against a manual backup.
+    fn start_backup_probe(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(60))
+                .await;
+            let service = match weak.update(cx, |this, _| {
+                if this.backup_ui.running {
+                    None
+                } else {
+                    Some(this.backup_service())
+                }
+            }) {
+                Ok(Some(service)) => service,
+                Ok(None) => continue,
+                Err(_) => break,
+            };
+            let due = cx
+                .background_executor()
+                .spawn(async move { service.backup_due() })
+                .await;
+            match due {
+                Ok(true) => {
+                    let service = match weak.update(cx, |this, cx| {
+                        if this.backup_ui.running {
+                            return None;
+                        }
+                        this.backup_ui.apply_started();
+                        cx.notify();
+                        Some(this.backup_service())
+                    }) {
+                        Ok(Some(service)) => service,
+                        Ok(None) => continue,
+                        Err(_) => break,
+                    };
+                    let task = cx.background_executor().spawn(async move {
+                        let check = service.daily_check();
+                        let snapshot = service.snapshot();
+                        (check, snapshot)
+                    });
+                    let (check, snapshot) = task.await;
+                    let alive = weak
+                        .update(cx, |this, cx| {
+                            if let Ok(state) = snapshot {
+                                this.backup_ui = state;
+                            }
+                            match check {
+                                Ok(Some(run)) => this.backup_ui.apply_run(&run),
+                                Ok(None) => this.backup_ui.running = false,
+                                Err(error) => this.backup_ui.apply_failure(error.to_string()),
+                            }
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let alive = weak
+                        .update(cx, |this, cx| {
+                            this.backup_ui.apply_failure(error.to_string());
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Take a manual backup off the render thread.
     pub(crate) fn backup_now_async(&mut self, cx: &mut Context<Self>) {
         if self.backup_ui.running {
             return;
         }
-        let service = BackupService::new(
-            self.controller.home().to_path_buf(),
-            self.controller.store(),
-            SharedArc::new(SystemBackupClock),
-        );
+        let service = self.backup_service();
         self.backup_ui.apply_started();
         cx.notify();
         let task = cx.background_executor().spawn(async move {
@@ -375,23 +460,21 @@ impl Shell {
         self.refresh_backup_async(cx);
     }
 
-    /// Reload the Backup card when Settings opens.
+    /// Reload the Backup card and run a due daily check when Settings opens.
     ///
     /// A CLI backup, a day change while the window was on another view, or a
-    /// backup from another process becomes visible without restarting. The disk
-    /// read stays on the background executor.
+    /// backup from another process becomes visible without restarting, and an
+    /// app left open overnight backs up the first time Settings is opened. The
+    /// disk read and any backup stay on the background executor; the running
+    /// flag prevents overlap with a manual run.
     fn refresh_backup_async(&self, cx: &Context<Self>) {
         if self.backup_ui.running {
             return;
         }
-        let service = BackupService::new(
-            self.controller.home().to_path_buf(),
-            self.controller.store(),
-            SharedArc::new(SystemBackupClock),
-        );
+        let service = self.backup_service();
         let mut state = self.backup_ui.clone();
         let task = cx.background_executor().spawn(async move {
-            service.refresh_state(&mut state)?;
+            service.check_and_refresh(&mut state)?;
             Ok::<_, StoreError>(state)
         });
         cx.spawn(async move |weak, cx| {

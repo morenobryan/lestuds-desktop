@@ -618,8 +618,9 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         )
         .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
             "A verified copy is written to the data folder's backups directory. \
-                     A daily check backs up once per local day; failures appear here and \
-                     never block the rest of the app.",
+                     The app checks on start, whenever Settings opens, and once a day \
+                     while running; failures appear here and never block the rest of \
+                     the app.",
         ));
     if let Some(warning) = backup.warning.clone() {
         card = card.child(div().text_sm().text_color(rgb(0xf0_c674)).child(warning));

@@ -85,11 +85,13 @@ desktop never fetches it on the render thread.
 
 **Settings → Backup** shows the newest verified backup, the retention limit (14)
 and **Back up now**. It reloads the backup list whenever Settings opens, so a
-`lestuds backup` taken while the app was elsewhere appears immediately. The daily
-check runs once per local day in the background after the store opens, so it
-never blocks the window; a failed backup is shown in the card and the rest of
-the app keeps working. A date-only name shows only its date; a same-day manual
-backup shows the real `HH:MM:SS`.
+`lestuds backup` taken while the app was elsewhere appears immediately. The
+daily check runs once per local day in the background on app start, again
+whenever Settings opens, and on a cheap once-a-minute probe while the app keeps
+running, so an app that never quits still backs up after midnight. None of this
+blocks the window; a failed backup is shown in the card and the rest of the app
+keeps working. A date-only name shows only its date; a same-day manual backup
+shows the real `HH:MM:SS`.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
@@ -369,12 +371,19 @@ bounded `-HHMMSS-N` suffix so two simultaneous manual backups both succeed.
 
 Publishing relies on hard links. Local APFS/ext4-style filesystems support them;
 some exFAT volumes and network shares do not. On those filesystems the backup
-fails with an actionable I/O error rather than falling back to an overwriting
-rename. If the directory sync fails after publishing, the just-published file is
-unlinked before the error is returned, so a reported success always has a synced
+fails with `filesystem does not support hard links; choose a local APFS/ext4
+data directory` rather than falling back to an overwriting rename. If the
+directory sync fails after publishing, the just-published file is unlinked
+before the error is returned, so a reported success always has a synced
 directory entry. If pruning fails after a successful backup, the backup is kept,
-the path is still printed, and the prune problem is a warning (exit 0); only the
-backup itself can make `lestuds backup` fail.
+the path is still printed, and the prune problem is a warning (exit 0) that also
+reports how many old backups were removed before the failure; only the backup
+itself can make `lestuds backup` fail.
+
+`lestuds backup` refuses to run when the data directory has no database: it
+exits 1 with `no lestuds database at <path> (set LESTUDS_HOME?)` instead of
+creating an empty database and backing that up. `lestuds export` applies the same
+check.
 
 ```console
 $ lestuds backup
@@ -385,18 +394,29 @@ Backups live in `<data directory>/backups/`. Names are
 `lestuds-YYYY-MM-DD.db`, `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
 the same local day, or `lestuds-YYYY-MM-DD-HHMMSS-N.db` for further copies in the
 same second. Retention keeps the newest 14 matching files and ignores
-unrelated files and subdirectories. The date is the local calendar date, so a
+unrelated files, symlinks and subdirectories. The date is the local calendar date, so a
 backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
-day. Both the desktop daily check and `lestuds backup` use the same store code.
+day. `BackupInfo::created_at` is not that instant: it is the UTC-shaped calendar
+stamp encoded in the file name, used only for ordering and the local-day check.
+Both the desktop daily check and `lestuds backup` use the same store code.
 Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backup.
 
 ### Exports (M5)
 
 An export is a read-only snapshot of the library for portability; it never
 contains the API token or the configuration. The `lestuds export` command opens
-(and migrates) the local database directly, so no server needs to be running.
-Exactly one of `--json <file>` or `--markdown <dir>` is required, and
-`--include-text` is valid only with `--json`.
+(and migrates) an existing local database directly, so no server needs to be
+running; a missing database is refused rather than created. Exactly one of
+`--json <file>` or `--markdown <dir>` is required, and `--include-text` is valid
+only with `--json`.
+
+Sections, every item page and stored content are read on one reader connection
+inside a single deferred SQLite transaction. A concurrent write therefore cannot
+make an item appear twice or vanish between pages. Items stream page by page in
+`list_items` keyset order (`updated_at` newest first, then descending id), so the
+JSON export's memory is bounded by one 500-item page of metadata plus one item's
+content; Markdown uses the same page-at-a-time read. The JSON file and the
+Markdown directory are fsynced after publication.
 
 ```console
 $ lestuds export --json ~/Desktop/lestuds.json
@@ -413,11 +433,11 @@ JSON is one versioned document: `format` is `"lestuds-export"`, `version` is
 the same shapes the API returns; each item entry is `{ "item": { … } }`, with a
 `content` object (`html`, `text`, `word_count`) added only when
 `--include-text` is set. An item with no stored content has no `content` key even
-then. Items are ordered by id and sections by position, so exporting the same
-data at the same clock instant is byte-identical (the `exported_at` field
-otherwise changes). The destination's parent directory must already exist, and
-an existing file is refused rather than overwritten; a failure leaves no
-temporary or partial file.
+then. Items are in `list_items` keyset order (`updated_at` newest first, then
+descending id) and sections by position, so exporting the same snapshot at the
+same clock instant is byte-identical (the `exported_at` field otherwise changes).
+The destination's parent directory must already exist, and an existing file is
+refused rather than overwritten; a failure leaves no temporary or partial file.
 
 Markdown creates the target directory when it does not exist, refuses an
 existing directory that is not empty, and reports a regular file at the target
@@ -461,8 +481,8 @@ remain.
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
-| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. A backup error prints its message and exits 1; a prune-only failure prints a warning, keeps the path, and exits 0. |
-| `lestuds export --json <file> [--include-text]` / `--markdown <dir>` | Export the library directly from the store (no server). Exactly one destination is required; `--include-text` is JSON-only. JSON is a versioned document that never includes the token or config. Markdown writes one `NNNN-slug.md` per item with YAML front matter and the stored body or a URL/title fallback. Neither form overwrites an existing destination, and errors exit 1. |
+| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. Refuses a missing database with exit 1. A backup error prints its message and exits 1; a prune-only failure prints a warning (including any partial count), keeps the path, and exits 0. |
+| `lestuds export --json <file> [--include-text]` / `--markdown <dir>` | Export the library directly from an existing store (no server; a missing database exits 1). Exactly one destination is required; `--include-text` is JSON-only. JSON is a versioned document that never includes the token or config. Markdown writes one `NNNN-slug.md` per item with YAML front matter and the stored body or a URL/title fallback. Neither form overwrites an existing destination, and errors exit 1. |
 
 ```console
 $ lestuds add https://example.com/post
