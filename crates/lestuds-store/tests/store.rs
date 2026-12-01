@@ -15,12 +15,12 @@ use lestuds_store::{Store, StoreError};
 use rusqlite::Connection;
 
 #[test]
-fn fresh_database_migrates_to_version_one() {
+fn fresh_database_migrates_to_the_latest_version() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 1);
+    assert_eq!(store.schema_version().expect("version"), 2);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn migration_is_idempotent() {
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     store.migrate().expect("first migrate");
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 1);
+    assert_eq!(store.schema_version().expect("version"), 2);
 }
 
 #[test]
@@ -139,11 +139,11 @@ fn ensuring_section_waits_for_concurrent_writer_before_lookup() {
 }
 
 #[test]
-fn open_in_memory_migrates_to_version_one() {
+fn open_in_memory_migrates_to_the_latest_version() {
     let mut store = Store::open_in_memory().expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 1);
+    assert_eq!(store.schema_version().expect("version"), 2);
 }
 
 #[test]

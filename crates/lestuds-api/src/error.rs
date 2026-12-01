@@ -155,6 +155,46 @@ impl ApiError {
             StoreError::PriorityExhausted => {
                 Self::conflict("conflict", "could not allocate a queued priority")
             }
+            StoreError::InvalidSection => {
+                Self::not_found("section_not_found", "section does not exist")
+            }
+            StoreError::InvalidRunStatus(status) => Self::bad_request(
+                "invalid_run_status",
+                format!("a run cannot finish as {status:?}"),
+            ),
+            StoreError::SuggestionCap(cap) => Self::conflict(
+                "suggestion_cap",
+                format!("the suggestion cap of {cap} has been reached"),
+            ),
+            StoreError::AuditCap(cap) => Self::conflict(
+                "audit_cap",
+                format!("the audit cap of {cap} has been reached"),
+            ),
+            StoreError::WrongRunKind => {
+                Self::conflict("wrong_run_kind", "wrong run kind for this operation")
+            }
+            StoreError::RunNotRunning => Self::conflict("run_not_running", "run is not running"),
+            StoreError::RunAlreadyRunning => {
+                Self::conflict("already_running", "a run of this kind is already running")
+            }
+            StoreError::InvalidSuggestion(detail) => {
+                Self::bad_request("invalid_suggestion", detail)
+            }
+            StoreError::InvalidVerdict(detail) => Self::bad_request("invalid_verdict", detail),
+            StoreError::SuggestionNotPending => {
+                Self::conflict("suggestion_not_pending", "suggestion is not pending")
+            }
+            StoreError::VerdictNotPending => {
+                Self::conflict("verdict_not_pending", "verdict is not pending")
+            }
+            StoreError::VerdictSectionMismatch => Self::conflict(
+                "verdict_section_mismatch",
+                "verdict item does not belong to the run's section",
+            ),
+            StoreError::DeleteConfirmationRequired => Self::conflict(
+                "confirmation_required",
+                "deleting an item requires explicit confirmation",
+            ),
             StoreError::ExtractionSourceChanged
             | StoreError::ExtractionJobCancelled
             | StoreError::Sqlite(_)

@@ -28,6 +28,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     let hosted = HostedApi::start(&home, controller.store());
     controller.set_extraction_gate(hosted.extraction_gate());
     controller.set_settings(hosted.settings().cloned());
+    controller.set_run_trigger(hosted.run_trigger());
     let window_failed = Arc::new(AtomicBool::new(false));
     let failed_in_window = Arc::clone(&window_failed);
     app.run(move |cx: &mut App| {
@@ -72,6 +73,8 @@ mod inbox;
 #[cfg(target_os = "macos")]
 mod reader;
 #[cfg(target_os = "macos")]
+mod review_view;
+#[cfg(target_os = "macos")]
 mod settings_view;
 
 #[cfg(target_os = "macos")]
@@ -87,11 +90,16 @@ use lestuds_core::{ItemId, Place};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, SettingsAction,
-    SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, ChangeInbox, CommandField, CommandKeyAction,
+    CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService, ExtractionTicket,
+    HostedApi, KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh,
+    ReviewTicket, RunNotice, RunUpdate, SectionCommandsState, SettingsAction, SettingsError,
+    SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
+#[cfg(target_os = "macos")]
+use lestuds_store::RunKind;
+#[cfg(target_os = "macos")]
+use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
 
@@ -110,6 +118,18 @@ type ExtractionTask = Task<
 #[cfg(target_os = "macos")]
 type SettingsTask = Task<Result<SettingsState, SettingsError>>;
 
+/// One section command save running off the render thread.
+#[cfg(target_os = "macos")]
+type SectionCommandsTask = Task<Result<SectionCommandsState, SettingsError>>;
+
+/// One review decision plus the refreshed collections it produced.
+#[cfg(target_os = "macos")]
+type ReviewTask = Task<Result<(ReviewTicket, Result<Refresh, DesktopError>), DesktopError>>;
+
+/// Upper bound on how long the native shell polls one run row.
+#[cfg(target_os = "macos")]
+const REVIEW_RUN_POLL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The native window's view over the GPUI-free controller.
 #[cfg(target_os = "macos")]
 pub(crate) struct Shell {
@@ -127,6 +147,7 @@ pub(crate) struct Shell {
     pub(crate) hosted: HostedApi,
     pub(crate) settings_ui: SettingsUi,
     pub(crate) settings_port_focus: FocusHandle,
+    pub(crate) settings_command_focus: FocusHandle,
 }
 
 #[cfg(target_os = "macos")]
@@ -140,6 +161,7 @@ impl Shell {
         let root_focus = cx.focus_handle();
         let url_focus = cx.focus_handle();
         let settings_port_focus = cx.focus_handle();
+        let settings_command_focus = cx.focus_handle();
         window.focus(&root_focus);
         let mut hosted = hosted;
         // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
@@ -178,6 +200,7 @@ impl Shell {
             hosted,
             settings_ui: SettingsUi::default(),
             settings_port_focus,
+            settings_command_focus,
         };
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
@@ -236,7 +259,15 @@ impl Shell {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok(state) => this.settings_ui.apply_success(action, state, notice),
+                    Ok(state) => {
+                        if action == SettingsAction::Refresh {
+                            this.settings_ui.section_commands = SectionCommandsState::from_commands(
+                                this.controller.sections(),
+                                &state.section_commands,
+                            );
+                        }
+                        this.settings_ui.apply_success(action, state, notice);
+                    }
                     Err(error) => this.settings_ui.apply_failure(error.to_string()),
                 }
                 cx.notify();
@@ -263,6 +294,162 @@ impl Shell {
             self.exit_reader_async(View::Settings, cx);
         }
         Self::refresh_settings_async(self, cx);
+    }
+
+    fn open_review(&mut self, cx: &mut Context<Self>) {
+        if self.controller.view() != View::Review {
+            self.exit_reader_async(View::Review, cx);
+        }
+        self.refresh_async(cx);
+    }
+
+    fn apply_review_decision(cx: &Context<Self>, task: ReviewTask, ticket: ReviewTicket) {
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((ticket, refresh)) => {
+                        this.controller
+                            .apply_review_decision_result(ticket, refresh)
+                            .ok();
+                    }
+                    Err(error) => {
+                        this.controller
+                            .apply_review_decision_result(ticket, Err(error))
+                            .ok();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn review_decide_async(&self, ticket: Option<ReviewTicket>, cx: &mut Context<Self>) {
+        let Some(ticket) = ticket else {
+            cx.notify();
+            return;
+        };
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            let refresh = background::review_decision(&service, ticket.decision, &moment, now);
+            Ok((ticket, refresh))
+        });
+        Self::apply_review_decision(cx, task, ticket);
+    }
+
+    pub(crate) fn review_accept_async(&mut self, cx: &mut Context<Self>) {
+        let ticket = self.controller.prepare_review_accept();
+        self.review_decide_async(ticket, cx);
+    }
+
+    pub(crate) fn review_reject_async(&mut self, cx: &mut Context<Self>) {
+        let ticket = self.controller.prepare_review_reject();
+        self.review_decide_async(ticket, cx);
+    }
+
+    pub(crate) fn review_confirm_delete_async(&mut self, cx: &mut Context<Self>) {
+        let ticket = self.controller.prepare_review_delete();
+        self.review_decide_async(ticket, cx);
+    }
+
+    pub(crate) fn review_trigger_async(&mut self, kind: RunKind, cx: &mut Context<Self>) {
+        let Some(section) = self.controller.review_section() else {
+            let error = DesktopError::NoSection;
+            self.controller.report_error(&error);
+            cx.notify();
+            return;
+        };
+        let Some(trigger) = self.controller.run_trigger() else {
+            let error = DesktopError::RunTriggerUnavailable;
+            self.controller.report_error(&error);
+            cx.notify();
+            return;
+        };
+        let section_id = section.id;
+        let task = cx
+            .background_executor()
+            .spawn(async move { trigger.trigger(kind, section_id) });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let run_id = weak
+                .update(cx, |this, cx| {
+                    this.controller.apply_trigger_result(kind, &section, result);
+                    let run_id = this.controller.review().run.as_ref().and_then(|notice| {
+                        if let RunNotice::Running { run_id, .. } = notice {
+                            Some(*run_id)
+                        } else {
+                            None
+                        }
+                    });
+                    if run_id.is_some() {
+                        this.refresh_async(cx);
+                    }
+                    cx.notify();
+                    run_id
+                })
+                .ok()
+                .flatten();
+            let Some(run_id) = run_id else {
+                return;
+            };
+            let store = weak.update(cx, |this, _| this.controller.store()).ok();
+            let Some(store) = store else {
+                return;
+            };
+            let deadline = std::time::Instant::now() + REVIEW_RUN_POLL_DEADLINE;
+            loop {
+                if std::time::Instant::now() >= deadline {
+                    weak.update(cx, |this, cx| {
+                        this.controller.expire_run_notice(run_id);
+                        this.refresh_async(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let read_store = SharedArc::clone(&store);
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { read_store.get_run(run_id) });
+                let run = task.await;
+                let keep_polling = weak
+                    .update(cx, |this, cx| {
+                        if let Ok(Some(run)) = run {
+                            match this.controller.apply_run_update(&run) {
+                                RunUpdate::Running => true,
+                                RunUpdate::Terminal | RunUpdate::Stale => {
+                                    // A terminal row or a replaced/old run both need
+                                    // a fresh queue snapshot.
+                                    this.refresh_async(cx);
+                                    cx.notify();
+                                    false
+                                }
+                            }
+                        } else {
+                            // A failed poll cannot confirm the run: clear the
+                            // stale banner and refresh the queue instead of
+                            // polling a row that may never appear.
+                            this.controller.abandon_run_notice(run_id);
+                            this.refresh_async(cx);
+                            cx.notify();
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_polling {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn settings_begin_port_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -375,6 +562,113 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(token));
                 this.settings_ui
                     .apply_copy_success("Token copied to the clipboard.");
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn settings_begin_command_edit(
+        &mut self,
+        field: CommandField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.begin_command_edit(field);
+        window.focus(&self.settings_command_focus);
+        cx.notify();
+    }
+
+    fn settings_command_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings_ui.section_commands.input_key(key) {
+            CommandKeyAction::Save(field) => self.settings_save_command_async(field, cx),
+            CommandKeyAction::Cancel => {
+                window.focus(&self.root_focus);
+                cx.notify();
+            }
+            CommandKeyAction::None => cx.notify(),
+        }
+    }
+
+    pub(crate) fn settings_save_command_async(
+        &mut self,
+        field: CommandField,
+        cx: &mut Context<Self>,
+    ) {
+        match self.settings_ui.section_commands.save_request(field) {
+            CommandSave::Apply(input) => self.settings_save_command(field, input, cx),
+            CommandSave::NoChange => {
+                self.settings_ui.section_commands.set_row_notice(
+                    field,
+                    "No changes to save; the stored command is unchanged.",
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn settings_paste_command(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.settings_ui.section_commands.append_text(&text);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn settings_clear_command_async(
+        &mut self,
+        field: CommandField,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_save_command(field, String::new(), cx);
+    }
+
+    fn settings_save_command(
+        &mut self,
+        field: CommandField,
+        input: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui
+                .section_commands
+                .set_row_error(field, "settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let sections = self.controller.sections().to_vec();
+        let task: SectionCommandsTask = cx.background_executor().spawn(async move {
+            settings
+                .save_section_command(&sections, field, &input)
+                .await
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(state) => {
+                        let name = state
+                            .row(field.section)
+                            .map_or_else(|| "section".to_owned(), |row| row.name.clone());
+                        let argv = state
+                            .row(field.section)
+                            .map(|row| row.argv(field.kind).to_vec());
+                        if let Some(argv) = argv {
+                            this.settings_ui.apply_saved_command(
+                                field,
+                                argv,
+                                format!(
+                                    "{} command saved for {name}.",
+                                    command_kind_label(field.kind)
+                                ),
+                            );
+                        }
+                    }
+                    Err(error) => this
+                        .settings_ui
+                        .section_commands
+                        .set_row_error(field, error.to_string()),
+                }
                 cx.notify();
             })
             .ok();
@@ -946,7 +1240,25 @@ impl Shell {
             return;
         }
         if self.controller.view() == View::Settings {
-            if self.settings_ui.port_editing {
+            let command_active = self.settings_ui.section_commands.active().is_some();
+            if (command_active || self.settings_ui.port_editing)
+                && key.eq_ignore_ascii_case("escape")
+            {
+                self.settings_ui.cancel_edits();
+                window.focus(&self.root_focus);
+                cx.notify();
+            } else if command_active {
+                match command_key_route(
+                    event.keystroke.modifiers.platform,
+                    event.keystroke.modifiers.control,
+                    event.keystroke.modifiers.alt,
+                    &key,
+                ) {
+                    CommandKeyRoute::Edit => self.settings_command_key(&key, window, cx),
+                    CommandKeyRoute::Paste => self.settings_paste_command(cx),
+                    CommandKeyRoute::Ignore => {}
+                }
+            } else if self.settings_ui.port_editing {
                 self.settings_port_key(&key, cx);
             } else if key.eq_ignore_ascii_case("escape") {
                 self.controller.set_view(View::Bench);
@@ -984,6 +1296,9 @@ impl Shell {
                 self.controller.cancel_url_edit();
                 window.focus(&self.root_focus);
             }
+            KeyAction::ReviewAccept => self.review_accept_async(cx),
+            KeyAction::ReviewReject => self.review_reject_async(cx),
+            KeyAction::ReviewConfirmDelete => self.review_confirm_delete_async(cx),
         }
         cx.notify();
     }
@@ -1102,6 +1417,7 @@ impl Shell {
         let error = self.controller.error().map(str::to_owned);
         let notice = self.controller.notice().map(str::to_owned);
         let inbox_label = format!("Inbox ({})", self.controller.inbox().len());
+        let review_label = format!("Review ({})", self.controller.review_total_pending_count());
         let moment = self.controller.moment();
         let section = moment
             .section
@@ -1146,6 +1462,14 @@ impl Shell {
                 cx,
                 |this, cx| {
                     this.exit_reader_async(View::Inbox, cx);
+                },
+            ))
+            .child(nav_button(
+                review_label,
+                view == View::Review,
+                cx,
+                |this, cx| {
+                    this.open_review(cx);
                 },
             ))
             .child(nav_button(
@@ -1273,6 +1597,7 @@ impl Render for Shell {
             View::Bench => bench::render(self, cx),
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
+            View::Review => review_view::render(self, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);

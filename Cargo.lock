@@ -2943,6 +2943,7 @@ dependencies = [
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -3026,6 +3027,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lestuds-mcp"
+version = "0.1.0"
+dependencies = [
+ "lestuds-api",
+ "lestuds-core",
+ "lestuds-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tiny_http",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "lestuds-store"
 version = "0.1.0"
 dependencies = [
@@ -3039,6 +3056,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "time",
+ "uuid",
 ]
 
 [[package]]

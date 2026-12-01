@@ -89,4 +89,56 @@ pub enum StoreError {
     /// A pagination cursor could not be decoded.
     #[error("invalid cursor")]
     InvalidCursor,
+
+    /// The target section does not exist or is archived.
+    #[error("invalid section")]
+    InvalidSection,
+
+    /// A run cannot finish with `running` as its terminal status.
+    #[error("invalid terminal run status: {0:?}")]
+    InvalidRunStatus(crate::freshness::RunStatus),
+
+    /// A suggestion batch would exceed the per-run or per-section cap.
+    #[error("a suggestion cap of {0} has been reached")]
+    SuggestionCap(u32),
+
+    /// A verdict batch would exceed the per-run or per-section cap.
+    #[error("an audit cap of {0} has been reached")]
+    AuditCap(u32),
+
+    /// The run kind does not accept this kind of proposal.
+    #[error("wrong run kind for this operation")]
+    WrongRunKind,
+
+    /// The run has already finished or failed.
+    #[error("run is not running")]
+    RunNotRunning,
+
+    /// Another run of the same kind is already running for the section.
+    #[error("a run of this kind is already running for the section")]
+    RunAlreadyRunning,
+
+    /// A suggestion payload failed validation.
+    #[error("invalid suggestion: {0}")]
+    InvalidSuggestion(String),
+
+    /// A verdict payload failed validation.
+    #[error("invalid verdict: {0}")]
+    InvalidVerdict(String),
+
+    /// The suggestion is not pending and cannot change status again.
+    #[error("suggestion is not pending")]
+    SuggestionNotPending,
+
+    /// The verdict is not pending and cannot change status again.
+    #[error("verdict is not pending")]
+    VerdictNotPending,
+
+    /// An audit verdict names an item outside the run's section.
+    #[error("verdict item does not belong to the run's section")]
+    VerdictSectionMismatch,
+
+    /// Deleting an item requires an explicit confirmation.
+    #[error("deleting an item requires explicit confirmation")]
+    DeleteConfirmationRequired,
 }

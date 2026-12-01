@@ -6,11 +6,13 @@ use std::{
     path::PathBuf,
     sync::Arc,
     thread::JoinHandle,
+    time::Duration,
 };
 
+use lestuds_core::{Clock, SystemClock};
 use lestuds_store::{
     config::{Config, ConfigError, Token},
-    Store,
+    Store, StoreError,
 };
 use thiserror::Error;
 use tokio::sync::{broadcast, oneshot, Notify, RwLock};
@@ -55,6 +57,24 @@ pub struct ApiConfig {
     pub mode: ApiMode,
     /// The in-memory pairing service; `None` in headless mode.
     pub pairing: Option<PairingManager>,
+    /// Maximum wall-clock time for one configured section command.
+    pub command_timeout: Duration,
+    /// The configured port captured before any `--port` override.
+    ///
+    /// Canonicality is decided after binding: a nonzero bound port equal to this
+    /// value is the canonical host and may reconcile every running run. Any
+    /// other binding is a secondary host and only reconciles stale runs.
+    /// Desktop passes the configured port; `serve` passes the pre-persist port.
+    pub canonical_port: Option<u16>,
+}
+
+/// Whether a successful bind at `bound_port` is the canonical host.
+///
+/// Port `0` is never canonical because the bound port is unknown until after the
+/// bind, and an ephemeral binding cannot prove ownership of the configured port.
+#[must_use]
+pub fn is_canonical_host(bound_port: u16, canonical_port: Option<u16>) -> bool {
+    bound_port != 0 && canonical_port == Some(bound_port)
 }
 
 /// State cloned into middleware and route handlers.
@@ -69,10 +89,14 @@ pub struct AppState {
     pub extraction_trigger: Arc<Notify>,
     pub mode: ApiMode,
     pub pairing: Option<PairingManager>,
+    /// The actual loopback base URL after binding.
+    pub api_url: String,
+    /// Maximum wall-clock time for one configured section command.
+    pub command_timeout: Duration,
 }
 
 impl AppState {
-    fn from_config(config: &ApiConfig) -> Self {
+    fn from_config(config: &ApiConfig, addr: SocketAddr) -> Self {
         Self {
             home: config.home.clone(),
             store: Arc::clone(&config.store),
@@ -83,6 +107,8 @@ impl AppState {
             extraction_trigger: Arc::clone(&config.extraction_trigger),
             mode: config.mode,
             pairing: config.pairing.clone(),
+            api_url: format!("http://{addr}"),
+            command_timeout: config.command_timeout,
         }
     }
 }
@@ -103,6 +129,8 @@ pub struct ApiHandle {
     home: PathBuf,
     /// The process-wide extraction gate shared with manual Extract.
     pub extraction_gate: ExtractionGate,
+    /// The configured maximum wall-clock time for one section command.
+    pub command_timeout: Duration,
     /// The in-memory pairing service; `None` in headless mode.
     pub pairing: Option<PairingManager>,
     extraction_trigger: Arc<Notify>,
@@ -159,6 +187,14 @@ impl Drop for ApiHandle {
     }
 }
 
+/// Extra age beyond the command timeout before a running run is considered
+/// interrupted at startup.
+///
+/// The database assumes one active host. Age-based reconciliation must not
+/// fail a fresh run that another process is still executing, so a run is only
+/// reconciled after its configured timeout plus this margin.
+const INTERRUPT_SAFETY_MARGIN: Duration = Duration::from_secs(180);
+
 /// Errors that prevent the API from starting.
 #[derive(Debug, Error)]
 pub enum StartError {
@@ -183,6 +219,10 @@ pub enum StartError {
     /// The server thread could not be spawned.
     #[error("could not spawn the API thread: {0}")]
     Thread(#[source] io::Error),
+
+    /// Runs left running by a previous process could not be reconciled.
+    #[error("could not reconcile interrupted runs: {0}")]
+    Reconcile(#[source] StoreError),
 }
 
 /// Bind `127.0.0.1` and serve the API on a background thread.
@@ -208,7 +248,26 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         .map_err(StartError::Listener)?;
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
-    let state = AppState::from_config(&config);
+    let state = AppState::from_config(&config, addr);
+    // The canonical host owns command execution on this database, so a crash
+    // and quick relaunch must clear every orphaned running row. Decide after
+    // binding: the same configured port reached through an explicit --port is
+    // still canonical, while a genuinely different or ephemeral bind is not.
+    if is_canonical_host(addr.port(), config.canonical_port) {
+        state
+            .store
+            .fail_all_running_runs(SystemClock.now())
+            .map_err(StartError::Reconcile)?;
+    } else {
+        let stale_after = state
+            .command_timeout
+            .saturating_add(INTERRUPT_SAFETY_MARGIN);
+        let stale_after = time::Duration::try_from(stale_after).unwrap_or(time::Duration::MAX);
+        state
+            .store
+            .fail_interrupted_runs(SystemClock.now(), stale_after)
+            .map_err(StartError::Reconcile)?;
+    }
     if let Some(pairing) = state.pairing.as_ref() {
         pairing.set_api_url(format!("http://{addr}"));
     }
@@ -219,6 +278,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         config_lock,
         events,
         extraction_gate,
+        command_timeout,
         extraction_trigger,
         pairing,
         ..
@@ -255,6 +315,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         events,
         home,
         extraction_gate,
+        command_timeout,
         pairing,
         extraction_trigger,
         shutdown: Some(shutdown_sender),
@@ -288,13 +349,20 @@ mod tests {
             extraction_trigger: Arc::new(Notify::new()),
             mode: ApiMode::Desktop,
             pairing: None,
+            command_timeout: crate::commands::COMMAND_TIMEOUT,
+            canonical_port: None,
         };
 
-        let state = AppState::from_config(&api);
+        let state = AppState::from_config(&api, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let configured_timeout = api.command_timeout;
         let handle = start(api).expect("start");
 
         assert!(state.events.same_channel(&events));
         assert!(handle.events.same_channel(&state.events));
+        assert_eq!(
+            handle.command_timeout, configured_timeout,
+            "the handle carries the configured command timeout"
+        );
         handle.shutdown();
     }
 }

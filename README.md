@@ -14,8 +14,8 @@ background, triage it from the inbox, pick it on the moment-aware bench, read it
 offline, save progress and finish it. Section focus controls, full lane
 management and reordering, batch triage, the search palette, richer reader
 settings, and the book/video/paper/project desktop interfaces belong to M2's
-second slice. M3 adds the local API and the Chrome extension; AI commands remain
-out of scope.
+second slice. M3 adds the local API and the Chrome extension. M4 adds configured
+refresh/audit commands, the review queue and the MCP server.
 
 
 ## Build and install
@@ -77,6 +77,11 @@ the newest value is also flushed when the reader closes or the window closes. On
 reopen it restores the persisted fraction with a best-effort scroll offset computed
 from the laid-out document height; it is not pixel-accurate, and the persisted
 fraction is authoritative.
+
+The **Review** screen lists pending refresh proposals and audit verdicts. Rows
+show the proposal or audited-item URL, plus a replacement URL for a `replace`
+verdict, with an **Open** button that hands the link to the system browser; the
+desktop never fetches it on the render thread.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
@@ -153,6 +158,160 @@ attaches to the first server. Stop it with `Ctrl-C` (SIGINT) or SIGTERM.
 `config.json`. `lestuds serve --port N` therefore persists the effective port (and
 prints a note), so later `add`/`list`/`search`/`triage` calls reach the listener.
 
+### Section commands (M4)
+
+Each section can name a refresh command and an audit command as direct argv
+arrays in `config.json`. They are keyed by the section id; an empty array means
+"not configured".
+
+```json
+"section_commands": {
+  "550e8400-e29b-41d4-a716-446655440000": {
+    "refresh": ["/usr/local/bin/research", "--section", "AI fundamentals"],
+    "audit": []
+  }
+}
+```
+
+`POST /api/v1/sections/{id}/refresh`, `POST /api/v1/sections/{id}/audit` and
+`POST /api/v1/runs` (`{"kind","section_id"}`) start the configured argv and
+return `202` with the running run. A missing command returns
+`409 no_command`; a second running run for the same section and kind returns
+`409 already_running`. Commands never pass through a shell, so metacharacters
+are ordinary argument text. A bare executable name is resolved through the API
+process's `PATH`; an executable that contains a path separator must be absolute,
+so `./script` is rejected with `409 invalid_command`. The child environment is
+cleared — the API process's own environment is not inherited — and contains only
+these values:
+
+- `LESTUDS_API_URL` — the live loopback API base URL
+- `LESTUDS_TOKEN` — the live bearer token
+- `LESTUDS_RUN_ID` — the created run's id
+- `LESTUDS_SECTION` — the section display name
+- `LESTUDS_SECTION_KIND` — `evergreen` or `fast-moving`
+
+`lestuds suggest NAME` and `lestuds audit NAME` are the CLI over that contract.
+They require the API to be running (`lestuds` or `lestuds serve`); if it is
+unreachable they exit 1 with `start lestuds or lestuds serve` and never execute
+the configured command locally. An unknown section lists the available names; a
+`409 no_command` or `409 already_running` prints the API message and exits 1.
+The trigger is followed by `GET /api/v1/runs/{id}` every 250 ms with a 300 s
+deadline. A finished run exits 0 and prints its proposal count; a failed run
+prints the same line, writes its `log_excerpt` tail to stderr, and exits 1.
+
+`POST /api/v1/suggestions` without a `run_id` opens and immediately finishes an
+ad-hoc refresh run in the same request. A concurrent `POST /runs` or section
+trigger for the same section and kind can therefore observe `409
+already_running` for the duration of that request.
+
+Review load is bounded in the store. A run records at most 10 suggestions or 50
+verdicts, and a section accumulates at most 30 pending suggestions and 50 pending
+verdicts across runs. An audit cannot queue the same item and proposed action
+twice while the first is pending; a batch that exceeds a cap or repeats a pending
+finding is rejected whole before any row is written.
+
+A minimal refresh fixture reads the documented environment and posts a batch:
+
+```python
+import json, os, urllib.request
+
+run = os.environ["LESTUDS_RUN_ID"]
+request = urllib.request.Request(
+    os.environ["LESTUDS_API_URL"] + "/api/v1/suggestions",
+    data=json.dumps({"run_id": run, "items": [{
+        "url": "https://example.com/new",
+        "title": "A new proposal",
+        "medium": "article",
+        "rationale": "Why this is worth reading.",
+    }]}).encode(),
+    headers={"Authorization": "Bearer " + os.environ["LESTUDS_TOKEN"],
+             "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    assert response.status == 201
+```
+
+Configure it with the absolute interpreter path (section commands run with a
+cleared environment, so a bare `python3` shim may not work) and run
+`lestuds suggest "AI fundamentals"`.
+
+Stdout and stderr are retained as a bounded 8 KiB tail in `log_excerpt`. A
+command has 120 seconds, after which the directly spawned process is killed and
+the run is marked failed; descendants it started are not guaranteed to be
+terminated. On exit the run records `finished` or `failed` and the number of
+suggestions or verdicts the command posted for that run. The database assumes
+one active host. The canonical host is the process that successfully binds the
+configured port: the desktop app, or `lestuds serve` when the bound port equals
+the port from `config.json` (including `--port <configured-port>`). A canonical
+start is exclusive: it abandons live command runs hosted by a secondary process
+by marking their rows `failed` with the log `interrupted`. It does not terminate
+the child process, which keeps running. Do not run a secondary host while the
+canonical host starts.
+
+A secondary host (`lestuds serve --port <other-port>`) only reconciles runs older
+than the command timeout plus a 180 s safety margin, leaving a fresh run that the
+canonical host may still be executing. `--port 0` is always a secondary host: the
+bound ephemeral port cannot equal the configured port, so it cannot auto-recover
+fresh orphaned runs after a crash. The same caveat applies if you hand-edit
+`config.port` to `0` for the desktop app: it binds an ephemeral port and is
+secondary. Use a concrete configured port when the desktop must be canonical.
+A relative executable path such as `./script` is rejected; bare names and
+absolute paths are allowed.
+
+### MCP server (M4)
+
+`lestuds-mcp` exposes the same freshness contract to MCP clients over
+line-delimited JSON-RPC 2.0 on stdio. It is a thin proxy to the loopback API:
+start `lestuds` or `lestuds serve` first. The server reads `config.json` and the
+bearer token from the lestuds data directory, so the client only needs
+`LESTUDS_HOME` when it is not the platform default. Stdout carries protocol
+responses only; diagnostics go to stderr.
+
+```console
+$ cargo build --release --locked -p lestuds-mcp
+# the binary is at target/release/lestuds-mcp; to put it on PATH instead:
+$ cargo install --locked --path crates/lestuds-mcp
+```
+
+A Claude Desktop-style client configuration (use the build path shown above, or
+`~/.cargo/bin/lestuds-mcp` after `cargo install`):
+
+```json
+{
+  "mcpServers": {
+    "lestuds": {
+      "command": "/Users/you/Developer/lestuds/target/release/lestuds-mcp",
+      "env": {
+        "LESTUDS_HOME": "/Users/you/Library/Application Support/lestuds"
+      }
+    }
+  }
+}
+```
+
+The default tools are read/propose only:
+
+| Tool | API call |
+|---|---|
+| `list_sections` | `GET /api/v1/sections` |
+| `search_items` | `GET /api/v1/items?q=…` |
+| `get_item_content` | `GET /api/v1/items/{id}/content` |
+| `add_item` | `POST /api/v1/items` |
+| `submit_suggestions` | `POST /api/v1/suggestions` |
+| `submit_audit` | `POST /api/v1/audits` |
+| `list_review_queue` | `GET /api/v1/reviews` |
+
+Accepting or dismissing review decisions is opt-in. Set
+`"allow_review_actions": true` in `config.json` and restart the MCP server to add
+`accept_suggestion`, `accept_verdict` (with `confirm` for a delete) and
+`dismiss_verdict`. The flag defaults to `false`, so an agent cannot apply a
+review decision unless the owner enables it. `confirm` is supplied by the agent
+calling the tool, not by a human prompt in the MCP server: only enable
+`allow_review_actions` for an agent you trust with deletion. Tool arguments are
+validated before the request; API failures come back as MCP tool errors with the
+HTTP status and stable API code.
+
 ### Single-process configuration
 
 M3 has **one writer** for `config.json` and the token file: no OS lockfile is
@@ -172,10 +331,22 @@ settings screen states this whenever the app is not serving.
   answers `503 pairing_unavailable`.
 - The extension is Chrome MV3 only, saves metadata rather than article text,
   and stores its token in `chrome.storage.local` (never sync).
-- Duplicates keep one row; there is no deep link yet, so the extension shows the
-  existing item id instead of opening it.
-- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are not part
-  of M3 and are not stubbed.
+- Duplicates keep one row; the extension has no deep link yet, so it shows the
+  existing item id instead of opening it. The desktop review rows do open the
+  proposal, audited-item and replacement URLs in the system browser.
+- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are covered by
+  M4; they are not part of M3.
+
+### M4 limits (accepted)
+
+- A command that exceeds its 120 s timeout has the directly spawned process
+  killed, but descendants it started are not guaranteed to be terminated. The
+  run is still marked `failed` and the child cannot report new proposals after
+  the run leaves `running`.
+- Configuration remains single-writer: run either the desktop app or `lestuds
+  serve` as the config editor, not both. The API has no OS lockfile, so a second
+  process can overwrite `config.json` or keep an older in-memory token/origin
+  list until it restarts. Use one canonical host.
 
 
 ## Command surface
@@ -183,6 +354,8 @@ settings screen states this whenever the app is not serving.
 | Command | What it does |
 |---|---|
 | `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL. Direct mode drains up to four due extraction jobs; HTTP mode polls the running worker for up to 15 s. `--no-fetch` queues the capture without waiting for extraction, but the job may still run later in either mode. Prints `added <id>` and the item's outcome: `pending`, `retry scheduled`, `ok`, `manual`, or `failed`. A duplicate prints the existing ID and, unless `--no-fetch`, re-arms and drains/polls its extraction. |
+| `lestuds suggest <section>` | Ask the running API to execute the section's configured refresh command. Resolves the section by trimmed, case-insensitive name, polls the run every 250 ms for up to 300 s, and prints `run <id>: finished\|failed (<n> proposals)`. Requires `lestuds` or `lestuds serve`; it never runs commands directly. |
+| `lestuds audit <section>` | Like `suggest`, but triggers the section's audit command and counts verdicts. Failed runs print the bounded log tail and exit 1. |
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
@@ -215,12 +388,24 @@ holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
 
 The milestone bar is `just gate`, which runs formatting, clippy, the full test
 suite, `cargo deny`, the Chrome extension units (`just extension-test`), the
-M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), core
-coverage (≥ 90% lines for `lestuds-core`), and `cargo machete`:
+M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), the
+M4 freshness acceptance loop (`just freshness-e2e`), core coverage (≥ 90%
+lines for `lestuds-core`), and `cargo machete`:
 
 ```console
 $ just gate
 ```
+
+`just freshness-e2e` starts the real loopback API with Python 3 command
+fixtures. It proves that a configured refresh command posts proposals with only
+the documented `LESTUDS_*` environment, duplicates are recorded rather than
+inserted, an accepted suggestion lands at the lane tail, audit archive/replace
+decisions apply (and delete needs `confirm`), a timed-out command fails with a
+redacted log tail while allowing a retry, and the suggestion cap holds. It also
+spawns the real `lestuds-mcp` binary against that API: `submit_suggestions`
+appears in `/reviews`, accept is absent and refused by default, and it works
+after `allow_review_actions` is enabled. The M4 suites also run inside the
+workspace test phase.
 
 `just capture-e2e` starts the real `lestuds serve` binary against a temporary
 home and a loopback fixture page, then proves capture, immediate-pending

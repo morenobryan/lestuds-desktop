@@ -13,6 +13,7 @@ use lestuds_store::InsertOutcome;
 use time::OffsetDateTime;
 
 use crate::controller::{ProgressWrite, Refresh};
+use crate::review::ReviewDecision;
 use crate::service::{DesktopError, DesktopService, ReaderSnapshot};
 
 /// Read the bench, inbox and sections used by a session.
@@ -35,7 +36,26 @@ pub fn collect(
         inbox,
         sections: service.sections()?,
         inbox_extraction,
+        reviews: service.reviews()?,
     })
+}
+
+/// Apply a prepared review decision, then read the refreshed collections.
+///
+/// The store owns the decision rules; this flow only sequences the write and
+/// the display reads so the native shell can run both off the render thread.
+///
+/// # Errors
+///
+/// Returns the store error that rejected the decision, or a read error.
+pub fn review_decision(
+    service: &DesktopService,
+    decision: ReviewDecision,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    service.review_decision(decision, now)?;
+    collect(service, moment, now)
 }
 
 /// Capture a URL, then read the refreshed collections.

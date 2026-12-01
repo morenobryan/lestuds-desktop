@@ -8,8 +8,10 @@ use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement};
 
 use lestuds_desktop::settings::{
-    offline_settings_warning, port_note, remove_origin_help, rotate_confirmation, PortNote,
+    command_kind_label, offline_settings_warning, port_note, remove_origin_help,
+    rotate_confirmation, CommandField, PortNote, SectionCommandRow,
 };
+use lestuds_store::RunKind;
 
 use crate::{action_button, Shell};
 
@@ -350,6 +352,92 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 ),
         );
 
+    let commands = &ui.section_commands;
+    let mut commands_card = card("Section commands")
+        .track_focus(&shell.settings_command_focus)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_sm()
+                .text_color(rgb(0x8a_8a8a))
+                .child(
+                    "Commands run directly as argv, with no shell. Each field splits on whitespace \
+                     only: quotes are literal and there is no quoting or escaping.",
+                )
+                .child(
+                    "A bare executable name is resolved through PATH; absolute paths are allowed, \
+                     and a relative path containing a separator is rejected. Saving an empty field \
+                     clears that command.",
+                )
+                .child(
+                    "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, \
+                     LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
+                )
+                .child(
+                    "Section commands share config.json with pairing and serve settings; lestuds \
+                     assumes one process writes it. A separately running `lestuds serve` keeps its \
+                     old snapshot until it restarts.",
+                ),
+        );
+    if commands.rows().is_empty() {
+        commands_card = commands_card.child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x9a_9a9a))
+                .child("No sections yet."),
+        );
+    }
+    for row in commands.rows() {
+        let mut row_box = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(0x1d_1d1d))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xee_eeee))
+                            .child(row.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x7a_7a7a))
+                            .child(row.section.to_string()),
+                    ),
+            )
+            .child(command_editor_row(shell, cx, row, RunKind::Refresh))
+            .child(command_editor_row(shell, cx, row, RunKind::Audit));
+        if let Some(error) = &row.error {
+            row_box = row_box.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xf0_a0a0))
+                    .child(error.clone()),
+            );
+        }
+        if let Some(notice) = &row.notice {
+            row_box = row_box.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x9f_c97a))
+                    .child(notice.clone()),
+            );
+        }
+        commands_card = commands_card.child(row_box);
+    }
+    column = column.child(commands_card);
+
     if let Some(error) = &ui.error {
         column = column.child(
             div()
@@ -376,6 +464,113 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     }
 
     column.into_any_element()
+}
+
+#[allow(clippy::too_many_lines)]
+fn command_editor_row(
+    shell: &Shell,
+    cx: &Context<Shell>,
+    row: &SectionCommandRow,
+    kind: RunKind,
+) -> AnyElement {
+    let field = CommandField {
+        section: row.section,
+        kind,
+    };
+    let active = shell.settings_ui.section_commands.active() == Some(field);
+    let input = row.input(kind);
+    let display = if active {
+        format!("{input}▌")
+    } else if input.is_empty() {
+        "No command".to_owned()
+    } else {
+        input.to_owned()
+    };
+    let color = if active {
+        rgb(0xee_eeee)
+    } else if input.is_empty() {
+        rgb(0x8a_8a8a)
+    } else {
+        rgb(0xcf_cfcf)
+    };
+    let kind_slug = match kind {
+        RunKind::Refresh => "refresh",
+        RunKind::Audit => "audit",
+    };
+    let editor = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x9a_9a9a))
+                                .child(command_kind_label(kind)),
+                        )
+                        .when(row.is_dirty(kind), |label| {
+                            label.child(div().text_sm().text_color(rgb(0xf0_d080)).child("unsaved"))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(action_button(
+                            "Save",
+                            format!("save-command-{}-{kind_slug}", row.section),
+                            cx,
+                            move |this, cx| {
+                                this.settings_save_command_async(field, cx);
+                            },
+                        ))
+                        .child(action_button(
+                            "Clear",
+                            format!("clear-command-{}-{kind_slug}", row.section),
+                            cx,
+                            move |this, cx| {
+                                this.settings_clear_command_async(field, cx);
+                            },
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "command-{}-{kind_slug}",
+                    row.section
+                )))
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(0x24_2424))
+                .text_sm()
+                .text_color(color)
+                .child(display)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.settings_begin_command_edit(field, window, cx);
+                })),
+        )
+        .when(row.is_lossy(kind), |editor| {
+            editor.child(div().text_sm().text_color(rgb(0xf0_d080)).child(
+                "Stored argv contains whitespace or an empty value. \
+                         Save without editing keeps it unchanged; editing replaces it.",
+            ))
+        });
+    editor.into_any_element()
 }
 
 fn card(title: &str) -> gpui::Div {

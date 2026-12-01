@@ -1,0 +1,26 @@
+[package]
+name = "lestuds-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lestuds-mcp"
+path = "src/main.rs"
+
+[dependencies]
+lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+ureq = { version = "3", default-features = false }
+
+[dev-dependencies]
+lestuds-api = { path = "../lestuds-api", version = "0.1.0" }
+lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+tempfile = "3"
+tiny_http = "0.12"
+tokio = { version = "1", features = ["sync"] }
+
+[lints]
+workspace = true

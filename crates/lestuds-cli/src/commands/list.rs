@@ -8,7 +8,7 @@ use lestuds_core::{ItemState, Section, SectionId};
 use lestuds_store::{ItemFilter, Store};
 
 use crate::api_client::{ApiClient, CliTransport, ItemQuery};
-use crate::commands::id_prefix;
+use crate::commands::{id_prefix, resolve_section};
 use crate::paths;
 
 /// Number of items shown per page when `--limit` is not given.
@@ -145,15 +145,6 @@ fn run_direct(home: &Path, args: &ListArgs) -> anyhow::Result<ExitCode> {
     }
 
     Ok(ExitCode::SUCCESS)
-}
-
-/// Resolve a section name to its id, matching the trimmed, lowercased name.
-fn resolve_section(sections: &[Section], name: &str) -> Option<SectionId> {
-    let key = name.trim().to_lowercase();
-    sections
-        .iter()
-        .find(|s| s.name.trim().to_lowercase() == key)
-        .map(|s| s.id)
 }
 
 /// The display name of a section id, looked up in the loaded sections.

@@ -25,8 +25,8 @@ use std::{
 use lestuds_api::WorkerStartError;
 use lestuds_api::{
     start, worker_status_channel, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ConfigLock,
-    ExtractionGate, ExtractionWorker, PairPrompt, PairingManager, StartError, WorkerTrigger,
-    WORKER_INTERVAL,
+    ExtractionGate, ExtractionWorker, PairPrompt, PairingManager, RunTrigger, StartError,
+    WorkerTrigger, WORKER_INTERVAL,
 };
 use lestuds_store::{config, Store};
 use tokio::sync::{broadcast, watch, Notify};
@@ -54,6 +54,7 @@ pub enum ServerState {
 /// The app-owned API, worker and event bus.
 pub struct HostedApi {
     state: ServerState,
+    store: Arc<Store>,
     worker: Option<ExtractionWorker>,
     events: broadcast::Sender<ChangeEvent>,
     gate: ExtractionGate,
@@ -113,6 +114,8 @@ impl HostedApi {
                     extraction_trigger: Arc::clone(&notify),
                     mode: ApiMode::Desktop,
                     pairing: Some(pairing.clone()),
+                    command_timeout: lestuds_api::COMMAND_TIMEOUT,
+                    canonical_port: Some(port),
                 };
                 let state = match start(api_config) {
                     Ok(handle) => ServerState::Running(Box::new(handle)),
@@ -127,7 +130,7 @@ impl HostedApi {
         };
 
         let worker = ExtractionWorker::start(
-            store,
+            Arc::clone(&store),
             WORKER_INTERVAL,
             WorkerTrigger::with_status(
                 Arc::clone(&gate),
@@ -147,6 +150,7 @@ impl HostedApi {
 
         Self {
             state,
+            store,
             worker,
             events,
             gate,
@@ -247,6 +251,25 @@ impl HostedApi {
             ServerState::Running(handle) => Some(handle.addr),
             ServerState::Unavailable(_) => None,
         }
+    }
+
+    /// A trigger for the same configured commands the HTTP routes execute.
+    ///
+    /// Returns `None` while the API is unavailable, because a command could not
+    /// report its proposals back to a live loopback server.
+    #[must_use]
+    pub fn run_trigger(&self) -> Option<RunTrigger> {
+        let ServerState::Running(handle) = &self.state else {
+            return None;
+        };
+        Some(RunTrigger::new(
+            Arc::clone(&self.store),
+            Arc::clone(&handle.config),
+            Arc::clone(&handle.token),
+            Arc::clone(&self.config_lock),
+            format!("http://{}", handle.addr),
+            handle.command_timeout,
+        ))
     }
 
     /// The process-wide gate shared with the app's manual Extract.

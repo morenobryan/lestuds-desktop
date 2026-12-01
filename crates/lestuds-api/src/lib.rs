@@ -10,8 +10,9 @@
 //! [`start`] binds the listener before returning, runs the server on a background
 //! runtime, and yields an [`ApiHandle`] whose [`ApiHandle::shutdown`] stops it cleanly.
 //! The mounted contract covers sections, capture, keyset item pages, bm25 search,
-//! item lookup and stored content alongside health, bearer auth, CORS and the shared
-//! change-event bus.
+//! item lookup and stored content alongside the M4 freshness review routes (runs,
+//! suggestions, audits/verdicts and the unified queue), health, bearer auth, CORS
+//! and the shared change-event bus.
 
 #![cfg_attr(
     test,
@@ -30,6 +31,7 @@ use axum::{
 };
 
 mod auth;
+mod commands;
 mod config_store;
 mod cors;
 mod dto;
@@ -41,6 +43,7 @@ mod routes;
 mod state;
 mod worker;
 
+pub use commands::{RunTrigger, RunTriggerError, COMMAND_TIMEOUT};
 pub use config_store::{
     install_config_read_hook, remove_paired_origin, rotate_token, set_auto_file, set_port,
     update_config, ConfigLock, ConfigReadHookGuard,
@@ -51,7 +54,7 @@ pub use pairing::{
     is_valid_extension_origin, PairPoll, PairPrompt, PairRequestCreated, PairingError,
     PairingManager, MAX_CLIENT_NAME_BYTES, MAX_PENDING_REQUESTS, PAIRING_WINDOW, RATE_LIMIT_WINDOW,
 };
-pub use state::{start, ApiConfig, ApiHandle, ApiMode, StartError};
+pub use state::{is_canonical_host, start, ApiConfig, ApiHandle, ApiMode, StartError};
 pub use worker::{
     run_worker_gated, run_worker_loop, worker_status_channel, ExtractionGate, ExtractionWorker,
     WorkerStartError, WorkerTrigger, WORKER_INTERVAL,
@@ -94,6 +97,14 @@ fn router(state: state::AppState) -> Router {
             get(routes::sections::list).post(routes::sections::create),
         )
         .route(
+            "/api/v1/sections/{id}/refresh",
+            post(routes::runs::trigger_refresh),
+        )
+        .route(
+            "/api/v1/sections/{id}/audit",
+            post(routes::runs::trigger_audit),
+        )
+        .route(
             "/api/v1/items",
             get(routes::items::list).post(routes::items::capture),
         )
@@ -112,6 +123,38 @@ fn router(state: state::AppState) -> Router {
             post(routes::actions::progress),
         )
         .route("/api/v1/items/{id}/content", get(routes::items::content))
+        .route(
+            "/api/v1/runs",
+            get(routes::runs::list).post(routes::runs::create),
+        )
+        .route("/api/v1/runs/{id}", get(routes::runs::get))
+        .route("/api/v1/runs/{id}/finish", post(routes::runs::finish))
+        .route(
+            "/api/v1/suggestions",
+            get(routes::suggestions::list).post(routes::suggestions::submit),
+        )
+        .route(
+            "/api/v1/suggestions/{id}/accept",
+            post(routes::suggestions::accept),
+        )
+        .route(
+            "/api/v1/suggestions/{id}/reject",
+            post(routes::suggestions::reject),
+        )
+        .route(
+            "/api/v1/audits",
+            get(routes::runs::list_audits).post(routes::verdicts::submit),
+        )
+        .route("/api/v1/verdicts", get(routes::verdicts::list))
+        .route(
+            "/api/v1/verdicts/{id}/accept",
+            post(routes::verdicts::accept),
+        )
+        .route(
+            "/api/v1/verdicts/{id}/dismiss",
+            post(routes::verdicts::dismiss),
+        )
+        .route("/api/v1/reviews", get(routes::reviews::list))
         .fallback(routes::health::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

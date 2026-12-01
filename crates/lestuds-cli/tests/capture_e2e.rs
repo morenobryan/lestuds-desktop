@@ -188,6 +188,8 @@ fn start_desktop_fixture(paired_origins: Vec<String>) -> DesktopFixture {
         extraction_trigger: Arc::new(Notify::new()),
         mode: ApiMode::Desktop,
         pairing: Some(pairing),
+        command_timeout: lestuds_api::COMMAND_TIMEOUT,
+        canonical_port: None,
     })
     .expect("start desktop API");
 

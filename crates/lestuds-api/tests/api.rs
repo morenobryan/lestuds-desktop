@@ -93,6 +93,8 @@ fn api_config_with(
         extraction_trigger: Arc::new(tokio::sync::Notify::new()),
         mode: ApiMode::Desktop,
         pairing: None,
+        command_timeout: lestuds_api::COMMAND_TIMEOUT,
+        canonical_port: None,
     };
     (config, exposed)
 }
