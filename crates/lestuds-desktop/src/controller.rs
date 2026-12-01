@@ -21,6 +21,10 @@ use lestuds_store::{
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
+use crate::calendar::{
+    CalendarAccess, CalendarApplied, CalendarOutcome, CalendarState, CalendarTicket,
+    CalendarTrigger, MomentSource, Verdict,
+};
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
@@ -690,6 +694,7 @@ pub struct Controller {
     palette_triage: Option<PaletteTriage>,
     palette_triage_guard: Option<ItemId>,
     palette_triage_ticket: Option<ActionTicket>,
+    calendar: CalendarState,
 }
 
 impl Controller {
@@ -761,6 +766,7 @@ impl Controller {
             palette_triage: None,
             palette_triage_guard: None,
             palette_triage_ticket: None,
+            calendar: CalendarState::new(config.calendar_awareness),
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -1469,11 +1475,102 @@ impl Controller {
         true
     }
 
-    /// Change the available-minutes filter without touching the database.
-    pub fn set_minutes(&mut self, minutes: Option<u32>) {
-        if self.moment.minutes != minutes {
-            self.moment.minutes = minutes;
-            self.filter_generation = self.filter_generation.wrapping_add(1);
+    /// Change the available-minutes filter on the user's behalf.
+    ///
+    /// A manual choice wins for the rest of the session: the calendar will not
+    /// prefill over it, and a prefill already in flight is dropped.
+    pub fn set_minutes_manual(&mut self, minutes: Option<u32>) {
+        self.calendar.note_manual_choice();
+        self.apply_minutes(minutes);
+    }
+
+    fn apply_minutes(&mut self, minutes: Option<u32>) -> bool {
+        if self.moment.minutes == minutes {
+            return false;
+        }
+        self.moment.minutes = minutes;
+        self.filter_generation = self.filter_generation.wrapping_add(1);
+        true
+    }
+
+    /// Whether calendar awareness is on for this session.
+    #[must_use]
+    pub const fn calendar_enabled(&self) -> bool {
+        self.calendar.enabled()
+    }
+
+    /// The last access state the calendar helper reported, if any.
+    #[must_use]
+    pub const fn calendar_access(&self) -> Option<CalendarAccess> {
+        self.calendar.access()
+    }
+
+    /// Where the moment's minutes came from.
+    #[must_use]
+    pub const fn moment_source(&self) -> MomentSource {
+        self.calendar.source()
+    }
+
+    /// Whether the user has set the moment by hand this session.
+    #[must_use]
+    pub const fn moment_overridden(&self) -> bool {
+        self.calendar.overridden()
+    }
+
+    /// The Settings status line for the Calendar card.
+    #[must_use]
+    pub fn calendar_status(&self) -> String {
+        self.calendar.status_line()
+    }
+
+    /// The moment's time label, with a suffix when the calendar chose it.
+    #[must_use]
+    pub fn moment_label(&self) -> String {
+        crate::calendar::moment_label(self.moment.minutes, self.calendar.source())
+    }
+
+    /// Turn calendar awareness on or off for this session.
+    ///
+    /// Turning it on returns the ticket for the access request the shell must
+    /// run off-thread; turning it off (or on again while on) returns `None`.
+    /// Either direction clears the manual override and retires work in flight.
+    pub const fn set_calendar_awareness(
+        &mut self,
+        enabled: bool,
+        now: OffsetDateTime,
+    ) -> Option<CalendarTicket> {
+        self.calendar.set_enabled(enabled, now)
+    }
+
+    /// Begin a calendar prefill, or `None` when it must not run.
+    pub fn begin_calendar_prefill(
+        &mut self,
+        trigger: CalendarTrigger,
+        now: OffsetDateTime,
+    ) -> Option<CalendarTicket> {
+        self.calendar.begin(trigger, now)
+    }
+
+    /// Apply a finished calendar check if it is still current.
+    ///
+    /// Only a prefill that survives the generation and override checks may move
+    /// the moment; the bench refresh it needs is the caller's to schedule.
+    pub fn apply_calendar_outcome(
+        &mut self,
+        ticket: CalendarTicket,
+        outcome: &CalendarOutcome,
+    ) -> CalendarApplied {
+        match self.calendar.accept(ticket, outcome) {
+            Verdict::Dropped => CalendarApplied::Dropped,
+            Verdict::Recorded => CalendarApplied::Recorded,
+            Verdict::Prefill(minutes) => {
+                let changed = self.apply_minutes(minutes);
+                if changed {
+                    CalendarApplied::MomentChanged
+                } else {
+                    CalendarApplied::Recorded
+                }
+            }
         }
     }
 
@@ -3878,19 +3975,19 @@ impl Controller {
         }
         match normalized.as_str() {
             "1" => {
-                self.set_minutes(Some(5));
+                self.set_minutes_manual(Some(5));
                 KeyAction::RefreshMoment
             }
             "2" => {
-                self.set_minutes(Some(15));
+                self.set_minutes_manual(Some(15));
                 KeyAction::RefreshMoment
             }
             "3" => {
-                self.set_minutes(Some(30));
+                self.set_minutes_manual(Some(30));
                 KeyAction::RefreshMoment
             }
             "4" => {
-                self.set_minutes(None);
+                self.set_minutes_manual(None);
                 KeyAction::RefreshMoment
             }
             "d" => {

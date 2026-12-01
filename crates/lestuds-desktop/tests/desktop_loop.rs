@@ -13,7 +13,8 @@
     clippy::indexing_slicing
 )]
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use lestuds_api::ConfigLock;
@@ -21,11 +22,14 @@ use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId,
     SectionKind, UuidGen,
 };
+use lestuds_desktop::calendar::{
+    BusyInterval, CalendarAccess, CalendarError, CalendarOutcome, CalendarProvider, Prefill,
+};
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
-    background, focus_toggle_target, medium_label, Controller, DesktopError, DesktopService,
-    DetailField, FocusChange, KeyAction, KeyModifiers, Refresh, SearchPalettePhase, View,
-    SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
+    background, focus_toggle_target, medium_label, CalendarApplied, CalendarTrigger, Controller,
+    DesktopError, DesktopService, DetailField, FocusChange, KeyAction, KeyModifiers, MomentSource,
+    Refresh, SearchPalettePhase, View, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config, ReaderFontSize, ReaderLineWidth};
@@ -145,7 +149,7 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
     assert!(controller.inbox().is_empty());
     assert_eq!(controller.sections().len(), 1);
 
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     controller.set_place(Place::Desk);
     controller.set_section(None);
     refresh_moment(&mut controller, now);
@@ -177,7 +181,7 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
     // A fresh controller over the same home must resume the last fraction and
     // still read the article with the fixture gone.
     let mut reopened = Controller::open(&home).unwrap();
-    reopened.set_minutes(Some(15));
+    reopened.set_minutes_manual(Some(15));
     reopened.set_place(Place::Desk);
     reopened.set_section(None);
     refresh_moment(&mut reopened, now);
@@ -241,7 +245,7 @@ fn editable_focus_suppresses_bench_shortcuts() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
     let before_minutes = controller.moment().minutes;
@@ -313,7 +317,7 @@ fn section_filter_cycles_through_all_and_each_lane() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_id(), Some(first.id));
     assert_eq!(
@@ -524,7 +528,7 @@ fn successor_picks_same_index_then_preceding_for_middle_and_last_rows() {
         store.insert_item(item).unwrap();
     }
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
         entry_ids(&controller),
@@ -603,7 +607,7 @@ fn snooze_key_and_reader_completion_route_through_handle_key() {
         store.insert_item(item).unwrap();
     }
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
 
     controller.select_bench(first.id);
@@ -757,7 +761,7 @@ fn repeated_complete_and_snooze_are_noops_while_in_flight() {
         store.insert_item(item).unwrap();
     }
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
 
     controller.select_bench(first.id);
@@ -870,7 +874,7 @@ fn stale_refresh_generation_is_discarded() {
     let mut controller = Controller::open(&home).unwrap();
     let old_moment = controller.moment();
     let old_generation = controller.begin_refresh();
-    controller.set_minutes(Some(30));
+    controller.set_minutes_manual(Some(30));
     let new_generation = controller.begin_refresh();
 
     let service = DesktopService::open(&home).unwrap();
@@ -898,7 +902,7 @@ fn modified_and_repeated_destructive_keys_are_inert() {
         store.insert_item(item).unwrap();
     }
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
 
@@ -1007,7 +1011,7 @@ fn double_open_and_double_triage_are_noops_while_in_flight() {
     store.insert_item(&inbox).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(article.id);
 
@@ -1398,7 +1402,7 @@ fn an_extraction_snapshot_is_rejected_after_a_filter_change() {
     let mut controller = Controller::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let extraction = controller.begin_extraction();
-    controller.set_minutes(Some(30));
+    controller.set_minutes_manual(Some(30));
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
 
     assert!(
@@ -1476,7 +1480,7 @@ fn a_filter_retired_extraction_still_clears_the_running_indicator() {
     let service = DesktopService::open(&home).unwrap();
     let mut controller = Controller::open(&home).unwrap();
     let extraction = controller.begin_extraction();
-    controller.set_minutes(Some(30));
+    controller.set_minutes_manual(Some(30));
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
 
     assert!(!controller.apply_extraction_result(
@@ -1519,7 +1523,7 @@ fn a_filter_retired_setup_failure_still_clears_the_running_indicator() {
     let home = dir.path().join("home");
     let mut controller = Controller::open(&home).unwrap();
     let extraction = controller.begin_extraction();
-    controller.set_minutes(Some(30));
+    controller.set_minutes_manual(Some(30));
 
     assert!(!controller.report_extraction_error(extraction, &DesktopError::NoSelection));
     assert!(!controller.extraction_running());
@@ -1643,12 +1647,12 @@ fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(5));
+    controller.set_minutes_manual(Some(5));
     let action_generation = controller.begin_action();
     // No refresh starts between the ticket and the commit: only the filter
     // generation can reject this snapshot. A commit that compared the refresh
     // generation instead would incorrectly accept it.
-    controller.set_minutes(Some(30));
+    controller.set_minutes_manual(Some(30));
 
     let service = DesktopService::open(&home).unwrap();
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
@@ -1722,7 +1726,7 @@ fn focus_set_and_clear_refresh_the_bench_and_header() {
     store.insert_item(&second).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert!(controller.focus_section().is_none());
     assert_eq!(controller.selected_bench_id(), Some(first.id));
@@ -1784,7 +1788,7 @@ fn shift_j_and_k_reorder_the_selected_queued_item_and_keep_selection() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
 
@@ -1833,7 +1837,7 @@ fn reorder_edges_and_group_boundaries_show_a_notice_without_an_error() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
         entry_ids(&controller),
@@ -2029,7 +2033,7 @@ fn editable_focus_and_other_views_suppress_focus_reorder_and_batch_keys() {
     store.insert_item(&inbox).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
     controller.begin_url_edit();
@@ -2122,7 +2126,7 @@ fn reorder_is_gated_for_reading_rows_and_store_rejection_is_a_notice() {
     store.open_item(reading.id, now).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(reading.id);
     assert!(!controller.can_reorder(reading.id));
@@ -2156,7 +2160,7 @@ fn a_reorder_does_not_restore_an_older_selection() {
     }
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
     let service = DesktopService::open(&home).unwrap();
@@ -2254,7 +2258,7 @@ fn fast_double_f_uses_the_committed_and_pending_snapshot() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.focus_label(), "No focus");
     assert_eq!(focus_toggle_target(None, lane.id), Some(lane.id));
@@ -2309,7 +2313,7 @@ fn a_stale_focus_commit_releases_pending_for_the_next_f() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let service = DesktopService::open(&home).unwrap();
     let ticket = controller.begin_action();
@@ -2319,7 +2323,7 @@ fn a_stale_focus_commit_releases_pending_for_the_next_f() {
     );
 
     // A filter change retires the action before its snapshot arrives.
-    controller.set_minutes(Some(5));
+    controller.set_minutes_manual(Some(5));
     let refresh = background::collect(&service, &controller.moment(), now).unwrap();
     assert_eq!(
         controller.apply_focus_commit(ticket, refresh, Some(lane.id)),
@@ -2353,7 +2357,7 @@ fn a_stale_focus_commit_still_promotes_a_queued_press() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let service = DesktopService::open(&home).unwrap();
     let ticket = controller.begin_action();
@@ -2363,7 +2367,7 @@ fn a_stale_focus_commit_still_promotes_a_queued_press() {
     );
     assert_eq!(controller.focus_toggle_request(lane.id), None);
     let refresh = background::collect(&service, &controller.moment(), now).unwrap();
-    controller.set_minutes(Some(5));
+    controller.set_minutes_manual(Some(5));
     assert_eq!(
         controller.apply_focus_commit(ticket, refresh, Some(lane.id)),
         Some(FocusChange::Clear)
@@ -2391,7 +2395,7 @@ fn a_failed_focus_write_clears_pending_and_queued_then_f_writes_again() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let ticket = controller.begin_action();
     assert_eq!(
@@ -2432,7 +2436,7 @@ fn a_stale_focus_failure_still_releases_the_pending_slot() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let ticket = controller.begin_action();
     assert_eq!(
@@ -2469,7 +2473,7 @@ fn an_explicit_focus_write_discards_a_queued_toggle() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
         controller.focus_toggle_request(first.id),
@@ -2549,7 +2553,7 @@ fn toggle_focus_sets_then_clears_and_without_selection_shows_a_notice() {
     store.insert_item(&item).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.toggle_focus(now).unwrap();
     assert_eq!(controller.focus_label(), "Focus: Study");
@@ -2582,7 +2586,7 @@ fn shift_other_shortcuts_fall_through_but_shift_j_and_k_reorder() {
     store.insert_item(&inbox).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(Some(15));
+    controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
     assert_eq!(
@@ -4137,7 +4141,7 @@ fn open_routes_articles_to_the_reader_and_other_media_to_detail() {
     store.insert_item(&book).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(article.id);
     controller.open_selected(now).unwrap();
@@ -4176,7 +4180,7 @@ fn detail_routes_from_the_live_selection_not_a_stale_id() {
     store.insert_item(&second).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
@@ -4219,7 +4223,7 @@ fn video_detail_opens_external_marks_watched_and_saves_a_hint() {
     store.insert_item(&video).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(video.id);
     controller.open_selected(now).unwrap();
@@ -4292,7 +4296,7 @@ fn book_detail_saves_page_progress_and_rejects_invalid_bounds() {
     store.insert_item(&book).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
     controller.select_bench(book.id);
@@ -4359,7 +4363,7 @@ fn project_detail_saves_notes_and_completes_back_to_the_bench() {
     store.insert_item(&project).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(project.id);
     controller.open_selected(now).unwrap();
@@ -4384,7 +4388,7 @@ fn project_detail_saves_notes_and_completes_back_to_the_bench() {
 
     // A fresh controller reloads the note into the detail inputs.
     let mut reopened = Controller::open(&home).unwrap();
-    reopened.set_minutes(None);
+    reopened.set_minutes_manual(None);
     refresh_moment(&mut reopened, now);
     reopened.select_bench(project.id);
     reopened.open_selected(now + Duration::seconds(2)).unwrap();
@@ -4529,7 +4533,7 @@ fn detail_book_controller(
     store.insert_item(&book).unwrap();
     store.insert_item(&other).unwrap();
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
     (dir, store, controller, book, other)
@@ -4550,7 +4554,7 @@ fn mark_consumed_is_inert_for_books_and_projects() {
     store.insert_item(&project).unwrap();
 
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
     for id in [book.id, project.id] {
@@ -4933,7 +4937,7 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
 
     let mut controller = Controller::open(&home).unwrap();
     let config = attach_settings(&mut controller, &home);
-    controller.set_minutes(Some(60));
+    controller.set_minutes_manual(Some(60));
     refresh_moment(&mut controller, now);
 
     // 1. Focus the Read lane from a selected row with `f`.
@@ -5294,7 +5298,7 @@ fn tab_is_inert_for_a_single_field_editor() {
     let project = queued_medium_item("A Project", Medium::Project, None, &lane, 30, 1.0, now);
     store.insert_item(&project).unwrap();
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
     controller.open_detail(project.id, now).unwrap();
@@ -5445,7 +5449,7 @@ fn the_detail_external_target_is_the_validated_url_and_absent_without_one() {
     store.insert_item(&linked).unwrap();
     store.insert_item(&book).unwrap();
     let mut controller = Controller::open(&home).unwrap();
-    controller.set_minutes(None);
+    controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
 
@@ -5457,4 +5461,483 @@ fn the_detail_external_target_is_the_validated_url_and_absent_without_one() {
     controller.open_detail(book.id, now).unwrap();
     assert_eq!(controller.detail_external_target(), None);
     assert_eq!(controller.notice(), None);
+}
+
+// ---- M7 calendar awareness ----
+
+/// A scripted provider that counts calls and records the calling thread.
+struct FakeCalendar {
+    access: Mutex<CalendarAccess>,
+    after_request: CalendarAccess,
+    busy: Mutex<Result<Vec<BusyInterval>, CalendarError>>,
+    access_calls: AtomicUsize,
+    request_calls: AtomicUsize,
+    busy_calls: AtomicUsize,
+    threads: Mutex<Vec<thread::ThreadId>>,
+}
+
+impl FakeCalendar {
+    fn new(access: CalendarAccess, busy: Vec<BusyInterval>) -> Arc<Self> {
+        Arc::new(Self {
+            access: Mutex::new(access),
+            after_request: access,
+            busy: Mutex::new(Ok(busy)),
+            access_calls: AtomicUsize::new(0),
+            request_calls: AtomicUsize::new(0),
+            busy_calls: AtomicUsize::new(0),
+            threads: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn undecided_then(after: CalendarAccess, busy: Vec<BusyInterval>) -> Arc<Self> {
+        Arc::new(Self {
+            access: Mutex::new(CalendarAccess::NotDetermined),
+            after_request: after,
+            busy: Mutex::new(Ok(busy)),
+            access_calls: AtomicUsize::new(0),
+            request_calls: AtomicUsize::new(0),
+            busy_calls: AtomicUsize::new(0),
+            threads: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.access_calls.load(Ordering::SeqCst)
+            + self.request_calls.load(Ordering::SeqCst)
+            + self.busy_calls.load(Ordering::SeqCst)
+    }
+
+    fn note_thread(&self) {
+        self.threads.lock().unwrap().push(thread::current().id());
+    }
+}
+
+impl CalendarProvider for FakeCalendar {
+    fn access(&self) -> CalendarAccess {
+        self.note_thread();
+        self.access_calls.fetch_add(1, Ordering::SeqCst);
+        *self.access.lock().unwrap()
+    }
+
+    fn request_access(&self) -> CalendarAccess {
+        self.note_thread();
+        self.request_calls.fetch_add(1, Ordering::SeqCst);
+        *self.access.lock().unwrap() = self.after_request;
+        self.after_request
+    }
+
+    fn busy(
+        &self,
+        _from: OffsetDateTime,
+        _to: OffsetDateTime,
+    ) -> Result<Vec<BusyInterval>, CalendarError> {
+        self.note_thread();
+        self.busy_calls.fetch_add(1, Ordering::SeqCst);
+        self.busy.lock().unwrap().clone()
+    }
+}
+
+fn busy_in(now: OffsetDateTime, start_min: i64, end_min: i64) -> BusyInterval {
+    BusyInterval {
+        start: now + Duration::minutes(start_min),
+        end: now + Duration::minutes(end_min),
+    }
+}
+
+fn calendar_controller() -> (tempfile::TempDir, Controller) {
+    let dir = tempdir().unwrap();
+    let controller = Controller::open(&dir.path().join("home")).unwrap();
+    (dir, controller)
+}
+
+/// Begin and complete one prefill the way the shell does, on this thread.
+fn run_prefill(
+    controller: &mut Controller,
+    provider: &dyn CalendarProvider,
+    trigger: CalendarTrigger,
+    now: OffsetDateTime,
+) -> Option<CalendarApplied> {
+    let ticket = controller.begin_calendar_prefill(trigger, now)?;
+    let outcome = background::calendar_prefill(provider, now);
+    Some(controller.apply_calendar_outcome(ticket, &outcome))
+}
+
+#[test]
+fn calendar_is_never_touched_when_the_opt_in_is_off() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![]);
+
+    assert!(!controller.calendar_enabled());
+    assert_eq!(controller.calendar_access(), None);
+    for trigger in [
+        CalendarTrigger::Startup,
+        CalendarTrigger::Activation,
+        CalendarTrigger::Refresh,
+    ] {
+        assert_eq!(run_prefill(&mut controller, &*provider, trigger, now), None);
+    }
+    assert_eq!(provider.calls(), 0);
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+    assert_eq!(controller.moment().minutes, Some(15));
+}
+
+#[test]
+fn a_persisted_opt_in_is_loaded_at_startup() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let mut config = Config::load(&home).unwrap();
+    config.calendar_awareness = true;
+    config.save(&home).unwrap();
+    assert!(Controller::open(&home).unwrap().calendar_enabled());
+}
+
+#[test]
+fn opting_in_requests_access_exactly_once_off_thread_and_stores_the_status() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    let provider =
+        FakeCalendar::undecided_then(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+
+    let ticket = controller
+        .set_calendar_awareness(true, now)
+        .expect("opting in starts a request");
+    assert!(controller.calendar_enabled());
+    // Toggling on again while on is a no-op, so the prompt path runs once.
+    assert!(controller.set_calendar_awareness(true, now).is_none());
+    assert_eq!(
+        provider.calls(),
+        0,
+        "the controller never calls the provider"
+    );
+
+    let worker = Arc::clone(&provider);
+    let outcome = thread::spawn(move || background::calendar_opt_in(&*worker, now))
+        .join()
+        .unwrap();
+    assert_eq!(provider.request_calls.load(Ordering::SeqCst), 1);
+    let threads = provider.threads.lock().unwrap().clone();
+    assert!(!threads.is_empty());
+    assert!(
+        threads.iter().all(|id| *id != thread::current().id()),
+        "provider calls must stay off the calling (UI) thread"
+    );
+
+    let applied = controller.apply_calendar_outcome(ticket, &outcome);
+    assert_eq!(applied, CalendarApplied::MomentChanged);
+    assert_eq!(controller.calendar_access(), Some(CalendarAccess::Granted));
+    assert_eq!(controller.moment().minutes, Some(30));
+    assert_eq!(controller.moment_source(), MomentSource::Calendar);
+}
+
+#[test]
+fn granted_with_free_time_prefills_and_labels_the_moment() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_minutes_manual(Some(5));
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 20, 50)]);
+
+    let applied = run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(applied, Some(CalendarApplied::MomentChanged));
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(controller.moment_source(), MomentSource::Calendar);
+    assert_eq!(controller.moment_label(), "15 min · from calendar");
+    // The bench ranks against the new moment after a refresh.
+    controller.refresh(now).unwrap();
+    assert!(controller.error().is_none());
+    assert!(controller.notice().is_none());
+}
+
+#[test]
+fn a_prefill_equal_to_the_current_moment_still_gets_the_label() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 20, 50)]);
+    let applied = run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(applied, Some(CalendarApplied::Recorded));
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(controller.moment_label(), "15 min · from calendar");
+}
+
+#[test]
+fn unbounded_free_time_prefills_sixty_plus() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![]);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(controller.moment().minutes, None);
+    assert_eq!(controller.moment_label(), "60+ min · from calendar");
+}
+
+#[test]
+fn denied_unavailable_and_errors_prefill_nothing_and_stay_quiet() {
+    let now = OffsetDateTime::now_utc();
+    for access in [
+        CalendarAccess::Denied,
+        CalendarAccess::Restricted,
+        CalendarAccess::NotDetermined,
+        CalendarAccess::Unavailable,
+    ] {
+        let (_dir, mut controller) = calendar_controller();
+        controller.set_calendar_awareness(true, now);
+        let provider = FakeCalendar::new(access, vec![busy_in(now, 40, 70)]);
+        let applied = run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+        assert_eq!(applied, Some(CalendarApplied::Recorded), "{access:?}");
+        assert_eq!(controller.calendar_access(), Some(access));
+        assert_eq!(controller.moment().minutes, Some(15));
+        assert_eq!(controller.moment_source(), MomentSource::Default);
+        assert_eq!(provider.busy_calls.load(Ordering::SeqCst), 0);
+        assert!(controller.error().is_none());
+        assert!(controller.notice().is_none());
+    }
+
+    // Granted but the busy read fails: no prefill, still quiet.
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![]);
+    *provider.busy.lock().unwrap() = Err(CalendarError::Timeout);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+    assert!(controller.error().is_none());
+    assert!(controller.notice().is_none());
+}
+
+#[test]
+fn busy_now_and_too_short_leave_the_moment_alone() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let in_meeting = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, -10, 20)]);
+    run_prefill(&mut controller, &*in_meeting, CalendarTrigger::Startup, now);
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+    assert!(controller.calendar_status().contains("busy"));
+
+    let too_short = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 3, 30)]);
+    run_prefill(&mut controller, &*too_short, CalendarTrigger::Refresh, now);
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+}
+
+#[test]
+fn a_manual_choice_wins_and_a_late_result_is_dropped() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+
+    let ticket = controller
+        .begin_calendar_prefill(CalendarTrigger::Startup, now)
+        .unwrap();
+    let outcome = background::calendar_prefill(&*provider, now);
+    // The user picks a time while the helper is still working.
+    assert_eq!(press(&mut controller, "1", false), KeyAction::RefreshMoment);
+    assert!(controller.moment_overridden());
+    assert_eq!(controller.moment_source(), MomentSource::Manual);
+    assert_eq!(
+        controller.apply_calendar_outcome(ticket, &outcome),
+        CalendarApplied::Dropped
+    );
+    assert_eq!(controller.moment().minutes, Some(5));
+
+    // Later triggers are ignored for the rest of the session.
+    for trigger in [CalendarTrigger::Activation, CalendarTrigger::Refresh] {
+        assert_eq!(run_prefill(&mut controller, &*provider, trigger, now), None);
+    }
+
+    // Turning it off and on again clears the override.
+    controller.set_calendar_awareness(false, now);
+    controller.set_calendar_awareness(true, now);
+    assert!(!controller.moment_overridden());
+    let applied = run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(applied, Some(CalendarApplied::MomentChanged));
+    assert_eq!(controller.moment().minutes, Some(30));
+}
+
+#[test]
+fn every_manual_path_sets_the_override_but_a_prefill_does_not() {
+    let now = OffsetDateTime::now_utc();
+    for key in ["1", "2", "3", "4"] {
+        let (_dir, mut controller) = calendar_controller();
+        controller.set_calendar_awareness(true, now);
+        press(&mut controller, key, false);
+        assert!(controller.moment_overridden(), "key {key}");
+    }
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    controller.set_minutes_manual(Some(15));
+    assert!(controller.moment_overridden());
+
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert!(!controller.moment_overridden());
+}
+
+#[test]
+fn opting_out_drops_a_result_in_flight_and_stops_all_calls() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+
+    let ticket = controller
+        .begin_calendar_prefill(CalendarTrigger::Startup, now)
+        .unwrap();
+    let outcome = background::calendar_prefill(&*provider, now);
+    assert!(controller.set_calendar_awareness(false, now).is_none());
+    assert_eq!(
+        controller.apply_calendar_outcome(ticket, &outcome),
+        CalendarApplied::Dropped
+    );
+    assert_eq!(controller.calendar_access(), None);
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+    assert_eq!(controller.moment().minutes, Some(15));
+
+    let calls = provider.calls();
+    for trigger in [CalendarTrigger::Startup, CalendarTrigger::Activation] {
+        assert_eq!(run_prefill(&mut controller, &*provider, trigger, now), None);
+    }
+    assert_eq!(provider.calls(), calls);
+}
+
+#[test]
+fn opting_out_clears_the_calendar_label_but_keeps_the_minutes() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    assert_eq!(controller.moment_source(), MomentSource::Calendar);
+    controller.set_calendar_awareness(false, now);
+    assert_eq!(controller.moment_source(), MomentSource::Default);
+    assert_eq!(controller.moment().minutes, Some(30));
+    assert_eq!(controller.moment_label(), "30 min");
+}
+
+#[test]
+fn a_newer_request_makes_an_older_result_stale() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let slow = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 10, 40)]);
+    let fresh = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+
+    let older = controller
+        .begin_calendar_prefill(CalendarTrigger::Startup, now)
+        .unwrap();
+    let older_outcome = background::calendar_prefill(&*slow, now);
+    let newer = controller
+        .begin_calendar_prefill(CalendarTrigger::Refresh, now)
+        .unwrap();
+    let newer_outcome = background::calendar_prefill(&*fresh, now);
+
+    assert_eq!(
+        controller.apply_calendar_outcome(newer, &newer_outcome),
+        CalendarApplied::MomentChanged
+    );
+    assert_eq!(controller.moment().minutes, Some(30));
+    assert_eq!(
+        controller.apply_calendar_outcome(older, &older_outcome),
+        CalendarApplied::Dropped
+    );
+    assert_eq!(controller.moment().minutes, Some(30));
+}
+
+#[test]
+fn activation_is_throttled_but_an_explicit_refresh_is_not() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    // Opting in counts as a request, so activation right after it waits.
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+    assert_eq!(
+        run_prefill(
+            &mut controller,
+            &*provider,
+            CalendarTrigger::Activation,
+            now
+        ),
+        None
+    );
+
+    let first = now + Duration::seconds(61);
+    assert!(run_prefill(
+        &mut controller,
+        &*provider,
+        CalendarTrigger::Activation,
+        first
+    )
+    .is_some());
+    let soon = first + Duration::seconds(59);
+    assert_eq!(
+        run_prefill(
+            &mut controller,
+            &*provider,
+            CalendarTrigger::Activation,
+            soon
+        ),
+        None
+    );
+    assert_eq!(provider.access_calls.load(Ordering::SeqCst), 1);
+    assert!(run_prefill(&mut controller, &*provider, CalendarTrigger::Refresh, soon).is_some());
+    assert_eq!(provider.access_calls.load(Ordering::SeqCst), 2);
+    // Sixty seconds after the newest request, activation may run again.
+    let later = soon + Duration::seconds(60);
+    assert!(run_prefill(
+        &mut controller,
+        &*provider,
+        CalendarTrigger::Activation,
+        later
+    )
+    .is_some());
+}
+
+#[test]
+fn the_status_line_follows_the_access_state() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    assert_eq!(controller.calendar_status(), "Off");
+    controller.set_calendar_awareness(true, now);
+    for (access, expected) in [
+        (CalendarAccess::Granted, "Allowed"),
+        (CalendarAccess::Denied, "Denied"),
+        (CalendarAccess::Restricted, "Restricted"),
+        (
+            CalendarAccess::Unavailable,
+            "Calendar helper not available on this build",
+        ),
+    ] {
+        let provider = FakeCalendar::new(access, vec![]);
+        run_prefill(&mut controller, &*provider, CalendarTrigger::Refresh, now);
+        assert!(
+            controller.calendar_status().starts_with(expected),
+            "{access:?}: {}",
+            controller.calendar_status()
+        );
+    }
+
+    let provider = FakeCalendar::new(CalendarAccess::Denied, vec![]);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Refresh, now);
+    assert!(controller
+        .calendar_status()
+        .contains("System Settings › Privacy & Security › Calendars"));
+}
+
+#[test]
+fn outcomes_expose_only_access_and_a_prefill_value() {
+    let now = OffsetDateTime::now_utc();
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 20, 50)]);
+    let outcome = background::calendar_prefill(&*provider, now);
+    assert_eq!(
+        outcome,
+        CalendarOutcome {
+            access: CalendarAccess::Granted,
+            prefill: Some(Prefill::Minutes(Some(15))),
+        }
+    );
 }

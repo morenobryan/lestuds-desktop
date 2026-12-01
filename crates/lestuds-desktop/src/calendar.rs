@@ -363,3 +363,240 @@ impl CalendarProvider for HelperCalendar {
         parse_busy(&self.run(&args, self.timeout)?)
     }
 }
+
+/// How long activation events wait between helper runs.
+pub const ACTIVATION_THROTTLE_SECONDS: i64 = 60;
+
+/// What a background calendar check learned: the access state and, when access
+/// is granted and the busy read worked, what to do with the moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarOutcome {
+    /// The access state the helper reported.
+    pub access: CalendarAccess,
+    /// The suggestion, if there is one.
+    pub prefill: Option<Prefill>,
+}
+
+/// Where the current moment's minutes came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MomentSource {
+    /// The built-in default.
+    Default,
+    /// The user chose it.
+    Manual,
+    /// The calendar suggested it.
+    Calendar,
+}
+
+/// Why a calendar check starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarTrigger {
+    /// The app started.
+    Startup,
+    /// The window became active; throttled.
+    Activation,
+    /// The user asked for a fresh bench; never throttled.
+    Refresh,
+}
+
+/// Identifies one calendar request, so a late result can be recognised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarTicket {
+    epoch: u64,
+    generation: u64,
+}
+
+/// What applying a calendar result did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarApplied {
+    /// The result was stale, opted out or overridden; nothing changed.
+    Dropped,
+    /// Only the status or the source label changed.
+    Recorded,
+    /// The moment's minutes changed; the bench must refresh.
+    MomentChanged,
+}
+
+/// The state machine's judgement of a finished calendar check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Stale, opted out, or overridden: the moment must not change.
+    Dropped,
+    /// Only the status changed.
+    Recorded,
+    /// Move the moment to these minutes (`None` is 60+).
+    Prefill(Option<u32>),
+}
+
+/// Calendar-awareness session state.
+///
+/// Two counters guard late results. The epoch moves only when the opt-in
+/// changes, so a result from before an opt-out is dropped outright. The
+/// generation also moves on every new request and every manual choice, so a
+/// superseded result may update the status but never the moment.
+#[derive(Debug)]
+pub struct CalendarState {
+    enabled: bool,
+    access: Option<CalendarAccess>,
+    note: Option<Prefill>,
+    epoch: u64,
+    generation: u64,
+    overridden: bool,
+    source: MomentSource,
+    last_request: Option<OffsetDateTime>,
+}
+
+impl CalendarState {
+    /// Start from the persisted opt-in.
+    #[must_use]
+    pub const fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            access: None,
+            note: None,
+            epoch: 0,
+            generation: 0,
+            overridden: false,
+            source: MomentSource::Default,
+            last_request: None,
+        }
+    }
+
+    /// Whether the opt-in is on.
+    #[must_use]
+    pub const fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The last access state a check reported, while opted in.
+    #[must_use]
+    pub const fn access(&self) -> Option<CalendarAccess> {
+        self.access
+    }
+
+    /// Where the moment's minutes came from.
+    #[must_use]
+    pub const fn source(&self) -> MomentSource {
+        self.source
+    }
+
+    /// Whether the user has chosen the moment by hand this session.
+    #[must_use]
+    pub const fn overridden(&self) -> bool {
+        self.overridden
+    }
+
+    /// The Settings status line.
+    #[must_use]
+    pub fn status_line(&self) -> String {
+        if !self.enabled {
+            return "Off".to_owned();
+        }
+        match self.access {
+            None => "Checking…".to_owned(),
+            Some(CalendarAccess::Granted) => {
+                if self.note == Some(Prefill::Busy) {
+                    "Allowed · In a busy block".to_owned()
+                } else {
+                    "Allowed".to_owned()
+                }
+            }
+            Some(CalendarAccess::NotDetermined) => "Waiting for permission".to_owned(),
+            Some(CalendarAccess::Denied) => "Denied · Allow lestuds in System Settings › \
+                Privacy & Security › Calendars"
+                .to_owned(),
+            Some(CalendarAccess::Restricted) => "Restricted by this Mac's settings".to_owned(),
+            Some(CalendarAccess::Unavailable) => {
+                "Calendar helper not available on this build".to_owned()
+            }
+        }
+    }
+
+    /// Record that the user chose the moment, which retires work in flight.
+    pub const fn note_manual_choice(&mut self) {
+        self.overridden = true;
+        self.source = MomentSource::Manual;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Change the opt-in; turning it on returns the access-request ticket.
+    pub const fn set_enabled(
+        &mut self,
+        enabled: bool,
+        now: OffsetDateTime,
+    ) -> Option<CalendarTicket> {
+        if self.enabled == enabled {
+            return None;
+        }
+        self.enabled = enabled;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
+        self.overridden = false;
+        self.access = None;
+        self.note = None;
+        self.source = MomentSource::Default;
+        self.last_request = if enabled { Some(now) } else { None };
+        if enabled {
+            Some(self.ticket())
+        } else {
+            None
+        }
+    }
+
+    /// Start a prefill check, or `None` when it must not run.
+    pub fn begin(
+        &mut self,
+        trigger: CalendarTrigger,
+        now: OffsetDateTime,
+    ) -> Option<CalendarTicket> {
+        if !self.enabled || self.overridden {
+            return None;
+        }
+        if trigger == CalendarTrigger::Activation {
+            let throttle = time::Duration::seconds(ACTIVATION_THROTTLE_SECONDS);
+            if self.last_request.is_some_and(|last| now - last < throttle) {
+                return None;
+            }
+        }
+        self.last_request = Some(now);
+        self.generation = self.generation.wrapping_add(1);
+        Some(self.ticket())
+    }
+
+    /// Judge a finished check against the current state.
+    pub const fn accept(&mut self, ticket: CalendarTicket, outcome: &CalendarOutcome) -> Verdict {
+        if !self.enabled || ticket.epoch != self.epoch {
+            return Verdict::Dropped;
+        }
+        self.access = Some(outcome.access);
+        if ticket.generation != self.generation || self.overridden {
+            return Verdict::Dropped;
+        }
+        self.note = outcome.prefill;
+        match outcome.prefill {
+            Some(Prefill::Minutes(minutes)) => {
+                self.source = MomentSource::Calendar;
+                Verdict::Prefill(minutes)
+            }
+            Some(Prefill::Busy | Prefill::TooShort) | None => Verdict::Recorded,
+        }
+    }
+
+    const fn ticket(&self) -> CalendarTicket {
+        CalendarTicket {
+            epoch: self.epoch,
+            generation: self.generation,
+        }
+    }
+}
+
+/// The moment's time label, with a suffix when the calendar chose it.
+#[must_use]
+pub fn moment_label(minutes: Option<u32>, source: MomentSource) -> String {
+    let base = minutes.map_or_else(|| "60+ min".to_owned(), |minutes| format!("{minutes} min"));
+    if source == MomentSource::Calendar {
+        format!("{base} · from calendar")
+    } else {
+        base
+    }
+}
