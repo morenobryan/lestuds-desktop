@@ -4,7 +4,10 @@
 //! returns the snapshots the controller applies on the UI thread. Keeping the
 //! flows here makes the native path directly testable without a window.
 
-use lestuds_core::{ItemId, Moment, SystemClock};
+use std::sync::PoisonError;
+
+use lestuds_api::ExtractionGate;
+use lestuds_core::{ItemId, Moment, Section, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::InsertOutcome;
 use time::OffsetDateTime;
@@ -61,11 +64,28 @@ pub fn extract_worker(
     max_jobs: usize,
 ) -> Result<WorkerReport, DesktopError> {
     Ok(run_worker(
-        service.store(),
+        service.store().as_ref(),
         &HttpFetcher,
         &SystemClock,
         max_jobs,
     )?)
+}
+
+/// Run one extraction pass while holding the process-wide guard.
+///
+/// The server loop and every manual Extract action share this gate, so two
+/// passes can never overlap inside one process.
+///
+/// # Errors
+///
+/// Returns a worker or storage error if the pass cannot run.
+pub fn extract_worker_gated(
+    service: &DesktopService,
+    max_jobs: usize,
+    gate: &ExtractionGate,
+) -> Result<WorkerReport, DesktopError> {
+    let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    extract_worker(service, max_jobs)
 }
 
 /// Run extraction and always attempt a refreshed read.
@@ -88,6 +108,31 @@ pub fn extract_and_refresh(
     (report, refresh)
 }
 
+/// Run extraction and a refreshed read while holding the shared gate.
+///
+/// This is the manual **Extract** path in the native shell. Re-arming failed
+/// jobs happens inside the same gate, so the server loop cannot start a second
+/// pass between the re-arm and the claim.
+pub fn extract_and_refresh_gated(
+    service: &DesktopService,
+    moment: &Moment,
+    now: OffsetDateTime,
+    max_jobs: usize,
+    gate: &ExtractionGate,
+) -> (
+    Result<WorkerReport, DesktopError>,
+    Result<Refresh, DesktopError>,
+) {
+    let report = {
+        let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
+        service
+            .rearm_failed_extractions(now)
+            .and_then(|_| extract_worker(service, max_jobs))
+    };
+    let refresh = collect(service, moment, now);
+    (report, refresh)
+}
+
 /// Triage an inbox item, then read the refreshed collections.
 ///
 /// # Errors
@@ -100,9 +145,9 @@ pub fn triage(
     estimate: Option<u32>,
     moment: &Moment,
     now: OffsetDateTime,
-) -> Result<Refresh, DesktopError> {
-    service.triage(id, section, estimate, now)?;
-    collect(service, moment, now)
+) -> Result<(Section, Refresh), DesktopError> {
+    let section = service.triage(id, section, estimate, now)?;
+    Ok((section, collect(service, moment, now)?))
 }
 
 /// Open an article and read the refreshed collections.

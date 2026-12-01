@@ -16,7 +16,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::error::StoreError;
 use crate::jobs::{enqueue_job_on, recover_extraction, JobKind, DEAD_RUN_AFTER};
 use crate::sections::ensure_section_on;
-use crate::{lock, Store};
+use crate::{lock, lock_reader, Store};
 
 /// Default page size when a caller does not specify one.
 const DEFAULT_LIMIT: u32 = 100;
@@ -39,10 +39,24 @@ pub enum InsertOutcome {
     Duplicate(ItemId),
 }
 
+/// How an insert should treat duplicates, lane ordering and named sections.
 #[derive(Clone, Copy)]
-enum InsertMode {
-    Item,
-    Capture { recover_duplicate: bool },
+struct InsertOptions<'a> {
+    /// Captures append at a lane tail and enqueue extraction.
+    capture: bool,
+    /// Re-arm a duplicate's extraction when it has no live job.
+    recover_duplicate: bool,
+    /// When set, find or create the section inside this transaction.
+    named_section: Option<(&'a str, &'a dyn IdGen)>,
+    /// The request instant, used for the extraction job and section creation.
+    now: OffsetDateTime,
+}
+
+/// The internal result of an insert, including a section created in the same
+/// transaction.
+struct InsertResult {
+    outcome: InsertOutcome,
+    section: Option<Section>,
 }
 
 /// An opaque pagination cursor produced by [`Store::list_items`].
@@ -107,6 +121,34 @@ pub struct Page {
     pub next: Option<Cursor>,
 }
 
+/// A partial metadata edit for [`Store::update_metadata`].
+///
+/// Only the fields set here are written. An `Option<Option<T>>` distinguishes an
+/// absent field (`None`, leave unchanged) from an explicit `null`
+/// (`Some(None)`, clear the column).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MetadataPatch {
+    /// Replacement title; must be non-empty (validated by the caller).
+    pub title: Option<String>,
+    /// Replacement priority multiplier.
+    pub priority: Option<f64>,
+    /// Replacement estimate; `Some(None)` clears it.
+    pub est_minutes: Option<Option<u32>>,
+    /// Replacement notes; `Some(None)` clears them.
+    pub notes: Option<Option<String>>,
+}
+
+impl MetadataPatch {
+    /// Whether the patch would write no columns.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.priority.is_none()
+            && self.est_minutes.is_none()
+            && self.notes.is_none()
+    }
+}
+
 impl Store {
     /// Insert a new item.
     ///
@@ -123,7 +165,16 @@ impl Store {
     /// [`StoreError::Sqlite`] if the insert fails (for example when a non-inbox
     /// item has no section, violating the schema's CHECK).
     pub fn insert_item(&self, item: &Item) -> Result<InsertOutcome, StoreError> {
-        self.insert_with_mode(item, InsertMode::Item)
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: false,
+                recover_duplicate: false,
+                named_section: None,
+                now: item.added_at,
+            },
+        )?;
+        Ok(result.outcome)
     }
 
     /// Save a capture at the queued lane tail (if applicable) and enqueue extraction
@@ -138,12 +189,58 @@ impl Store {
         item: &Item,
         recover_duplicate: bool,
     ) -> Result<InsertOutcome, StoreError> {
-        self.insert_with_mode(item, InsertMode::Capture { recover_duplicate })
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: true,
+                recover_duplicate,
+                named_section: None,
+                now: item.added_at,
+            },
+        )?;
+        Ok(result.outcome)
     }
 
-    // The writer lock spans the duplicate check, lane allocation and insert.
+    /// Save a capture into the named section, creating that section only after the
+    /// duplicate check succeeds.
+    ///
+    /// Everything runs in the same immediate capture transaction: a canonical-URL
+    /// duplicate (or an invalid section name) leaves the section list untouched.
+    /// On [`InsertOutcome::Created`] the returned section is the lane that was found
+    /// or created; on a duplicate it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
     #[allow(clippy::significant_drop_tightening)]
-    fn insert_with_mode(&self, item: &Item, mode: InsertMode) -> Result<InsertOutcome, StoreError> {
+    pub fn insert_capture_in_named_section(
+        &self,
+        item: &Item,
+        section_name: &str,
+        recover_duplicate: bool,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(InsertOutcome, Option<Section>), StoreError> {
+        let result = self.insert_with_options(
+            item,
+            InsertOptions {
+                capture: true,
+                recover_duplicate,
+                named_section: Some((section_name, ids)),
+                now,
+            },
+        )?;
+        Ok((result.outcome, result.section))
+    }
+
+    // The writer lock spans the duplicate check, section creation, lane allocation
+    // and insert, so a failed or duplicate capture cannot leave a new section.
+    #[allow(clippy::significant_drop_tightening)]
+    fn insert_with_options(
+        &self,
+        item: &Item,
+        options: InsertOptions<'_>,
+    ) -> Result<InsertResult, StoreError> {
         let canonical = item
             .url
             .as_deref()
@@ -155,23 +252,33 @@ impl Store {
 
         if let Some(url) = &canonical {
             if let Some(existing) = find_id_by_url_key(&tx, &url.key)? {
-                if matches!(
-                    mode,
-                    InsertMode::Capture {
-                        recover_duplicate: true
-                    }
-                ) {
+                if options.recover_duplicate {
                     recover_extraction(&tx, existing, item.added_at)?;
                 }
                 tx.commit()?;
-                return Ok(InsertOutcome::Duplicate(existing));
+                return Ok(InsertResult {
+                    outcome: InsertOutcome::Duplicate(existing),
+                    section: None,
+                });
             }
         }
 
-        let priority = match (mode, item.state, item.section_id) {
-            (InsertMode::Capture { .. }, ItemState::Queued, Some(section)) => {
-                append_priority(&tx, section)?
+        // Only a transaction that has passed the duplicate check may create a
+        // section. If this fails, the transaction is dropped without committing.
+        let mut item = item.clone();
+        let section = if let Some((section_name, ids)) = options.named_section {
+            let section = ensure_section_on(&tx, section_name, ids)?;
+            item.section_id = Some(section.id);
+            if item.state == ItemState::Inbox {
+                item.state = ItemState::Queued;
             }
+            Some(section)
+        } else {
+            None
+        };
+
+        let priority = match (options.capture, item.state, item.section_id) {
+            (true, ItemState::Queued, Some(section)) => append_priority(&tx, section)?,
             _ => item.priority,
         };
 
@@ -214,15 +321,18 @@ impl Store {
         // search works before any content is extracted.
         tx.execute(
             "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![item.id.to_string(), item.title.clone()],
+            params![item.id.to_string(), item.title],
         )?;
 
-        if let InsertMode::Capture { .. } = mode {
-            enqueue_job_on(&tx, JobKind::Extract, item.id, item.added_at)?;
+        if options.capture {
+            enqueue_job_on(&tx, JobKind::Extract, item.id, options.now)?;
         }
 
         tx.commit()?;
-        Ok(InsertOutcome::Created)
+        Ok(InsertResult {
+            outcome: InsertOutcome::Created,
+            section,
+        })
     }
 
     /// Return persisted extraction status and whether an extraction retry is pending.
@@ -264,7 +374,7 @@ impl Store {
     ) -> Result<(ItemId, Section), StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = resolve_item_id(&tx, id)?;
+        let id = resolve_item_id_on(&tx, id)?;
         let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
         if item.state != ItemState::Inbox {
             return Err(TransitionError::Illegal {
@@ -375,6 +485,21 @@ impl Store {
         set_progress_on(&tx, id, fraction, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Resolve a full UUID or an unambiguous UUID prefix to an item id.
+    ///
+    /// This is the same resolution used by [`Store::triage_item`], exposed so the
+    /// HTTP routes can accept the short ids the CLI also accepts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidItemId`] for a malformed id,
+    /// [`StoreError::NotFound`] when nothing matches, or
+    /// [`StoreError::AmbiguousItemId`] when more than one item matches the prefix.
+    pub fn resolve_item_id(&self, input: &str) -> Result<ItemId, StoreError> {
+        let conn = lock_reader(self);
+        resolve_item_id_on(&conn, input)
     }
 
     /// Return the item with this id, if it exists.
@@ -489,6 +614,103 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+
+    /// Apply a partial metadata edit and return the updated item.
+    ///
+    /// Only the columns named by `patch` are written. Every other field keeps
+    /// whatever another writer stored, and `updated_at` is set to
+    /// `MAX(updated_at, now)` so a newer timestamp is never moved backwards.
+    /// Changing the title also refreshes the item's full-text title in the same
+    /// transaction.
+    ///
+    /// An empty patch is a no-op that returns the current item (or
+    /// [`StoreError::NotFound`] when the item is missing).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::InvalidPriority`] if `patch.priority` is not finite, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn update_metadata(
+        &self,
+        id: ItemId,
+        patch: &MetadataPatch,
+        now: OffsetDateTime,
+    ) -> Result<Item, StoreError> {
+        // An empty patch is a read; do not take the writer lock or open an
+        // IMMEDIATE transaction for it.
+        if patch.is_empty() {
+            return self.get_item(id)?.ok_or(StoreError::NotFound);
+        }
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = update_metadata_on(&tx, id, patch, now)?;
+        tx.commit()?;
+        Ok(item)
+    }
+}
+
+fn update_metadata_on(
+    conn: &Connection,
+    id: ItemId,
+    patch: &MetadataPatch,
+    now: OffsetDateTime,
+) -> Result<Item, StoreError> {
+    if patch.priority.is_some_and(|priority| !priority.is_finite()) {
+        return Err(StoreError::InvalidPriority);
+    }
+
+    let mut assignments: Vec<String> = Vec::with_capacity(4);
+    let mut values: Vec<Value> = Vec::with_capacity(6);
+    if let Some(title) = &patch.title {
+        assignments.push("title = ?".to_string());
+        values.push(Value::Text(title.clone()));
+    }
+    if let Some(priority) = patch.priority {
+        assignments.push("priority = ?".to_string());
+        values.push(Value::Real(priority));
+    }
+    if let Some(est_minutes) = patch.est_minutes {
+        assignments.push("est_minutes = ?".to_string());
+        values.push(est_minutes.map_or(Value::Null, |minutes| Value::Integer(i64::from(minutes))));
+    }
+    if let Some(notes) = &patch.notes {
+        assignments.push("notes = ?".to_string());
+        values.push(notes.clone().map_or(Value::Null, Value::Text));
+    }
+    values.push(Value::Text(ts_to_text(now)));
+    values.push(Value::Text(id.to_string()));
+
+    let sql = format!(
+        "UPDATE items SET {}, updated_at = MAX(updated_at, ?) WHERE id = ?",
+        assignments.join(", ")
+    );
+    let changed = conn.execute(&sql, params_from_iter(values.iter()))?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+
+    if let Some(title) = &patch.title {
+        sync_fts_title_on(conn, id, title)?;
+    }
+
+    get_item_on(conn, id)?.ok_or(StoreError::NotFound)
+}
+
+/// Keep the full-text title in sync, seeding an empty-body row when none exists.
+fn sync_fts_title_on(conn: &Connection, id: ItemId, title: &str) -> Result<(), StoreError> {
+    let changed = conn.execute(
+        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
+        params![title, id.to_string()],
+    )?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+            params![id.to_string(), title],
+        )?;
+    }
+    Ok(())
 }
 
 fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
@@ -529,17 +751,8 @@ fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     }
 
     // Keep the full-text title in sync. If content extraction has not run
-    // yet there is no FTS row, so insert a fresh one carrying an empty body.
-    let changed = conn.execute(
-        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
-        params![item.title.clone(), item.id.to_string()],
-    )?;
-    if changed == 0 {
-        conn.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![item.id.to_string(), item.title.clone()],
-        )?;
-    }
+    // yet there is no FTS row, so a fresh one carrying an empty body is inserted.
+    sync_fts_title_on(conn, item.id, &item.title)?;
 
     Ok(())
 }
@@ -730,7 +943,7 @@ fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> 
     .optional()
 }
 
-fn resolve_item_id(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {
+fn resolve_item_id_on(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {
     if let Ok(id) = ItemId::from_str(input) {
         return Ok(id);
     }

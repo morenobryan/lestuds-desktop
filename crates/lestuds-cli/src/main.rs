@@ -2,6 +2,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // CLI output
 
+mod api_client;
 mod commands;
 
 use std::process::ExitCode;
@@ -28,6 +29,8 @@ enum Command {
     Search(commands::search::SearchArgs),
     /// Move an inbox item into a section lane.
     Triage(commands::triage::TriageArgs),
+    /// Host the loopback API and extraction worker headlessly.
+    Serve(commands::serve::ServeArgs),
 }
 
 fn main() -> ExitCode {
@@ -47,5 +50,6 @@ fn run() -> anyhow::Result<ExitCode> {
         Command::List(args) => commands::list::run(&args),
         Command::Search(args) => commands::search::run(&args),
         Command::Triage(args) => commands::triage::run(&args),
+        Command::Serve(args) => commands::serve::run(&args),
     }
 }

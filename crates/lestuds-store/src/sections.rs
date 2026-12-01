@@ -58,6 +58,70 @@ impl Store {
         Ok(())
     }
 
+    /// Insert a named section at the end of the section list with the given kind.
+    ///
+    /// This is the create path for `POST /api/v1/sections`: unlike
+    /// [`Store::ensure_section`], an existing name is a
+    /// [`StoreError::DuplicateSection`] rather than being returned. The name is
+    /// stored trimmed and `is_focus` is always false; the position is
+    /// `max(position) + 1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSectionName`] if the trimmed name is empty,
+    /// [`StoreError::DuplicateSection`] if the name already exists, or
+    /// [`StoreError::Sqlite`] if the query or insert fails.
+    // The writer guard is intentionally held for the whole transaction (see
+    // `insert_section` for the rationale).
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn insert_section_with_kind(
+        &self,
+        name: &str,
+        kind: SectionKind,
+        ids: &dyn IdGen,
+    ) -> Result<Section, StoreError> {
+        let trimmed = name.trim();
+        let name_key = section_name_key(trimmed)?;
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        if name_key_exists(&tx, &name_key)? {
+            return Err(StoreError::DuplicateSection);
+        }
+
+        let section = Section {
+            id: SectionId::from(ids.new_id()),
+            name: trimmed.to_string(),
+            kind,
+            position: next_position(&tx)?,
+            is_focus: false,
+        };
+        insert_section_on(&tx, &section, &name_key)?;
+        tx.commit()?;
+        Ok(section)
+    }
+
+    /// Return a non-archived section by id.
+    ///
+    /// Archived sections are treated as missing so auto-file can fall back to the
+    /// inbox instead of filing work into a hidden lane.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the query fails.
+    pub fn get_section(&self, id: SectionId) -> Result<Option<Section>, StoreError> {
+        self.with_reader(|conn| {
+            conn.query_row(
+                "SELECT id, name, kind, position, is_focus \
+                 FROM sections \
+                 WHERE id = ?1 AND archived_at IS NULL",
+                [id.to_string()],
+                section_from_row,
+            )
+            .optional()
+        })
+    }
+
     /// List every non-archived section, ordered by `position` then `id`.
     ///
     /// # Errors
@@ -110,7 +174,11 @@ pub fn ensure_section_on(
     name: &str,
     ids: &dyn IdGen,
 ) -> Result<Section, StoreError> {
-    let name_key = section_name_key(name)?;
+    let trimmed = name.trim();
+    let name_key = section_name_key(trimmed)?;
+    // DEFERRED(M4): archived rows keep their `name_key`, so an archived name is
+    // returned here rather than recreated. M3 has no section archive surface;
+    // revisit name reuse when archiving lands.
     if let Some(existing) = conn
         .query_row(
             "SELECT id, name, kind, position, is_focus \
@@ -124,23 +192,28 @@ pub fn ensure_section_on(
         return Ok(existing);
     }
 
-    let position: i32 = conn.query_row(
-        "SELECT COALESCE(MAX(position), -1) + 1 FROM sections",
-        [],
-        |row| row.get(0),
-    )?;
-
     let section = Section {
         id: SectionId::from(ids.new_id()),
-        name: name.to_string(),
+        // Store the canonical trimmed name; the lookup key stays case-insensitive.
+        name: trimmed.to_string(),
         kind: SectionKind::Evergreen,
-        position,
+        position: next_position(conn)?,
         is_focus: false,
     };
+    insert_section_on(conn, &section, &name_key)?;
 
+    Ok(section)
+}
+
+/// Append a section row, reusing the caller's transaction/connection.
+fn insert_section_on(
+    conn: &Connection,
+    section: &Section,
+    name_key: &str,
+) -> Result<(), StoreError> {
     conn.execute(
         "INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
         params![
             section.id.to_string(),
             section.name,
@@ -150,8 +223,17 @@ pub fn ensure_section_on(
             section.is_focus,
         ],
     )?;
+    Ok(())
+}
 
-    Ok(section)
+/// The position for a section appended after every existing section.
+fn next_position(conn: &Connection) -> Result<i32, StoreError> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM sections",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(StoreError::from)
 }
 
 /// Compute the `name_key` for a section name: trimmed and lowercased.

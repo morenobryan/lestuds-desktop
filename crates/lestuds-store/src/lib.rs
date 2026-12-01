@@ -13,6 +13,7 @@
     )
 )]
 
+pub mod config;
 mod content;
 mod error;
 mod items;
@@ -20,9 +21,10 @@ mod jobs;
 pub mod paths;
 mod sections;
 
+pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
-pub use items::{Cursor, InsertOutcome, ItemFilter, Page};
+pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
 use std::path::Path;

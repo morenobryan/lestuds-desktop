@@ -1,0 +1,300 @@
+//! Shared server state, startup and the shutdown handle.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    path::PathBuf,
+    sync::Arc,
+    thread::JoinHandle,
+};
+
+use lestuds_store::{
+    config::{Config, ConfigError, Token},
+    Store,
+};
+use thiserror::Error;
+use tokio::sync::{broadcast, oneshot, Notify, RwLock};
+
+use crate::{
+    config_store::{rotate_token, ConfigLock},
+    events::ChangeEvent,
+    pairing::PairingManager,
+    worker::{ExtractionGate, WorkerTrigger},
+};
+
+/// How the API is being hosted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiMode {
+    /// Hosted by the desktop app; the approval prompt is available.
+    Desktop,
+    /// Headless `lestuds serve`; pairing is unavailable.
+    Headless,
+}
+
+/// Everything [`start`] needs to bind and serve the API.
+pub struct ApiConfig {
+    /// The lestuds data directory.
+    pub home: PathBuf,
+    /// The shared store handle used by route handlers.
+    pub store: Arc<Store>,
+    /// Requested loopback port; `0` asks the OS for an ephemeral port.
+    pub port: u16,
+    /// The live bearer token, swappable by token rotation.
+    pub token: Arc<RwLock<Token>>,
+    /// The live configuration, including paired origins.
+    pub config: Arc<RwLock<Config>>,
+    /// Serializes read-modify-write changes to the shared configuration.
+    pub config_lock: ConfigLock,
+    /// Change-event broadcast bus shared with the app.
+    pub events: broadcast::Sender<ChangeEvent>,
+    /// The process-wide extraction gate shared with the app's manual Extract.
+    pub extraction_gate: ExtractionGate,
+    /// The wake signal shared with the extraction loop.
+    pub extraction_trigger: Arc<Notify>,
+    /// Whether this process hosts the desktop approval prompt.
+    pub mode: ApiMode,
+    /// The in-memory pairing service; `None` in headless mode.
+    pub pairing: Option<PairingManager>,
+}
+
+/// State cloned into middleware and route handlers.
+#[derive(Clone)]
+pub struct AppState {
+    pub home: PathBuf,
+    pub store: Arc<Store>,
+    pub token: Arc<RwLock<Token>>,
+    pub config: Arc<RwLock<Config>>,
+    pub config_lock: ConfigLock,
+    pub events: broadcast::Sender<ChangeEvent>,
+    pub extraction_trigger: Arc<Notify>,
+    pub mode: ApiMode,
+    pub pairing: Option<PairingManager>,
+}
+
+impl AppState {
+    fn from_config(config: &ApiConfig) -> Self {
+        Self {
+            home: config.home.clone(),
+            store: Arc::clone(&config.store),
+            token: Arc::clone(&config.token),
+            config: Arc::clone(&config.config),
+            config_lock: Arc::clone(&config.config_lock),
+            events: config.events.clone(),
+            extraction_trigger: Arc::clone(&config.extraction_trigger),
+            mode: config.mode,
+            pairing: config.pairing.clone(),
+        }
+    }
+}
+
+/// A running loopback API server.
+pub struct ApiHandle {
+    /// The bound loopback address, including the OS-assigned port when `0` was asked.
+    pub addr: SocketAddr,
+    /// The live bearer token.
+    pub token: Arc<RwLock<Token>>,
+    /// The live configuration.
+    pub config: Arc<RwLock<Config>>,
+    /// Serializes read-modify-write changes to the shared configuration.
+    pub config_lock: ConfigLock,
+    /// The change-event broadcast bus.
+    pub events: broadcast::Sender<ChangeEvent>,
+    /// The data directory holding `config.json` and the token file.
+    home: PathBuf,
+    /// The process-wide extraction gate shared with manual Extract.
+    pub extraction_gate: ExtractionGate,
+    /// The in-memory pairing service; `None` in headless mode.
+    pub pairing: Option<PairingManager>,
+    extraction_trigger: Arc<Notify>,
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ApiHandle {
+    /// Stop the server and wait for its thread to finish.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    /// Ask the extraction loop for an immediate pass.
+    pub fn trigger_extraction(&self) {
+        self.extraction_trigger.notify_one();
+    }
+
+    /// Replace the live bearer token with a fresh `0600` one.
+    ///
+    /// Requests already in flight may finish with the old token; the next request
+    /// is checked against the new value. Paired origins are not changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`Token::rotate`] random or filesystem failures.
+    pub async fn rotate_token(&self) -> Result<Token, ConfigError> {
+        rotate_token(&self.home, &self.token, &self.config_lock).await
+    }
+
+    /// Build the loop trigger that shares this handle's gate and event bus.
+    #[must_use]
+    pub fn worker_trigger(&self) -> WorkerTrigger {
+        WorkerTrigger::new(
+            Arc::clone(&self.extraction_gate),
+            self.events.clone(),
+            Arc::clone(&self.extraction_trigger),
+        )
+    }
+
+    fn stop(&mut self) {
+        if let Some(sender) = self.shutdown.take() {
+            let _ = sender.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for ApiHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Errors that prevent the API from starting.
+#[derive(Debug, Error)]
+pub enum StartError {
+    /// The loopback port could not be bound.
+    #[error("could not bind the API to 127.0.0.1:{port}: {source}")]
+    Bind {
+        /// The requested port (`0` when an ephemeral port was asked for).
+        port: u16,
+        /// The underlying bind error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The bound listener could not be configured for the async runtime.
+    #[error("could not prepare the API listener: {0}")]
+    Listener(#[source] io::Error),
+
+    /// The background Tokio runtime could not be created.
+    #[error("could not start the API runtime: {0}")]
+    Runtime(#[source] io::Error),
+
+    /// The server thread could not be spawned.
+    #[error("could not spawn the API thread: {0}")]
+    Thread(#[source] io::Error),
+}
+
+/// Bind `127.0.0.1` and serve the API on a background thread.
+///
+/// The listener is bound before this function returns, so `addr` is valid immediately
+/// and a bind conflict is reported as [`StartError::Bind`] rather than asynchronously.
+///
+/// # Errors
+///
+/// Returns [`StartError::Bind`] when the loopback port is unavailable,
+/// [`StartError::Listener`] when the listener cannot be configured,
+/// [`StartError::Runtime`] when the background runtime cannot be built, and
+/// [`StartError::Thread`] when its thread cannot be spawned.
+pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).map_err(|source| {
+        StartError::Bind {
+            port: config.port,
+            source,
+        }
+    })?;
+    listener
+        .set_nonblocking(true)
+        .map_err(StartError::Listener)?;
+    let addr = listener.local_addr().map_err(StartError::Listener)?;
+
+    let state = AppState::from_config(&config);
+    if let Some(pairing) = state.pairing.as_ref() {
+        pairing.set_api_url(format!("http://{addr}"));
+    }
+    let ApiConfig {
+        home,
+        token,
+        config,
+        config_lock,
+        events,
+        extraction_gate,
+        extraction_trigger,
+        pairing,
+        ..
+    } = config;
+
+    let router = crate::router(state);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(StartError::Runtime)?;
+    let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+
+    let thread = std::thread::Builder::new()
+        .name("lestuds-api".to_string())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                    return;
+                };
+                let _served = axum::serve(listener, router)
+                    .with_graceful_shutdown(async move {
+                        let _ = shutdown_receiver.await;
+                    })
+                    .await;
+            });
+        })
+        .map_err(StartError::Thread)?;
+
+    Ok(ApiHandle {
+        addr,
+        token,
+        config,
+        config_lock,
+        events,
+        home,
+        extraction_gate,
+        pairing,
+        extraction_trigger,
+        shutdown: Some(shutdown_sender),
+        thread: Some(thread),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::{broadcast, RwLock};
+
+    #[test]
+    fn handle_and_state_share_the_event_bus() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path();
+        let mut store = Store::open(&home.join("lestuds.db")).expect("store");
+        store.migrate().expect("migrate");
+        let config = Config::load(home).expect("config");
+        let token = Token::load_or_create(home).expect("token");
+        let (events, _receiver) = broadcast::channel(4);
+        let api = ApiConfig {
+            home: home.to_path_buf(),
+            store: Arc::new(store),
+            port: 0,
+            token: Arc::new(RwLock::new(token)),
+            config: Arc::new(RwLock::new(config)),
+            config_lock: Arc::new(tokio::sync::Mutex::new(())),
+            events: events.clone(),
+            extraction_gate: ExtractionGate::default(),
+            extraction_trigger: Arc::new(Notify::new()),
+            mode: ApiMode::Desktop,
+            pairing: None,
+        };
+
+        let state = AppState::from_config(&api);
+        let handle = start(api).expect("start");
+
+        assert!(state.events.same_channel(&events));
+        assert!(handle.events.same_channel(&state.events));
+        handle.shutdown();
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "lestuds-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+lestuds-extract = { path = "../lestuds-extract", version = "0.1.0" }
+lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+time = { version = "0.3", features = ["parsing"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false }
+
+[lints]
+workspace = true

@@ -12,16 +12,22 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     use std::sync::Arc;
 
     use gpui::{px, size, App, Application, Bounds, WindowBounds};
-    use lestuds_desktop::Controller;
+    use lestuds_desktop::{Controller, HostedApi};
     use lestuds_store::paths;
 
     let app = Application::new();
     // Open and migrate before showing a window, with SQLite work on the background executor.
     let executor = app.background_executor();
-    let controller = executor.block(executor.spawn(async {
+    let (mut controller, home) = executor.block(executor.spawn(async {
         let home = paths::resolve_home()?;
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Controller::open(&home)?)
+        let controller = Controller::open(&home)?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((controller, home))
     }))?;
+    // Host the API over the same store the study loop already opened. A bind
+    // conflict is recorded in the shell, not treated as a startup failure.
+    let hosted = HostedApi::start(&home, controller.store());
+    controller.set_extraction_gate(hosted.extraction_gate());
+    controller.set_settings(hosted.settings().cloned());
     let window_failed = Arc::new(AtomicBool::new(false));
     let failed_in_window = Arc::clone(&window_failed);
     app.run(move |cx: &mut App| {
@@ -42,7 +48,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
             ..gpui::WindowOptions::default()
         };
         match cx.open_window(options, |window, cx| {
-            cx.new(|cx| Shell::new(controller, window, cx))
+            cx.new(|cx| Shell::new(controller, hosted, window, cx))
         }) {
             Ok(_) => cx.activate(false),
             Err(error) => {
@@ -65,20 +71,26 @@ mod bench;
 mod inbox;
 #[cfg(target_os = "macos")]
 mod reader;
+#[cfg(target_os = "macos")]
+mod settings_view;
 
 #[cfg(target_os = "macos")]
 use gpui::prelude::*;
 #[cfg(target_os = "macos")]
 use gpui::{
-    div, point, px, rgb, AnyElement, Context, FocusHandle, IntoElement, KeyDownEvent, Render,
-    ScrollHandle, Task, Window,
+    div, point, px, rgb, rgba, AnyElement, ClipboardItem, Context, FocusHandle, IntoElement,
+    KeyDownEvent, Render, ScrollHandle, Task, Window,
 };
 #[cfg(target_os = "macos")]
 use lestuds_core::{ItemId, Place};
 #[cfg(target_os = "macos")]
+use lestuds_desktop::pairing_ui::PairingUi;
+#[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, ProgressWrite,
-    Refresh, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, SettingsAction,
+    SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
+    SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
@@ -94,6 +106,10 @@ type ExtractionTask = Task<
     >,
 >;
 
+/// One settings read or mutation running off the render thread.
+#[cfg(target_os = "macos")]
+type SettingsTask = Task<Result<SettingsState, SettingsError>>;
+
 /// The native window's view over the GPUI-free controller.
 #[cfg(target_os = "macos")]
 pub(crate) struct Shell {
@@ -104,15 +120,50 @@ pub(crate) struct Shell {
     scroll_generation: u64,
     restore_for: Option<(ItemId, f64)>,
     restore_frames: u8,
+    api_unavailable: Option<String>,
+    change_inbox: Option<ChangeInbox>,
+    pairing_inbox: Option<PairingInbox>,
+    pairing_ui: PairingUi,
+    pub(crate) hosted: HostedApi,
+    pub(crate) settings_ui: SettingsUi,
+    pub(crate) settings_port_focus: FocusHandle,
 }
 
 #[cfg(target_os = "macos")]
 impl Shell {
-    pub(crate) fn new(controller: Controller, window: &mut Window, cx: &Context<Self>) -> Self {
+    pub(crate) fn new(
+        controller: Controller,
+        hosted: HostedApi,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Self {
         let root_focus = cx.focus_handle();
         let url_focus = cx.focus_handle();
+        let settings_port_focus = cx.focus_handle();
         window.focus(&root_focus);
-        Self {
+        let mut hosted = hosted;
+        // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
+        // `server::tests::worker_and_change_inbox_failures_surface_in_the_banner`
+        // covers the banner composition with a synthetic io::Error.
+        let change_inbox = match hosted.change_inbox() {
+            Ok(inbox) => Some(inbox),
+            Err(error) => {
+                hosted.report_change_inbox_error(&error);
+                None
+            }
+        };
+        // TEST SEAM: see the change-inbox note above; the composition is covered by
+        // `server::tests::pairing_inbox_forwards_prompts_and_clears_after_denial`.
+        let pairing_inbox = match hosted.pairing_inbox() {
+            Some(Ok(inbox)) => Some(inbox),
+            Some(Err(error)) => {
+                hosted.report_pairing_inbox_error(&error);
+                None
+            }
+            None => None,
+        };
+        let api_unavailable = hosted.status_message();
+        let mut shell = Self {
             controller,
             root_focus,
             url_focus,
@@ -120,7 +171,215 @@ impl Shell {
             scroll_generation: 0,
             restore_for: None,
             restore_frames: 0,
+            api_unavailable,
+            change_inbox,
+            pairing_inbox,
+            pairing_ui: PairingUi::default(),
+            hosted,
+            settings_ui: SettingsUi::default(),
+            settings_port_focus,
+        };
+        Self::start_change_poll(cx);
+        Self::refresh_settings_async(&mut shell, cx);
+        shell
+    }
+
+    /// Drain forwarded API events on the shell's timer and refresh when needed.
+    fn start_change_poll(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            let alive = weak
+                .update(cx, |this, cx| {
+                    let due = match this.change_inbox.as_ref() {
+                        Some(inbox) => this.controller.consume_change_refresh(inbox),
+                        None => false,
+                    };
+                    let prompt_changed = this.pairing_inbox.as_ref().is_some_and(|inbox| {
+                        inbox
+                            .take_pending()
+                            .is_some_and(|pending| this.pairing_ui.sync(&pending))
+                    });
+                    // The worker publishes pass failures on a watch channel; surface
+                    // a changed status in the same banner without waiting for a reset.
+                    let latest_status = this.hosted.status_message();
+                    let status_changed = latest_status != this.api_unavailable;
+                    if status_changed {
+                        this.api_unavailable = latest_status;
+                    }
+                    if due {
+                        this.refresh_async(cx);
+                        cx.notify();
+                    } else if status_changed {
+                        cx.notify();
+                    }
+                    if prompt_changed {
+                        cx.notify();
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn apply_settings_task(
+        cx: &Context<Self>,
+        task: SettingsTask,
+        action: SettingsAction,
+        notice: Option<&'static str>,
+    ) {
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(state) => this.settings_ui.apply_success(action, state, notice),
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_settings_async(&mut self, cx: &Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui
+                .apply_failure("settings are unavailable because config.json could not be loaded");
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.refresh().await });
+        Self::apply_settings_task(cx, task, SettingsAction::Refresh, None);
+    }
+
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.controller.view() != View::Settings {
+            self.exit_reader_async(View::Settings, cx);
         }
+        Self::refresh_settings_async(self, cx);
+    }
+
+    pub(crate) fn settings_begin_port_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_ui.begin_port_edit();
+        window.focus(&self.settings_port_focus);
+        cx.notify();
+    }
+
+    pub(crate) fn settings_cancel_port_edit(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.cancel_port_edit();
+        cx.notify();
+    }
+
+    fn settings_port_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.settings_ui.port_key(key) {
+            PortKeyAction::Save(port) => self.settings_save_port(port, cx),
+            PortKeyAction::None | PortKeyAction::Invalid | PortKeyAction::Cancel => cx.notify(),
+        }
+    }
+
+    pub(crate) fn settings_set_port_async(&mut self, cx: &mut Context<Self>) {
+        match self.settings_ui.port_key("Enter") {
+            PortKeyAction::Save(port) => self.settings_save_port(port, cx),
+            PortKeyAction::None | PortKeyAction::Invalid | PortKeyAction::Cancel => cx.notify(),
+        }
+    }
+
+    fn settings_save_port(&mut self, port: u16, cx: &mut Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let notice = lestuds_desktop::settings::port_saved_notice(
+            port,
+            self.hosted.addr().map(|a| a.port()),
+        );
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.set_port(port).await });
+        Self::apply_settings_task(cx, task, SettingsAction::Port, Some(notice));
+    }
+
+    pub(crate) fn settings_request_rotate(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.request_rotate();
+        cx.notify();
+    }
+
+    pub(crate) fn settings_cancel_rotate(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.cancel_rotate();
+        cx.notify();
+    }
+
+    pub(crate) fn settings_rotate_async(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let notice = lestuds_desktop::settings::rotate_success_notice(self.hosted.addr().is_some());
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.rotate_token(true).await });
+        Self::apply_settings_task(cx, task, SettingsAction::Rotate, Some(notice));
+    }
+
+    pub(crate) fn settings_remove_origin_async(&mut self, origin: String, cx: &mut Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let notice =
+            lestuds_desktop::settings::remove_origin_success_notice(self.hosted.addr().is_some());
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.remove_origin(&origin).await });
+        Self::apply_settings_task(cx, task, SettingsAction::RemoveOrigin, Some(notice));
+    }
+
+    pub(crate) fn settings_toggle_auto_file(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.set_auto_file(enabled).await });
+        let notice = if enabled {
+            "Auto-file enabled for new captures."
+        } else {
+            "New captures will land in the inbox."
+        };
+        Self::apply_settings_task(cx, task, SettingsAction::AutoFile, Some(notice));
+    }
+
+    pub(crate) fn settings_copy_token(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { settings.token_for_clipboard().await });
+        cx.spawn(async move |weak, cx| {
+            let token = task.await;
+            weak.update(cx, |this, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(token));
+                this.settings_ui
+                    .apply_copy_success("Token copied to the clipboard.");
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn apply_background<T: 'static>(
@@ -133,10 +392,7 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok(value) => apply(this, value),
-                    Err(error) => {
-                        this.controller.report_error(&error);
-                        this.controller.finish_extraction_pass();
-                    }
+                    Err(error) => this.controller.report_background_error(&error),
                 }
                 cx.notify();
             })
@@ -173,7 +429,7 @@ impl Shell {
         if !self.controller.begin_capture() {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -192,10 +448,7 @@ impl Shell {
                         this.extract_after_capture(cx);
                     }
                     Err(error) => {
-                        this.controller.fail_capture(&error);
-                        if !this.controller.report_error_generation(generation, &error) {
-                            this.controller.clear_error();
-                        }
+                        this.controller.fail_capture(generation, &error);
                     }
                 }
                 cx.notify();
@@ -206,53 +459,58 @@ impl Shell {
     }
 
     fn extract_after_capture(&mut self, cx: &Context<Self>) {
-        self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_extraction();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let gate = self.controller.extraction_gate();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            Ok::<_, DesktopError>(background::extract_and_refresh(
+            Ok::<_, DesktopError>(background::extract_and_refresh_gated(
                 &service,
                 &moment,
                 now,
                 MAX_EXTRACTION_JOBS,
+                &gate,
             ))
         });
         Self::apply_extraction_task(cx, task, generation);
     }
 
     pub(crate) fn extract_async(&mut self, cx: &Context<Self>) {
-        self.controller.begin_extraction_pass();
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_extraction();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let gate = self.controller.extraction_gate();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            Ok::<_, DesktopError>(background::extract_and_refresh(
+            Ok::<_, DesktopError>(background::extract_and_refresh_gated(
                 &service,
                 &moment,
                 now,
                 MAX_EXTRACTION_JOBS,
+                &gate,
             ))
         });
         Self::apply_extraction_task(cx, task, generation);
     }
 
-    fn apply_extraction_task(cx: &Context<Self>, task: ExtractionTask, generation: u64) {
+    fn apply_extraction_task(
+        cx: &Context<Self>,
+        task: ExtractionTask,
+        generation: ExtractionTicket,
+    ) {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((report, refresh)) => {
                         this.controller
-                            .apply_extraction_commit(generation, &report, refresh);
+                            .apply_extraction_result(generation, &report, refresh);
                     }
                     Err(error) => {
-                        this.controller.finish_extraction_pass();
-                        this.controller.report_error_generation(generation, &error);
+                        this.controller.report_extraction_error(generation, &error);
                     }
                 }
                 cx.notify();
@@ -272,14 +530,19 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
+        let settings = self.hosted.settings().cloned();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            background::triage(&service, id, &section, estimate, &moment, now)
-                .map(|refresh| (refresh, generation))
+            let (section, refresh) =
+                background::triage(&service, id, &section, estimate, &moment, now)?;
+            if let Some(settings) = settings {
+                let _ = settings.remember_default_section(section.id).await;
+            }
+            Ok((refresh, generation))
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
@@ -307,7 +570,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -354,7 +617,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let write = if view == View::Reader {
@@ -405,7 +668,7 @@ impl Shell {
         if !self.controller.begin_item_action(id) {
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
         let now = OffsetDateTime::now_utc();
         let until = now + SNOOZE_WINDOW;
@@ -452,7 +715,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let generation = self.controller.begin_refresh();
+        let generation = self.controller.begin_action();
         let now = OffsetDateTime::now_utc();
         self.record_scroll_now();
         let write = self.controller.begin_close_reader_to(target, now);
@@ -622,12 +885,76 @@ impl Shell {
         cx.notify();
     }
 
+    fn allow_pairing_async(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.pairing_ui.approve() else {
+            return;
+        };
+        let Some(pairing) = self.hosted.pairing().cloned() else {
+            self.pairing_ui.fail("pairing is unavailable");
+            cx.notify();
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { pairing.approve(&prompt.id, OffsetDateTime::now_utc()).await });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.pairing_ui.finish(),
+                    Err(error) => this
+                        .pairing_ui
+                        .fail(format!("could not approve pairing ({error})")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn deny_pairing(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.pairing_ui.deny() else {
+            return;
+        };
+        let denied = match self.hosted.pairing() {
+            Some(pairing) => pairing.deny(&prompt.id, OffsetDateTime::now_utc()).is_ok(),
+            None => false,
+        };
+        if denied {
+            self.pairing_ui.finish();
+        } else {
+            self.pairing_ui.fail("could not deny pairing");
+        }
+        cx.notify();
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event
             .keystroke
             .key_char
             .clone()
             .unwrap_or_else(|| event.keystroke.key.clone());
+        if self.pairing_ui.visible().is_some() {
+            if key.eq_ignore_ascii_case("escape") {
+                self.deny_pairing(cx);
+            }
+            return;
+        }
+        if event.keystroke.modifiers.platform && key == "," {
+            self.open_settings(cx);
+            return;
+        }
+        if self.controller.view() == View::Settings {
+            if self.settings_ui.port_editing {
+                self.settings_port_key(&key, cx);
+            } else if key.eq_ignore_ascii_case("escape") {
+                self.controller.set_view(View::Bench);
+                window.focus(&self.root_focus);
+                cx.notify();
+            }
+            return;
+        }
         let modifiers = KeyModifiers {
             command: event.keystroke.modifiers.platform,
             control: event.keystroke.modifiers.control,
@@ -670,6 +997,98 @@ impl Shell {
             self.controller.append_url_text(&text);
         }
         cx.notify();
+    }
+
+    fn pairing_modal(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let prompt = self.pairing_ui.visible()?;
+        let busy = self.pairing_ui.is_busy();
+        let notice = self.pairing_ui.notice().map(str::to_owned);
+
+        let title_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Connect browser extension"),
+            )
+            .when(!busy, |row| {
+                row.child(action_button("×", "pair-close", cx, |this, cx| {
+                    this.deny_pairing(cx);
+                }))
+            });
+
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(540.0))
+            .p_6()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(0x3a_3a3a))
+            .bg(rgb(0x22_2222))
+            .child(title_row)
+            .child(div().text_base().text_color(rgb(0xee_eeee)).child(format!(
+                "{} wants to connect to lestuds.",
+                prompt.client_name
+            )))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x9a_9a9a))
+                    .child("Only allow this if you started the pairing from that extension."),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(0x15_1515))
+                    .text_sm()
+                    .text_color(rgb(0xf0_d080))
+                    .child(prompt.origin.clone()),
+            );
+
+        if let Some(notice) = notice {
+            card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(notice));
+        }
+
+        let actions = if busy {
+            div()
+                .text_sm()
+                .text_color(rgb(0x9a_9a9a))
+                .child("Waiting for lestuds…")
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(action_button("Deny", "pair-deny", cx, |this, cx| {
+                    this.deny_pairing(cx);
+                }))
+                .child(action_button("Allow", "pair-allow", cx, |this, cx| {
+                    this.allow_pairing_async(cx);
+                }))
+        };
+        card = card.child(actions);
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x0000_00cc))
+                .occlude()
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     // The header is one declarative bar; splitting it would scatter the control
@@ -727,6 +1146,14 @@ impl Shell {
                 cx,
                 |this, cx| {
                     this.exit_reader_async(View::Inbox, cx);
+                },
+            ))
+            .child(nav_button(
+                "⚙ Settings",
+                view == View::Settings,
+                cx,
+                |this, cx| {
+                    this.open_settings(cx);
                 },
             ))
             .child(
@@ -787,6 +1214,17 @@ impl Shell {
         }
 
         let mut column = div().flex().flex_col().child(bar);
+        if let Some(status) = &self.api_unavailable {
+            column = column.child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(0x3a_321a))
+                    .text_color(rgb(0xf0_d080))
+                    .text_sm()
+                    .child(status.clone()),
+            );
+        }
         if let Some(error) = error {
             column = column.child(
                 div()
@@ -835,18 +1273,25 @@ impl Render for Shell {
             View::Bench => bench::render(self, cx),
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
+            View::Settings => settings_view::render(self, cx),
         };
-        div()
+        let modal = self.pairing_modal(cx);
+        let mut root = div()
             .id("shell")
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(0x15_1515))
             .text_color(rgb(0xe6_e6e6))
             .child(self.header(cx))
-            .child(body)
+            .child(body);
+        if let Some(modal) = modal {
+            root = root.child(modal);
+        }
+        root
     }
 }
 

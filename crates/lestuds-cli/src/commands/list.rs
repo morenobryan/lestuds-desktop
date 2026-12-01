@@ -1,11 +1,13 @@
 //! The `list` subcommand: show items, newest first.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context;
 use lestuds_core::{ItemState, Section, SectionId};
 use lestuds_store::{ItemFilter, Store};
 
+use crate::api_client::{ApiClient, CliTransport, ItemQuery};
 use crate::commands::id_prefix;
 use crate::paths;
 
@@ -64,7 +66,50 @@ impl StateArg {
 /// while opening, migrating or listing.
 pub fn run(args: &ListArgs) -> anyhow::Result<ExitCode> {
     let home = paths::resolve_home()?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    match CliTransport::select(&home)? {
+        CliTransport::Http(client) => run_http(&client, args),
+        CliTransport::Direct => run_direct(&home, args),
+    }
+}
+
+/// List through the running API, resolving section names with its sections.
+fn run_http(client: &ApiClient, args: &ListArgs) -> anyhow::Result<ExitCode> {
+    let sections = client.sections().context("list sections")?;
+    let section_id = match &args.section {
+        Some(name) => Some(
+            resolve_section(&sections, name)
+                .ok_or_else(|| anyhow::anyhow!("unknown section: {name}"))?,
+        ),
+        None => None,
+    };
+
+    let items = client
+        .items(ItemQuery {
+            state: args.state.map(StateArg::to_state),
+            section: section_id,
+            limit: args.limit,
+        })
+        .context("list items")?;
+
+    for item in &items {
+        println!(
+            "{}",
+            format_row(
+                &id_prefix(&item.id),
+                state_name(item.state),
+                section_name(&sections, item.section_id).unwrap_or("—"),
+                item.est_minutes,
+                &item.title,
+            )
+        );
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The original direct-SQLite listing, unchanged for fallback.
+fn run_direct(home: &Path, args: &ListArgs) -> anyhow::Result<ExitCode> {
+    let mut store = Store::open(&paths::database_path(home)).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let sections = store.list_sections().context("list sections")?;

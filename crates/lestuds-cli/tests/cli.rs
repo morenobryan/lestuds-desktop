@@ -104,6 +104,15 @@ fn open_store(home: &Path) -> Store {
 }
 
 #[test]
+fn add_help_describes_no_fetch_as_queuing_without_waiting() {
+    lestuds()
+        .args(["add", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("without waiting for extraction"));
+}
+
+#[test]
 fn add_prints_the_new_item_id() {
     let (url, server, handle) = start_article_server();
     let dir = home_dir();
@@ -196,6 +205,129 @@ fn add_with_section_queues_directly() {
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].state, ItemState::Queued);
     assert_eq!(page.items[0].section_id, Some(sections[0].id));
+}
+
+#[test]
+fn direct_add_section_remembers_the_lane_and_auto_files_later_captures() {
+    let (url, server, handle) = start_article_server();
+    let dir = home_dir();
+    let mut config = lestuds_store::Config::load(dir.path()).expect("config");
+    config.auto_file_captures = true;
+    config.save(dir.path()).expect("save auto-file");
+
+    lestuds()
+        .args(["add", "--section", "  AI  ", &format!("{url}/explicit")])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+    lestuds()
+        .args(["add", &format!("{url}/auto")])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+    stop_server(&server, handle);
+
+    let store = open_store(dir.path());
+    let sections = store.list_sections().expect("sections");
+    assert_eq!(sections.len(), 1, "only one lane should exist");
+    assert_eq!(sections[0].name, "AI", "the display name is trimmed");
+    assert_eq!(
+        lestuds_store::Config::load(dir.path())
+            .expect("config")
+            .default_section_id,
+        Some(sections[0].id)
+    );
+
+    let items = store
+        .list_items(&ItemFilter::default())
+        .expect("items")
+        .items;
+    let explicit = items
+        .iter()
+        .find(|item| item.url.as_deref() == Some(&format!("{url}/explicit")))
+        .expect("explicit capture");
+    let auto = items
+        .iter()
+        .find(|item| item.url.as_deref() == Some(&format!("{url}/auto")))
+        .expect("auto capture");
+    assert_eq!(explicit.section_id, Some(sections[0].id));
+    assert_eq!(auto.section_id, Some(sections[0].id));
+    assert_eq!(auto.state, ItemState::Queued);
+}
+
+#[test]
+fn a_duplicate_direct_add_does_not_create_the_named_section() {
+    let dir = home_dir();
+    let url = "http://127.0.0.1:1/duplicate";
+    lestuds()
+        .args(["add", "--no-fetch", url])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success();
+
+    lestuds()
+        .args(["add", "--no-fetch", "--section", "Ghost", url])
+        .env("LESTUDS_HOME", dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already saved:"));
+
+    let store = open_store(dir.path());
+    assert!(
+        store.list_sections().expect("sections").is_empty(),
+        "a duplicate must not leave an empty section"
+    );
+    let items = store
+        .list_items(&ItemFilter::default())
+        .expect("items")
+        .items;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].state, ItemState::Inbox);
+}
+
+#[test]
+fn direct_triage_remembers_the_lane_for_a_later_auto_file_add() {
+    let home = home_dir();
+    let mut config = lestuds_store::Config::load(home.path()).expect("config");
+    config.auto_file_captures = true;
+    config.save(home.path()).expect("save auto-file");
+
+    lestuds()
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/inbox"])
+        .env("LESTUDS_HOME", home.path())
+        .assert()
+        .success();
+    let store = open_store(home.path());
+    let id = store
+        .list_items(&ItemFilter::default())
+        .expect("items")
+        .items
+        .remove(0)
+        .id;
+    lestuds()
+        .args(["triage", &id.to_string(), "--section", "  Later  "])
+        .env("LESTUDS_HOME", home.path())
+        .assert()
+        .success();
+
+    lestuds()
+        .args(["add", "--no-fetch", "http://127.0.0.1:1/later"])
+        .env("LESTUDS_HOME", home.path())
+        .assert()
+        .success();
+
+    let store = open_store(home.path());
+    let sections = store.list_sections().expect("sections");
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].name, "Later");
+    let later = store
+        .list_items(&ItemFilter::default())
+        .expect("items")
+        .items
+        .into_iter()
+        .find(|item| item.url.as_deref() == Some("http://127.0.0.1:1/later"))
+        .expect("later capture");
+    assert_eq!(later.section_id, Some(sections[0].id));
 }
 
 #[test]

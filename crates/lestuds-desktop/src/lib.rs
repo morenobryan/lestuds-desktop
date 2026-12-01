@@ -2,15 +2,24 @@
 
 pub mod background;
 pub mod controller;
+pub mod pairing_ui;
 pub mod reader_document;
+pub mod server;
 mod service;
+pub mod settings;
 
 pub use controller::{
-    Controller, KeyAction, KeyModifiers, ProgressWrite, Refresh, View, MAX_EXTRACTION_JOBS,
-    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
+    View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
+pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};
 pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,
     ReaderSnapshot,
+};
+pub use settings::{
+    offline_settings_warning, port_note, port_saved_notice, remove_origin_help,
+    remove_origin_success_notice, rotate_confirmation, rotate_success_notice, PortKeyAction,
+    PortNote, SettingsAction, SettingsError, SettingsService, SettingsState, SettingsUi,
 };

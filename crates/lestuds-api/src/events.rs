@@ -1,0 +1,66 @@
+//! In-process change notifications for the desktop app.
+//!
+//! The API broadcasts an event after a successful mutation: capture, triage, complete,
+//! snooze, progress, item metadata update (`MetadataUpdated`) or section creation. The
+//! extraction loop also emits `Extracted` after a pass that processed work. The app
+//! subscribes and refreshes the current view without polling.
+
+use lestuds_core::{ItemId, SectionId};
+
+/// What changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// A capture created or returned an item.
+    Captured,
+    /// An item was filed into a section.
+    Triaged,
+    /// An item was marked done.
+    Completed,
+    /// Reading progress was written.
+    Progressed,
+    /// An item was snoozed.
+    Snoozed,
+    /// A section was created.
+    SectionCreated,
+    /// Item metadata was edited.
+    MetadataUpdated,
+    /// The extraction worker completed a pass that processed work.
+    Extracted,
+}
+
+/// A successful mutation worth refreshing for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeEvent {
+    /// The kind of mutation.
+    pub kind: ChangeKind,
+    /// The item affected, when the mutation concerns one.
+    pub item_id: Option<ItemId>,
+    /// The section affected, when the mutation concerns one.
+    pub section_id: Option<SectionId>,
+}
+
+impl ChangeEvent {
+    /// An event with no target yet.
+    #[must_use]
+    pub const fn new(kind: ChangeKind) -> Self {
+        Self {
+            kind,
+            item_id: None,
+            section_id: None,
+        }
+    }
+
+    /// Attach the affected item.
+    #[must_use]
+    pub const fn for_item(mut self, item_id: ItemId) -> Self {
+        self.item_id = Some(item_id);
+        self
+    }
+
+    /// Attach the affected section.
+    #[must_use]
+    pub const fn for_section(mut self, section_id: SectionId) -> Self {
+        self.section_id = Some(section_id);
+        self
+    }
+}

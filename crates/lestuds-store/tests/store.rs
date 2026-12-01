@@ -302,6 +302,57 @@ mod sections {
         assert_eq!(added.kind, SectionKind::Evergreen);
         assert!(!added.is_focus);
     }
+
+    #[test]
+    fn insert_section_with_kind_appends_and_is_lookupable() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section(&section("Zero", 0, false))
+            .expect("zero");
+
+        let created = store
+            .insert_section_with_kind("  News  ", SectionKind::FastMoving, &UuidGen)
+            .expect("create");
+
+        assert_eq!(created.name, "News");
+        assert_eq!(created.kind, SectionKind::FastMoving);
+        assert_eq!(created.position, 1);
+        assert!(!created.is_focus);
+        assert_eq!(store.get_section(created.id).expect("get"), Some(created));
+    }
+
+    #[test]
+    fn insert_section_with_kind_rejects_duplicate_names() {
+        let (_dir, store) = migrated_store();
+        store
+            .insert_section_with_kind("AI", SectionKind::Evergreen, &UuidGen)
+            .expect("first");
+
+        let duplicate = store
+            .insert_section_with_kind(" ai ", SectionKind::FastMoving, &UuidGen)
+            .expect_err("duplicate");
+        assert!(matches!(duplicate, StoreError::DuplicateSection));
+        assert_eq!(store.list_sections().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn get_section_hides_archived_sections() {
+        let (_dir, store) = migrated_store();
+        let archived = store
+            .insert_section_with_kind("Old", SectionKind::Evergreen, &UuidGen)
+            .expect("create");
+        store
+            .with_reader(|conn| {
+                conn.execute(
+                    "UPDATE sections SET archived_at = '2024-01-01T00:00:00.000000000Z' \
+                     WHERE id = ?1",
+                    [archived.id.to_string()],
+                )
+            })
+            .expect("archive");
+
+        assert_eq!(store.get_section(archived.id).expect("get"), None);
+    }
 }
 
 mod content {

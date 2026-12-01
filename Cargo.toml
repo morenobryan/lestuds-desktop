@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/lestuds-api",
     "crates/lestuds-cli",
     "crates/lestuds-core",
     "crates/lestuds-desktop",

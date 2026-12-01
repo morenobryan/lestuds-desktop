@@ -14,7 +14,8 @@ background, triage it from the inbox, pick it on the moment-aware bench, read it
 offline, save progress and finish it. Section focus controls, full lane
 management and reordering, batch triage, the search palette, richer reader
 settings, and the book/video/paper/project desktop interfaces belong to M2's
-second slice. The API, extension and AI commands remain out of scope.
+second slice. M3 adds the local API and the Chrome extension; AI commands remain
+out of scope.
 
 
 ## Build and install
@@ -81,11 +82,107 @@ The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
 
 
+## Chrome extension (M3)
+
+The extension saves the page you are looking at into the same local library. It
+uses only the loopback API, never syncs over the network, and never extracts or
+stores article text; it sends the canonical URL, title, byline/site and a video
+duration when the page provides one.
+
+Install it unpacked:
+
+1. Open `chrome://extensions`, enable **Developer mode**, choose **Load
+   unpacked**, and select the repository's `extension/` directory.
+2. Pin **lestuds** to the toolbar.
+
+Pair and save:
+
+1. Start the desktop app (`cargo run --locked -p lestuds-desktop`) so its local
+   API and approval prompt are running. Pairing is only available while the app
+   is open; headless `lestuds serve` serves existing clients but cannot approve a
+   new one.
+2. Click the lestuds toolbar button, leave the port at `8765` unless you changed
+   it in the app's Settings, and choose **Connect**.
+3. Approve the exact `chrome-extension://…` origin in the app prompt.
+4. On a page, use **Save page**, pick a section in the dropdown to file
+   directly, or press `Cmd+Shift+L` on macOS (`Ctrl+Shift+L` elsewhere) without
+   opening the popup. Right-click a link and choose **Save link to lestuds** to
+   save the link target.
+5. A duplicate keeps the existing item and shows its id; lestuds has no deep link
+   yet, so use that id to find the item in the app. The shortcut reports
+   success/failure with the toolbar badge.
+
+The port note: the API always binds `127.0.0.1` (never a LAN interface). The
+manifest grants host access to `http://127.0.0.1/*` and `http://localhost/*` so a
+non-default port still works; the paired `api_url` stores the actual port. If the
+port changes, pair again.
+
+Rotating or revoking access: **Settings → Connection** can rotate the token or
+remove a paired origin. While the app is serving the API, rotation takes effect on
+the next request, so every client, including the extension, immediately gets
+`403` with the old token and must be given the new one (re-pair from the
+extension; the CLI reads the token file). Removing the Chrome origin likewise
+revokes it for the running app.
+
+When the app is **not** serving, Rotate and Remove origin are process-only edits:
+they update `config.json` (and this process's in-memory copy), but a separate
+`lestuds serve` keeps its own live token and origin list until it restarts. M3
+has no OS lockfile and assumes one process writes `config.json`; see
+**Single-process configuration** below. The extension stores the token and
+`api_url` only in `chrome.storage.local`; a rejected token clears them and the
+popup shows **Re-pair**.
+
+### Headless server
+
+`lestuds serve` runs the same loopback API and extraction worker without the
+window:
+
+```console
+$ lestuds serve
+lestuds serve listening on http://127.0.0.1:8765 (token in the data directory)
+pairing is unavailable in serve mode; start the lestuds app to pair an extension
+```
+
+It serves clients that already have the token (the CLI and a previously paired
+extension) and extracts captures in the background. It cannot approve a new
+pairing request, so start the desktop app first if the extension is not paired
+yet. A second process on the same port fails with a clear bind error; it never
+attaches to the first server. Stop it with `Ctrl-C` (SIGINT) or SIGTERM.
+
+`--port` is a one-shot bind override, but CLI commands choose the API from
+`config.json`. `lestuds serve --port N` therefore persists the effective port (and
+prints a note), so later `add`/`list`/`search`/`triage` calls reach the listener.
+
+### Single-process configuration
+
+M3 has **one writer** for `config.json` and the token file: no OS lockfile is
+taken. Run either the desktop app or `lestuds serve`, not both as independent
+config editors. The CLI prefers HTTP and only writes the config directly when no
+API answers; when a server is reachable, it uses the server's settings. If the app
+is not serving, rotating the token or removing an origin updates the file but a
+separate `lestuds serve` keeps its old live token/origins until restarted. The
+settings screen states this whenever the app is not serving.
+
+### M3 limits
+
+- The API is loopback-only plain HTTP on one machine. There is no HTTPS, OAuth,
+  per-client token, phone reader, sync or remote access in M3.
+- Pairing lives only while the desktop app is running: requests are in memory,
+  expire after 120 seconds, and are rate-limited per extension origin. `serve`
+  answers `503 pairing_unavailable`.
+- The extension is Chrome MV3 only, saves metadata rather than article text,
+  and stores its token in `chrome.storage.local` (never sync).
+- Duplicates keep one row; there is no deep link yet, so the extension shows the
+  existing item id instead of opening it.
+- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are not part
+  of M3 and are not stubbed.
+
+
 ## Command surface
 
 | Command | What it does |
 |---|---|
-| `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL and drain up to four due extraction jobs unless `--no-fetch` is set. Prints `added <id>` and that item's outcome: `pending`, `retry scheduled`, `ok`, `manual`, or `failed`. A duplicate prints the existing ID and still drains due work unless `--no-fetch` is set. |
+| `lestuds add <url> [--title T] [--medium M] [--est N] [--section S] [--no-fetch]` | Capture a URL. Direct mode drains up to four due extraction jobs; HTTP mode polls the running worker for up to 15 s. `--no-fetch` queues the capture without waiting for extraction, but the job may still run later in either mode. Prints `added <id>` and the item's outcome: `pending`, `retry scheduled`, `ok`, `manual`, or `failed`. A duplicate prints the existing ID and, unless `--no-fetch`, re-arms and drains/polls its extraction. |
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
@@ -117,12 +214,38 @@ holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
 ## Quality gate
 
 The milestone bar is `just gate`, which runs formatting, clippy, the full test
-suite, `cargo deny`, the end-to-end acceptance test, core coverage (≥ 90% lines
-for `lestuds-core`), and `cargo machete`:
+suite, `cargo deny`, the Chrome extension units (`just extension-test`), the
+M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), core
+coverage (≥ 90% lines for `lestuds-core`), and `cargo machete`:
 
 ```console
 $ just gate
 ```
 
+`just capture-e2e` starts the real `lestuds serve` binary against a temporary
+home and a loopback fixture page, then proves capture, immediate-pending
+response, worker extraction, CLI `list`/`search`/`triage` over HTTP, content
+reads, duplicate handling (one row, forced re-arm of a dead job), token rotation
+and the direct-SQLite fallback after shutdown. The CLI phase runs from a second
+home whose config/token point at the server and which holds a local decoy row;
+the decoy never appears, proving the commands used HTTP rather than the local
+database. It also drives the desktop-mode API: the test approves pairing through
+the same `PairingManager` the app's native prompt calls, polls the delivered
+token twice, captures as the extension does (`Origin: chrome-extension://…` plus
+the bearer token), asserts non-empty section and `section_id` save shapes, checks
+the CORS grant on success and error responses, rejects web-origin GET/POST and
+pair requests, preflights the authorization headers, and checks that live
+rotation makes the old token `403` and the new token `200`.
+
+The extension half of `capture-e2e` is a server-side copy of the `api.js` and
+`capture.js` request shapes, not an execution of those JavaScript modules; the
+extension's Node units cover the real module. To exercise the native approval
+prompt and toolbar manually: run
+`LESTUDS_HOME="$(mktemp -d)" cargo run --locked -p lestuds-desktop`, load the
+unpacked extension, click **Connect**, confirm the prompt shows the exact
+`chrome-extension://…` origin, and click **Allow**. The automated acceptance
+test simulates that Allow call through `PairingManager`; the native toolbar and
+popup click remain manual.
+
 `just check` runs the shorter, per-change gate (formatting, clippy, tests,
-deny) without coverage or the acceptance test.
+deny) without coverage or the acceptance tests.

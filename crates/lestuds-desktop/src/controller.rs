@@ -10,15 +10,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
+use lestuds_api::ExtractionGate;
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
-use lestuds_store::InsertOutcome;
+use lestuds_store::{InsertOutcome, Store};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
+use crate::server::ChangeInbox;
 use crate::service::{
     BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
 };
+use crate::settings::SettingsService;
 
 /// Maximum number of due extraction jobs one bounded worker pass may claim.
 pub const MAX_EXTRACTION_JOBS: usize = 4;
@@ -38,6 +41,30 @@ pub enum View {
     Inbox,
     /// One article in the offline reader.
     Reader,
+    /// Connection, token and capture settings.
+    Settings,
+}
+
+/// A ticket identifying one action attempt.
+///
+/// An action snapshot is accepted only while both its monotonic action ticket
+/// and the moment/filter generation it started under are current. Starting a
+/// newer action retires an older one even when the filters did not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionTicket {
+    action: u64,
+    filter: u64,
+}
+
+/// A ticket capturing the state at the start of an extraction pass.
+///
+/// Extraction is background work: it must not retire user actions, but a snapshot
+/// from before a filter change or an action commit must not be applied later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractionTicket {
+    pass: u64,
+    filter: u64,
+    actions_committed: u64,
 }
 
 /// Modifier state for one key press.
@@ -141,6 +168,8 @@ impl ReaderState {
 pub struct Controller {
     home: PathBuf,
     service: DesktopService,
+    extraction_gate: ExtractionGate,
+    settings: Option<SettingsService>,
     moment: Moment,
     bench: BenchSnapshot,
     inbox: Vec<Item>,
@@ -160,6 +189,10 @@ pub struct Controller {
     notice: Option<String>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
+    filter_generation: u64,
+    action_generation: u64,
+    action_commit_generation: u64,
+    extraction_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
 }
 
@@ -176,6 +209,8 @@ impl Controller {
         let mut controller = Self {
             home: home.to_path_buf(),
             service,
+            extraction_gate: ExtractionGate::default(),
+            settings: None,
             moment: Moment {
                 minutes: Some(15),
                 place: Place::Desk,
@@ -199,6 +234,10 @@ impl Controller {
             notice: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
+            filter_generation: 0,
+            action_generation: 0,
+            action_commit_generation: 0,
+            extraction_generation: 0,
             retired_progress: None,
         };
         controller.refresh(now)?;
@@ -218,22 +257,32 @@ impl Controller {
         background::collect(service, moment, now)
     }
 
-    /// Run one bounded extraction pass with the real fetcher and clock.
-    ///
-    /// # Errors
-    ///
-    /// Returns a worker or storage error if the pass cannot run.
-    pub fn extract_with(
-        service: &DesktopService,
-        max_jobs: usize,
-    ) -> Result<WorkerReport, DesktopError> {
-        background::extract_worker(service, max_jobs)
-    }
-
     /// The home directory this session uses.
     #[must_use]
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// The shared store handle, for hosting the API over the same database.
+    #[must_use]
+    pub fn store(&self) -> Arc<Store> {
+        Arc::clone(self.service.store())
+    }
+
+    /// The process-wide extraction gate shared with the server loop.
+    #[must_use]
+    pub fn extraction_gate(&self) -> ExtractionGate {
+        Arc::clone(&self.extraction_gate)
+    }
+
+    /// Adopt the gate owned by the hosted API and its worker loop.
+    pub fn set_extraction_gate(&mut self, gate: ExtractionGate) {
+        self.extraction_gate = gate;
+    }
+
+    /// Adopt the settings service so triage can remember the last-used lane.
+    pub fn set_settings(&mut self, settings: Option<SettingsService>) {
+        self.settings = settings;
     }
 
     /// The current moment filters.
@@ -291,6 +340,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
+            View::Settings => None,
         }
     }
 
@@ -381,34 +431,87 @@ impl Controller {
         self.error = Some(error.to_string());
     }
 
-    /// Report an error only if its snapshot generation is still current.
-    pub fn report_error_generation(&mut self, generation: u64, error: &DesktopError) -> bool {
-        if generation != self.refresh_generation {
+    /// Record a background (non-extraction) failure without touching extraction state.
+    ///
+    /// A failed refresh or read must not clear a concurrently running extraction
+    /// indicator; only the extraction ticket owner may do that.
+    pub fn report_background_error(&mut self, error: &DesktopError) {
+        self.report_error(error);
+    }
+
+    /// Report an action error only if its action ticket and filter are current.
+    pub fn report_error_generation(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
+        if !self.action_is_current(ticket) {
             return false;
         }
         self.report_error(error);
         true
     }
 
-    /// The newest refresh generation.
+    /// The newest background-refresh generation.
     #[must_use]
     pub const fn refresh_generation(&self) -> u64 {
         self.refresh_generation
     }
 
-    /// Begin a refresh and return its generation.
+    /// Begin a background refresh and return its generation.
     ///
-    /// Only the newest generation may replace the displayed snapshot.
+    /// Only the newest background refresh may replace the displayed snapshot.
+    /// Actions deliberately do not use this counter, so an event-driven refresh
+    /// cannot invalidate an action that started before it.
     pub const fn begin_refresh(&mut self) -> u64 {
         self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.refresh_generation
     }
 
-    /// Apply a refresh only if no newer refresh has started.
+    /// Apply a background refresh only if no newer refresh has started.
     pub fn apply_refresh_generation(&mut self, generation: u64, refresh: Refresh) -> bool {
         if generation != self.refresh_generation {
             return false;
         }
+        self.apply_refresh(refresh);
+        true
+    }
+
+    /// Start an action and return its ticket.
+    ///
+    /// A newer action retires every older one even when the filters did not
+    /// change. Event-driven refreshes never invalidate an action.
+    #[must_use]
+    pub const fn begin_action(&mut self) -> ActionTicket {
+        self.action_generation = self.action_generation.wrapping_add(1);
+        ActionTicket {
+            action: self.action_generation,
+            filter: self.filter_generation,
+        }
+    }
+
+    /// Drain forwarded change events and begin a refresh when one is due.
+    pub fn consume_change_refresh(&mut self, inbox: &ChangeInbox) -> bool {
+        if !inbox.take_pending() {
+            return false;
+        }
+        self.begin_refresh();
+        true
+    }
+
+    /// Whether `ticket` is the newest action under the current filters.
+    const fn action_is_current(&self, ticket: ActionTicket) -> bool {
+        ticket.action == self.action_generation && ticket.filter == self.filter_generation
+    }
+
+    /// Apply an action snapshot if its ticket and moment/filter are current.
+    ///
+    /// An accepted action always wins over background refreshes that started
+    /// before it commits: raising `refresh_generation` makes their late snapshots
+    /// stale. Refreshes that begin after the action commits are unaffected and
+    /// read the post-action database, so they may apply normally.
+    fn apply_action_refresh(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        self.action_commit_generation = self.action_commit_generation.wrapping_add(1);
+        self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.apply_refresh(refresh);
         true
     }
@@ -472,14 +575,15 @@ impl Controller {
         url: &str,
         now: OffsetDateTime,
     ) -> Result<InsertOutcome, DesktopError> {
+        let ticket = self.begin_action();
         let result = background::capture(&self.service, url, &self.moment, now);
         match result {
             Ok((outcome, refresh)) => {
-                self.apply_capture(outcome, refresh);
+                self.apply_capture_commit(ticket, outcome, refresh);
                 Ok(outcome)
             }
             Err(error) => {
-                self.fail_capture(&error);
+                self.fail_capture(ticket, &error);
                 Err(error)
             }
         }
@@ -510,77 +614,100 @@ impl Controller {
 
     /// Apply a capture performed by a background task.
     pub fn apply_capture(&mut self, outcome: InsertOutcome, refresh: Refresh) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_capture_commit(generation, outcome, refresh);
     }
 
-    /// Apply a capture only if its snapshot generation is still current.
+    /// Apply a capture only if its ticket and moment/filter are still current.
     pub fn apply_capture_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         outcome: InsertOutcome,
         refresh: Refresh,
     ) -> bool {
-        let current = self.apply_refresh_generation(generation, refresh);
+        let current = self.apply_action_refresh(ticket, refresh);
         self.capture_in_flight = false;
+        if !current {
+            return false;
+        }
         self.url_input.clear();
         self.url_editing = false;
         self.notice = Some(match outcome {
             InsertOutcome::Created => "Saved".to_owned(),
             InsertOutcome::Duplicate(_) => "Already saved".to_owned(),
         });
-        if current {
-            self.error = None;
-        }
-        current
+        self.error = None;
+        true
     }
 
     /// Record a failed capture and recompute extraction flags.
-    pub fn fail_capture(&mut self, error: &DesktopError) {
+    ///
+    /// The in-flight guard is always released, but a retired capture failure
+    /// leaves the newest action's error and notice untouched.
+    pub fn fail_capture(&mut self, ticket: ActionTicket, error: &DesktopError) {
         self.capture_in_flight = false;
-        self.notice = None;
         self.update_extraction_flags();
-        self.report_error(error);
+        if self.action_is_current(ticket) {
+            self.notice = None;
+            self.report_error(error);
+        } else if matches!(
+            self.notice.as_deref(),
+            Some("capturing…" | "capture in progress…")
+        ) {
+            // Clear this capture's own phase hints, but leave any newer banner.
+            self.notice = None;
+        }
     }
 
-    /// Apply an extraction pass made after a successful capture.
+    /// Start an extraction pass and capture the state its snapshot must match.
     ///
-    /// A present refresh snapshot is applied even when the worker failed, so the
-    /// item's failed/pending extraction state stays visible. A refresh failure is
-    /// reported and is never overwritten by a successful worker result in the same
-    /// call. Dead jobs show an extraction-failed banner; retries show retrying.
-    pub fn apply_extraction(
-        &mut self,
-        report: &Result<WorkerReport, DesktopError>,
-        refresh: Result<Refresh, DesktopError>,
-    ) {
-        let generation = self.refresh_generation;
-        self.apply_extraction_commit(generation, report, refresh);
+    /// The monotonic pass generation means a newer pass retires an older one even
+    /// when the older pass finishes later.
+    pub const fn begin_extraction(&mut self) -> ExtractionTicket {
+        self.extraction_generation = self.extraction_generation.wrapping_add(1);
+        self.begin_extraction_pass();
+        ExtractionTicket {
+            pass: self.extraction_generation,
+            filter: self.filter_generation,
+            actions_committed: self.action_commit_generation,
+        }
     }
 
-    /// Apply an extraction result only if its snapshot generation is current.
+    /// Apply an extraction result if its pass, filter and action generation match.
     ///
-    /// Notices always describe the pass that just finished. Snapshot changes and
-    /// errors are discarded when a newer filter/refresh has started.
-    pub fn apply_extraction_commit(
+    /// The apply token is minted *after* the snapshot was collected, so a fresher
+    /// extraction snapshot wins over an event refresh that began mid-pass. A
+    /// filter change, a committed user action, or a newer extraction pass retires
+    /// this result. The notice and running indicator are written only by the
+    /// current pass, so a retired pass cannot overwrite a newer banner.
+    pub fn apply_extraction_result(
         &mut self,
-        generation: u64,
+        ticket: ExtractionTicket,
         report: &Result<WorkerReport, DesktopError>,
         refresh: Result<Refresh, DesktopError>,
     ) -> bool {
+        // The newest pass by number owns the running indicator even when a filter
+        // change or a committed action retired its snapshot. An older pass must
+        // leave a newer pass's indicator alone.
+        if ticket.pass != self.extraction_generation {
+            return false;
+        }
         self.extraction_running = false;
-        let current = generation == self.refresh_generation;
+        if !self.extraction_is_current(ticket) {
+            return false;
+        }
+
         let refresh_failed = match refresh {
             Ok(refresh) => {
-                if current {
-                    self.apply_refresh(refresh);
-                }
+                // Only a successful snapshot retires earlier event refreshes.
+                self.begin_refresh();
+                self.apply_refresh(refresh);
                 false
             }
             Err(error) => {
-                if current {
-                    self.report_error(&error);
-                }
+                // A refresh failure is reported without bumping the generation:
+                // a good event snapshot collected after it must still apply.
+                self.report_error(&error);
                 true
             }
         };
@@ -594,17 +721,40 @@ impl Controller {
                 } else {
                     self.notice = None;
                 }
-                if current && !refresh_failed {
+                if !refresh_failed {
                     self.error = None;
                 }
             }
             Err(error) => {
-                if current && !refresh_failed {
+                if !refresh_failed {
                     self.report_error(error);
                 }
             }
         }
-        current
+        true
+    }
+
+    /// Report an extraction setup failure if its pass is still valid.
+    pub fn report_extraction_error(
+        &mut self,
+        ticket: ExtractionTicket,
+        error: &DesktopError,
+    ) -> bool {
+        if ticket.pass != self.extraction_generation {
+            return false;
+        }
+        self.extraction_running = false;
+        if !self.extraction_is_current(ticket) {
+            return false;
+        }
+        self.report_error(error);
+        true
+    }
+
+    const fn extraction_is_current(&self, ticket: ExtractionTicket) -> bool {
+        ticket.pass == self.extraction_generation
+            && ticket.filter == self.filter_generation
+            && ticket.actions_committed == self.action_commit_generation
     }
 
     /// Run one bounded extraction pass and refresh the session.
@@ -613,10 +763,15 @@ impl Controller {
     ///
     /// Returns a worker, storage or refresh error.
     pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
-        self.begin_extraction_pass();
-        let (report, refresh) =
-            background::extract_and_refresh(&self.service, &self.moment, now, MAX_EXTRACTION_JOBS);
-        self.apply_extraction(&report, refresh);
+        let ticket = self.begin_extraction();
+        let (report, refresh) = background::extract_and_refresh_gated(
+            &self.service,
+            &self.moment,
+            now,
+            MAX_EXTRACTION_JOBS,
+            &self.extraction_gate,
+        );
+        self.apply_extraction_result(ticket, &report, refresh);
         report
     }
 
@@ -638,8 +793,13 @@ impl Controller {
         let result = background::triage(&self.service, id, section, estimate, &self.moment, now);
         self.finish_item_action(id);
         match result {
-            Ok(refresh) => {
+            Ok((section, refresh)) => {
                 self.apply_triage(refresh, id);
+                if let Some(settings) = &self.settings {
+                    // Synchronous controller path only; the native shell uses the
+                    // async helper on its background executor instead.
+                    let _ = settings.remember_default_section_blocking(section.id);
+                }
                 Ok(())
             }
             Err(error) => {
@@ -651,19 +811,19 @@ impl Controller {
 
     /// Apply a triage performed by a background task.
     pub fn apply_triage(&mut self, refresh: Refresh, removed: ItemId) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_triage_commit(generation, refresh, removed);
     }
 
-    /// Apply a triage only if its snapshot generation is still current.
+    /// Apply a triage only if its ticket and moment/filter are still current.
     pub fn apply_triage_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         removed: ItemId,
     ) -> bool {
         let old_index = self.inbox_index(removed);
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_inbox_successor(old_index);
@@ -672,18 +832,27 @@ impl Controller {
     }
 
     /// Change the available-minutes filter without touching the database.
-    pub const fn set_minutes(&mut self, minutes: Option<u32>) {
-        self.moment.minutes = minutes;
+    pub fn set_minutes(&mut self, minutes: Option<u32>) {
+        if self.moment.minutes != minutes {
+            self.moment.minutes = minutes;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Change the place filter without touching the database.
-    pub const fn set_place(&mut self, place: Place) {
-        self.moment.place = place;
+    pub fn set_place(&mut self, place: Place) {
+        if self.moment.place != place {
+            self.moment.place = place;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Change the section filter without touching the database.
-    pub const fn set_section(&mut self, section: Option<SectionId>) {
-        self.moment.section = section;
+    pub fn set_section(&mut self, section: Option<SectionId>) {
+        if self.moment.section != section {
+            self.moment.section = section;
+            self.filter_generation = self.filter_generation.wrapping_add(1);
+        }
     }
 
     /// Cycle the section filter through `all` and each known section.
@@ -755,18 +924,18 @@ impl Controller {
 
     /// Apply an article opened by a background task.
     pub fn apply_open(&mut self, snapshot: ReaderSnapshot, refresh: Refresh) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_open_commit(generation, snapshot, refresh);
     }
 
-    /// Apply an open only if its snapshot generation is still current.
+    /// Apply an open only if its ticket and moment/filter are still current.
     pub fn apply_open_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         snapshot: ReaderSnapshot,
         refresh: Refresh,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.reader = Some(ReaderState::new(snapshot));
@@ -912,14 +1081,14 @@ impl Controller {
         }
     }
 
-    /// Apply a reader close snapshot only if its generation is current.
+    /// Apply a reader close snapshot only if its ticket and moment/filter are current.
     pub fn apply_close_reader_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         target: View,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.view = target;
@@ -1034,24 +1203,24 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox => Ok(()),
+            View::Inbox | View::Settings => Ok(()),
         }
     }
 
     /// Apply a completion performed by a background task.
     pub fn apply_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_complete_commit(generation, refresh, old_index);
     }
 
-    /// Apply a completion only if its snapshot generation is still current.
+    /// Apply a completion only if its ticket and moment/filter are still current.
     pub fn apply_complete_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);
@@ -1110,24 +1279,24 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox => Ok(()),
+            View::Inbox | View::Settings => Ok(()),
         }
     }
 
     /// Apply a snooze performed by a background task.
     pub fn apply_snooze(&mut self, refresh: Refresh, old_index: Option<usize>) {
-        let generation = self.refresh_generation;
+        let generation = self.begin_action();
         self.apply_snooze_commit(generation, refresh, old_index);
     }
 
-    /// Apply a snooze only if its snapshot generation is still current.
+    /// Apply a snooze only if its ticket and moment/filter are still current.
     pub fn apply_snooze_commit(
         &mut self,
-        generation: u64,
+        ticket: ActionTicket,
         refresh: Refresh,
         old_index: Option<usize>,
     ) -> bool {
-        if !self.apply_refresh_generation(generation, refresh) {
+        if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.select_bench_successor(old_index);
@@ -1195,6 +1364,12 @@ impl Controller {
         // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
         // and friends inert, and stops modified characters entering the URL.
         if modifiers.any() {
+            return KeyAction::None;
+        }
+        if self.view == View::Settings && !editing {
+            if normalized_key(key).eq_ignore_ascii_case("escape") {
+                self.set_view(View::Bench);
+            }
             return KeyAction::None;
         }
         if editing {
@@ -1344,7 +1519,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
-            View::Reader => Vec::new(),
+            View::Reader | View::Settings => Vec::new(),
         }
     }
 
@@ -1352,7 +1527,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
-            View::Reader => {}
+            View::Reader | View::Settings => {}
         }
     }
 
