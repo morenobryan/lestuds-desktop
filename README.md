@@ -192,16 +192,20 @@ suggestions or verdicts the command posted for that run. The database assumes
 one active host. The canonical host is the process that successfully binds the
 configured port: the desktop app, or `lestuds serve` when the bound port equals
 the port from `config.json` (including `--port <configured-port>`). A canonical
-start is exclusive: it marks every run left `running` as `failed` with the log
-`interrupted`, which aborts live command runs hosted by a secondary process. Do
-not run a secondary host while the canonical host starts.
+start is exclusive: it abandons live command runs hosted by a secondary process
+by marking their rows `failed` with the log `interrupted`. It does not terminate
+the child process, which keeps running. Do not run a secondary host while the
+canonical host starts.
 
 A secondary host (`lestuds serve --port <other-port>`) only reconciles runs older
 than the command timeout plus a 180 s safety margin, leaving a fresh run that the
 canonical host may still be executing. `--port 0` is always a secondary host: the
 bound ephemeral port cannot equal the configured port, so it cannot auto-recover
-fresh orphaned runs after a crash. A relative executable path such as `./script`
-is rejected; bare names and absolute paths are allowed.
+fresh orphaned runs after a crash. The same caveat applies if you hand-edit
+`config.port` to `0` for the desktop app: it binds an ephemeral port and is
+secondary. Use a concrete configured port when the desktop must be canonical.
+A relative executable path such as `./script` is rejected; bare names and
+absolute paths are allowed.
 
 ### Single-process configuration
 
