@@ -191,6 +191,7 @@ fn api_config(home: &Path, command_timeout: Duration) -> (ApiConfig, String) {
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout,
+        reconcile_all_runs: false,
     };
     (api, exposed)
 }
@@ -404,6 +405,26 @@ fn a_relative_command_path_is_rejected_at_trigger() {
     let (_home, handle, token) = start_api(COMMAND_TIMEOUT);
     let section = create_section(&handle, &token, "Reading");
     configure(&handle, section, &[string("./script")], &[]);
+
+    let (status, body) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "invalid_command");
+    assert_eq!(
+        get(&handle, &token, "/api/v1/runs").1,
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn an_empty_executable_is_rejected_at_trigger() {
+    let (_home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    configure(&handle, section, &[String::new()], &[]);
 
     let (status, body) = post_json(
         &handle,
@@ -696,7 +717,7 @@ fn commands_are_direct_argv_without_shell_metacharacter_expansion() {
 }
 
 #[test]
-fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
+fn secondary_start_preserves_fresh_runs_and_fails_stale_ones() {
     let home = tempfile::tempdir().expect("tempdir");
     let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
     store.migrate().expect("migrate");
@@ -732,6 +753,7 @@ fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
         mode: ApiMode::Desktop,
         pairing: None,
         command_timeout: COMMAND_TIMEOUT,
+        reconcile_all_runs: false,
     })
     .expect("start api");
 
@@ -763,6 +785,60 @@ fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
         &run_body("refresh", section.id),
     );
     assert_eq!(status, 202, "reconciled run no longer blocks: {next}");
+}
+
+#[test]
+fn primary_start_fails_a_fresh_running_run() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store.migrate().expect("migrate");
+    let section = store
+        .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
+        .expect("section");
+    let fresh = store
+        .create_run(RunKind::Refresh, section.id, SystemClock.now())
+        .expect("fresh running run");
+    let store = Arc::new(store);
+
+    let token = Token::load_or_create(home.path()).expect("token");
+    let exposed = token.expose().to_string();
+    let config = Config::load(home.path()).expect("config");
+    let (events, _receiver) = broadcast::channel(16);
+    let handle = start(ApiConfig {
+        home: home.path().to_path_buf(),
+        store: Arc::clone(&store),
+        port: 0,
+        token: Arc::new(RwLock::new(token)),
+        config: Arc::new(RwLock::new(config)),
+        config_lock: Arc::new(tokio::sync::Mutex::new(())),
+        events,
+        extraction_gate: lestuds_api::ExtractionGate::default(),
+        extraction_trigger: Arc::new(tokio::sync::Notify::new()),
+        mode: ApiMode::Desktop,
+        pairing: None,
+        command_timeout: COMMAND_TIMEOUT,
+        reconcile_all_runs: true,
+    })
+    .expect("start api");
+
+    let (status, run) = get(&handle, &exposed, &format!("/api/v1/runs/{}", fresh.id));
+    assert_eq!(status, 200);
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["log_excerpt"], "interrupted");
+
+    configure(
+        &handle,
+        section.id,
+        &[string("/bin/echo"), string("unblocked")],
+        &[],
+    );
+    let (status, next) = post_json(
+        &handle,
+        &exposed,
+        "/api/v1/runs",
+        &run_body("refresh", section.id),
+    );
+    assert_eq!(status, 202, "primary start unblocks a new trigger: {next}");
 }
 
 #[test]

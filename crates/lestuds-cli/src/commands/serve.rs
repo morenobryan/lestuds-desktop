@@ -29,6 +29,9 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
     let home = paths::resolve_home().context("resolve the data directory")?;
     let (config, token) = config::init(&home).context("initialize config and token")?;
     let port = args.port.unwrap_or(config.port);
+    // An explicit --port binds a secondary host; only the configured port is
+    // the canonical owner that may clear every orphaned running run.
+    let reconcile_all_runs = args.port.is_none();
     let mut persisted = config.clone();
 
     // Persist a concrete `--port` before the listener answers, so a CLI probe that
@@ -76,6 +79,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         mode: ApiMode::Headless,
         pairing: None,
         command_timeout: lestuds_api::COMMAND_TIMEOUT,
+        reconcile_all_runs,
     })
     .context("start the API")?;
 

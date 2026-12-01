@@ -565,6 +565,40 @@ fn fail_interrupted_runs_marks_only_stale_running_runs() {
 }
 
 #[test]
+fn fail_interrupted_runs_fails_closed_when_the_cutoff_overflows() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Reading");
+    let fresh = refresh_run(&store, section, ts(1_000));
+
+    let count = store
+        .fail_interrupted_runs(ts(1_000), time::Duration::MAX)
+        .expect("overflow cutoff");
+    assert_eq!(count, 0);
+    assert_eq!(
+        store
+            .get_run(fresh.id)
+            .expect("get run")
+            .expect("run")
+            .status,
+        RunStatus::Running
+    );
+}
+
+#[test]
+fn fail_all_running_runs_reconciles_a_fresh_run() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Reading");
+    let fresh = refresh_run(&store, section, ts(1_000));
+
+    let count = store.fail_all_running_runs(ts(1_001)).expect("fail all");
+    assert_eq!(count, 1);
+    let fresh = store.get_run(fresh.id).expect("get run").expect("run");
+    assert_eq!(fresh.status, RunStatus::Failed);
+    assert_eq!(fresh.finished_at, Some(ts(1_001)));
+    assert_eq!(fresh.log_excerpt.as_deref(), Some("interrupted"));
+}
+
+#[test]
 fn finish_run_recording_proposals_counts_inside_the_transaction() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "Reading");

@@ -297,15 +297,44 @@ impl Store {
         now: OffsetDateTime,
         stale_after: time::Duration,
     ) -> Result<usize, StoreError> {
-        let cutoff = now.checked_sub(stale_after).unwrap_or(now);
+        let Some(cutoff) = now.checked_sub(stale_after) else {
+            // An overflowing duration cannot identify any stale run; fail closed
+            // rather than using `now`, which would reconcile everything.
+            return Ok(0);
+        };
+        self.fail_running_runs(now, Some(cutoff))
+    }
+
+    /// Mark every running run as failed for the canonical host at startup.
+    ///
+    /// The primary host owns command execution on this database. A crash and
+    /// fast relaunch leaves orphaned `running` rows younger than the age
+    /// threshold, so the canonical host reconciles all of them. Secondary hosts
+    /// (an explicit `serve --port` override) use age-based reconciliation and
+    /// leave a fresh run that the primary may still own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the transaction fails.
+    pub fn fail_all_running_runs(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
+        self.fail_running_runs(now, None)
+    }
+
+    #[allow(clippy::significant_drop_tightening)]
+    fn fail_running_runs(
+        &self,
+        now: OffsetDateTime,
+        cutoff: Option<OffsetDateTime>,
+    ) -> Result<usize, StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let cutoff = cutoff.map(ts_to_text);
         let changed = tx.execute(
             "UPDATE runs SET status = 'failed', finished_at = ?1, log_excerpt = 'interrupted', \
              proposal_count = (SELECT (SELECT count(*) FROM suggestions WHERE run_id = runs.id) \
                              + (SELECT count(*) FROM verdicts WHERE run_id = runs.id)) \
-             WHERE status = 'running' AND started_at < ?2",
-            params![ts_to_text(now), ts_to_text(cutoff)],
+             WHERE status = 'running' AND (?2 IS NULL OR started_at < ?2)",
+            params![ts_to_text(now), cutoff],
         )?;
         tx.commit()?;
         Ok(changed)

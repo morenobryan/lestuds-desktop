@@ -12,6 +12,7 @@
 //! guaranteed to be terminated, but the run still reaches `failed`.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -224,6 +225,12 @@ pub async fn run_command(
 /// directory rather than a `PATH` entry. The child environment remains limited
 /// to the documented `LESTUDS_*` values; only resolution uses the parent `PATH`.
 fn resolve_program(program: &str) -> Result<PathBuf, String> {
+    let search = std::env::var_os("PATH");
+    resolve_program_in(program, search.as_deref())
+}
+
+/// Resolve against an explicit `PATH`, skipping empty or relative components.
+fn resolve_program_in(program: &str, search: Option<&OsStr>) -> Result<PathBuf, String> {
     let path = Path::new(program);
     if path.is_absolute() {
         return Ok(path.to_path_buf());
@@ -233,14 +240,17 @@ fn resolve_program(program: &str) -> Result<PathBuf, String> {
             "command {program:?} contains a path separator but is not absolute"
         ));
     }
-    let Some(search) = std::env::var_os("PATH") else {
+    let Some(search) = search else {
         return Err(format!(
             "command {program:?} cannot be resolved because PATH is not set"
         ));
     };
-    for directory in std::env::split_paths(&search) {
+    for directory in std::env::split_paths(search) {
+        if !directory.is_absolute() {
+            continue;
+        }
         let candidate = directory.join(program);
-        if is_executable(&candidate) {
+        if candidate.is_absolute() && is_executable(&candidate) {
             return Ok(candidate);
         }
     }
@@ -388,6 +398,30 @@ mod tests {
         let mut store = Store::open(&directory.path().join("commands.db")).expect("store");
         store.migrate().expect("migrate");
         (directory, store)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_program_skips_relative_path_components() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = tempfile::tempdir().expect("tempdir");
+        let tool = directory.path().join("lestuds-test-tool");
+        std::fs::write(&tool, b"#!/bin/sh\n").expect("write tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
+            .expect("make executable");
+
+        let search = std::env::join_paths([Path::new("relative"), Path::new(""), directory.path()])
+            .expect("join path");
+        let resolved = resolve_program_in("lestuds-test-tool", Some(search.as_os_str()))
+            .expect("resolve absolute component");
+        assert_eq!(resolved, tool);
+        assert!(resolved.is_absolute());
+
+        let relative_only =
+            std::env::join_paths([Path::new("relative"), Path::new("")]).expect("join path");
+        assert!(resolve_program_in("lestuds-test-tool", Some(relative_only.as_os_str())).is_err());
+        assert!(resolve_program_in("lestuds-test-tool", Some(OsStr::new(""))).is_err());
     }
 
     #[test]

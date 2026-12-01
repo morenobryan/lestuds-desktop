@@ -114,6 +114,7 @@ impl HostedApi {
                     mode: ApiMode::Desktop,
                     pairing: Some(pairing.clone()),
                     command_timeout: lestuds_api::COMMAND_TIMEOUT,
+                    reconcile_all_runs: true,
                 };
                 let state = match start(api_config) {
                     Ok(handle) => ServerState::Running(Box::new(handle)),

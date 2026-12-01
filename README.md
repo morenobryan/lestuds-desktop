@@ -189,10 +189,12 @@ command has 120 seconds, after which the directly spawned process is killed and
 the run is marked failed; descendants it started are not guaranteed to be
 terminated. On exit the run records `finished` or `failed` and the number of
 suggestions or verdicts the command posted for that run. The database assumes
-one active host. When the API starts it age-reconciles only runs older than the
-command timeout plus a 180 s safety margin, marking them `failed` with the log
-`interrupted`; a fresh run that another process is still executing stays
-`running`.
+one active host. The canonical host (the desktop app, or `lestuds serve` without
+a `--port` override) marks every run left `running` by a previous process as
+`failed` with the log `interrupted` at startup, so a crash and quick relaunch
+cannot block triggers. A secondary host (`lestuds serve --port …`) only
+reconciles runs older than the command timeout plus a 180 s safety margin,
+leaving a fresh run that the canonical host may still be executing.
 
 ### Single-process configuration
 

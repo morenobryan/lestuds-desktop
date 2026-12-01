@@ -59,6 +59,13 @@ pub struct ApiConfig {
     pub pairing: Option<PairingManager>,
     /// Maximum wall-clock time for one configured section command.
     pub command_timeout: Duration,
+    /// Whether this is the canonical host and may reconcile every running run.
+    ///
+    /// Desktop and normal `serve` bind the configured port and set this. An
+    /// explicit `serve --port` override is a secondary host: it only reconciles
+    /// runs old enough to be abandoned, leaving a fresh run owned by the
+    /// canonical host untouched.
+    pub reconcile_all_runs: bool,
 }
 
 /// State cloned into middleware and route handlers.
@@ -231,17 +238,25 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
     let state = AppState::from_config(&config, addr);
-    // This process owns no command child at startup. Only runs older than the
-    // command timeout plus a safety margin are treated as interrupted; a fresh
-    // run may belong to another live process on the same database.
-    let stale_after = state
-        .command_timeout
-        .saturating_add(INTERRUPT_SAFETY_MARGIN);
-    let stale_after = time::Duration::try_from(stale_after).unwrap_or(time::Duration::MAX);
-    state
-        .store
-        .fail_interrupted_runs(SystemClock.now(), stale_after)
-        .map_err(StartError::Reconcile)?;
+    // The canonical host owns command execution on this database, so a crash
+    // and quick relaunch must clear every orphaned running row. A secondary
+    // host (an explicit port override) only clears runs old enough to be
+    // abandoned, leaving a fresh run that the canonical host may still own.
+    if config.reconcile_all_runs {
+        state
+            .store
+            .fail_all_running_runs(SystemClock.now())
+            .map_err(StartError::Reconcile)?;
+    } else {
+        let stale_after = state
+            .command_timeout
+            .saturating_add(INTERRUPT_SAFETY_MARGIN);
+        let stale_after = time::Duration::try_from(stale_after).unwrap_or(time::Duration::MAX);
+        state
+            .store
+            .fail_interrupted_runs(SystemClock.now(), stale_after)
+            .map_err(StartError::Reconcile)?;
+    }
     if let Some(pairing) = state.pairing.as_ref() {
         pairing.set_api_url(format!("http://{addr}"));
     }
@@ -322,6 +337,7 @@ mod tests {
             mode: ApiMode::Desktop,
             pairing: None,
             command_timeout: crate::commands::COMMAND_TIMEOUT,
+            reconcile_all_runs: true,
         };
 
         let state = AppState::from_config(&api, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));

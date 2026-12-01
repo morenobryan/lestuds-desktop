@@ -134,6 +134,11 @@ pub fn validate_executable_path(argv: &[String]) -> Result<(), ConfigError> {
     let Some(executable) = argv.first() else {
         return Ok(());
     };
+    if executable.is_empty() {
+        return Err(ConfigError::InvalidCommand(
+            "executable cannot be empty".to_string(),
+        ));
+    }
     let has_separator = executable.chars().any(std::path::is_separator);
     if has_separator && !Path::new(executable).is_absolute() {
         return Err(ConfigError::InvalidCommand(format!(
