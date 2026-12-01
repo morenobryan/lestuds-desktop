@@ -20,10 +20,10 @@ use std::{
 };
 
 use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode};
-use lestuds_core::SectionId;
+use lestuds_core::{Clock, SectionId, SectionKind, SystemClock, UuidGen};
 use lestuds_store::{
     config::{CommandSpec, Config, Token},
-    Store,
+    RunKind, Store,
 };
 use serde_json::Value;
 use tokio::sync::{broadcast, RwLock};
@@ -72,22 +72,10 @@ section = os.environ["LESTUDS_SECTION"]
 kind = os.environ["LESTUDS_SECTION_KIND"]
 print("run=" + run_id, flush=True)
 
-if mode == "success":
-    expected = sys.argv[2:]
-    actual = [api_url, token, section, kind]
-    if actual != expected:
-        fail("env mismatch actual=%r expected=%r" % (actual, expected))
-    body = json.dumps({
-        "run_id": run_id,
-        "items": [{
-            "url": "https://example.com/fixture",
-            "title": "Fixture suggestion",
-            "medium": "article",
-            "rationale": "fixture command",
-        }],
-    }).encode("utf-8")
+def post(path, payload):
+    body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
-        api_url + "/api/v1/suggestions",
+        api_url + path,
         data=body,
         headers={
             "Authorization": "Bearer " + token,
@@ -97,9 +85,46 @@ if mode == "success":
     )
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            payload = json.load(response)
+            return json.load(response)
     except Exception as error:  # noqa: BLE001 - fixture reports any failure
-        fail("post failed: %s" % (error,))
+        fail("post %s failed: %s" % (path, error))
+
+
+def suggestion_payload():
+    return {
+        "run_id": run_id,
+        "items": [{
+            "url": "https://example.com/fixture",
+            "title": "Fixture suggestion",
+            "medium": "article",
+            "rationale": "fixture command",
+        }],
+    }
+
+
+if mode == "success":
+    expected = sys.argv[2:]
+    actual = [api_url, token, section, kind]
+    if actual != expected:
+        fail("env mismatch actual=%r expected=%r" % (actual, expected))
+    payload = post("/api/v1/suggestions", suggestion_payload())
+    print("posted=" + str(len(payload["items"])), flush=True)
+elif mode == "post-then-fail":
+    payload = post("/api/v1/suggestions", suggestion_payload())
+    print("posted=" + str(len(payload["items"])), flush=True)
+    print("boom", flush=True)
+    sys.exit(7)
+elif mode == "audit":
+    item_id = sys.argv[2]
+    payload = post("/api/v1/audits", {
+        "run_id": run_id,
+        "verdicts": [{
+            "item_id": item_id,
+            "grade": "dated",
+            "reason": "fixture audit",
+            "proposed_action": "none",
+        }],
+    })
     print("posted=" + str(len(payload["items"])), flush=True)
 elif mode == "sleep":
     time.sleep(float(sys.argv[2]))
@@ -206,6 +231,21 @@ fn create_section(handle: &ApiHandle, token: &str, name: &str) -> SectionId {
         .expect("section id")
         .parse()
         .expect("uuid")
+}
+
+fn capture(handle: &ApiHandle, token: &str, section: SectionId, url: &str, title: &str) -> String {
+    let (status, body) = post_json(
+        handle,
+        token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "url": url,
+            "title": title,
+            "section_id": section.to_string(),
+        }),
+    );
+    assert_eq!(status, 201, "capture {url}");
+    body["id"].as_str().expect("item id").to_string()
 }
 
 fn configure(handle: &ApiHandle, section: SectionId, refresh: &[String], audit: &[String]) {
@@ -318,6 +358,87 @@ fn refresh_command_posts_suggestions_with_the_documented_environment() {
     let suggestions = suggestions.as_array().expect("suggestions");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0]["title"], "Fixture suggestion");
+}
+
+#[test]
+fn an_audit_command_posts_verdicts_and_records_their_count() {
+    let (home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    let item_id = capture(
+        &handle,
+        &token,
+        section,
+        "https://example.com/audit-fixture",
+        "Audit fixture",
+    );
+    let script = fixture(home.path());
+    configure(
+        &handle,
+        section,
+        &[],
+        &[
+            python3(),
+            script.to_string_lossy().into_owned(),
+            string("audit"),
+            item_id,
+        ],
+    );
+
+    let (status, run) = post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/sections/{section}/audit"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(status, 202);
+    let run_id = run["id"].as_str().expect("run id");
+    let finished = wait_terminal(&handle, &token, run_id);
+    assert_eq!(finished["status"], "finished", "{finished}");
+    assert_eq!(finished["proposal_count"], 1, "{finished}");
+
+    let (status, verdicts) = get(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts?section={section}"),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(verdicts.as_array().expect("verdicts").len(), 1);
+}
+
+#[test]
+fn a_failed_command_keeps_the_proposals_it_posted() {
+    let (home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    let script = fixture(home.path());
+    configure(
+        &handle,
+        section,
+        &[
+            python3(),
+            script.to_string_lossy().into_owned(),
+            string("post-then-fail"),
+        ],
+        &[],
+    );
+
+    let (status, run) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 202);
+    let run_id = run["id"].as_str().expect("run id");
+    let finished = wait_terminal(&handle, &token, run_id);
+    assert_eq!(finished["status"], "failed", "{finished}");
+    assert_eq!(finished["proposal_count"], 1, "{finished}");
+
+    let (_, suggestions) = get(
+        &handle,
+        &token,
+        &format!("/api/v1/suggestions?run={run_id}"),
+    );
+    assert_eq!(suggestions.as_array().expect("suggestions").len(), 1);
 }
 
 #[test]
@@ -516,52 +637,61 @@ fn commands_are_direct_argv_without_shell_metacharacter_expansion() {
 }
 
 #[test]
-fn finishing_a_run_while_the_command_unwinds_leaves_it_terminal() {
-    let (home, handle, token) = start_api(COMMAND_TIMEOUT);
-    let section = create_section(&handle, &token, "Reading");
-    let script = fixture(home.path());
+fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&home.path().join("lestuds.db")).expect("store");
+    store.migrate().expect("migrate");
+    let section = store
+        .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
+        .expect("section");
+    let interrupted = store
+        .create_run(RunKind::Refresh, section.id, SystemClock.now())
+        .expect("running run");
+    let store = Arc::new(store);
+
+    let token = Token::load_or_create(home.path()).expect("token");
+    let exposed = token.expose().to_string();
+    let config = Config::load(home.path()).expect("config");
+    let (events, _receiver) = broadcast::channel(16);
+    let handle = start(ApiConfig {
+        home: home.path().to_path_buf(),
+        store: Arc::clone(&store),
+        port: 0,
+        token: Arc::new(RwLock::new(token)),
+        config: Arc::new(RwLock::new(config)),
+        config_lock: Arc::new(tokio::sync::Mutex::new(())),
+        events,
+        extraction_gate: lestuds_api::ExtractionGate::default(),
+        extraction_trigger: Arc::new(tokio::sync::Notify::new()),
+        mode: ApiMode::Desktop,
+        pairing: None,
+        command_timeout: COMMAND_TIMEOUT,
+    })
+    .expect("start api");
+
+    let (status, run) = get(
+        &handle,
+        &exposed,
+        &format!("/api/v1/runs/{}", interrupted.id),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["log_excerpt"], "interrupted");
+    assert!(run["finished_at"].is_string(), "{run}");
+
     configure(
         &handle,
-        section,
-        &[
-            python3(),
-            script.to_string_lossy().into_owned(),
-            string("sleep"),
-            string("1"),
-        ],
+        section.id,
+        &[string("/bin/echo"), string("unblocked")],
         &[],
     );
-
-    let (status, run) = post_json(
+    let (status, next) = post_json(
         &handle,
-        &token,
+        &exposed,
         "/api/v1/runs",
-        &run_body("refresh", section),
+        &run_body("refresh", section.id),
     );
-    assert_eq!(status, 202);
-    let run_id = run["id"].as_str().expect("run id").to_string();
-
-    let (status, finished) = post_json(
-        &handle,
-        &token,
-        &format!("/api/v1/runs/{run_id}/finish"),
-        &serde_json::json!({
-            "status": "finished",
-            "log_excerpt": "client-finished",
-            "proposal_count": 0,
-        }),
-    );
-    assert_eq!(status, 200);
-    let finished_at = finished["finished_at"].clone();
-
-    sleep(Duration::from_millis(1400));
-
-    let (status, after) = get(&handle, &token, &format!("/api/v1/runs/{run_id}"));
-    assert_eq!(status, 200);
-    assert_eq!(after["status"], "finished");
-    assert_eq!(after["log_excerpt"], "client-finished");
-    assert_eq!(after["proposal_count"], 0);
-    assert_eq!(after["finished_at"], finished_at);
+    assert_eq!(status, 202, "reconciled run no longer blocks: {next}");
 }
 
 #[test]

@@ -9,9 +9,10 @@ use std::{
     time::Duration,
 };
 
+use lestuds_core::{Clock, SystemClock};
 use lestuds_store::{
     config::{Config, ConfigError, Token},
-    Store,
+    Store, StoreError,
 };
 use thiserror::Error;
 use tokio::sync::{broadcast, oneshot, Notify, RwLock};
@@ -192,6 +193,10 @@ pub enum StartError {
     /// The server thread could not be spawned.
     #[error("could not spawn the API thread: {0}")]
     Thread(#[source] io::Error),
+
+    /// Runs left running by a previous process could not be reconciled.
+    #[error("could not reconcile interrupted runs: {0}")]
+    Reconcile(#[source] StoreError),
 }
 
 /// Bind `127.0.0.1` and serve the API on a background thread.
@@ -218,6 +223,12 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
     let state = AppState::from_config(&config, addr);
+    // This process owns no command child at startup, so any run still marked
+    // running was interrupted by a previous process exiting or crashing.
+    state
+        .store
+        .fail_interrupted_runs(SystemClock.now())
+        .map_err(StartError::Reconcile)?;
     if let Some(pairing) = state.pairing.as_ref() {
         pairing.set_api_url(format!("http://{addr}"));
     }

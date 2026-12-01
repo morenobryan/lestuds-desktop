@@ -105,9 +105,17 @@ fn validate_argv(argv: &[String], section: &str, kind: &str) -> Result<(), Confi
     if argv.is_empty() {
         return Ok(());
     }
-    if argv.first().is_none_or(String::is_empty) {
+    let Some(executable) = argv.first() else {
+        return Ok(());
+    };
+    if executable.is_empty() {
         return Err(ConfigError::InvalidCommand(format!(
             "section {section} {kind} command has an empty executable"
+        )));
+    }
+    if !Path::new(executable).is_absolute() {
+        return Err(ConfigError::InvalidCommand(format!(
+            "section {section} {kind} executable {executable:?} must be an absolute path"
         )));
     }
     if argv.iter().any(|argument| argument.contains('\0')) {
@@ -196,9 +204,14 @@ impl Config {
     /// Returns [`ConfigError::InvalidCommand`] for a malformed key or argv.
     pub fn validate(&self) -> Result<(), ConfigError> {
         for (section, spec) in &self.section_commands {
-            if SectionId::from_str(section).is_err() {
+            let Ok(parsed) = SectionId::from_str(section) else {
                 return Err(ConfigError::InvalidCommand(format!(
                     "section key {section:?} is not a section id"
+                )));
+            };
+            if parsed.to_string() != *section {
+                return Err(ConfigError::InvalidCommand(format!(
+                    "section key {section:?} is not canonical"
                 )));
             }
             spec.validate(section)?;
@@ -215,7 +228,9 @@ impl Config {
             return Ok(config);
         }
         let bytes = fs::read(Self::path(home))?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let config: Self = serde_json::from_slice(&bytes)?;
+        config.validate()?;
+        Ok(config)
     }
 
     /// Atomically write the configuration to `home`.

@@ -139,6 +139,37 @@ fn invalid_section_commands_are_errors_and_are_not_reset() {
 }
 
 #[test]
+fn section_command_executables_must_be_absolute_and_keys_canonical() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    let mut config = Config::default();
+    config.section_commands.insert(
+        SectionId::new().to_string(),
+        CommandSpec {
+            refresh: vec!["python3".to_string()],
+            audit: Vec::new(),
+        },
+    );
+    let error = config
+        .save(home)
+        .expect_err("relative executable must fail");
+    assert!(matches!(error, ConfigError::InvalidCommand(_)));
+
+    let section = SectionId::new();
+    let uppercase = section.to_string().to_uppercase();
+    let invalid = serde_json::json!({
+        "section_commands": {
+            uppercase: { "refresh": ["/bin/echo", "hi"] }
+        }
+    });
+    fs::create_dir_all(home).expect("create home");
+    let path = Config::path(home);
+    fs::write(&path, serde_json::to_vec(&invalid).expect("encode")).expect("write");
+    let error = Config::load(home).expect_err("non-canonical key must fail");
+    assert!(matches!(error, ConfigError::InvalidCommand(_)));
+}
+
+#[test]
 fn section_command_arguments_may_not_contain_nul_bytes() {
     let directory = tempfile::tempdir().expect("tempdir");
     let mut config = Config::default();

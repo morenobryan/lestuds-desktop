@@ -49,7 +49,9 @@ pub async fn list(
 /// `POST /api/v1/suggestions` — record a refresh batch.
 ///
 /// With no `run_id`, an ad-hoc refresh run is created, filled and finished so a
-/// command can submit one batch without a separate lifecycle call.
+/// command can submit one batch without a separate lifecycle call. That run is
+/// running only for the duration of this request, but a concurrent trigger for
+/// the same section and kind can observe `already_running` during that window.
 #[allow(clippy::unused_async)]
 pub async fn submit(
     State(state): State<AppState>,

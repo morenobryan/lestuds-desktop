@@ -183,9 +183,12 @@ not inherited. The child receives only these values:
 - `LESTUDS_SECTION_KIND` — `evergreen` or `fast-moving`
 
 Stdout and stderr are retained as a bounded 8 KiB tail in `log_excerpt`. A
-command has 120 seconds, after which it is killed and the run is marked failed.
-On exit the run records `finished` or `failed` and the number of suggestions or
-verdicts the command posted for that run.
+command has 120 seconds, after which the directly spawned process is killed and
+the run is marked failed; descendants it started are not guaranteed to be
+terminated. On exit the run records `finished` or `failed` and the number of
+suggestions or verdicts the command posted for that run. When the API starts it
+marks any run left `running` by a previous process as `failed` with the log
+`interrupted`, so stale triggers cannot block new ones.
 
 ### Single-process configuration
 

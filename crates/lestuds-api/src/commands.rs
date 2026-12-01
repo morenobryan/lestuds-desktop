@@ -8,6 +8,8 @@
 //!
 //! The executor owns finishing. If a client (or another path) already finished
 //! the run while the process was unwinding, the terminal row is left untouched.
+//! A timeout kills the directly spawned child; descendants it started are not
+//! guaranteed to be terminated, but the run still reaches `failed`.
 
 use std::{process::Stdio, sync::Arc, time::Duration};
 
@@ -27,7 +29,7 @@ pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 ///
 /// It contains only the documented values; the child never inherits the API
 /// process's environment or secrets.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CommandEnvironment {
     /// The live loopback API base URL.
     pub api_url: String,
@@ -253,12 +255,10 @@ fn complete(
     status: RunStatus,
     log_excerpt: Option<String>,
 ) -> CommandOutcome {
-    let proposal_count = store.count_run_proposals(run.id).unwrap_or(0);
-    match store.finish_run(
+    match store.finish_run_recording_proposals(
         run.id,
         status,
         log_excerpt.as_deref(),
-        proposal_count,
         SystemClock.now(),
     ) {
         Ok(finished) => outcome(finished),
@@ -266,14 +266,14 @@ fn complete(
             || CommandOutcome {
                 status,
                 log_excerpt,
-                proposal_count,
+                proposal_count: 0,
             },
             outcome,
         ),
         Err(_) => CommandOutcome {
             status,
             log_excerpt,
-            proposal_count,
+            proposal_count: 0,
         },
     }
 }
@@ -304,5 +304,58 @@ const fn section_kind_name(kind: lestuds_core::SectionKind) -> &'static str {
     match kind {
         SectionKind::Evergreen => "evergreen",
         SectionKind::FastMoving => "fast-moving",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lestuds_core::{SectionKind, SystemClock, UuidGen};
+    use lestuds_store::{RunKind, Store};
+
+    #[tokio::test]
+    async fn run_command_leaves_an_already_terminal_run_untouched() {
+        let mut store = Store::open_in_memory().expect("store");
+        store.migrate().expect("migrate");
+        let store = Arc::new(store);
+        let section = store
+            .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
+            .expect("section");
+        let run = store
+            .create_run(RunKind::Refresh, section.id, SystemClock.now())
+            .expect("run");
+        let terminal = store
+            .finish_run(
+                run.id,
+                RunStatus::Finished,
+                Some("client-finished"),
+                0,
+                SystemClock.now(),
+            )
+            .expect("finish");
+
+        let environment = CommandEnvironment {
+            api_url: "http://127.0.0.1:1".to_string(),
+            token: "not-used".to_string(),
+            section: section.name,
+            section_kind: "evergreen",
+        };
+        let outcome = run_command(
+            Arc::clone(&store),
+            terminal.clone(),
+            &["/bin/echo".to_string(), "late".to_string()],
+            &environment,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        assert_eq!(outcome.status, RunStatus::Finished);
+        assert_eq!(outcome.log_excerpt.as_deref(), Some("client-finished"));
+        assert_eq!(outcome.proposal_count, 0);
+        assert_eq!(
+            store.get_run(run.id).expect("get run"),
+            Some(terminal),
+            "the terminal row must not be overwritten"
+        );
     }
 }

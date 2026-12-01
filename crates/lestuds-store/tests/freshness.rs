@@ -7,6 +7,9 @@
     clippy::indexing_slicing
 )]
 
+use std::sync::{Arc, Barrier};
+use std::thread;
+
 use lestuds_core::{Item, ItemId, ItemState, Medium, NewItem, SectionId, SectionKind, UuidGen};
 use lestuds_store::{
     ItemFilter, NewSuggestion, NewVerdict, ReviewFilter, RunKind, RunStatus, Store, StoreError,
@@ -406,6 +409,195 @@ fn create_run_rejects_a_missing_or_archived_section() {
             .create_run(RunKind::Audit, section, ts(100))
             .expect_err("archived section"),
         StoreError::InvalidSection
+    ));
+}
+
+#[test]
+fn create_run_unless_running_allows_only_one_of_two_racing_handles() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("race.db");
+    let mut first = Store::open(&path).expect("first open");
+    first.migrate().expect("migrate");
+    let second = Store::open(&path).expect("second open");
+    let section = add_section(&first, "Race");
+    let first = Arc::new(first);
+    let second = Arc::new(second);
+    let barrier = Arc::new(Barrier::new(2));
+
+    let mut workers = Vec::new();
+    for store in [Arc::clone(&first), Arc::clone(&second)] {
+        let barrier = Arc::clone(&barrier);
+        workers.push(thread::spawn(move || {
+            barrier.wait();
+            match store.create_run_unless_running(RunKind::Refresh, section, ts(100)) {
+                Ok(_) => 0_i32,
+                Err(StoreError::RunAlreadyRunning) => 1_i32,
+                Err(_) => 2_i32,
+            }
+        }));
+    }
+    let outcomes: Vec<i32> = workers
+        .into_iter()
+        .map(|worker| worker.join().expect("join"))
+        .collect();
+    assert_eq!(
+        outcomes.iter().filter(|outcome| **outcome == 0).count(),
+        1,
+        "exactly one trigger wins: {outcomes:?}"
+    );
+    assert_eq!(
+        outcomes.iter().filter(|outcome| **outcome == 1).count(),
+        1,
+        "the other trigger conflicts: {outcomes:?}"
+    );
+
+    let runs = first
+        .list_runs(Some(RunKind::Refresh), Some(section))
+        .expect("runs");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Running);
+}
+
+#[test]
+fn create_run_unless_running_allows_the_other_kind_and_terminal_runs() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Reading");
+
+    let refresh = store
+        .create_run_unless_running(RunKind::Refresh, section, ts(100))
+        .expect("refresh");
+    let audit = store
+        .create_run_unless_running(RunKind::Audit, section, ts(101))
+        .expect("audit");
+    assert_eq!(refresh.kind, RunKind::Refresh);
+    assert_eq!(audit.kind, RunKind::Audit);
+
+    store
+        .finish_run(refresh.id, RunStatus::Finished, None, 0, ts(102))
+        .expect("finish refresh");
+    let next = store
+        .create_run_unless_running(RunKind::Refresh, section, ts(103))
+        .expect("terminal run does not block");
+    assert_eq!(next.status, RunStatus::Running);
+}
+
+#[test]
+fn create_run_unless_running_rejects_an_archived_section() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Gone");
+    store
+        .with_reader(|conn| {
+            conn.execute(
+                "UPDATE sections SET archived_at = '2024-01-01T00:00:00.000000000Z' \
+                 WHERE id = ?1",
+                [section.to_string()],
+            )
+        })
+        .expect("archive");
+
+    assert!(matches!(
+        store
+            .create_run_unless_running(RunKind::Refresh, section, ts(100))
+            .expect_err("archived section"),
+        StoreError::InvalidSection
+    ));
+}
+
+#[test]
+fn fail_interrupted_runs_marks_only_running_runs() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Reading");
+    let interrupted = refresh_run(&store, section, ts(100));
+    store
+        .insert_suggestions(
+            interrupted.id,
+            &[suggestion(
+                section,
+                "https://a.test/interrupted",
+                "Interrupted",
+            )],
+            ts(101),
+        )
+        .expect("suggestion");
+    let finished = audit_run(&store, section, ts(200));
+    store
+        .finish_run(finished.id, RunStatus::Finished, Some("done"), 3, ts(201))
+        .expect("finish");
+
+    let count = store
+        .fail_interrupted_runs(ts(500))
+        .expect("fail interrupted");
+    assert_eq!(count, 1);
+
+    let interrupted = store
+        .get_run(interrupted.id)
+        .expect("get interrupted")
+        .expect("interrupted run");
+    assert_eq!(interrupted.status, RunStatus::Failed);
+    assert_eq!(interrupted.finished_at, Some(ts(500)));
+    assert_eq!(interrupted.log_excerpt.as_deref(), Some("interrupted"));
+    assert_eq!(interrupted.proposal_count, 1);
+
+    let finished = store
+        .get_run(finished.id)
+        .expect("get finished")
+        .expect("finished run");
+    assert_eq!(finished.status, RunStatus::Finished);
+    assert_eq!(finished.finished_at, Some(ts(201)));
+    assert_eq!(finished.log_excerpt.as_deref(), Some("done"));
+    assert_eq!(finished.proposal_count, 3);
+
+    assert_eq!(store.fail_interrupted_runs(ts(501)).expect("idempotent"), 0);
+}
+
+#[test]
+fn finish_run_recording_proposals_counts_inside_the_transaction() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "Reading");
+    let item = queued_item(&store, section, "https://a.test/audit-me", "Audit me");
+
+    let failed_refresh = refresh_run(&store, section, ts(100));
+    store
+        .insert_suggestions(
+            failed_refresh.id,
+            &[
+                suggestion(section, "https://a.test/posted", "Posted"),
+                suggestion(section, "https://a.test/posted-two", "Posted two"),
+            ],
+            ts(101),
+        )
+        .expect("suggestions");
+    let failed = store
+        .finish_run_recording_proposals(
+            failed_refresh.id,
+            RunStatus::Failed,
+            Some("posted then failed"),
+            ts(102),
+        )
+        .expect("finish failed");
+    assert_eq!(failed.status, RunStatus::Failed);
+    assert_eq!(failed.proposal_count, 2);
+    assert_eq!(failed.log_excerpt.as_deref(), Some("posted then failed"));
+
+    let audit = audit_run(&store, section, ts(200));
+    store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(item.id, VerdictAction::None, None)],
+            ts(201),
+        )
+        .expect("verdict");
+    let finished = store
+        .finish_run_recording_proposals(audit.id, RunStatus::Finished, None, ts(202))
+        .expect("finish audit");
+    assert_eq!(finished.status, RunStatus::Finished);
+    assert_eq!(finished.proposal_count, 1);
+
+    assert!(matches!(
+        store
+            .finish_run_recording_proposals(audit.id, RunStatus::Finished, None, ts(203))
+            .expect_err("already finished"),
+        StoreError::RunNotRunning
     ));
 }
 

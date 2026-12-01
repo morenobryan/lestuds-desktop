@@ -215,6 +215,95 @@ impl Store {
         Ok(run)
     }
 
+    /// Finish a running run and record how many proposals it produced.
+    ///
+    /// The proposal count is read and written in the same immediate transaction
+    /// as the terminal status, so a command cannot post a proposal between the
+    /// count and the finish. This is the command-completion path; the API's
+    /// explicit `finish_run` remains for callers that report their own count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidRunStatus`] when `status` is
+    /// [`RunStatus::Running`], [`StoreError::NotFound`] if the run is missing,
+    /// [`StoreError::RunNotRunning`] if it already reached a terminal status, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn finish_run_recording_proposals(
+        &self,
+        id: RunId,
+        status: RunStatus,
+        log_excerpt: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Run, StoreError> {
+        if status == RunStatus::Running {
+            return Err(StoreError::InvalidRunStatus(status));
+        }
+
+        let log_excerpt = log_excerpt.map(bounded_log);
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let proposals: i64 = tx.query_row(
+            "SELECT (SELECT count(*) FROM suggestions WHERE run_id = ?1) \
+                    + (SELECT count(*) FROM verdicts WHERE run_id = ?1)",
+            [id.to_string()],
+            |row| row.get(0),
+        )?;
+        let proposal_count = u32::try_from(proposals).unwrap_or(u32::MAX);
+        let changed = tx.execute(
+            "UPDATE runs SET status = ?2, finished_at = ?3, log_excerpt = ?4, proposal_count = ?5 \
+             WHERE id = ?1 AND status = 'running'",
+            params![
+                id.to_string(),
+                status_str(status),
+                ts_to_text(now),
+                log_excerpt,
+                proposal_count,
+            ],
+        )?;
+        if changed == 0 {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1)",
+                [id.to_string()],
+                |row| row.get(0),
+            )?;
+            return Err(if exists {
+                StoreError::RunNotRunning
+            } else {
+                StoreError::NotFound
+            });
+        }
+
+        let run = run_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        tx.commit()?;
+        Ok(run)
+    }
+
+    /// Mark every still-running run as failed after a restart.
+    ///
+    /// A process cannot keep executing commands it no longer owns, so any run
+    /// left `running` when the API starts is interrupted. The row records the
+    /// failure time, the `interrupted` log tail and the proposals already posted
+    /// in the same transaction. Returns the number of reconciled runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn fail_interrupted_runs(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE runs SET status = 'failed', finished_at = ?1, log_excerpt = 'interrupted', \
+             proposal_count = (SELECT (SELECT count(*) FROM suggestions WHERE run_id = runs.id) \
+                             + (SELECT count(*) FROM verdicts WHERE run_id = runs.id)) \
+             WHERE status = 'running'",
+            [ts_to_text(now)],
+        )?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Return the run with this id, if it exists.
     ///
     /// # Errors
