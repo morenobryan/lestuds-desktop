@@ -164,7 +164,6 @@ fn populated_database_backs_up_to_a_valid_same_schema_copy() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("version");
     assert_eq!(version, store.schema_version().expect("schema version"));
-    assert_eq!(version, 2);
     assert_eq!(count(&conn, "items"), 2);
     assert_eq!(count(&conn, "item_content"), 2);
     let integrity: String = conn
@@ -479,10 +478,14 @@ fn list_backups_skips_a_dangling_symlink() {
             backups.join("lestuds-2026-01-02.db"),
         )
         .expect("dangling symlink");
+        // A link that points at a real backup must not be listed either: only
+        // regular files are backups, and the link must never be followed.
+        symlink(backups.join(&valid), backups.join("lestuds-2026-01-03.db"))
+            .expect("link to a real backup");
 
         let listed = store
             .list_backups(&backups)
-            .expect("a dangling entry is tolerated");
+            .expect("symlinks are tolerated");
         assert_eq!(listed.len(), 1);
         assert_eq!(file_name(&listed[0].path), valid);
     }

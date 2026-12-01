@@ -26,6 +26,11 @@ pub enum StoreError {
     #[error("backup verification failed: {0}")]
     BackupVerification(String),
 
+    /// The backup destination filesystem cannot create the hard link used for
+    /// atomic, non-overwriting publication.
+    #[error("filesystem does not support hard links; choose a local APFS/ext4 data directory")]
+    HardLinksUnsupported,
+
     /// An export destination already exists and is never overwritten.
     #[error("export destination already exists: {0}")]
     ExportExists(String),

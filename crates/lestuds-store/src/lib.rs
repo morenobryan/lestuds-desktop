@@ -156,6 +156,41 @@ impl Store {
         f(&conn).map_err(StoreError::from)
     }
 
+    /// Run `f` on one pooled reader inside a single `BEGIN DEFERRED` transaction.
+    ///
+    /// The transaction pins one SQLite snapshot for every query in `f`, so a
+    /// multi-query read such as an export observes a consistent database even
+    /// while other connections commit. No other pooled reader is used for the
+    /// closure, and the transaction is always rolled back because `f` is
+    /// read-only. Holding one reader briefly is the intended cost.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the transaction cannot start or roll
+    /// back, or the error returned by `f`.
+    // The reader guard must outlive `tx` (the transaction borrows the
+    // connection), and holding one reader for the whole snapshot is the point.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn with_snapshot<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let conn = lock_reader(self);
+        let tx = conn.unchecked_transaction()?;
+        let value = f(&tx)?;
+        tx.rollback()?;
+        Ok(value)
+    }
+
+    /// Run a store-level read on one pooled reader.
+    fn with_reader_store<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let conn = lock_reader(self);
+        f(&conn)
+    }
+
     fn new_with<F>(open: F) -> Result<Self, StoreError>
     where
         F: Fn() -> Result<Connection, StoreError>,

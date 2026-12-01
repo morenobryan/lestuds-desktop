@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 #[cfg(unix)]
 use std::fs::File;
 use std::fs::{self, OpenOptions};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, OpenFlags};
@@ -74,7 +74,15 @@ pub fn local_now() -> OffsetDateTime {
 pub struct BackupInfo {
     /// Absolute or caller-relative path to the backup database.
     pub path: PathBuf,
-    /// When the backup was taken, or the date encoded in its name.
+    /// The calendar stamp encoded in the file name, not the instant the backup
+    /// actually ran.
+    ///
+    /// It is always UTC-shaped: a date-only name is midnight UTC and a
+    /// `-HHMMSS` name is that wall-clock time interpreted as UTC. The name is
+    /// the durable record, so a backup taken at 23:30 in UTC-05:00 is stamped
+    /// `2026-12-01T00:00:00Z` and still belongs to the local day 1 December.
+    /// Display only the date unless [`BackupInfo::has_time`] is true, and never
+    /// treat the value as an instant for drift or age calculations.
     pub created_at: OffsetDateTime,
     /// Size of the backup database in bytes.
     pub size_bytes: u64,
@@ -96,6 +104,9 @@ pub struct BackupRun {
     /// The backup that was published successfully.
     pub backup: BackupInfo,
     /// How many old matching files pruning removed.
+    ///
+    /// A prune that fails partway still reports the files it removed before the
+    /// first error, alongside the warning.
     pub pruned: usize,
     /// A prune failure after the backup itself succeeded.
     ///
@@ -146,8 +157,10 @@ impl Store {
     ///
     /// Only regular files whose complete name matches
     /// `lestuds-YYYY-MM-DD.db` or `lestuds-YYYY-MM-DD-HHMMSS.db` are returned.
-    /// A missing directory is treated as empty. `created_at` is reconstructed
-    /// from the name in UTC, because the name is the durable record.
+    /// Symlinks are inspected with `symlink_metadata`, so a link is never
+    /// followed or reported as a backup. A missing directory is treated as
+    /// empty. `created_at` is reconstructed from the name as a UTC-shaped
+    /// calendar stamp (see [`BackupInfo::created_at`]).
     ///
     /// # Errors
     ///
@@ -176,7 +189,9 @@ impl Store {
             };
             // A dangling symlink or a file deleted after `read_dir` reports
             // NotFound here; it is simply not a backup we can list.
-            let metadata = match entry.metadata() {
+            // `symlink_metadata` never follows a link, so a link whose target
+            // happens to be a backup database is skipped rather than exposed.
+            let metadata = match fs::symlink_metadata(entry.path()) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),
@@ -205,25 +220,43 @@ impl Store {
     /// Delete matching backups in `dir` beyond the newest `keep`.
     ///
     /// Only files recognised by [`Store::list_backups`] are considered;
-    /// unrelated files and subdirectories are never touched.
+    /// unrelated files and subdirectories are never touched. A deletion failure
+    /// is returned, but files removed before it counted toward
+    /// [`Store::prune_backups_partial`].
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Io`] if the directory cannot be listed or a backup
     /// cannot be deleted.
     pub fn prune_backups(&self, dir: &Path, keep: usize) -> Result<usize, StoreError> {
-        let backups = self.list_backups(dir)?;
+        let (removed, error) = self.prune_backups_partial(dir, keep);
+        error.map_or(Ok(removed), Err)
+    }
+
+    /// Delete matching backups beyond the newest `keep`, reporting partial work.
+    ///
+    /// Returns the number of files actually removed together with the first
+    /// deletion error, if any. A listing error removes nothing and is returned
+    /// as the error. This lets the CLI and Settings say "removed N, then
+    /// failed" instead of discarding an accurate partial count.
+    pub fn prune_backups_partial(&self, dir: &Path, keep: usize) -> (usize, Option<StoreError>) {
+        let backups = match self.list_backups(dir) {
+            Ok(backups) => backups,
+            Err(error) => return (0, Some(error)),
+        };
         let remove_count = backups.len().saturating_sub(keep);
         let mut removed = 0;
         for backup in backups.iter().take(remove_count) {
             // A file can disappear between the listing and the deletion, for
             // example when two prunes overlap. That is already the outcome this
             // call wants, so it is not an error.
-            if remove_file_if_present(&backup.path)? {
-                removed += 1;
+            match remove_file_if_present(&backup.path) {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(error) => return (removed, Some(error)),
             }
         }
-        Ok(removed)
+        (removed, None)
     }
 
     /// Remove temporary backup copies older than one day.
@@ -306,7 +339,8 @@ impl Store {
     ///
     /// The returned [`BackupRun`] always contains a complete, verified backup
     /// when the outer `Result` is `Ok`. A prune error is carried as
-    /// [`BackupRun::warning`] so the caller can print the path and still exit
+    /// [`BackupRun::warning`] together with the partial count in
+    /// [`BackupRun::pruned`], so the caller can print the path and still exit
     /// successfully; a backup error is returned as the outer error.
     ///
     /// # Errors
@@ -320,7 +354,7 @@ impl Store {
         keep: usize,
     ) -> Result<BackupRun, StoreError> {
         self.backup_and_prune_with(dir, now, keep, |store, dir, keep| {
-            store.prune_backups(dir, keep)
+            store.prune_backups_partial(dir, keep)
         })
     }
 
@@ -332,21 +366,15 @@ impl Store {
         prune: F,
     ) -> Result<BackupRun, StoreError>
     where
-        F: FnOnce(&Self, &Path, usize) -> Result<usize, StoreError>,
+        F: FnOnce(&Self, &Path, usize) -> (usize, Option<StoreError>),
     {
         let backup = self.backup_now(dir, now)?;
-        match prune(self, dir, keep) {
-            Ok(pruned) => Ok(BackupRun {
-                backup,
-                pruned,
-                warning: None,
-            }),
-            Err(error) => Ok(BackupRun {
-                backup,
-                pruned: 0,
-                warning: Some(error),
-            }),
-        }
+        let (pruned, warning) = prune(self, dir, keep);
+        Ok(BackupRun {
+            backup,
+            pruned,
+            warning,
+        })
     }
 
     fn write_backup(
@@ -392,14 +420,11 @@ fn validate_backup_dir(dir: &Path) -> Result<(), StoreError> {
             "backup directory cannot be empty".to_string(),
         ));
     }
-    if dir
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(StoreError::InvalidBackupPath(
-            "backup directory cannot contain '..'".to_string(),
-        ));
-    }
+    // `paths::resolve_home` accepts any `LESTUDS_HOME`, including relative paths
+    // and `..` segments. The backup directory is derived from that value, and
+    // the OS resolves it when creating the directory and linking the copy, so
+    // an explicit traversal check here would reject a home the rest of the app
+    // accepts.
     Ok(())
 }
 
@@ -515,11 +540,24 @@ fn link_if_absent(existing: &Path, destination: &Path) -> Result<bool, StoreErro
     match fs::hard_link(existing, destination) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) if is_hard_link_unsupported(&error) => Err(StoreError::HardLinksUnsupported),
         Err(error) => Err(error.into()),
     }
 }
 
-fn sync_directory(dir: &Path) -> Result<(), StoreError> {
+/// Whether a hard-link failure means the destination filesystem cannot link.
+///
+/// exFAT, FAT and some network shares report `ENOTSUP`/`EOPNOTSUPP`; others
+/// report `EPERM` for an unsupported link. Testing the raw codes as well as the
+/// portable [`std::io::ErrorKind`] keeps the guidance stable across platforms.
+fn is_hard_link_unsupported(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+    ) || matches!(error.raw_os_error(), Some(1 | 45 | 95))
+}
+
+pub(crate) fn sync_directory(dir: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         File::open(dir)?.sync_all()?;
@@ -636,8 +674,80 @@ mod tests {
 
     use time::OffsetDateTime;
 
-    use super::{link_if_absent, publish_backup_with, remove_file_if_present};
+    use super::{
+        is_hard_link_unsupported, link_if_absent, parse_backup_name, publish_backup_with,
+        remove_file_if_present, validate_backup_dir,
+    };
     use crate::{Store, StoreError};
+
+    #[test]
+    fn hard_link_unsupported_errors_are_actionable() {
+        for error in [
+            io::Error::from_raw_os_error(45), // ENOTSUP on macOS
+            io::Error::from_raw_os_error(95), // EOPNOTSUPP on Linux
+            io::Error::from_raw_os_error(1),  // EPERM, used by some shares
+            io::Error::new(io::ErrorKind::Unsupported, "no links here"),
+        ] {
+            assert!(is_hard_link_unsupported(&error));
+        }
+        assert!(!is_hard_link_unsupported(&io::Error::from_raw_os_error(2)));
+        assert_eq!(
+            StoreError::HardLinksUnsupported.to_string(),
+            "filesystem does not support hard links; choose a local APFS/ext4 data directory"
+        );
+    }
+
+    #[test]
+    fn backup_directories_may_traverse_like_a_resolved_home() {
+        assert!(validate_backup_dir(std::path::Path::new("a/../b")).is_ok());
+        assert!(validate_backup_dir(std::path::Path::new("backups")).is_ok());
+        assert!(validate_backup_dir(std::path::Path::new("")).is_err());
+    }
+
+    #[test]
+    fn parse_backup_name_accepts_only_complete_calendar_names() {
+        let cases = [
+            ("lestuds-2026-12-01.db", Some((false, 0))),
+            ("lestuds-2026-12-01-120000.db", Some((true, 0))),
+            ("lestuds-2026-12-01-120000-1.db", Some((true, 1))),
+            ("lestuds-2026-12-01-120000-126000.db", Some((true, 126_000))),
+            // Invalid dates.
+            ("lestuds-2026-02-30.db", None),
+            ("lestuds-2026-13-01.db", None),
+            ("lestuds-2026-00-01.db", None),
+            ("lestuds-2026-12-00.db", None),
+            // Invalid times.
+            ("lestuds-2026-12-01-126000.db", None),
+            ("lestuds-2026-12-01-240000.db", None),
+            ("lestuds-2026-12-01-120060.db", None),
+            // Zero and malformed sequence suffixes.
+            ("lestuds-2026-12-01-120000-0.db", None),
+            ("lestuds-2026-12-01-120000-x.db", None),
+            ("lestuds-2026-12-01-120000-1-2.db", None),
+            // 3-digit and 5-digit years are not the encoded width.
+            ("lestuds-999-12-01.db", None),
+            ("lestuds-12026-12-01.db", None),
+            // Incomplete names and wrong prefixes/suffixes.
+            ("lestuds-2026-12.db", None),
+            ("lestuds-2026-12-01-120000", None),
+            ("lestuds-2026-12-01.txt", None),
+            ("other-2026-12-01.db", None),
+            ("lestuds-2026-12-01.db.tmp", None),
+        ];
+
+        for (name, expected) in cases {
+            let parsed = parse_backup_name(name);
+            match expected {
+                Some((has_time, sequence)) => {
+                    let (_, actual_time, actual_sequence) =
+                        parsed.unwrap_or_else(|| panic!("{name} should parse"));
+                    assert_eq!(actual_time, has_time, "{name}");
+                    assert_eq!(actual_sequence, sequence, "{name}");
+                }
+                None => assert!(parsed.is_none(), "{name} should be rejected"),
+            }
+        }
+    }
 
     #[test]
     fn removing_a_backup_that_already_vanished_is_not_an_error() {
@@ -773,12 +883,15 @@ mod tests {
 
         let run = store
             .backup_and_prune_with(&backups, now, 14, |_, _, _| {
-                Err(StoreError::Io(io::Error::other("forced prune failure")))
+                (
+                    2,
+                    Some(StoreError::Io(io::Error::other("forced prune failure"))),
+                )
             })
             .expect("the backup itself succeeded");
 
         assert!(run.backup.path.is_file());
-        assert_eq!(run.pruned, 0);
+        assert_eq!(run.pruned, 2, "a partial prune count is preserved");
         assert!(run
             .warning
             .as_ref()

@@ -168,9 +168,12 @@ fn json_export_has_format_counts_sections_and_items_without_text() {
     let ids: Vec<String> = items.iter().map(item_id).collect();
     let unique: BTreeSet<&String> = ids.iter().collect();
     assert_eq!(unique.len(), 3, "each item appears exactly once");
-    let mut sorted = ids.clone();
-    sorted.sort();
-    assert_eq!(ids, sorted, "items are ordered deterministically by id");
+    // Items stream in `list_items` keyset order: newest `updated_at` first,
+    // then descending id. These three share one timestamp.
+    let mut expected = ids.clone();
+    expected.sort();
+    expected.reverse();
+    assert_eq!(ids, expected, "items keep the documented keyset order");
 
     assert!(!text.contains("\"token\""), "no token may be exported");
     assert!(!text.contains("\"config\""), "no config may be exported");
