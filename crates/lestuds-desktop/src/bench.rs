@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
 use lestuds_core::ExtractionStatus;
-use lestuds_desktop::{medium_label, BenchRow, MomentSource};
+use lestuds_desktop::{medium_label, BenchRow};
 use lestuds_store::MoveDirection;
 
 use crate::{action_button, Shell};
@@ -158,18 +158,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(time_button(shell, cx, "5", Some(5)))
                         .child(time_button(shell, cx, "15", Some(15)))
                         .child(time_button(shell, cx, "30", Some(30)))
-                        .child(time_button(shell, cx, "60+", None))
-                        .when(
-                            shell.controller.moment_source() == MomentSource::Calendar,
-                            |row| {
-                                row.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(0x9a_9a9a))
-                                        .child(shell.controller.moment_label()),
-                                )
-                            },
-                        ),
+                        .child(time_button(shell, cx, "60+", None)),
                 )
                 .child(
                     div()

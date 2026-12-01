@@ -2470,6 +2470,7 @@ impl Shell {
             }))
             .child(action_button("Refresh", "refresh", cx, |this, cx| {
                 this.refresh_async(cx);
+                this.calendar_prefill_async(CalendarTrigger::Refresh, cx);
             }))
             .child(
                 div()
@@ -2477,10 +2478,8 @@ impl Shell {
                     .text_sm()
                     .text_color(rgb(0x9a_9a9a))
                     .child(format!(
-                        "{} min · {:?} · {}",
-                        moment
-                            .minutes
-                            .map_or_else(|| "60+".to_owned(), |minutes| minutes.to_string()),
+                        "{} · {:?} · {}",
+                        self.controller.moment_label(),
                         moment.place,
                         section
                     )),

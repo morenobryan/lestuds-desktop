@@ -5941,3 +5941,66 @@ fn outcomes_expose_only_access_and_a_prefill_value() {
         }
     );
 }
+
+#[test]
+fn calendar_acceptance_opt_in_prefill_manual_override_and_opt_out() {
+    let now = OffsetDateTime::now_utc();
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let (settings, _config) = settings_service(&home);
+    let mut controller = Controller::open(&home).unwrap();
+    // Free for 35 minutes: the largest option that fits is 30.
+    let provider =
+        FakeCalendar::undecided_then(CalendarAccess::Granted, vec![busy_in(now, 35, 95)]);
+
+    // 1. Opt in: the flag persists and the helper grants access.
+    let state = block_on(settings.set_calendar_awareness(true)).unwrap();
+    assert!(state.calendar_awareness);
+    assert!(Config::load(&home).unwrap().calendar_awareness);
+    let ticket = controller.set_calendar_awareness(true, now).unwrap();
+    let outcome = background::calendar_opt_in(&*provider, now);
+    assert_eq!(provider.request_calls.load(Ordering::SeqCst), 1);
+
+    // 2. The startup prefill lands on 30 and says where it came from.
+    assert_eq!(
+        controller.apply_calendar_outcome(ticket, &outcome),
+        CalendarApplied::MomentChanged
+    );
+    assert_eq!(controller.moment().minutes, Some(30));
+    assert_eq!(controller.moment_label(), "30 min · from calendar");
+    assert_eq!(controller.calendar_status(), "Allowed");
+
+    // 3. A manual 15 holds, and a later calendar result is dropped.
+    let late = controller
+        .begin_calendar_prefill(CalendarTrigger::Refresh, now)
+        .unwrap();
+    let late_outcome = background::calendar_prefill(&*provider, now);
+    assert_eq!(press(&mut controller, "2", false), KeyAction::RefreshMoment);
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(controller.moment_source(), MomentSource::Manual);
+    assert_eq!(
+        controller.apply_calendar_outcome(late, &late_outcome),
+        CalendarApplied::Dropped
+    );
+    assert_eq!(controller.moment().minutes, Some(15));
+    assert_eq!(
+        controller.begin_calendar_prefill(CalendarTrigger::Refresh, now),
+        None
+    );
+
+    // 4. Opt out: persisted off, nothing more reaches the provider.
+    let state = block_on(settings.set_calendar_awareness(false)).unwrap();
+    assert!(!state.calendar_awareness);
+    assert!(controller.set_calendar_awareness(false, now).is_none());
+    let calls = provider.calls();
+    for trigger in [
+        CalendarTrigger::Startup,
+        CalendarTrigger::Activation,
+        CalendarTrigger::Refresh,
+    ] {
+        assert_eq!(run_prefill(&mut controller, &*provider, trigger, now), None);
+    }
+    assert_eq!(provider.calls(), calls);
+    assert_eq!(controller.calendar_status(), "Off");
+    assert!(!Config::load(&home).unwrap().calendar_awareness);
+}
