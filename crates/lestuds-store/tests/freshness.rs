@@ -1,0 +1,953 @@
+//! Integration tests for M4 freshness: runs, suggestions, verdicts and reviews.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use lestuds_core::{Item, ItemId, ItemState, Medium, NewItem, SectionId, SectionKind, UuidGen};
+use lestuds_store::{
+    ItemFilter, NewSuggestion, NewVerdict, ReviewFilter, RunKind, RunStatus, Store, StoreError,
+    SuggestionStatus, VerdictAction, VerdictGrade, VerdictStatus, LOG_EXCERPT_LIMIT,
+};
+use rusqlite::Connection;
+use time::OffsetDateTime;
+
+fn migrated_store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("t.db")).expect("open");
+    store.migrate().expect("migrate");
+    (dir, store)
+}
+
+fn ts(secs: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(secs).expect("timestamp")
+}
+
+fn add_section(store: &Store, name: &str) -> SectionId {
+    store
+        .insert_section_with_kind(name, SectionKind::Evergreen, &UuidGen)
+        .expect("section")
+        .id
+}
+
+fn refresh_run(store: &Store, section: SectionId, now: OffsetDateTime) -> lestuds_store::Run {
+    store
+        .create_run(RunKind::Refresh, section, now)
+        .expect("refresh run")
+}
+
+fn audit_run(store: &Store, section: SectionId, now: OffsetDateTime) -> lestuds_store::Run {
+    store
+        .create_run(RunKind::Audit, section, now)
+        .expect("audit run")
+}
+
+fn suggestion(section: SectionId, url: &str, title: &str) -> NewSuggestion {
+    NewSuggestion {
+        section_id: section,
+        url: url.to_string(),
+        title: title.to_string(),
+        medium: Medium::Article,
+        est_minutes: Some(7),
+        rationale: "worth reading".to_string(),
+        source: Some("test".to_string()),
+    }
+}
+
+/// Insert an item that already belongs to a section, the way the bench holds it.
+fn queued_item(store: &Store, section: SectionId, url: &str, title: &str) -> Item {
+    let now = ts(1_700_000_000);
+    let item = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some(url.to_string()),
+            title: title.to_string(),
+            medium: Medium::Article,
+            section_id: Some(section),
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+    store.insert_item(&item).expect("insert item");
+    item
+}
+
+fn verdict(item_id: ItemId, action: VerdictAction, replacement: Option<&str>) -> NewVerdict {
+    NewVerdict {
+        item_id,
+        grade: VerdictGrade::Dated,
+        reason: "newer source exists".to_string(),
+        replacement_url: replacement.map(str::to_string),
+        proposed_action: action,
+    }
+}
+
+#[test]
+fn migration_reaches_version_two_and_is_idempotent() {
+    let (dir, mut store) = migrated_store();
+    assert_eq!(store.schema_version().expect("version"), 2);
+    store.migrate().expect("second migrate");
+    assert_eq!(store.schema_version().expect("version"), 2);
+
+    for table in ["runs", "suggestions", "verdicts"] {
+        let found: i64 = store
+            .with_reader(|conn| {
+                conn.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+            })
+            .expect("schema query");
+        assert_eq!(found, 1, "{table} exists");
+    }
+
+    // The schema enforces its status domains even for direct SQL.
+    let conn = Connection::open(dir.path().join("t.db")).expect("direct connection");
+    let section = add_section(&store, "Schema");
+    let bad_kind = conn.execute(
+        "INSERT INTO runs (id, kind, section_id, status, started_at, proposal_count) \
+         VALUES ('r1', 'churn', ?1, 'running', '2024-01-01T00:00:00.000000000Z', 0)",
+        [section.to_string()],
+    );
+    assert!(bad_kind.is_err(), "unknown run kind is rejected");
+    let bad_status = conn.execute(
+        "INSERT INTO runs (id, kind, section_id, status, started_at, proposal_count) \
+         VALUES ('r2', 'refresh', ?1, 'stuck', '2024-01-01T00:00:00.000000000Z', 0)",
+        [section.to_string()],
+    );
+    assert!(bad_status.is_err(), "unknown run status is rejected");
+}
+
+#[test]
+fn create_finish_get_and_list_runs() {
+    let (_dir, store) = migrated_store();
+    let first_section = add_section(&store, "First");
+    let second_section = add_section(&store, "Second");
+
+    let first = refresh_run(&store, first_section, ts(100));
+    assert_eq!(first.kind, RunKind::Refresh);
+    assert_eq!(first.status, RunStatus::Running);
+    assert_eq!(first.section_id, first_section);
+    assert_eq!(first.started_at, ts(100));
+    assert_eq!(first.finished_at, None);
+    assert_eq!(first.log_excerpt, None);
+    assert_eq!(first.proposal_count, 0);
+
+    let second = audit_run(&store, second_section, ts(200));
+    let third = refresh_run(&store, second_section, ts(300));
+
+    assert_eq!(store.get_run(first.id).expect("get"), Some(first.clone()));
+    assert_eq!(
+        store.get_run(lestuds_store::RunId::new()).expect("missing"),
+        None
+    );
+
+    let all = store.list_runs(None, None).expect("all runs");
+    assert_eq!(
+        all.iter().map(|run| run.id).collect::<Vec<_>>(),
+        vec![third.id, second.id, first.id]
+    );
+
+    let refreshes = store
+        .list_runs(Some(RunKind::Refresh), None)
+        .expect("refreshes");
+    assert_eq!(
+        refreshes.iter().map(|run| run.id).collect::<Vec<_>>(),
+        vec![third.id, first.id]
+    );
+
+    let second_section_runs = store
+        .list_runs(None, Some(second_section))
+        .expect("section runs");
+    assert_eq!(
+        second_section_runs
+            .iter()
+            .map(|run| run.id)
+            .collect::<Vec<_>>(),
+        vec![third.id, second.id]
+    );
+
+    let finished = store
+        .finish_run(first.id, RunStatus::Finished, Some("last 8kb"), 4, ts(150))
+        .expect("finish");
+    assert_eq!(finished.status, RunStatus::Finished);
+    assert_eq!(finished.finished_at, Some(ts(150)));
+    assert_eq!(finished.log_excerpt.as_deref(), Some("last 8kb"));
+    assert_eq!(finished.proposal_count, 4);
+
+    assert!(matches!(
+        store
+            .finish_run(first.id, RunStatus::Failed, None, 0, ts(160))
+            .expect_err("already finished"),
+        StoreError::RunNotRunning
+    ));
+    assert!(matches!(
+        store
+            .finish_run(third.id, RunStatus::Running, None, 0, ts(310))
+            .expect_err("invalid terminal status"),
+        StoreError::InvalidRunStatus(_)
+    ));
+
+    let long_log = format!("{}TAIL", "x".repeat(LOG_EXCERPT_LIMIT));
+    let failed = store
+        .finish_run(second.id, RunStatus::Failed, Some(&long_log), 0, ts(250))
+        .expect("failed run");
+    assert_eq!(failed.status, RunStatus::Failed);
+    assert_eq!(failed.finished_at, Some(ts(250)));
+    let excerpt = failed.log_excerpt.expect("log excerpt");
+    assert_eq!(excerpt.len(), LOG_EXCERPT_LIMIT);
+    assert!(excerpt.ends_with("TAIL"));
+}
+
+#[test]
+fn create_run_rejects_a_missing_or_archived_section() {
+    let (_dir, store) = migrated_store();
+    assert!(matches!(
+        store
+            .create_run(RunKind::Refresh, SectionId::new(), ts(100))
+            .expect_err("unknown section"),
+        StoreError::InvalidSection
+    ));
+
+    let section = add_section(&store, "Gone");
+    store
+        .with_reader(|conn| {
+            conn.execute(
+                "UPDATE sections SET archived_at = '2024-01-01T00:00:00.000000000Z' \
+                 WHERE id = ?1",
+                [section.to_string()],
+            )
+        })
+        .expect("archive");
+    assert!(matches!(
+        store
+            .create_run(RunKind::Audit, section, ts(100))
+            .expect_err("archived section"),
+        StoreError::InvalidSection
+    ));
+}
+
+#[test]
+fn suggestions_require_a_running_refresh_run() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+
+    let audit = audit_run(&store, section, ts(100));
+    assert!(matches!(
+        store
+            .insert_suggestions(
+                audit.id,
+                &[suggestion(section, "https://a.test/x", "One")],
+                ts(101)
+            )
+            .expect_err("audit run"),
+        StoreError::WrongRunKind
+    ));
+
+    let refresh = refresh_run(&store, section, ts(200));
+    store
+        .finish_run(refresh.id, RunStatus::Finished, None, 0, ts(201))
+        .expect("finish");
+    assert!(matches!(
+        store
+            .insert_suggestions(
+                refresh.id,
+                &[suggestion(section, "https://a.test/y", "Two")],
+                ts(202)
+            )
+            .expect_err("finished run"),
+        StoreError::RunNotRunning
+    ));
+}
+
+#[test]
+fn suggestions_validate_section_url_title_and_rationale() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    assert!(matches!(
+        store
+            .insert_suggestions(
+                run.id,
+                &[suggestion(SectionId::new(), "https://a.test/x", "One")],
+                ts(101)
+            )
+            .expect_err("unknown section"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[suggestion(section, "not a url", "One")], ts(101))
+            .expect_err("bad url"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    let mut blank_title = suggestion(section, "https://a.test/x", "  ");
+    blank_title.rationale = "why".to_string();
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[blank_title], ts(101))
+            .expect_err("blank title"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    let mut blank_rationale = suggestion(section, "https://a.test/x", "One");
+    blank_rationale.rationale = "  ".to_string();
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[blank_rationale], ts(101))
+            .expect_err("blank rationale"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    // Nothing from the rejected batches was written.
+    assert_eq!(
+        store
+            .list_suggestions(None, Some(run.id))
+            .expect("suggestions")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn suggestion_batches_are_capped_at_ten_per_run() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    let full: Vec<NewSuggestion> = (0..10)
+        .map(|index| {
+            suggestion(
+                section,
+                &format!("https://a.test/{index}"),
+                &format!("Distinct title {index}"),
+            )
+        })
+        .collect();
+    let inserted = store
+        .insert_suggestions(run.id, &full, ts(101))
+        .expect("ten suggestions");
+    assert_eq!(inserted.len(), 10);
+
+    let extra = suggestion(section, "https://a.test/extra", "Extra title");
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[extra], ts(102))
+            .expect_err("cap"),
+        StoreError::SuggestionCap(_)
+    ));
+    assert_eq!(
+        store
+            .list_suggestions(None, Some(run.id))
+            .expect("suggestions")
+            .len(),
+        10
+    );
+}
+
+#[test]
+fn duplicates_by_url_and_similar_title_are_recorded_not_inserted() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let existing = queued_item(
+        &store,
+        section,
+        "https://example.com/the-quick-brown-fox",
+        "The Quick Brown Fox",
+    );
+    let run = refresh_run(&store, section, ts(100));
+
+    let batch = [
+        // Same article through a tracking URL.
+        suggestion(
+            section,
+            "https://example.com/the-quick-brown-fox?utm_source=mail",
+            "A different headline",
+        ),
+        // Different URL but a near-identical title.
+        suggestion(
+            section,
+            "https://mirror.test/quick-brown-fox",
+            "Quick Brown Fox",
+        ),
+        // Genuinely new.
+        suggestion(section, "https://a.test/fresh", "A fresh topic"),
+    ];
+
+    let recorded = store
+        .insert_suggestions(run.id, &batch, ts(101))
+        .expect("batch");
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0].status, SuggestionStatus::Duplicate);
+    assert_eq!(recorded[0].existing_item_id, Some(existing.id));
+    assert_eq!(recorded[1].status, SuggestionStatus::Duplicate);
+    assert_eq!(recorded[1].existing_item_id, Some(existing.id));
+    assert_eq!(recorded[2].status, SuggestionStatus::Pending);
+
+    let pending = store
+        .list_suggestions(Some(SuggestionStatus::Pending), Some(run.id))
+        .expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].title, "A fresh topic");
+
+    let duplicates = store
+        .list_suggestions(Some(SuggestionStatus::Duplicate), Some(run.id))
+        .expect("duplicates");
+    assert_eq!(duplicates.len(), 2);
+
+    // The duplicate was recorded, never inserted as an item.
+    assert_eq!(
+        store
+            .list_items(&ItemFilter::default())
+            .expect("items")
+            .items
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn duplicates_against_pending_suggestions_are_recorded() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    let batch = [
+        suggestion(section, "https://a.test/shared", "Shared story"),
+        suggestion(
+            section,
+            "https://a.test/shared?utm_campaign=x",
+            "Another story",
+        ),
+    ];
+    let recorded = store
+        .insert_suggestions(run.id, &batch, ts(101))
+        .expect("batch");
+    assert_eq!(recorded[0].status, SuggestionStatus::Pending);
+    assert_eq!(recorded[1].status, SuggestionStatus::Duplicate);
+    assert_eq!(recorded[1].existing_item_id, None);
+
+    assert_eq!(
+        store
+            .list_suggestions(Some(SuggestionStatus::Pending), Some(run.id))
+            .expect("pending")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn accepting_a_suggestion_creates_a_queued_item_at_the_lane_tail() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let existing = queued_item(&store, section, "https://a.test/old", "Old item");
+    let run = refresh_run(&store, section, ts(100));
+    let inserted = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(section, "https://a.test/new", "New item")],
+            ts(101),
+        )
+        .expect("suggestion");
+    let suggestion_id = inserted[0].id;
+
+    let created_id = store
+        .accept_suggestion(suggestion_id, ts(200))
+        .expect("accept");
+    let created = store
+        .get_item(created_id)
+        .expect("get item")
+        .expect("created item");
+    assert_eq!(created.id, created_id);
+    assert_eq!(created.title, "New item");
+    assert_eq!(created.section_id, Some(section));
+    assert_eq!(created.state, ItemState::Queued);
+    assert_eq!(created.url.as_deref(), Some("https://a.test/new"));
+    assert!(created.priority > existing.priority);
+
+    let job: i64 = store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM jobs WHERE item_id = ?1 AND kind = 'extract'",
+                [created_id.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .expect("job");
+    assert_eq!(job, 1);
+
+    let accepted = store
+        .list_suggestions(Some(SuggestionStatus::Accepted), Some(run.id))
+        .expect("accepted");
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].id, suggestion_id);
+    assert_eq!(accepted[0].existing_item_id, Some(created_id));
+
+    assert!(matches!(
+        store
+            .accept_suggestion(suggestion_id, ts(201))
+            .expect_err("already accepted"),
+        StoreError::SuggestionNotPending
+    ));
+}
+
+#[test]
+fn rejecting_only_pending_suggestions_is_allowed() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let inserted = store
+        .insert_suggestions(
+            run.id,
+            &[
+                suggestion(section, "https://a.test/one", "One"),
+                suggestion(section, "https://a.test/two", "Two"),
+            ],
+            ts(101),
+        )
+        .expect("suggestions");
+
+    store
+        .reject_suggestion(inserted[0].id)
+        .expect("reject pending");
+    let rejected = store
+        .list_suggestions(Some(SuggestionStatus::Rejected), Some(run.id))
+        .expect("rejected");
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].id, inserted[0].id);
+
+    assert!(matches!(
+        store
+            .reject_suggestion(inserted[0].id)
+            .expect_err("already rejected"),
+        StoreError::SuggestionNotPending
+    ));
+
+    // Duplicate proposals can never be accepted or rejected.
+    let duplicate = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(section, "https://a.test/two", "Two again")],
+            ts(103),
+        )
+        .expect("duplicate");
+    assert_eq!(duplicate[0].status, SuggestionStatus::Duplicate);
+    assert!(matches!(
+        store
+            .reject_suggestion(duplicate[0].id)
+            .expect_err("duplicate"),
+        StoreError::SuggestionNotPending
+    ));
+    assert!(matches!(
+        store
+            .accept_suggestion(duplicate[0].id, ts(104))
+            .expect_err("duplicate"),
+        StoreError::SuggestionNotPending
+    ));
+}
+
+#[test]
+fn verdicts_require_an_audit_run_and_valid_items() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+
+    let refresh = refresh_run(&store, section, ts(100));
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                refresh.id,
+                &[verdict(item.id, VerdictAction::None, None)],
+                ts(101)
+            )
+            .expect_err("refresh run"),
+        StoreError::WrongRunKind
+    ));
+
+    let audit = audit_run(&store, section, ts(200));
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                audit.id,
+                &[verdict(ItemId::new(), VerdictAction::None, None)],
+                ts(201)
+            )
+            .expect_err("missing item"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    let mut blank_reason = verdict(item.id, VerdictAction::None, None);
+    blank_reason.reason = "  ".to_string();
+    assert!(matches!(
+        store
+            .insert_verdicts(audit.id, &[blank_reason], ts(201))
+            .expect_err("blank reason"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                audit.id,
+                &[verdict(item.id, VerdictAction::Replace, None)],
+                ts(201)
+            )
+            .expect_err("replace without url"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                audit.id,
+                &[verdict(item.id, VerdictAction::Replace, Some("not a url"))],
+                ts(201)
+            )
+            .expect_err("replace with bad url"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                audit.id,
+                &[verdict(
+                    item.id,
+                    VerdictAction::Replace,
+                    Some("https://a.test/item")
+                )],
+                ts(201)
+            )
+            .expect_err("replace with same url"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("verdicts")
+            .len(),
+        0
+    );
+
+    store
+        .finish_run(audit.id, RunStatus::Finished, None, 0, ts(202))
+        .expect("finish");
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                audit.id,
+                &[verdict(item.id, VerdictAction::None, None)],
+                ts(203)
+            )
+            .expect_err("finished run"),
+        StoreError::RunNotRunning
+    ));
+}
+
+#[test]
+fn audit_batches_are_capped_at_fifty_per_run() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+
+    let too_many: Vec<NewVerdict> = (0..51)
+        .map(|_| verdict(item.id, VerdictAction::None, None))
+        .collect();
+    assert!(matches!(
+        store
+            .insert_verdicts(run.id, &too_many, ts(101))
+            .expect_err("cap"),
+        StoreError::AuditCap(_)
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("verdicts")
+            .len(),
+        0
+    );
+
+    let full: Vec<NewVerdict> = (0..50)
+        .map(|_| verdict(item.id, VerdictAction::None, None))
+        .collect();
+    assert_eq!(
+        store
+            .insert_verdicts(run.id, &full, ts(102))
+            .expect("fifty")
+            .len(),
+        50
+    );
+}
+
+#[test]
+fn accepting_archive_and_none_verdicts_applies_narrow_changes() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+    let inserted = store
+        .insert_verdicts(
+            run.id,
+            &[
+                verdict(item.id, VerdictAction::None, None),
+                verdict(item.id, VerdictAction::Archive, None),
+            ],
+            ts(101),
+        )
+        .expect("verdicts");
+
+    store
+        .accept_verdict(inserted[0].id, false, ts(200))
+        .expect("accept none");
+    let unchanged = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(unchanged.state, ItemState::Queued);
+    assert_eq!(
+        store
+            .get_verdict(inserted[0].id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Accepted
+    );
+
+    store
+        .accept_verdict(inserted[1].id, false, ts(1_700_000_101))
+        .expect("accept archive");
+    let archived = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(archived.state, ItemState::Archived);
+    assert_eq!(archived.title, "Item");
+    assert_eq!(archived.updated_at, ts(1_700_000_101));
+
+    assert!(matches!(
+        store
+            .accept_verdict(inserted[1].id, false, ts(202))
+            .expect_err("already accepted"),
+        StoreError::VerdictNotPending
+    ));
+}
+
+#[test]
+fn accepting_a_delete_verdict_requires_confirmation() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+    let inserted = store
+        .insert_verdicts(
+            run.id,
+            &[verdict(item.id, VerdictAction::Delete, None)],
+            ts(101),
+        )
+        .expect("verdict");
+    let verdict_id = inserted[0].id;
+
+    assert!(matches!(
+        store
+            .accept_verdict(verdict_id, false, ts(200))
+            .expect_err("needs confirmation"),
+        StoreError::DeleteConfirmationRequired
+    ));
+    assert!(store.get_item(item.id).expect("get").is_some());
+    assert_eq!(
+        store
+            .get_verdict(verdict_id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Pending
+    );
+
+    store
+        .accept_verdict(verdict_id, true, ts(201))
+        .expect("confirmed delete");
+    assert!(store.get_item(item.id).expect("get").is_none());
+    assert_eq!(
+        store
+            .get_verdict(verdict_id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Accepted
+    );
+}
+
+#[test]
+fn accepting_a_replace_verdict_keeps_lane_and_priority() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let mut old = queued_item(&store, section, "https://a.test/old", "Old item");
+    old.priority = 2.5;
+    store.update_item(&old).expect("priority");
+    let run = audit_run(&store, section, ts(100));
+    let inserted = store
+        .insert_verdicts(
+            run.id,
+            &[verdict(
+                old.id,
+                VerdictAction::Replace,
+                Some("https://new.test/replacement?utm_source=mail"),
+            )],
+            ts(101),
+        )
+        .expect("verdict");
+    assert_eq!(
+        inserted[0].replacement_url.as_deref(),
+        Some("https://new.test/replacement")
+    );
+
+    let replacement_id = store
+        .accept_verdict(inserted[0].id, false, ts(200))
+        .expect("accept replace")
+        .expect("replacement id");
+    assert_ne!(replacement_id, old.id);
+
+    let old_after = store.get_item(old.id).expect("get old").expect("old");
+    assert_eq!(old_after.state, ItemState::Archived);
+
+    let replacement = store
+        .get_item(replacement_id)
+        .expect("get replacement")
+        .expect("replacement");
+    assert_eq!(replacement.section_id, Some(section));
+    assert_eq!(replacement.state, ItemState::Queued);
+    assert_eq!(replacement.priority, old.priority);
+    assert_eq!(
+        replacement.url.as_deref(),
+        Some("https://new.test/replacement")
+    );
+    assert_eq!(replacement.title, "https://new.test/replacement");
+    assert_eq!(replacement.medium, Medium::Article);
+
+    let job: i64 = store
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM jobs WHERE item_id = ?1 AND kind = 'extract'",
+                [replacement_id.to_string()],
+                |row| row.get(0),
+            )
+        })
+        .expect("job");
+    assert_eq!(job, 1);
+
+    assert_eq!(
+        store
+            .get_verdict(inserted[0].id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Accepted
+    );
+}
+
+#[test]
+fn dismissing_only_pending_verdicts_is_allowed() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+    let inserted = store
+        .insert_verdicts(
+            run.id,
+            &[verdict(item.id, VerdictAction::Archive, None)],
+            ts(101),
+        )
+        .expect("verdict");
+
+    store.dismiss_verdict(inserted[0].id).expect("dismiss");
+    assert_eq!(
+        store
+            .get_verdict(inserted[0].id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Dismissed
+    );
+    assert_eq!(
+        store.get_item(item.id).expect("get").expect("item").state,
+        ItemState::Queued
+    );
+    assert!(matches!(
+        store
+            .dismiss_verdict(inserted[0].id)
+            .expect_err("already dismissed"),
+        StoreError::VerdictNotPending
+    ));
+}
+
+#[test]
+fn review_queue_returns_pending_rows_in_fifo_order() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+
+    let suggestion_run = refresh_run(&store, section, ts(100));
+    let first = store
+        .insert_suggestions(
+            suggestion_run.id,
+            &[suggestion(section, "https://a.test/one", "One")],
+            ts(110),
+        )
+        .expect("first");
+    let second = store
+        .insert_suggestions(
+            suggestion_run.id,
+            &[suggestion(section, "https://a.test/two", "Two")],
+            ts(120),
+        )
+        .expect("second");
+
+    let audit = audit_run(&store, section, ts(130));
+    let first_verdict = store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(item.id, VerdictAction::None, None)],
+            ts(140),
+        )
+        .expect("first verdict");
+    let second_verdict = store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(item.id, VerdictAction::Archive, None)],
+            ts(150),
+        )
+        .expect("second verdict");
+
+    // A non-pending row must not appear in the pending queue.
+    store
+        .reject_suggestion(second[0].id)
+        .expect("reject second suggestion");
+
+    let pending = store
+        .review_queue(ReviewFilter::Pending)
+        .expect("pending queue");
+    assert_eq!(
+        pending
+            .suggestions
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        vec![first[0].id]
+    );
+    assert_eq!(
+        pending
+            .verdicts
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        vec![first_verdict[0].id, second_verdict[0].id]
+    );
+
+    let all = store.review_queue(ReviewFilter::All).expect("all queue");
+    assert_eq!(all.suggestions.len(), 2);
+    assert_eq!(all.verdicts.len(), 2);
+}

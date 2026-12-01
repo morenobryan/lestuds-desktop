@@ -257,13 +257,7 @@ impl Store {
     pub fn delete_item(&self, item_id: ItemId) -> Result<(), StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction()?;
-
-        tx.execute(
-            "DELETE FROM item_fts WHERE item_id = ?1",
-            [item_id.to_string()],
-        )?;
-        tx.execute("DELETE FROM items WHERE id = ?1", [item_id.to_string()])?;
-
+        delete_item_on(&tx, item_id)?;
         tx.commit()?;
         Ok(())
     }
@@ -286,6 +280,17 @@ impl Store {
             rows.collect()
         })
     }
+}
+
+/// Delete an item and everything that references it, reusing the caller's
+/// transaction. Used by [`Store::delete_item`] and by an accepted delete verdict.
+pub fn delete_item_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<(), StoreError> {
+    conn.execute(
+        "DELETE FROM item_fts WHERE item_id = ?1",
+        [item_id.to_string()],
+    )?;
+    conn.execute("DELETE FROM items WHERE id = ?1", [item_id.to_string()])?;
+    Ok(())
 }
 
 fn write_content_on(tx: &Transaction<'_>, item: &str, content: &Content) -> rusqlite::Result<()> {

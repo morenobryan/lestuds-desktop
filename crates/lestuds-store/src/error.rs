@@ -89,4 +89,48 @@ pub enum StoreError {
     /// A pagination cursor could not be decoded.
     #[error("invalid cursor")]
     InvalidCursor,
+
+    /// The target section does not exist or is archived.
+    #[error("invalid section")]
+    InvalidSection,
+
+    /// A run cannot finish with `running` as its terminal status.
+    #[error("invalid terminal run status: {0:?}")]
+    InvalidRunStatus(crate::freshness::RunStatus),
+
+    /// A refresh run has already proposed the maximum number of suggestions.
+    #[error("this run has reached the suggestion cap of {0}")]
+    SuggestionCap(u32),
+
+    /// An audit run has already proposed the maximum number of verdicts.
+    #[error("this run has reached the audit cap of {0}")]
+    AuditCap(u32),
+
+    /// The run kind does not accept this kind of proposal.
+    #[error("wrong run kind for this operation")]
+    WrongRunKind,
+
+    /// The run has already finished or failed.
+    #[error("run is not running")]
+    RunNotRunning,
+
+    /// A suggestion payload failed validation.
+    #[error("invalid suggestion: {0}")]
+    InvalidSuggestion(String),
+
+    /// A verdict payload failed validation.
+    #[error("invalid verdict: {0}")]
+    InvalidVerdict(String),
+
+    /// The suggestion is not pending and cannot change status again.
+    #[error("suggestion is not pending")]
+    SuggestionNotPending,
+
+    /// The verdict is not pending and cannot change status again.
+    #[error("verdict is not pending")]
+    VerdictNotPending,
+
+    /// Deleting an item requires an explicit confirmation.
+    #[error("deleting an item requires explicit confirmation")]
+    DeleteConfirmationRequired,
 }

@@ -5,8 +5,8 @@ use std::str::FromStr;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use lestuds_core::{
-    apply, canonicalize, priority_between, ExtractionStatus, IdGen, Item, ItemEvent, ItemId,
-    ItemState, Medium, Section, SectionId, TransitionError,
+    apply, canonicalize, priority_between, CanonicalUrl, ExtractionStatus, IdGen, Item, ItemEvent,
+    ItemId, ItemState, Medium, Section, SectionId, TransitionError,
 };
 use rusqlite::types::{Type, Value};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -282,51 +282,14 @@ impl Store {
             _ => item.priority,
         };
 
-        tx.execute(
-            "INSERT INTO items (id, url, url_key, title, byline, site, medium, section_id, \
-             est_minutes, total_minutes, state, priority, progress, position_hint, \
-             total_pages, snoozed_until, extraction_status, word_count, notes, \
-             added_at, last_opened_at, started_at, finished_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
-            params![
-                item.id.to_string(),
-                canonical.as_ref().map(|url| &url.url),
-                canonical.as_ref().map(|url| &url.key),
-                item.title.clone(),
-                item.byline.clone(),
-                item.site.clone(),
-                medium_str(item.medium),
-                item.section_id.map(|s| s.to_string()),
-                item.est_minutes,
-                item.total_minutes,
-                state_str(item.state),
-                priority,
-                item.progress,
-                item.position_hint.clone(),
-                item.total_pages,
-                item.snoozed_until.map(ts_to_text),
-                extraction_str(item.extraction_status),
-                item.word_count,
-                item.notes.clone(),
-                ts_to_text(item.added_at),
-                item.last_opened_at.map(ts_to_text),
-                item.started_at.map(ts_to_text),
-                item.finished_at.map(ts_to_text),
-                ts_to_text(item.updated_at),
-            ],
+        insert_item_row_on(
+            &tx,
+            &item,
+            canonical.as_ref(),
+            priority,
+            options.capture,
+            options.now,
         )?;
-
-        // Seed the full-text row with the title and an empty body so a title-only
-        // search works before any content is extracted.
-        tx.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![item.id.to_string(), item.title],
-        )?;
-
-        if options.capture {
-            enqueue_job_on(&tx, JobKind::Extract, item.id, options.now)?;
-        }
 
         tx.commit()?;
         Ok(InsertResult {
@@ -651,6 +614,68 @@ impl Store {
     }
 }
 
+/// Write one fully-formed item row, its full-text seed and, when requested, an
+/// extraction job, reusing the caller's transaction.
+///
+/// `priority` is passed separately because lane-tail allocation happens in the
+/// caller's transaction. The canonical URL is stored as both `url` and
+/// `url_key`; manual items pass `None`.
+pub fn insert_item_row_on(
+    conn: &Connection,
+    item: &Item,
+    canonical: Option<&CanonicalUrl>,
+    priority: f64,
+    enqueue_extract: bool,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO items (id, url, url_key, title, byline, site, medium, section_id, \
+         est_minutes, total_minutes, state, priority, progress, position_hint, \
+         total_pages, snoozed_until, extraction_status, word_count, notes, \
+         added_at, last_opened_at, started_at, finished_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+        params![
+            item.id.to_string(),
+            canonical.map(|url| &url.url),
+            canonical.map(|url| &url.key),
+            item.title.clone(),
+            item.byline.clone(),
+            item.site.clone(),
+            medium_str(item.medium),
+            item.section_id.map(|s| s.to_string()),
+            item.est_minutes,
+            item.total_minutes,
+            state_str(item.state),
+            priority,
+            item.progress,
+            item.position_hint.clone(),
+            item.total_pages,
+            item.snoozed_until.map(ts_to_text),
+            extraction_str(item.extraction_status),
+            item.word_count,
+            item.notes.clone(),
+            ts_to_text(item.added_at),
+            item.last_opened_at.map(ts_to_text),
+            item.started_at.map(ts_to_text),
+            item.finished_at.map(ts_to_text),
+            ts_to_text(item.updated_at),
+        ],
+    )?;
+
+    // Seed the full-text row with the title and an empty body so a title-only
+    // search works before any content is extracted.
+    conn.execute(
+        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+        params![item.id.to_string(), item.title],
+    )?;
+
+    if enqueue_extract {
+        enqueue_job_on(conn, JobKind::Extract, item.id, now)?;
+    }
+    Ok(())
+}
+
 fn update_metadata_on(
     conn: &Connection,
     id: ItemId,
@@ -898,7 +923,7 @@ impl Store {
     }
 }
 
-fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, StoreError> {
+pub fn append_priority(conn: &Connection, section: SectionId) -> Result<f64, StoreError> {
     let tail = || {
         conn.query_row(
             "SELECT MAX(priority) FROM items WHERE section_id = ?1 AND state = 'queued'",
@@ -934,7 +959,7 @@ fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreEr
     Ok(())
 }
 
-fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> {
+pub fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> {
     conn.query_row(
         &format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1"),
         [id.to_string()],
@@ -976,7 +1001,7 @@ fn resolve_item_id_on(conn: &Connection, input: &str) -> Result<ItemId, StoreErr
 }
 
 /// Look up the id of the item with this `url_key`, if any.
-fn find_id_by_url_key(
+pub fn find_id_by_url_key(
     conn: &rusqlite::Connection,
     key: &str,
 ) -> Result<Option<ItemId>, StoreError> {
@@ -1086,7 +1111,7 @@ fn unknown_enum(column: &str, value: &str) -> rusqlite::Error {
     )
 }
 
-fn parse_medium(s: &str) -> rusqlite::Result<Medium> {
+pub fn parse_medium(s: &str) -> rusqlite::Result<Medium> {
     match s {
         "article" => Ok(Medium::Article),
         "paper" => Ok(Medium::Paper),

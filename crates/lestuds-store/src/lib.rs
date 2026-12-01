@@ -16,6 +16,7 @@
 pub mod config;
 mod content;
 mod error;
+pub mod freshness;
 mod items;
 mod jobs;
 pub mod paths;
@@ -24,6 +25,11 @@ mod sections;
 pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
+pub use freshness::{
+    NewSuggestion, NewVerdict, ReviewFilter, ReviewQueue, Run, RunId, RunKind, RunStatus,
+    Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade, VerdictId,
+    VerdictStatus, LOG_EXCERPT_LIMIT, SUGGESTIONS_PER_RUN, VERDICTS_PER_RUN,
+};
 pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
@@ -41,7 +47,10 @@ const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
 
 /// Migrations, in the order they must be applied. Entry `i` brings the schema
 /// from version `i` to version `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_init.sql"),
+    include_str!("migrations/0002_freshness.sql"),
+];
 
 /// A handle to the lestuds SQLite database.
 ///
