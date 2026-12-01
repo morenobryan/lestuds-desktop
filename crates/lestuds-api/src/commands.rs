@@ -11,7 +11,12 @@
 //! A timeout kills the directly spawned child; descendants it started are not
 //! guaranteed to be terminated, but the run still reaches `failed`.
 
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 
 use lestuds_core::{Clock, SectionId, SectionKind, SystemClock};
 use lestuds_store::{Run, RunKind, RunStatus, Store, StoreError};
@@ -61,7 +66,8 @@ pub struct CommandOutcome {
 /// # Errors
 ///
 /// Returns `404 section_not_found` for an unknown or archived section,
-/// `409 no_command` when the section has no command for `kind`, and
+/// `409 no_command` when the section has no command for `kind`,
+/// `409 invalid_command` for a relative executable path, and
 /// `409 already_running` when this section/kind pair is already running.
 pub async fn trigger(
     state: &AppState,
@@ -85,6 +91,8 @@ pub async fn trigger(
             .ok_or_else(|| {
                 ApiError::conflict("no_command", "no command is configured for this section")
             })?;
+        lestuds_store::config::validate_executable_path(&argv)
+            .map_err(|error| ApiError::conflict("invalid_command", error.to_string()))?;
         drop(config);
         let token = state.token.read().await.expose().to_string();
         (argv, token)
@@ -130,6 +138,13 @@ pub async fn run_command(
             RunStatus::Failed,
             Some("no command was supplied".to_string()),
         );
+    };
+
+    let program = match resolve_program(program) {
+        Ok(program) => program,
+        Err(message) => {
+            return complete(&store, &run, RunStatus::Failed, Some(message));
+        }
     };
 
     let mut command = Command::new(program);
@@ -202,6 +217,55 @@ pub async fn run_command(
     complete(&store, &run, status, excerpt)
 }
 
+/// Resolve a bare executable name through the API process's `PATH`.
+///
+/// Absolute paths pass through unchanged. A relative path containing a
+/// separator is rejected because it names a file relative to the API's working
+/// directory rather than a `PATH` entry. The child environment remains limited
+/// to the documented `LESTUDS_*` values; only resolution uses the parent `PATH`.
+fn resolve_program(program: &str) -> Result<PathBuf, String> {
+    let path = Path::new(program);
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    if program.chars().any(std::path::is_separator) {
+        return Err(format!(
+            "command {program:?} contains a path separator but is not absolute"
+        ));
+    }
+    let Some(search) = std::env::var_os("PATH") else {
+        return Err(format!(
+            "command {program:?} cannot be resolved because PATH is not set"
+        ));
+    };
+    for directory in std::env::split_paths(&search) {
+        let candidate = directory.join(program);
+        if is_executable(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("command {program:?} was not found on PATH"))
+}
+
+/// Whether `path` is a file the current user can execute.
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Read a pipe to EOF while retaining only its last `limit` bytes.
 async fn read_tail(mut pipe: impl AsyncRead + Unpin, limit: usize) -> Vec<u8> {
     let mut tail = Vec::new();
@@ -263,18 +327,24 @@ fn complete(
     ) {
         Ok(finished) => outcome(finished),
         Err(StoreError::RunNotRunning) => store.get_run(run.id).ok().flatten().map_or_else(
-            || CommandOutcome {
-                status,
-                log_excerpt,
-                proposal_count: 0,
-            },
+            || fallback_outcome(store, run, status, log_excerpt),
             outcome,
         ),
-        Err(_) => CommandOutcome {
-            status,
-            log_excerpt,
-            proposal_count: 0,
-        },
+        Err(_) => fallback_outcome(store, run, status, log_excerpt),
+    }
+}
+
+/// Report the store's counted proposals even when the terminal update fails.
+fn fallback_outcome(
+    store: &Store,
+    run: &Run,
+    status: RunStatus,
+    log_excerpt: Option<String>,
+) -> CommandOutcome {
+    CommandOutcome {
+        status,
+        log_excerpt,
+        proposal_count: store.count_run_proposals(run.id).unwrap_or(0),
     }
 }
 
@@ -313,10 +383,52 @@ mod tests {
     use lestuds_core::{SectionKind, SystemClock, UuidGen};
     use lestuds_store::{RunKind, Store};
 
+    fn test_store() -> (tempfile::TempDir, Store) {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&directory.path().join("commands.db")).expect("store");
+        store.migrate().expect("migrate");
+        (directory, store)
+    }
+
+    #[test]
+    fn fallback_outcome_surfaces_counted_proposals() {
+        let (_directory, store) = test_store();
+        let section = store
+            .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
+            .expect("section");
+        let run = store
+            .create_run(RunKind::Refresh, section.id, SystemClock.now())
+            .expect("run");
+        store
+            .insert_suggestions(
+                run.id,
+                &[lestuds_store::NewSuggestion {
+                    section_id: section.id,
+                    url: "https://example.com/fallback".to_string(),
+                    title: "Fallback".to_string(),
+                    medium: lestuds_core::Medium::Article,
+                    est_minutes: None,
+                    rationale: "counted".to_string(),
+                    source: None,
+                }],
+                SystemClock.now(),
+            )
+            .expect("suggestion");
+
+        let outcome = fallback_outcome(
+            &store,
+            &run,
+            RunStatus::Failed,
+            Some("store error".to_string()),
+        );
+        assert_eq!(outcome.status, RunStatus::Failed);
+        assert_eq!(outcome.log_excerpt.as_deref(), Some("store error"));
+        assert_eq!(outcome.proposal_count, 1);
+    }
+
     #[tokio::test]
     async fn run_command_leaves_an_already_terminal_run_untouched() {
-        let mut store = Store::open_in_memory().expect("store");
-        store.migrate().expect("migrate");
+        let (_directory, store) = test_store();
         let store = Arc::new(store);
         let section = store
             .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)

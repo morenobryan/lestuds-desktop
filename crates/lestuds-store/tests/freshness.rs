@@ -504,13 +504,13 @@ fn create_run_unless_running_rejects_an_archived_section() {
 }
 
 #[test]
-fn fail_interrupted_runs_marks_only_running_runs() {
+fn fail_interrupted_runs_marks_only_stale_running_runs() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "Reading");
-    let interrupted = refresh_run(&store, section, ts(100));
+    let stale = refresh_run(&store, section, ts(100));
     store
         .insert_suggestions(
-            interrupted.id,
+            stale.id,
             &[suggestion(
                 section,
                 "https://a.test/interrupted",
@@ -519,24 +519,33 @@ fn fail_interrupted_runs_marks_only_running_runs() {
             ts(101),
         )
         .expect("suggestion");
-    let finished = audit_run(&store, section, ts(200));
+    let fresh = audit_run(&store, section, ts(950));
+    let finished = refresh_run(&store, section, ts(200));
     store
         .finish_run(finished.id, RunStatus::Finished, Some("done"), 3, ts(201))
         .expect("finish");
 
     let count = store
-        .fail_interrupted_runs(ts(500))
+        .fail_interrupted_runs(ts(1_000), time::Duration::seconds(180))
         .expect("fail interrupted");
     assert_eq!(count, 1);
 
-    let interrupted = store
-        .get_run(interrupted.id)
-        .expect("get interrupted")
-        .expect("interrupted run");
-    assert_eq!(interrupted.status, RunStatus::Failed);
-    assert_eq!(interrupted.finished_at, Some(ts(500)));
-    assert_eq!(interrupted.log_excerpt.as_deref(), Some("interrupted"));
-    assert_eq!(interrupted.proposal_count, 1);
+    let stale = store
+        .get_run(stale.id)
+        .expect("get stale")
+        .expect("stale run");
+    assert_eq!(stale.status, RunStatus::Failed);
+    assert_eq!(stale.finished_at, Some(ts(1_000)));
+    assert_eq!(stale.log_excerpt.as_deref(), Some("interrupted"));
+    assert_eq!(stale.proposal_count, 1);
+
+    let fresh = store
+        .get_run(fresh.id)
+        .expect("get fresh")
+        .expect("fresh run");
+    assert_eq!(fresh.status, RunStatus::Running);
+    assert_eq!(fresh.finished_at, None);
+    assert_eq!(fresh.log_excerpt, None);
 
     let finished = store
         .get_run(finished.id)
@@ -547,7 +556,12 @@ fn fail_interrupted_runs_marks_only_running_runs() {
     assert_eq!(finished.log_excerpt.as_deref(), Some("done"));
     assert_eq!(finished.proposal_count, 3);
 
-    assert_eq!(store.fail_interrupted_runs(ts(501)).expect("idempotent"), 0);
+    assert_eq!(
+        store
+            .fail_interrupted_runs(ts(1_001), time::Duration::seconds(180))
+            .expect("idempotent"),
+        0
+    );
 }
 
 #[test]

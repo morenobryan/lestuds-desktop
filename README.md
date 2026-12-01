@@ -173,8 +173,10 @@ arrays in `config.json`. They are keyed by the section id; an empty array means
 return `202` with the running run. A missing command returns
 `409 no_command`; a second running run for the same section and kind returns
 `409 already_running`. Commands never pass through a shell, so metacharacters
-are ordinary argument text; use an absolute executable path because `PATH` is
-not inherited. The child receives only these values:
+are ordinary argument text. A bare executable name is resolved through the API
+process's `PATH`; an executable that contains a path separator must be absolute,
+so `./script` is rejected with `409 invalid_command`. The child environment
+itself contains only these values:
 
 - `LESTUDS_API_URL` — the live loopback API base URL
 - `LESTUDS_TOKEN` — the live bearer token
@@ -186,9 +188,11 @@ Stdout and stderr are retained as a bounded 8 KiB tail in `log_excerpt`. A
 command has 120 seconds, after which the directly spawned process is killed and
 the run is marked failed; descendants it started are not guaranteed to be
 terminated. On exit the run records `finished` or `failed` and the number of
-suggestions or verdicts the command posted for that run. When the API starts it
-marks any run left `running` by a previous process as `failed` with the log
-`interrupted`, so stale triggers cannot block new ones.
+suggestions or verdicts the command posted for that run. The database assumes
+one active host. When the API starts it age-reconciles only runs older than the
+command timeout plus a 180 s safety margin, marking them `failed` with the log
+`interrupted`; a fresh run that another process is still executing stays
+`running`.
 
 ### Single-process configuration
 

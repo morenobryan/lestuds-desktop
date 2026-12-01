@@ -126,6 +126,15 @@ elif mode == "audit":
         }],
     })
     print("posted=" + str(len(payload["items"])), flush=True)
+elif mode == "wait":
+    ready = sys.argv[2]
+    release = sys.argv[3]
+    exited = sys.argv[4]
+    open(ready, "w").close()
+    while not os.path.exists(release):
+        time.sleep(0.02)
+    print("late", flush=True)
+    open(exited, "w").close()
 elif mode == "sleep":
     time.sleep(float(sys.argv[2]))
     print("slept", flush=True)
@@ -290,6 +299,18 @@ fn run_body(kind: &str, section: SectionId) -> Value {
     serde_json::json!({ "kind": kind, "section_id": section.to_string() })
 }
 
+fn wait_for_file(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {}",
+            path.display()
+        );
+        sleep(Duration::from_millis(10));
+    }
+}
+
 fn wait_terminal(handle: &ApiHandle, token: &str, run_id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -358,6 +379,44 @@ fn refresh_command_posts_suggestions_with_the_documented_environment() {
     let suggestions = suggestions.as_array().expect("suggestions");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0]["title"], "Fixture suggestion");
+}
+
+#[test]
+fn a_bare_command_name_is_resolved_through_path() {
+    let (_home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    configure(&handle, section, &[string("true")], &[]);
+
+    let (status, run) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 202, "{run}");
+    let run_id = run["id"].as_str().expect("run id");
+    let finished = wait_terminal(&handle, &token, run_id);
+    assert_eq!(finished["status"], "finished", "{finished}");
+}
+
+#[test]
+fn a_relative_command_path_is_rejected_at_trigger() {
+    let (_home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    configure(&handle, section, &[string("./script")], &[]);
+
+    let (status, body) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "invalid_command");
+    assert_eq!(
+        get(&handle, &token, "/api/v1/runs").1,
+        serde_json::json!([])
+    );
 }
 
 #[test]
@@ -645,8 +704,15 @@ fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
         .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
         .expect("section");
     let interrupted = store
-        .create_run(RunKind::Refresh, section.id, SystemClock.now())
-        .expect("running run");
+        .create_run(
+            RunKind::Refresh,
+            section.id,
+            SystemClock.now() - time::Duration::seconds(400),
+        )
+        .expect("stale running run");
+    let fresh = store
+        .create_run(RunKind::Audit, section.id, SystemClock.now())
+        .expect("fresh running run");
     let store = Arc::new(store);
 
     let token = Token::load_or_create(home.path()).expect("token");
@@ -679,6 +745,11 @@ fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
     assert_eq!(run["log_excerpt"], "interrupted");
     assert!(run["finished_at"].is_string(), "{run}");
 
+    let (status, fresh) = get(&handle, &exposed, &format!("/api/v1/runs/{}", fresh.id));
+    assert_eq!(status, 200);
+    assert_eq!(fresh["status"], "running", "{fresh}");
+    assert_eq!(fresh["finished_at"], Value::Null);
+
     configure(
         &handle,
         section.id,
@@ -692,6 +763,67 @@ fn starting_the_api_fails_runs_left_running_and_unblocks_triggers() {
         &run_body("refresh", section.id),
     );
     assert_eq!(status, 202, "reconciled run no longer blocks: {next}");
+}
+
+#[test]
+fn finishing_while_the_command_unwinds_leaves_it_terminal() {
+    let (home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    let script = fixture(home.path());
+    let ready = home.path().join("ready");
+    let release = home.path().join("release");
+    let exited = home.path().join("exited");
+    configure(
+        &handle,
+        section,
+        &[
+            python3(),
+            script.to_string_lossy().into_owned(),
+            string("wait"),
+            ready.to_string_lossy().into_owned(),
+            release.to_string_lossy().into_owned(),
+            exited.to_string_lossy().into_owned(),
+        ],
+        &[],
+    );
+
+    let (status, run) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 202);
+    let run_id = run["id"].as_str().expect("run id").to_string();
+    wait_for_file(&ready);
+
+    let (status, finished) = post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/runs/{run_id}/finish"),
+        &serde_json::json!({
+            "status": "finished",
+            "log_excerpt": "client-finished",
+            "proposal_count": 0,
+        }),
+    );
+    assert_eq!(status, 200);
+    let finished_at = finished["finished_at"].clone();
+
+    fs::write(&release, b"go").expect("release the command");
+    wait_for_file(&exited);
+
+    // Keep watching as the executor unwinds: the terminal row must never be
+    // overwritten by the command's own completion.
+    for _ in 0..50 {
+        let (status, run) = get(&handle, &token, &format!("/api/v1/runs/{run_id}"));
+        assert_eq!(status, 200);
+        assert_eq!(run["status"], "finished", "{run}");
+        assert_eq!(run["log_excerpt"], "client-finished", "{run}");
+        assert_eq!(run["proposal_count"], 0, "{run}");
+        assert_eq!(run["finished_at"], finished_at, "{run}");
+        sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

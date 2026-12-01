@@ -169,6 +169,14 @@ impl Drop for ApiHandle {
     }
 }
 
+/// Extra age beyond the command timeout before a running run is considered
+/// interrupted at startup.
+///
+/// The database assumes one active host. Age-based reconciliation must not
+/// fail a fresh run that another process is still executing, so a run is only
+/// reconciled after its configured timeout plus this margin.
+const INTERRUPT_SAFETY_MARGIN: Duration = Duration::from_secs(180);
+
 /// Errors that prevent the API from starting.
 #[derive(Debug, Error)]
 pub enum StartError {
@@ -223,11 +231,16 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
     let state = AppState::from_config(&config, addr);
-    // This process owns no command child at startup, so any run still marked
-    // running was interrupted by a previous process exiting or crashing.
+    // This process owns no command child at startup. Only runs older than the
+    // command timeout plus a safety margin are treated as interrupted; a fresh
+    // run may belong to another live process on the same database.
+    let stale_after = state
+        .command_timeout
+        .saturating_add(INTERRUPT_SAFETY_MARGIN);
+    let stale_after = time::Duration::try_from(stale_after).unwrap_or(time::Duration::MAX);
     state
         .store
-        .fail_interrupted_runs(SystemClock.now())
+        .fail_interrupted_runs(SystemClock.now(), stale_after)
         .map_err(StartError::Reconcile)?;
     if let Some(pairing) = state.pairing.as_ref() {
         pairing.set_api_url(format!("http://{addr}"));

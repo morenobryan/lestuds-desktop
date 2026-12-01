@@ -139,32 +139,73 @@ fn invalid_section_commands_are_errors_and_are_not_reset() {
 }
 
 #[test]
-fn section_command_executables_must_be_absolute_and_keys_canonical() {
+fn bare_command_names_round_trip_but_relative_paths_are_rejected_at_save() {
     let directory = tempfile::tempdir().expect("tempdir");
     let home = directory.path();
+    let section = SectionId::new();
     let mut config = Config::default();
     config.section_commands.insert(
-        SectionId::new().to_string(),
+        section.to_string(),
         CommandSpec {
-            refresh: vec!["python3".to_string()],
+            refresh: vec!["python3".to_string(), "worker.py".to_string()],
+            audit: Vec::new(),
+        },
+    );
+    config.save(home).expect("bare command name is allowed");
+    let loaded = Config::load(home).expect("load bare command");
+    assert_eq!(
+        loaded.section_commands[&section.to_string()].refresh,
+        vec!["python3", "worker.py"]
+    );
+
+    config.section_commands.insert(
+        section.to_string(),
+        CommandSpec {
+            refresh: vec!["./worker.py".to_string()],
             audit: Vec::new(),
         },
     );
     let error = config
         .save(home)
-        .expect_err("relative executable must fail");
+        .expect_err("relative path must fail at save");
     assert!(matches!(error, ConfigError::InvalidCommand(_)));
 
-    let section = SectionId::new();
-    let uppercase = section.to_string().to_uppercase();
+    // Loading does not lock the user out: a config written elsewhere with a
+    // relative path still opens and can be repaired by Settings.
+    let key = section.to_string();
+    let raw = serde_json::json!({
+        "section_commands": {
+            key: { "refresh": ["./worker.py"] }
+        }
+    });
+    fs::write(
+        Config::path(home),
+        serde_json::to_vec(&raw).expect("encode"),
+    )
+    .expect("write");
+    let loaded = Config::load(home).expect("load relative command");
+    assert_eq!(
+        loaded.section_commands[&section.to_string()].refresh,
+        vec!["./worker.py"]
+    );
+}
+
+#[test]
+fn section_command_keys_must_be_canonical_section_ids() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    fs::create_dir_all(home).expect("create home");
+    let uppercase = SectionId::new().to_string().to_uppercase();
     let invalid = serde_json::json!({
         "section_commands": {
             uppercase: { "refresh": ["/bin/echo", "hi"] }
         }
     });
-    fs::create_dir_all(home).expect("create home");
-    let path = Config::path(home);
-    fs::write(&path, serde_json::to_vec(&invalid).expect("encode")).expect("write");
+    fs::write(
+        Config::path(home),
+        serde_json::to_vec(&invalid).expect("encode"),
+    )
+    .expect("write");
     let error = Config::load(home).expect_err("non-canonical key must fail");
     assert!(matches!(error, ConfigError::InvalidCommand(_)));
 }

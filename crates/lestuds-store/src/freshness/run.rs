@@ -279,26 +279,33 @@ impl Store {
         Ok(run)
     }
 
-    /// Mark every still-running run as failed after a restart.
+    /// Mark stale running runs as failed after a restart.
     ///
-    /// A process cannot keep executing commands it no longer owns, so any run
-    /// left `running` when the API starts is interrupted. The row records the
-    /// failure time, the `interrupted` log tail and the proposals already posted
-    /// in the same transaction. Returns the number of reconciled runs.
+    /// The database assumes one active host. A run older than `stale_after`
+    /// cannot still be owned by a live command, so it is interrupted; a fresher
+    /// running run is left alone in case another process is executing it. The
+    /// row records the failure time, the `interrupted` log tail and the
+    /// proposals already posted in the same transaction. Returns the number of
+    /// reconciled runs.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
-    pub fn fail_interrupted_runs(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
+    pub fn fail_interrupted_runs(
+        &self,
+        now: OffsetDateTime,
+        stale_after: time::Duration,
+    ) -> Result<usize, StoreError> {
+        let cutoff = now.checked_sub(stale_after).unwrap_or(now);
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute(
             "UPDATE runs SET status = 'failed', finished_at = ?1, log_excerpt = 'interrupted', \
              proposal_count = (SELECT (SELECT count(*) FROM suggestions WHERE run_id = runs.id) \
                              + (SELECT count(*) FROM verdicts WHERE run_id = runs.id)) \
-             WHERE status = 'running'",
-            [ts_to_text(now)],
+             WHERE status = 'running' AND started_at < ?2",
+            params![ts_to_text(now), ts_to_text(cutoff)],
         )?;
         tx.commit()?;
         Ok(changed)

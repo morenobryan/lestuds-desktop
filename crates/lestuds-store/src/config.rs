@@ -113,14 +113,31 @@ fn validate_argv(argv: &[String], section: &str, kind: &str) -> Result<(), Confi
             "section {section} {kind} command has an empty executable"
         )));
     }
-    if !Path::new(executable).is_absolute() {
-        return Err(ConfigError::InvalidCommand(format!(
-            "section {section} {kind} executable {executable:?} must be an absolute path"
-        )));
-    }
     if argv.iter().any(|argument| argument.contains('\0')) {
         return Err(ConfigError::InvalidCommand(format!(
             "section {section} {kind} command contains a NUL byte"
+        )));
+    }
+    Ok(())
+}
+
+/// Reject an executable path that names a relative location.
+///
+/// Bare names are allowed and later resolved through the API process's `PATH`.
+/// A value containing a path separator must be absolute, so `./script` and
+/// `bin/script` are configuration errors rather than accidental `PATH` lookups.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidCommand`] for a relative path.
+pub fn validate_executable_path(argv: &[String]) -> Result<(), ConfigError> {
+    let Some(executable) = argv.first() else {
+        return Ok(());
+    };
+    let has_separator = executable.chars().any(std::path::is_separator);
+    if has_separator && !Path::new(executable).is_absolute() {
+        return Err(ConfigError::InvalidCommand(format!(
+            "executable {executable:?} contains a path separator but is not absolute"
         )));
     }
     Ok(())
@@ -219,6 +236,22 @@ impl Config {
         Ok(())
     }
 
+    /// Validate the executable locations of every configured command.
+    ///
+    /// Loading deliberately skips this check so a config written elsewhere with
+    /// a bare command name still opens; saving and triggering enforce it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidCommand`] for a relative path.
+    pub fn validate_command_paths(&self) -> Result<(), ConfigError> {
+        for spec in self.section_commands.values() {
+            validate_executable_path(&spec.refresh)?;
+            validate_executable_path(&spec.audit)?;
+        }
+        Ok(())
+    }
+
     /// Create the default file without replacing a file another entry point just won,
     /// then re-read the winner so concurrent first starts agree on one configuration.
     fn create_default(home: &Path) -> Result<Self, ConfigError> {
@@ -241,6 +274,7 @@ impl Config {
     /// written, or [`ConfigError::InvalidConfig`] when the document cannot be encoded.
     pub fn save(&self, home: &Path) -> Result<(), ConfigError> {
         self.validate()?;
+        self.validate_command_paths()?;
         let bytes = serde_json::to_vec_pretty(self)?;
         write_atomic(&Self::path(home), &bytes, 0o600)
     }
