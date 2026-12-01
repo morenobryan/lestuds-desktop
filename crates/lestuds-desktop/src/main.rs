@@ -1064,13 +1064,11 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((refresh, generation)) => {
-                        if this
+                        if let Some(queued) = this
                             .controller
                             .apply_focus_commit(generation, refresh, next)
                         {
-                            if let Some(queued) = this.controller.take_queued_focus() {
-                                this.spawn_focus(queued.value(), cx);
-                            }
+                            this.spawn_focus(queued.value(), cx);
                         }
                     }
                     Err(error) => {
@@ -1142,6 +1140,7 @@ impl Shell {
         };
         let committed = ids.clone();
         let requested_selection = self.controller.selected_inbox_id();
+        let request_picker_generation = self.controller.lane_picker_generation();
         let old_index = requested_selection.and_then(|id| {
             self.controller
                 .inbox()
@@ -1170,6 +1169,7 @@ impl Shell {
                             &committed,
                             requested_selection,
                             old_index,
+                            request_picker_generation,
                         );
                     }
                     Err(error) => {

@@ -386,6 +386,7 @@ pub struct Controller {
     inbox_selection: Option<ItemId>,
     inbox_batch: HashSet<ItemId>,
     lane_picker: Option<SectionId>,
+    lane_picker_generation: u64,
     focus_committed: Option<SectionId>,
     focus_pending: Option<FocusChange>,
     focus_queued: Option<FocusChange>,
@@ -440,6 +441,7 @@ impl Controller {
             inbox_selection: None,
             inbox_batch: HashSet::new(),
             lane_picker: None,
+            lane_picker_generation: 0,
             focus_committed: None,
             focus_pending: None,
             focus_queued: None,
@@ -1148,6 +1150,7 @@ impl Controller {
             self.focus_queued = Some(next);
             return None;
         }
+        self.focus_queued = None;
         self.focus_pending = Some(next);
         Some(next)
     }
@@ -1158,17 +1161,16 @@ impl Controller {
         self.focus_queued
     }
 
-    /// Promote the queued focus write, if the in-flight one has committed.
-    pub fn take_queued_focus(&mut self) -> Option<FocusChange> {
-        if self.focus_pending.is_some() {
-            return None;
-        }
-        let next = self.focus_queued.take()?;
-        self.focus_pending = Some(next);
-        Some(next)
+    /// The focus request currently being written, for tests.
+    #[must_use]
+    pub const fn pending_focus(&self) -> Option<FocusChange> {
+        self.focus_pending
     }
 
     /// Set the focus to `section`, or clear it with `None`, then refresh.
+    ///
+    /// An explicit foreground write supersedes any queued toggle and clears it
+    /// so a later commit cannot fire a contradicting write.
     ///
     /// # Errors
     ///
@@ -1179,7 +1181,9 @@ impl Controller {
         section: Option<SectionId>,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
-        self.dispatch_focus(section, now)
+        self.focus_queued = None;
+        self.focus_pending = Some(FocusChange::from_value(section));
+        self.dispatch_focus(section, now).map(|_promoted| ())
     }
 
     /// Focus the selected bench row's lane, or clear the focus when it is set.
@@ -1195,11 +1199,10 @@ impl Controller {
             return Ok(());
         };
         loop {
-            self.dispatch_focus(next.value(), now)?;
-            let Some(queued) = self.take_queued_focus() else {
+            let Some(promoted) = self.dispatch_focus(next.value(), now)? else {
                 break;
             };
-            next = queued;
+            next = promoted;
         }
         Ok(())
     }
@@ -1208,16 +1211,14 @@ impl Controller {
         &mut self,
         next: Option<SectionId>,
         now: OffsetDateTime,
-    ) -> Result<(), DesktopError> {
+    ) -> Result<Option<FocusChange>, DesktopError> {
         let ticket = self.begin_action();
         match background::set_focus(&self.service, next, &self.moment, now) {
-            Ok(refresh) => {
-                self.apply_focus_commit(ticket, refresh, next);
-                Ok(())
-            }
+            Ok(refresh) => Ok(self.apply_focus_commit(ticket, refresh, next)),
             Err(error) => {
                 if self.focus_pending == Some(FocusChange::from_value(next)) {
                     self.focus_pending = None;
+                    self.focus_queued = None;
                 }
                 self.report_error(&error);
                 Err(error)
@@ -1226,40 +1227,64 @@ impl Controller {
     }
 
     /// Apply a focus change performed by a background task.
-    pub fn apply_focus(&mut self, requested: Option<SectionId>, refresh: Refresh) -> bool {
+    ///
+    /// Returns the queued follow-up request that was promoted, if any.
+    pub fn apply_focus(
+        &mut self,
+        requested: Option<SectionId>,
+        refresh: Refresh,
+    ) -> Option<FocusChange> {
         let ticket = self.begin_action();
         self.apply_focus_commit(ticket, refresh, requested)
     }
 
     /// Apply a focus change only if its ticket and moment/filter are current.
+    ///
+    /// Every terminal commit releases the in-flight slot. A stale snapshot still
+    /// clears its own pending request and promotes a queued press, so the next
+    /// `f` always writes instead of leaking the slot. The promoted request is
+    /// returned for the caller to execute.
     pub fn apply_focus_commit(
         &mut self,
         ticket: ActionTicket,
         refresh: Refresh,
         requested: Option<SectionId>,
-    ) -> bool {
-        if !self.apply_action_refresh(ticket, refresh) {
-            return false;
-        }
-        if self.focus_pending == Some(FocusChange::from_value(requested)) {
+    ) -> Option<FocusChange> {
+        let applied = self.action_is_current(ticket) && self.apply_action_refresh(ticket, refresh);
+        let own = FocusChange::from_value(requested);
+        if self.focus_pending == Some(own) {
             self.focus_pending = None;
+            if let Some(next) = self.focus_queued.take() {
+                self.focus_pending = Some(next);
+            }
+            if applied {
+                self.error = None;
+            }
+            return self.focus_pending;
         }
-        self.error = None;
-        true
+        if applied {
+            self.error = None;
+        }
+        None
     }
 
-    /// Report a failed focus write, releasing its pending slot.
+    /// Report a failed focus write, clearing its pending and queued requests.
+    ///
+    /// The slot is released even when another action retired the ticket, as long
+    /// as the pending request is still this write's; otherwise a failed task
+    /// could leak the slot forever and stop `f`.
     pub fn report_focus_error(
         &mut self,
         ticket: ActionTicket,
         error: &DesktopError,
         requested: Option<SectionId>,
     ) -> bool {
-        if !self.action_is_current(ticket) {
-            return false;
-        }
         if self.focus_pending == Some(FocusChange::from_value(requested)) {
             self.focus_pending = None;
+            self.focus_queued = None;
+        }
+        if !self.action_is_current(ticket) {
+            return false;
         }
         self.report_error(error);
         true
@@ -1439,6 +1464,12 @@ impl Controller {
         self.sections.iter().position(|section| section.id == id)
     }
 
+    /// Monotonic picker generation, used to ignore older batch commits.
+    #[must_use]
+    pub const fn lane_picker_generation(&self) -> u64 {
+        self.lane_picker_generation
+    }
+
     /// Open the lane picker on the first existing lane.
     ///
     /// Returns `false` without opening when the batch is empty or no lane exists.
@@ -1453,6 +1484,7 @@ impl Controller {
             return false;
         };
         self.lane_picker = Some(first);
+        self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
         self.error = None;
         true
     }
@@ -1460,6 +1492,7 @@ impl Controller {
     /// Close the lane picker without triaging.
     pub const fn close_lane_picker(&mut self) {
         self.lane_picker = None;
+        self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
     }
 
     /// Highlight the next lane in the picker.
@@ -1523,6 +1556,7 @@ impl Controller {
         };
         let ticket = self.begin_action();
         let requested_selection = self.inbox_selection;
+        let request_picker_generation = self.lane_picker_generation;
         let old_index = requested_selection.and_then(|id| self.inbox_index(id));
         match background::triage_many_blocking(
             &self.service,
@@ -1540,6 +1574,7 @@ impl Controller {
                     &ids,
                     requested_selection,
                     old_index,
+                    request_picker_generation,
                 );
                 Ok(count)
             }
@@ -1554,7 +1589,9 @@ impl Controller {
     ///
     /// Only the committed ids leave the batch, so rows selected after the
     /// request survive. The row selection is restored as a successor only when
-    /// it is still the selection captured at request time.
+    /// it is still the selection captured at request time. The picker is closed
+    /// only when its generation still matches the request, so a picker reopened
+    /// while the write was in flight survives.
     pub fn apply_triage_many_commit(
         &mut self,
         ticket: ActionTicket,
@@ -1562,13 +1599,16 @@ impl Controller {
         committed: &[ItemId],
         requested_selection: Option<ItemId>,
         old_index: Option<usize>,
+        request_picker_generation: u64,
     ) -> bool {
         let selection_at_commit = self.inbox_selection;
         if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
         self.inbox_batch.retain(|id| !committed.contains(id));
-        self.lane_picker = None;
+        if self.lane_picker_generation == request_picker_generation {
+            self.close_lane_picker();
+        }
         if selection_at_commit == requested_selection
             && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
         {
@@ -2017,7 +2057,7 @@ impl Controller {
     /// Switch screens without touching the database.
     pub fn set_view(&mut self, view: View) {
         if view != View::Inbox {
-            self.lane_picker = None;
+            self.close_lane_picker();
         }
         self.view = view;
         self.ensure_selections();

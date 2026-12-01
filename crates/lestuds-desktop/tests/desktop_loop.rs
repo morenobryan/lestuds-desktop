@@ -28,7 +28,7 @@ use lestuds_desktop::{
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config};
-use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome, Store};
+use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome, Store, StoreError};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
 use tiny_http::{Header, Response, Server};
@@ -2226,7 +2226,14 @@ fn a_batch_commit_retains_new_selections_and_a_newer_row_selection() {
     // A concurrent toggle and a newer row selection happen before the commit.
     controller.toggle_batch(third.id);
     controller.select_inbox(third.id);
-    assert!(controller.apply_triage_many_commit(ticket, refresh, &committed, requested, old_index));
+    assert!(controller.apply_triage_many_commit(
+        ticket,
+        refresh,
+        &committed,
+        requested,
+        old_index,
+        controller.lane_picker_generation()
+    ));
 
     assert_eq!(controller.inbox_batch_ids(), vec![third.id]);
     assert_eq!(controller.selected_inbox_id(), Some(third.id));
@@ -2268,16 +2275,264 @@ fn fast_double_f_uses_the_committed_and_pending_snapshot() {
 
     service.set_focus(Some(lane.id)).unwrap();
     let refresh = background::collect(&service, &controller.moment(), now).unwrap();
-    assert!(controller.apply_focus_commit(first_ticket, refresh, Some(lane.id)));
+    assert_eq!(
+        controller.apply_focus_commit(first_ticket, refresh, Some(lane.id)),
+        Some(FocusChange::Clear)
+    );
     assert_eq!(controller.focus_label(), "Focus: Study");
-    assert_eq!(controller.take_queued_focus(), Some(FocusChange::Clear));
+    assert_eq!(controller.pending_focus(), Some(FocusChange::Clear));
+    assert_eq!(controller.queued_focus(), None);
 
     let second_ticket = controller.begin_action();
     service.set_focus(None).unwrap();
     let refresh = background::collect(&service, &controller.moment(), now).unwrap();
-    assert!(controller.apply_focus_commit(second_ticket, refresh, None));
+    assert_eq!(
+        controller.apply_focus_commit(second_ticket, refresh, None),
+        None
+    );
     assert_eq!(controller.focus_label(), "No focus");
+    assert_eq!(controller.pending_focus(), None);
     assert_eq!(controller.queued_focus(), None);
+}
+
+#[test]
+fn a_stale_focus_commit_releases_pending_for_the_next_f() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    let service = DesktopService::open(&home).unwrap();
+    let ticket = controller.begin_action();
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+
+    // A filter change retires the action before its snapshot arrives.
+    controller.set_minutes(Some(5));
+    let refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    assert_eq!(
+        controller.apply_focus_commit(ticket, refresh, Some(lane.id)),
+        None
+    );
+    assert_eq!(controller.pending_focus(), None);
+    assert_eq!(controller.queued_focus(), None);
+
+    assert_eq!(press(&mut controller, "f", false), KeyAction::ToggleFocus);
+    controller.toggle_focus(now).unwrap();
+    let focused: Vec<SectionId> = store
+        .list_sections()
+        .unwrap()
+        .into_iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![lane.id]);
+}
+
+#[test]
+fn a_stale_focus_commit_still_promotes_a_queued_press() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    let service = DesktopService::open(&home).unwrap();
+    let ticket = controller.begin_action();
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+    assert_eq!(controller.focus_toggle_request(lane.id), None);
+    let refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    controller.set_minutes(Some(5));
+    assert_eq!(
+        controller.apply_focus_commit(ticket, refresh, Some(lane.id)),
+        Some(FocusChange::Clear)
+    );
+    assert_eq!(controller.pending_focus(), Some(FocusChange::Clear));
+    assert_eq!(controller.queued_focus(), None);
+
+    let second_ticket = controller.begin_action();
+    let second_refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    let second = controller.apply_focus_commit(second_ticket, second_refresh, None);
+    assert_eq!(second, None);
+    assert_eq!(controller.pending_focus(), None);
+}
+
+#[test]
+fn a_failed_focus_write_clears_pending_and_queued_then_f_writes_again() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    let ticket = controller.begin_action();
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+    assert_eq!(controller.focus_toggle_request(lane.id), None);
+    assert_eq!(controller.queued_focus(), Some(FocusChange::Clear));
+
+    assert!(controller.report_focus_error(
+        ticket,
+        &DesktopError::Store(StoreError::InvalidSection),
+        Some(lane.id)
+    ));
+    assert_eq!(controller.pending_focus(), None);
+    assert_eq!(controller.queued_focus(), None);
+    assert!(controller.error().is_some());
+
+    controller.clear_error();
+    assert_eq!(press(&mut controller, "f", false), KeyAction::ToggleFocus);
+    controller.toggle_focus(now).unwrap();
+    assert_eq!(
+        controller.focus_section().map(|section| section.id),
+        Some(lane.id)
+    );
+}
+
+#[test]
+fn a_stale_focus_failure_still_releases_the_pending_slot() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    let ticket = controller.begin_action();
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+    // An unrelated action retires the focus task before it reports failure.
+    let _newer = controller.begin_action();
+    assert!(!controller.report_focus_error(
+        ticket,
+        &DesktopError::Store(StoreError::InvalidSection),
+        Some(lane.id)
+    ));
+    assert_eq!(controller.pending_focus(), None);
+    assert_eq!(controller.queued_focus(), None);
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+}
+
+#[test]
+fn an_explicit_focus_write_discards_a_queued_toggle() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first = section("Study", 0);
+    let second = section("Read", 1);
+    store.insert_section(&first).unwrap();
+    store.insert_section(&second).unwrap();
+    let item = queued_item("first", &first, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert_eq!(
+        controller.focus_toggle_request(first.id),
+        Some(FocusChange::Set(first.id))
+    );
+    assert_eq!(controller.focus_toggle_request(first.id), None);
+    assert_eq!(controller.queued_focus(), Some(FocusChange::Clear));
+
+    controller.set_focus(Some(second.id), now).unwrap();
+    assert_eq!(controller.queued_focus(), None);
+    assert_eq!(controller.pending_focus(), None);
+    assert_eq!(
+        controller.focus_section().map(|section| section.id),
+        Some(second.id)
+    );
+}
+
+#[test]
+fn an_older_batch_commit_does_not_close_a_reopened_picker() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(inbox.id);
+    assert!(controller.open_lane_picker());
+    let picker_generation = controller.lane_picker_generation();
+    let committed = controller.inbox_batch_ids();
+    let requested = controller.selected_inbox_id();
+    let old_index = committed
+        .first()
+        .and_then(|id| controller.inbox().iter().position(|item| item.id == *id));
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(&home).unwrap();
+    let (_, _, refresh) = background::triage_many_blocking(
+        &service,
+        &committed,
+        "Study",
+        None,
+        None,
+        &controller.moment(),
+        now,
+    )
+    .unwrap();
+
+    controller.close_lane_picker();
+    assert!(controller.open_lane_picker());
+    assert_ne!(controller.lane_picker_generation(), picker_generation);
+    assert!(controller.apply_triage_many_commit(
+        ticket,
+        refresh,
+        &committed,
+        requested,
+        old_index,
+        picker_generation
+    ));
+    assert!(controller.lane_picker_open());
 }
 
 #[test]
