@@ -98,7 +98,7 @@ use lestuds_desktop::{
     SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
-use lestuds_store::RunKind;
+use lestuds_store::{RunKind, StoreError};
 #[cfg(target_os = "macos")]
 use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
@@ -240,7 +240,7 @@ impl Shell {
                     this.backup_ui = state;
                 }
                 match check {
-                    Ok(Some(backup)) => this.backup_ui.apply_backup(backup),
+                    Ok(Some(run)) => this.backup_ui.apply_run(&run),
                     Ok(None) => this.backup_ui.running = false,
                     Err(error) => this.backup_ui.apply_failure(error.to_string()),
                 }
@@ -275,7 +275,7 @@ impl Shell {
                     this.backup_ui = state;
                 }
                 match result {
-                    Ok(backup) => this.backup_ui.apply_backup(backup),
+                    Ok(run) => this.backup_ui.apply_run(&run),
                     Err(error) => this.backup_ui.apply_failure(error.to_string()),
                 }
                 cx.notify();
@@ -372,6 +372,40 @@ impl Shell {
             self.exit_reader_async(View::Settings, cx);
         }
         Self::refresh_settings_async(self, cx);
+        self.refresh_backup_async(cx);
+    }
+
+    /// Reload the Backup card when Settings opens.
+    ///
+    /// A CLI backup, a day change while the window was on another view, or a
+    /// backup from another process becomes visible without restarting. The disk
+    /// read stays on the background executor.
+    fn refresh_backup_async(&self, cx: &Context<Self>) {
+        if self.backup_ui.running {
+            return;
+        }
+        let service = BackupService::new(
+            self.controller.home().to_path_buf(),
+            self.controller.store(),
+            SharedArc::new(SystemBackupClock),
+        );
+        let mut state = self.backup_ui.clone();
+        let task = cx.background_executor().spawn(async move {
+            service.refresh_state(&mut state)?;
+            Ok::<_, StoreError>(state)
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(state) => this.backup_ui = state,
+                    Err(error) => this.backup_ui.apply_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_review(&mut self, cx: &mut Context<Self>) {

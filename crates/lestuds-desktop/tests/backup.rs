@@ -7,11 +7,15 @@
     clippy::indexing_slicing
 )]
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use lestuds_desktop::backup::{BackupClock, BackupService};
-use lestuds_store::{paths, Store, DEFAULT_BACKUP_RETENTION};
+use lestuds_desktop::backup::{BackupClock, BackupService, BackupState};
+use lestuds_store::{
+    paths, BackupInfo, BackupRun, Store, StoreError, DEFAULT_BACKUP_RETENTION,
+    MAX_BACKUP_COLLISION_SUFFIX,
+};
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// An injected clock so a local day can be crossed deterministically.
@@ -59,6 +63,35 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
+fn date_name(now: OffsetDateTime) -> String {
+    let date = now.date();
+    format!(
+        "lestuds-{:04}-{:02}-{:02}.db",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
+}
+
+fn timed_name(now: OffsetDateTime, sequence: u32) -> String {
+    let date = now.date();
+    let time = now.time();
+    let stem = format!(
+        "lestuds-{:04}-{:02}-{:02}-{:02}{:02}{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    );
+    if sequence == 0 {
+        format!("{stem}.db")
+    } else {
+        format!("{stem}-{sequence}.db")
+    }
+}
+
 fn temporary_names(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir)
         .expect("read backup directory")
@@ -87,7 +120,7 @@ fn daily_check_runs_once_per_local_day_across_the_utc_boundary() {
         .daily_check()
         .expect("daily check")
         .expect("a backup is due on the first local day");
-    assert_eq!(file_name(&first.path), "lestuds-2026-12-01.db");
+    assert_eq!(file_name(&first.backup.path), "lestuds-2026-12-01.db");
 
     assert!(
         service.daily_check().expect("same-day check").is_none(),
@@ -107,7 +140,7 @@ fn daily_check_runs_once_per_local_day_across_the_utc_boundary() {
         .daily_check()
         .expect("daily check")
         .expect("the new local day is due");
-    assert_eq!(file_name(&second.path), "lestuds-2026-12-02.db");
+    assert_eq!(file_name(&second.backup.path), "lestuds-2026-12-02.db");
     assert!(
         service.daily_check().expect("same-day check").is_none(),
         "the new local day is backed up exactly once"
@@ -137,10 +170,11 @@ fn manual_backup_updates_state_and_shows_time_only_when_real() {
     assert_eq!(initial.last_backup_label(), "No backup yet");
 
     let first = service.backup_now().expect("first manual backup");
-    assert!(!first.has_time);
+    assert!(!first.backup.has_time);
+    assert!(first.warning.is_none());
     let state = service.snapshot().expect("snapshot");
     let last = state.last_backup.as_ref().expect("last backup is loaded");
-    assert_eq!(last.path, first.path);
+    assert_eq!(last.path, first.backup.path);
     assert!(!last.has_time, "the stored name is date-only");
     assert_eq!(state.retention, DEFAULT_BACKUP_RETENTION);
     assert_eq!(state.last_backup_label(), "2026-12-01");
@@ -148,7 +182,7 @@ fn manual_backup_updates_state_and_shows_time_only_when_real() {
     // A second manual backup on the same day gets a real time suffix, and only
     // that name may show a time in Settings.
     let second = service.backup_now().expect("second manual backup");
-    assert!(second.has_time);
+    assert!(second.backup.has_time);
     let state = service.snapshot().expect("snapshot");
     assert_eq!(state.last_backup_label(), "2026-12-01 09:15:00");
     assert_eq!(service.backup_dir(), home.path().join("backups"));
@@ -177,13 +211,14 @@ fn a_failed_manual_backup_sets_a_non_blocking_error() {
 
     let backups = home.path().join("backups");
     std::fs::create_dir_all(&backups).expect("backups dir");
-    std::fs::write(backups.join("lestuds-2026-12-01.db"), b"existing").expect("date backup");
-    std::fs::write(backups.join("lestuds-2026-12-01-123400.db"), b"existing")
-        .expect("timed backup");
+    std::fs::write(backups.join(date_name(now)), b"existing").expect("date backup");
+    for sequence in 0..=MAX_BACKUP_COLLISION_SUFFIX {
+        std::fs::write(backups.join(timed_name(now, sequence)), b"existing").expect("timed backup");
+    }
 
     let error = service
         .backup_now()
-        .expect_err("both same-day destinations are occupied");
+        .expect_err("every same-day destination is occupied");
 
     let mut state = service
         .snapshot()
@@ -206,4 +241,79 @@ fn a_failed_manual_backup_sets_a_non_blocking_error() {
     // The error is non-blocking: a later read and the daily check still work.
     assert!(service.daily_check().expect("daily check").is_none());
     assert_eq!(service.snapshot().expect("snapshot").retention, 14);
+}
+
+#[test]
+fn the_daily_sweep_uses_wall_clock_not_the_injected_clock() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let future = local_instant(2030, Month::January, 1, 12, 0);
+    let (service, _clock) = service(home.path(), future);
+    let backups = service.backup_dir();
+    std::fs::create_dir_all(&backups).expect("backups dir");
+    // A backup name for the injected future day makes the daily check a no-op;
+    // the only operation left is the stale-temp sweep.
+    std::fs::write(backups.join(date_name(future)), b"existing").expect("future backup");
+    let fresh = backups.join(".lestuds-backup-999-0.tmp");
+    std::fs::write(&fresh, b"fresh").expect("fresh temp");
+
+    assert!(service.daily_check().expect("daily check").is_none());
+    assert!(
+        fresh.is_file(),
+        "a future injected clock must not age a live temporary copy"
+    );
+}
+
+#[test]
+fn a_settings_refresh_loads_a_backup_created_outside_the_app() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 10, 0);
+    let (app, _clock) = service(home.path(), now);
+    let mut state = app.snapshot().expect("snapshot");
+    assert!(state.last_backup.is_none());
+
+    // A second service over the same home models `lestuds backup` running while
+    // the app is open on another view.
+    let (external, _external_clock) = service(home.path(), now);
+    external.backup_now().expect("external backup");
+
+    app.refresh_state(&mut state).expect("refresh");
+    assert!(
+        state.last_backup.is_some(),
+        "opening Settings sees the CLI backup"
+    );
+
+    // A refresh must not cancel a backup that is already running.
+    state.apply_started();
+    app.refresh_state(&mut state)
+        .expect("refresh while running");
+    assert!(state.running);
+}
+
+#[test]
+fn a_prune_warning_is_shown_without_losing_the_backup() {
+    let now = local_instant(2026, Month::December, 1, 10, 0);
+    let mut state = BackupState::default();
+    let run = BackupRun {
+        backup: BackupInfo {
+            path: PathBuf::from("lestuds-2026-12-01.db"),
+            created_at: now,
+            size_bytes: 1,
+            has_time: false,
+            sequence: 0,
+        },
+        pruned: 0,
+        warning: Some(StoreError::Io(io::Error::other("prune failed"))),
+    };
+
+    state.apply_run(&run);
+    assert!(!state.running);
+    assert!(
+        state.error.is_none(),
+        "a prune warning is not a backup failure"
+    );
+    assert!(state
+        .warning
+        .as_deref()
+        .is_some_and(|warning| warning.contains("prune failed")));
+    assert_eq!(state.last_backup_label(), "2026-12-01");
 }

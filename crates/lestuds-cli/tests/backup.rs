@@ -9,10 +9,13 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
 use assert_cmd::Command;
 use lestuds_store::{paths, Store, DEFAULT_BACKUP_RETENTION};
 use predicates::prelude::*;
+use rusqlite::{Connection, OpenFlags};
 use time::{Date, Duration};
 
 fn lestuds() -> Command {
@@ -92,9 +95,14 @@ fn backup_prints_a_verified_path_and_prunes_to_the_default_retention() {
         "unexpected name: {printed}"
     );
 
-    // Opening through the store proves the copy is a valid lestuds database.
-    let copy = Store::open(path).expect("open the printed backup");
-    assert_eq!(copy.schema_version().expect("schema version"), 2);
+    // Open read-only so verification never creates WAL/SHM sidecars in the
+    // backup directory or changes the copy.
+    let copy = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open the printed backup read-only");
+    let version: i64 = copy
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("schema version");
+    assert_eq!(version, 2);
 
     let names = backup_names(&backups);
     assert_eq!(names.len(), DEFAULT_BACKUP_RETENTION);
@@ -145,4 +153,84 @@ fn backup_help_describes_the_default_directory() {
         .assert()
         .success()
         .stdout(predicate::str::contains("backups"));
+}
+
+#[cfg(target_os = "macos")]
+struct ImmutableFile(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Drop for ImmutableFile {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/usr/bin/chflags")
+            .arg("nouchg")
+            .arg(&self.0)
+            .status();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_prune_failure_prints_a_warning_but_still_succeeds() {
+    // `chflags uchg` does not stop root from unlinking, so this test cannot force
+    // the failure when the suite runs as root.
+    let is_root = std::process::Command::new("/usr/bin/id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .is_some_and(|uid| uid.trim() == "0");
+    if is_root {
+        return;
+    }
+
+    let home = tempfile::tempdir().expect("tempdir");
+    seed_store(home.path());
+    let backups = home.path().join("backups");
+    fs::create_dir_all(&backups).expect("backups dir");
+
+    let first = Date::from_calendar_date(2020, time::Month::January, 1).expect("date");
+    let mut old_names = Vec::new();
+    for offset in 0..15 {
+        let name = old_backup_name(first + Duration::days(offset));
+        fs::write(backups.join(&name), b"placeholder").expect("old backup");
+        old_names.push(name);
+    }
+    let oldest = backups.join(&old_names[0]);
+    let status = std::process::Command::new("/usr/bin/chflags")
+        .arg("uchg")
+        .arg(&oldest)
+        .status()
+        .expect("run chflags");
+    assert!(
+        status.success(),
+        "chflags could not make the oldest backup immutable"
+    );
+    let _restore = ImmutableFile(oldest.clone());
+
+    let output = lestuds()
+        .arg("backup")
+        .env("LESTUDS_HOME", home.path())
+        .output()
+        .expect("run backup");
+
+    assert!(
+        output.status.success(),
+        "a prune warning must not fail the command; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let printed = stdout.trim();
+    assert!(
+        Path::new(printed).is_file(),
+        "path was not printed: {stdout:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("warning: prune failed:"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        oldest.is_file(),
+        "the undeletable old backup should still be present"
+    );
 }

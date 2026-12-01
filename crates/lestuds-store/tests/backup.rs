@@ -13,7 +13,7 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration as StdDuration, SystemTime};
 
 use lestuds_core::{Item, ItemId, Medium, NewItem};
-use lestuds_store::{Content, Store, DEFAULT_BACKUP_RETENTION};
+use lestuds_store::{Content, Store, DEFAULT_BACKUP_RETENTION, MAX_BACKUP_COLLISION_SUFFIX};
 use rusqlite::{Connection, OpenFlags};
 use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
@@ -70,13 +70,33 @@ fn count(conn: &Connection, table: &str) -> i64 {
     .expect("count")
 }
 
-fn backup_name(date: Date) -> String {
+fn date_stem(date: Date) -> String {
     format!(
-        "lestuds-{:04}-{:02}-{:02}.db",
+        "lestuds-{:04}-{:02}-{:02}",
         date.year(),
         u8::from(date.month()),
         date.day()
     )
+}
+
+fn backup_name(date: Date) -> String {
+    format!("{}.db", date_stem(date))
+}
+
+fn timed_backup_name(now: OffsetDateTime, sequence: u32) -> String {
+    let time = now.time();
+    let stem = format!(
+        "{}-{:02}{:02}{:02}",
+        date_stem(now.date()),
+        time.hour(),
+        time.minute(),
+        time.second()
+    );
+    if sequence == 0 {
+        format!("{stem}.db")
+    } else {
+        format!("{stem}-{sequence}.db")
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -253,27 +273,24 @@ fn prune_keeps_the_newest_fourteen_and_ignores_unrelated_files() {
 }
 
 #[test]
-fn an_unwritable_directory_leaves_no_partial_backup() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn a_backup_directory_that_is_a_file_leaves_no_partial_backup() {
+    // A filesystem-level write failure that is not sensitive to running as root:
+    // the directory path exists but is not a directory.
     let dir = tempfile::tempdir().expect("tempdir");
     let store = migrated_store(&dir.path().join("t.db"));
     let backups = dir.path().join("backups");
-    fs::create_dir_all(&backups).expect("backups dir");
-
-    fs::set_permissions(&backups, fs::Permissions::from_mode(0o500)).expect("read only");
+    fs::write(&backups, b"not a directory").expect("blocking file");
 
     let error = store
         .backup_now(&backups, fixed_now())
         .expect_err("must fail");
-    let _ = error;
+    assert!(matches!(error, lestuds_store::StoreError::Io(_)));
 
-    fs::set_permissions(&backups, fs::Permissions::from_mode(0o700)).expect("restore");
-    let entries: Vec<_> = fs::read_dir(&backups)
-        .expect("read")
-        .collect::<Result<_, _>>()
-        .expect("entries");
-    assert!(entries.is_empty(), "a failed backup left a partial file");
+    assert!(backups.is_file(), "the blocking file must be unchanged");
+    assert_eq!(
+        fs::read(&backups).expect("read blocking file"),
+        b"not a directory"
+    );
 }
 
 #[test]
@@ -395,24 +412,129 @@ fn concurrent_backups_on_the_same_day_do_not_overwrite_one_another() {
 }
 
 #[test]
+fn two_simultaneous_backups_at_an_occupied_second_get_distinct_suffixes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).expect("backups dir");
+    let now = fixed_now();
+
+    // The date-only and plain `-HHMMSS` names are already taken. Two manual
+    // backups in the same second must fall through to distinct numeric suffixes
+    // rather than both failing on the same timed name.
+    fs::write(backups.join(backup_name(now.date())), b"existing date")
+        .expect("existing date backup");
+    fs::write(backups.join(timed_backup_name(now, 0)), b"existing timed")
+        .expect("existing timed backup");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let created = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let backups = backups.clone();
+                let store = &store;
+                scope.spawn(move || {
+                    barrier.wait();
+                    store.backup_now(&backups, now).expect("backup")
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("backup thread"))
+            .collect::<Vec<_>>()
+    });
+
+    let mut paths: Vec<PathBuf> = created.iter().map(|info| info.path.clone()).collect();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 2, "backups overwrote one another: {created:?}");
+    assert!(created.iter().all(|info| info.has_time));
+    let mut sequences: Vec<u32> = created.iter().map(|info| info.sequence).collect();
+    sequences.sort_unstable();
+    assert_eq!(sequences, vec![1, 2]);
+
+    let listed = store.list_backups(&backups).expect("list");
+    assert_eq!(listed.len(), 4, "two seeded names plus two new copies");
+    assert!(directory_names(&backups).iter().all(|name| !Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("tmp"))));
+}
+
+#[test]
+fn list_backups_skips_a_dangling_symlink() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir.path().join("t.db"));
+        let backups = dir.path().join("backups");
+        fs::create_dir_all(&backups).expect("backups dir");
+        let valid = backup_name(Date::from_calendar_date(2026, Month::January, 1).expect("date"));
+        fs::write(backups.join(&valid), b"backup").expect("valid backup");
+        symlink(
+            backups.join("missing.db"),
+            backups.join("lestuds-2026-01-02.db"),
+        )
+        .expect("dangling symlink");
+
+        let listed = store
+            .list_backups(&backups)
+            .expect("a dangling entry is tolerated");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(file_name(&listed[0].path), valid);
+    }
+}
+
+#[test]
+fn backup_now_reports_the_same_metadata_as_list_backups() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    let now = local_instant(2026, Month::December, 1, 9, 15);
+
+    let returned = store.backup_now(&backups, now).expect("backup");
+    let listed = store.list_backups(&backups).expect("list");
+    let stored = listed
+        .iter()
+        .find(|info| info.path == returned.path)
+        .expect("the published backup is listed");
+    assert_eq!(
+        &returned, stored,
+        "both views must report the same metadata"
+    );
+    assert_eq!(returned.created_at, stored.created_at);
+    assert_eq!(returned.size_bytes, stored.size_bytes);
+    assert_eq!(returned.has_time, stored.has_time);
+    assert_eq!(returned.sequence, stored.sequence);
+}
+
+#[test]
 fn a_destination_collision_removes_the_temporary_copy() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = migrated_store(&dir.path().join("t.db"));
     let backups = dir.path().join("backups");
     fs::create_dir_all(&backups).expect("backups dir");
 
-    let date_only = "lestuds-2026-12-01.db";
-    let with_time = "lestuds-2026-12-01-123456.db";
-    fs::write(backups.join(date_only), b"existing").expect("existing date backup");
-    fs::write(backups.join(with_time), b"existing").expect("existing timed backup");
-
     let date = Date::from_calendar_date(2026, Month::December, 1).expect("date");
     let time = Time::from_hms(12, 34, 56).expect("time");
     let now = PrimitiveDateTime::new(date, time).assume_utc();
 
+    // Occupy the date name and every bounded same-second retry so the failure
+    // happens after the temporary copy exists.
+    let mut expected = vec![backup_name(now.date()), timed_backup_name(now, 0)];
+    for sequence in 1..=MAX_BACKUP_COLLISION_SUFFIX {
+        expected.push(timed_backup_name(now, sequence));
+    }
+    for name in &expected {
+        fs::write(backups.join(name), b"existing").expect("existing backup");
+    }
+
     let error = store
         .backup_now(&backups, now)
-        .expect_err("both same-day destinations already exist");
+        .expect_err("every same-day destination is occupied");
     assert!(matches!(
         error,
         lestuds_store::StoreError::InvalidBackupPath(_)
@@ -420,7 +542,6 @@ fn a_destination_collision_removes_the_temporary_copy() {
     assert!(error.to_string().contains("already exists"));
 
     let names = directory_names(&backups);
-    let mut expected = vec![date_only.to_owned(), with_time.to_owned()];
     expected.sort();
     assert_eq!(names, expected);
     assert!(

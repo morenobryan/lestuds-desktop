@@ -1,5 +1,16 @@
 //! Verified SQLite backups and filename-based retention.
+//!
+//! Publishing uses a hard link so a destination is created atomically and can
+//! never overwrite an existing backup. Hard links work on the local macOS/Linux
+//! filesystems the app targets; a filesystem without hard-link support (for
+//! example exFAT or some network shares) fails the backup with an actionable
+//! I/O error instead of falling back to an overwriting rename.
+//!
+//! Additional copies taken in the same second use a bounded numeric suffix
+//! (`lestuds-YYYY-MM-DD-HHMMSS-N.db`) so two simultaneous manual backups both
+//! succeed with distinct files.
 
+use std::fmt::Write as _;
 #[cfg(unix)]
 use std::fs::File;
 use std::fs::{self, OpenOptions};
@@ -14,6 +25,13 @@ use crate::{lock, user_version, Store};
 
 /// Number of newest backups kept by default.
 pub const DEFAULT_BACKUP_RETENTION: usize = 14;
+
+/// Highest `-N` suffix tried when the date and `-HHMMSS` names are occupied.
+///
+/// This bounds the same-second retry loop. A hundred simultaneous manual
+/// backups in one second is far beyond the interactive path; exhausting the
+/// range returns an actionable error and leaves the existing files untouched.
+pub const MAX_BACKUP_COLLISION_SUFFIX: u32 = 99;
 
 /// Prefix shared by every backup database file.
 const BACKUP_PREFIX: &str = "lestuds-";
@@ -65,6 +83,25 @@ pub struct BackupInfo {
     /// A date-only name has no time of day; `created_at` is midnight only
     /// because that is the encoding, so callers must not display a time for it.
     pub has_time: bool,
+    /// The numeric collision suffix (`-N`) for a later copy in the same second.
+    ///
+    /// Zero means the date-only or plain `-HHMMSS` name. This orders copies
+    /// taken in one second without inventing a sub-second timestamp.
+    pub sequence: u32,
+}
+
+/// The result of a verified backup followed by retention pruning.
+#[derive(Debug)]
+pub struct BackupRun {
+    /// The backup that was published successfully.
+    pub backup: BackupInfo,
+    /// How many old matching files pruning removed.
+    pub pruned: usize,
+    /// A prune failure after the backup itself succeeded.
+    ///
+    /// The backup is complete and usable; callers should report this as a
+    /// warning rather than turning the whole operation into a failure.
+    pub warning: Option<StoreError>,
 }
 
 impl Store {
@@ -125,15 +162,25 @@ impl Store {
 
         let mut backups = Vec::new();
         for entry in entries {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
                 continue;
             };
-            let Some((created_at, has_time)) = parse_backup_name(name) else {
+            let Some((created_at, has_time, sequence)) = parse_backup_name(name) else {
                 continue;
             };
-            let metadata = entry.metadata()?;
+            // A dangling symlink or a file deleted after `read_dir` reports
+            // NotFound here; it is simply not a backup we can list.
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             if !metadata.is_file() {
                 continue;
             }
@@ -142,12 +189,14 @@ impl Store {
                 created_at,
                 size_bytes: metadata.len(),
                 has_time,
+                sequence,
             });
         }
 
         backups.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
+                .then(left.sequence.cmp(&right.sequence))
                 .then_with(|| left.path.cmp(&right.path))
         });
         Ok(backups)
@@ -252,6 +301,54 @@ impl Store {
             .any(|backup| backup.created_at.date() == today))
     }
 
+    /// Take a backup and then prune, keeping a successful backup when only
+    /// pruning fails.
+    ///
+    /// The returned [`BackupRun`] always contains a complete, verified backup
+    /// when the outer `Result` is `Ok`. A prune error is carried as
+    /// [`BackupRun::warning`] so the caller can print the path and still exit
+    /// successfully; a backup error is returned as the outer error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Store::backup_now`] when the backup itself
+    /// cannot be taken.
+    pub fn backup_and_prune(
+        &self,
+        dir: &Path,
+        now: OffsetDateTime,
+        keep: usize,
+    ) -> Result<BackupRun, StoreError> {
+        self.backup_and_prune_with(dir, now, keep, |store, dir, keep| {
+            store.prune_backups(dir, keep)
+        })
+    }
+
+    fn backup_and_prune_with<F>(
+        &self,
+        dir: &Path,
+        now: OffsetDateTime,
+        keep: usize,
+        prune: F,
+    ) -> Result<BackupRun, StoreError>
+    where
+        F: FnOnce(&Self, &Path, usize) -> Result<usize, StoreError>,
+    {
+        let backup = self.backup_now(dir, now)?;
+        match prune(self, dir, keep) {
+            Ok(pruned) => Ok(BackupRun {
+                backup,
+                pruned,
+                warning: None,
+            }),
+            Err(error) => Ok(BackupRun {
+                backup,
+                pruned: 0,
+                warning: Some(error),
+            }),
+        }
+    }
+
     fn write_backup(
         &self,
         dir: &Path,
@@ -272,15 +369,20 @@ impl Store {
 
         OpenOptions::new().write(true).open(temporary)?.sync_all()?;
 
-        let size_bytes = fs::metadata(temporary)?.len();
-        let (destination, has_time) = publish_backup(dir, temporary, now)?;
+        let destination = publish_backup(dir, temporary, now)?;
 
-        Ok(BackupInfo {
-            path: destination,
-            created_at: now,
-            size_bytes,
-            has_time,
-        })
+        // The filename is the durable record. Re-list so a just-taken backup
+        // reports exactly the same metadata (UTC reconstruction, size, suffix
+        // and sequence) as a later `list_backups` call.
+        self.list_backups(dir)?
+            .into_iter()
+            .find(|info| info.path == destination)
+            .ok_or_else(|| {
+                StoreError::InvalidBackupPath(format!(
+                    "published backup {} was not found in the directory",
+                    destination.display()
+                ))
+            })
     }
 }
 
@@ -321,57 +423,92 @@ fn is_backup_temp(name: &str) -> bool {
     name.starts_with(TEMP_PREFIX) && name.ends_with(TEMP_SUFFIX)
 }
 
-fn backup_path(dir: &Path, now: OffsetDateTime, time: Option<Time>) -> PathBuf {
+fn backup_path(dir: &Path, now: OffsetDateTime, time: Option<Time>, sequence: u32) -> PathBuf {
     let date = now.date();
-    let stem = format!(
+    let mut name = format!(
         "{BACKUP_PREFIX}{:04}-{:02}-{:02}",
         date.year(),
         u8::from(date.month()),
         date.day()
     );
-    time.map_or_else(
-        || dir.join(format!("{stem}{BACKUP_SUFFIX}")),
-        |time| {
-            dir.join(format!(
-                "{stem}{TIME_SEPARATOR}{:02}{:02}{:02}{BACKUP_SUFFIX}",
-                time.hour(),
-                time.minute(),
-                time.second()
-            ))
-        },
-    )
+    if let Some(time) = time {
+        let _ = write!(
+            name,
+            "{TIME_SEPARATOR}{:02}{:02}{:02}",
+            time.hour(),
+            time.minute(),
+            time.second()
+        );
+        if sequence > 0 {
+            let _ = write!(name, "{TIME_SEPARATOR}{sequence}");
+        }
+    }
+    name.push_str(BACKUP_SUFFIX);
+    dir.join(name)
 }
 
 /// Publish `temporary` under the first free same-day name.
 ///
 /// `hard_link` is the race-safe primitive: it creates the destination only when
 /// that name does not already exist, so two backups that both see a free date
-/// name cannot both succeed there and cannot rename over one another. The
-/// parent directory is synced after the link, then the temporary name is
-/// removed (best effort; a leftover is swept on a later backup).
+/// name cannot both succeed there and cannot rename over one another. When the
+/// date and `-HHMMSS` names are occupied, the next free bounded `-N` suffix is
+/// used, so two simultaneous manual backups both succeed. The parent directory
+/// is synced after the link, then the temporary name is removed (best effort; a
+/// leftover is swept on a later backup).
+///
+/// If the directory sync fails, the just-published file is unlinked before the
+/// error is returned. That leaves the temporary copy (which the caller removes)
+/// rather than reporting a backup that is not durable.
 fn publish_backup(
     dir: &Path,
     temporary: &Path,
     now: OffsetDateTime,
-) -> Result<(PathBuf, bool), StoreError> {
-    let date_path = backup_path(dir, now, None);
-    if link_if_absent(temporary, &date_path)? {
-        sync_directory(dir)?;
-        let _ = fs::remove_file(temporary);
-        return Ok((date_path, false));
+) -> Result<PathBuf, StoreError> {
+    publish_backup_with(dir, temporary, now, sync_directory)
+}
+
+fn publish_backup_with<F>(
+    dir: &Path,
+    temporary: &Path,
+    now: OffsetDateTime,
+    sync: F,
+) -> Result<PathBuf, StoreError>
+where
+    F: FnOnce(&Path) -> Result<(), StoreError>,
+{
+    let mut candidates = Vec::with_capacity(2 + MAX_BACKUP_COLLISION_SUFFIX as usize);
+    candidates.push(backup_path(dir, now, None, 0));
+    candidates.push(backup_path(dir, now, Some(now.time()), 0));
+    for sequence in 1..=MAX_BACKUP_COLLISION_SUFFIX {
+        candidates.push(backup_path(dir, now, Some(now.time()), sequence));
     }
 
-    let time_path = backup_path(dir, now, Some(now.time()));
-    if link_if_absent(temporary, &time_path)? {
-        sync_directory(dir)?;
-        let _ = fs::remove_file(temporary);
-        return Ok((time_path, true));
+    let mut published = None;
+    for candidate in &candidates {
+        if link_if_absent(temporary, candidate)? {
+            published = Some(candidate.clone());
+            break;
+        }
     }
 
-    Err(StoreError::InvalidBackupPath(format!(
-        "a backup already exists for this second: {}",
-        time_path.display()
-    )))
+    let Some(destination) = published else {
+        let last = candidates
+            .last()
+            .cloned()
+            .unwrap_or_else(|| backup_path(dir, now, Some(now.time()), 0));
+        return Err(StoreError::InvalidBackupPath(format!(
+            "a backup already exists for this second: {}",
+            last.display()
+        )));
+    };
+
+    if let Err(error) = sync(dir) {
+        let _ = fs::remove_file(&destination);
+        return Err(error);
+    }
+    let _ = fs::remove_file(temporary);
+    Ok(destination)
 }
 
 fn link_if_absent(existing: &Path, destination: &Path) -> Result<bool, StoreError> {
@@ -414,32 +551,45 @@ fn verify_backup_version(path: &Path, expected: i64) -> Result<(), StoreError> {
     }
 }
 
-fn parse_backup_name(name: &str) -> Option<(OffsetDateTime, bool)> {
+fn parse_backup_name(name: &str) -> Option<(OffsetDateTime, bool, u32)> {
     let stem = name
         .strip_prefix(BACKUP_PREFIX)?
         .strip_suffix(BACKUP_SUFFIX)?;
     let bytes = stem.as_bytes();
 
-    let (date_text, time_text) = if bytes.len() == DATE_WIDTH {
-        (stem, None)
-    } else if bytes.len() == DATE_WIDTH + 1 + TIME_WIDTH {
-        if bytes.get(DATE_WIDTH).copied()? != TIME_SEPARATOR as u8 {
+    if bytes.len() == DATE_WIDTH {
+        let date = parse_date(stem)?;
+        return Some((
+            PrimitiveDateTime::new(date, Time::MIDNIGHT).assume_utc(),
+            false,
+            0,
+        ));
+    }
+
+    if bytes.get(DATE_WIDTH).copied()? != TIME_SEPARATOR as u8 {
+        return None;
+    }
+    let date_text = stem.get(..DATE_WIDTH)?;
+    let time_text = stem.get(DATE_WIDTH + 1..DATE_WIDTH + 1 + TIME_WIDTH)?;
+    let remainder = stem.get(DATE_WIDTH + 1 + TIME_WIDTH..)?;
+    let sequence = if remainder.is_empty() {
+        0
+    } else {
+        let sequence_text = remainder.strip_prefix(TIME_SEPARATOR)?;
+        let sequence: u32 = sequence_text.parse().ok()?;
+        if sequence == 0 {
             return None;
         }
-        (
-            stem.get(..DATE_WIDTH)?,
-            Some(stem.get(DATE_WIDTH + 1..DATE_WIDTH + 1 + TIME_WIDTH)?),
-        )
-    } else {
-        return None;
+        sequence
     };
 
     let date = parse_date(date_text)?;
-    let (time, has_time) = match time_text {
-        Some(text) => (parse_time(text)?, true),
-        None => (Time::MIDNIGHT, false),
-    };
-    Some((PrimitiveDateTime::new(date, time).assume_utc(), has_time))
+    let time = parse_time(time_text)?;
+    Some((
+        PrimitiveDateTime::new(date, time).assume_utc(),
+        true,
+        sequence,
+    ))
 }
 
 fn parse_date(text: &str) -> Option<Date> {
@@ -481,9 +631,13 @@ fn parse_number(text: &str, width: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::sync::{Arc, Barrier};
 
-    use super::{link_if_absent, remove_file_if_present};
+    use time::OffsetDateTime;
+
+    use super::{link_if_absent, publish_backup_with, remove_file_if_present};
+    use crate::{Store, StoreError};
 
     #[test]
     fn removing_a_backup_that_already_vanished_is_not_an_error() {
@@ -530,5 +684,104 @@ mod tests {
             std::fs::read(&destination).expect("read destination"),
             b"backup"
         );
+    }
+
+    #[test]
+    fn two_temporary_copies_race_the_date_and_timed_destinations() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("fixed timestamp");
+        let first_temp = dir.path().join(".lestuds-backup-1-0.tmp");
+        let second_temp = dir.path().join(".lestuds-backup-1-1.tmp");
+        std::fs::write(&first_temp, b"first").expect("first temporary");
+        std::fs::write(&second_temp, b"second").expect("second temporary");
+
+        let barrier = Arc::new(Barrier::new(2));
+        let published = std::thread::scope(|scope| {
+            let backups = dir.path();
+            let first_barrier = Arc::clone(&barrier);
+            let second_barrier = Arc::clone(&barrier);
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                super::publish_backup(backups, &first_temp, now).expect("first publish")
+            });
+            let second = scope.spawn(move || {
+                second_barrier.wait();
+                super::publish_backup(backups, &second_temp, now).expect("second publish")
+            });
+            [
+                first.join().expect("first publish thread"),
+                second.join().expect("second publish thread"),
+            ]
+        });
+
+        let date_path = super::backup_path(dir.path(), now, None, 0);
+        let timed_path = super::backup_path(dir.path(), now, Some(now.time()), 0);
+        let mut destinations = published.to_vec();
+        destinations.sort();
+        let mut expected = vec![date_path.clone(), timed_path.clone()];
+        expected.sort();
+        assert_eq!(destinations, expected, "one date-only and one timed copy");
+        assert!(date_path.is_file());
+        assert!(timed_path.is_file());
+
+        let mut contents = [
+            std::fs::read(&published[0]).expect("read first destination"),
+            std::fs::read(&published[1]).expect("read second destination"),
+        ];
+        contents.sort();
+        assert_eq!(contents, [b"first".to_vec(), b"second".to_vec()]);
+    }
+
+    #[test]
+    fn a_directory_sync_failure_unlinks_the_published_copy() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let temporary = dir.path().join(".lestuds-backup-1-0.tmp");
+        std::fs::write(&temporary, b"backup").expect("write temporary");
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("fixed timestamp");
+
+        let error = publish_backup_with(dir.path(), &temporary, now, |_| {
+            Err(StoreError::Io(io::Error::other(
+                "forced directory sync failure",
+            )))
+        })
+        .expect_err("sync failure must be reported");
+
+        assert!(matches!(error, StoreError::Io(_)));
+        assert!(
+            std::fs::read_dir(dir.path())
+                .expect("read backup directory")
+                .all(|entry| !entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".db")),
+            "a failed directory sync must unlink the just-published copy"
+        );
+        assert!(
+            temporary.is_file(),
+            "the caller still owns the temporary file"
+        );
+    }
+
+    #[test]
+    fn a_prune_failure_does_not_discard_the_successful_backup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("t.db")).expect("open store");
+        store.migrate().expect("migrate");
+        let backups = dir.path().join("backups");
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("fixed timestamp");
+
+        let run = store
+            .backup_and_prune_with(&backups, now, 14, |_, _, _| {
+                Err(StoreError::Io(io::Error::other("forced prune failure")))
+            })
+            .expect("the backup itself succeeded");
+
+        assert!(run.backup.path.is_file());
+        assert_eq!(run.pruned, 0);
+        assert!(run
+            .warning
+            .as_ref()
+            .is_some_and(|warning| warning.to_string().contains("forced prune failure")));
     }
 }

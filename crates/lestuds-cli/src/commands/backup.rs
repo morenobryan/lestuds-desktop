@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use lestuds_store::{local_now, paths, Store, DEFAULT_BACKUP_RETENTION};
+use lestuds_store::{local_now, paths, BackupRun, Store, DEFAULT_BACKUP_RETENTION};
 
 /// Arguments for `lestuds backup`.
 #[derive(Debug, clap::Args)]
@@ -25,13 +25,55 @@ pub fn run(_args: &BackupArgs) -> anyhow::Result<ExitCode> {
     store.migrate().context("migrate the database")?;
 
     let backups = paths::backups_dir(&home);
-    let info = store
-        .backup_now(&backups, local_now())
+    let run = store
+        .backup_and_prune(&backups, local_now(), DEFAULT_BACKUP_RETENTION)
         .context("back up the database")?;
-    store
-        .prune_backups(&backups, DEFAULT_BACKUP_RETENTION)
-        .context("prune old backups")?;
 
-    println!("{}", info.path.display());
+    let (path, warning) = report(&run);
+    println!("{path}");
+    if let Some(warning) = warning {
+        // The backup path is valid; pruning is best effort after a success.
+        eprintln!("warning: {warning}");
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The path plus an optional prune warning, independent of stdout/stderr.
+fn report(run: &BackupRun) -> (String, Option<String>) {
+    (
+        run.backup.path.display().to_string(),
+        run.warning
+            .as_ref()
+            .map(|warning| format!("prune failed: {warning}")),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
+    use lestuds_store::{BackupInfo, BackupRun, StoreError};
+    use time::OffsetDateTime;
+
+    use super::report;
+
+    #[test]
+    fn a_prune_warning_still_reports_the_successful_backup() {
+        let run = BackupRun {
+            backup: BackupInfo {
+                path: PathBuf::from("/tmp/backups/lestuds-2026-12-01.db"),
+                created_at: OffsetDateTime::UNIX_EPOCH,
+                size_bytes: 1,
+                has_time: false,
+                sequence: 0,
+            },
+            pruned: 0,
+            warning: Some(StoreError::Io(io::Error::other("prune failed"))),
+        };
+
+        let (path, warning) = report(&run);
+        assert_eq!(path, "/tmp/backups/lestuds-2026-12-01.db");
+        assert!(warning.is_some_and(|warning| warning.contains("prune failed")));
+    }
 }

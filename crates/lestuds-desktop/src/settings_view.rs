@@ -621,6 +621,9 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                      A daily check backs up once per local day; failures appear here and \
                      never block the rest of the app.",
         ));
+    if let Some(warning) = backup.warning.clone() {
+        card = card.child(div().text_sm().text_color(rgb(0xf0_c674)).child(warning));
+    }
     if let Some(error) = backup.error.clone() {
         card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(error));
     }

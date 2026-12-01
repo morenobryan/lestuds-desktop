@@ -2966,6 +2966,7 @@ dependencies = [
  "lestuds-extract",
  "lestuds-store",
  "predicates",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

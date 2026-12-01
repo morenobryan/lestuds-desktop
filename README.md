@@ -84,10 +84,12 @@ verdict, with an **Open** button that hands the link to the system browser; the
 desktop never fetches it on the render thread.
 
 **Settings → Backup** shows the newest verified backup, the retention limit (14)
-and **Back up now**. The daily check runs once per local day in the background
-after the store opens, so it never blocks the window; a failed backup is shown in
-the card and the rest of the app keeps working. A date-only name shows only its
-date; a same-day manual backup shows the real `HH:MM:SS`.
+and **Back up now**. It reloads the backup list whenever Settings opens, so a
+`lestuds backup` taken while the app was elsewhere appears immediately. The daily
+check runs once per local day in the background after the store opens, so it
+never blocks the window; a failed backup is shown in the card and the rest of
+the app keeps working. A date-only name shows only its date; a same-day manual
+backup shows the real `HH:MM:SS`.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
@@ -362,7 +364,17 @@ through a temporary file in the same directory, the copy is opened and its
 `PRAGMA user_version` checked against the live store, then it is published with a
 hard link and the directory is synced. A failed backup leaves no partial
 destination; a same-day manual backup gets an `-HHMMSS` suffix instead of
-overwriting the date-only backup.
+overwriting the date-only backup, and further copies in the same second use a
+bounded `-HHMMSS-N` suffix so two simultaneous manual backups both succeed.
+
+Publishing relies on hard links. Local APFS/ext4-style filesystems support them;
+some exFAT volumes and network shares do not. On those filesystems the backup
+fails with an actionable I/O error rather than falling back to an overwriting
+rename. If the directory sync fails after publishing, the just-published file is
+unlinked before the error is returned, so a reported success always has a synced
+directory entry. If pruning fails after a successful backup, the backup is kept,
+the path is still printed, and the prune problem is a warning (exit 0); only the
+backup itself can make `lestuds backup` fail.
 
 ```console
 $ lestuds backup
@@ -370,8 +382,9 @@ $ lestuds backup
 ```
 
 Backups live in `<data directory>/backups/`. Names are
-`lestuds-YYYY-MM-DD.db` (or `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
-the same local day). Retention keeps the newest 14 matching files and ignores
+`lestuds-YYYY-MM-DD.db`, `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
+the same local day, or `lestuds-YYYY-MM-DD-HHMMSS-N.db` for further copies in the
+same second. Retention keeps the newest 14 matching files and ignores
 unrelated files and subdirectories. The date is the local calendar date, so a
 backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
 day. Both the desktop daily check and `lestuds backup` use the same store code.
@@ -387,7 +400,7 @@ Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backu
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
-| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. Errors print their message and exit 1. |
+| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. A backup error prints its message and exits 1; a prune-only failure prints a warning, keeps the path, and exits 0. |
 
 ```console
 $ lestuds add https://example.com/post
