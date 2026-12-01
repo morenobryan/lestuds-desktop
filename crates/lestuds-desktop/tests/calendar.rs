@@ -75,16 +75,25 @@ fn now_inside_a_busy_interval_is_busy() {
 }
 
 #[test]
-fn overlapping_and_adjacent_intervals_merge() {
-    // Adjacent blocks 0-10 and 10-20 cover now, however they are ordered.
+fn any_interval_covering_now_wins_whatever_the_order() {
+    // 10-20 and -5-10 are listed out of order; -5-10 covers now.
     assert_eq!(
         prefill_minutes(now(), &[busy(10, 20), busy(-5, 10)]),
         Prefill::Busy
     );
-    // A later block never shortens the gap to the earliest start.
+}
+
+#[test]
+fn the_earliest_start_sets_the_gap_across_overlapping_and_adjacent_blocks() {
+    // Overlapping blocks listed out of order: the earliest start is 20 minutes away.
     assert_eq!(
         prefill_minutes(now(), &[busy(45, 50), busy(20, 25), busy(22, 40)]),
         Prefill::Minutes(Some(15))
+    );
+    // Adjacent blocks (10-20, 20-30) still start at the first one.
+    assert_eq!(
+        prefill_minutes(now(), &[busy(20, 30), busy(10, 20)]),
+        Prefill::Minutes(Some(5))
     );
 }
 

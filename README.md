@@ -161,8 +161,9 @@ fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
 
 - **What is read:** only whether you are busy, as start and end times for the next two
   hours. All-day events, events marked free, and events you declined are ignored.
-  Titles, attendees, locations and notes are never read, shown, logged or stored, and
-  nothing leaves your Mac. EventKit already merges any Google or Outlook calendars you
+  Titles, locations and notes are never read, shown, logged or stored. Attendee status
+  is checked in memory only to skip events you declined; nothing from attendees is ever
+  output, logged or stored. Nothing leaves your Mac. EventKit already merges any Google or Outlook calendars you
   have added to macOS, so no account access is needed.
 - **When it runs:** at startup, when the window becomes active (at most once a
   minute), and on **Refresh**. If you pick a time yourself (`1`-`4` or the time

@@ -302,7 +302,6 @@ fn sample_state(port: u16) -> SettingsState {
         section_commands: std::collections::BTreeMap::new(),
         reader_font_size: ReaderFontSize::Medium,
         reader_line_width: ReaderLineWidth::Medium,
-        calendar_awareness: false,
     }
 }
 
@@ -1260,10 +1259,9 @@ fn calendar_awareness_persists_under_the_shared_lock_and_reload() {
     let home = tempfile::tempdir().expect("tempdir");
     let (settings, config, _token) = service(home.path());
 
-    assert!(!block_on(settings.snapshot()).calendar_awareness);
+    assert!(!config.try_read().expect("live config").calendar_awareness);
 
-    let state = block_on(settings.set_calendar_awareness(true)).expect("opt in");
-    assert!(state.calendar_awareness);
+    block_on(settings.set_calendar_awareness(true)).expect("opt in");
     assert!(config.try_read().expect("live config").calendar_awareness);
     assert!(
         Config::load(home.path())
@@ -1271,11 +1269,15 @@ fn calendar_awareness_persists_under_the_shared_lock_and_reload() {
             .calendar_awareness
     );
 
-    let (restarted, _, _) = service(home.path());
-    assert!(block_on(restarted.snapshot()).calendar_awareness);
+    let (_restarted, restarted_config, _) = service(home.path());
+    assert!(
+        restarted_config
+            .try_read()
+            .expect("live config")
+            .calendar_awareness
+    );
 
-    let state = block_on(settings.set_calendar_awareness(false)).expect("opt out");
-    assert!(!state.calendar_awareness);
+    block_on(settings.set_calendar_awareness(false)).expect("opt out");
     assert!(
         !Config::load(home.path())
             .expect("reload")

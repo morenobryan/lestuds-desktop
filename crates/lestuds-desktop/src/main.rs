@@ -97,13 +97,13 @@ use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, command_key_route, command_kind_label, ActionTicket, BackupService, BackupState,
-    CalendarApplied, CalendarTicket, CalendarTrigger, ChangeInbox, CommandField, CommandKeyAction,
-    CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService, DetailSnapshot,
-    DetailWrite, ExtractionTicket, HostedApi, KeyAction, KeyModifiers, PairingInbox, PortKeyAction,
-    ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate, SearchActivation,
-    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
-    SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_LIMIT,
-    SNOOZE_WINDOW,
+    CalendarApplied, CalendarSave, CalendarTicket, CalendarTrigger, ChangeInbox, CommandField,
+    CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService,
+    DetailSnapshot, DetailWrite, ExtractionTicket, HostedApi, KeyAction, KeyModifiers,
+    PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
+    SearchActivation, SectionCommandsState, SettingsAction, SettingsError, SettingsState,
+    SettingsUi, SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE,
+    SEARCH_LIMIT, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -2019,7 +2019,8 @@ impl Shell {
     ///
     /// The controller flips at once so the card and in-flight results react
     /// immediately; the flag is then saved under the config lock, and a failed
-    /// save puts the controller back. Turning it on also asks for access, the
+    /// save restores the exact earlier state. Turning it on asks for access only after
+    /// the save succeeds, the
     /// only call that may show the system prompt.
     pub(crate) fn settings_toggle_calendar(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.calendar_saving || enabled == self.controller.calendar_enabled() {
@@ -2030,8 +2031,9 @@ impl Shell {
             cx.notify();
             return;
         };
-        let now = OffsetDateTime::now_utc();
-        let ticket = self.controller.set_calendar_awareness(enabled, now);
+        let toggle = self
+            .controller
+            .toggle_calendar(enabled, OffsetDateTime::now_utc());
         self.calendar_saving = true;
         let save = cx
             .background_executor()
@@ -2040,29 +2042,39 @@ impl Shell {
             let result = save.await;
             weak.update(cx, |this, cx| {
                 this.calendar_saving = false;
+                let now = OffsetDateTime::now_utc();
+                let saved = result.is_ok();
                 match result {
                     Ok(state) => {
                         this.settings_ui
                             .apply_success(SettingsAction::Calendar, state, None);
                     }
-                    Err(error) => {
-                        this.controller
-                            .set_calendar_awareness(!enabled, OffsetDateTime::now_utc());
-                        this.settings_ui.apply_failure(error.to_string());
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
+                }
+                // The access request (the only call that may prompt) starts
+                // here, after the save, and only for a still-current opt-in.
+                match this.controller.finish_calendar_save(&toggle, saved, now) {
+                    CalendarSave::Request(ticket) => {
+                        let provider = SharedArc::clone(&this.calendar);
+                        let task = cx
+                            .background_executor()
+                            .spawn(async move { background::calendar_opt_in(&*provider, now) });
+                        Self::apply_calendar_task(cx, ticket, task);
                     }
+                    CalendarSave::Recheck(ticket) => {
+                        let provider = SharedArc::clone(&this.calendar);
+                        let task = cx
+                            .background_executor()
+                            .spawn(async move { background::calendar_prefill(&*provider, now) });
+                        Self::apply_calendar_task(cx, ticket, task);
+                    }
+                    CalendarSave::Nothing => {}
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        if let Some(ticket) = ticket {
-            let provider = SharedArc::clone(&self.calendar);
-            let task = cx
-                .background_executor()
-                .spawn(async move { background::calendar_opt_in(&*provider, now) });
-            Self::apply_calendar_task(cx, ticket, task);
-        }
         cx.notify();
     }
 

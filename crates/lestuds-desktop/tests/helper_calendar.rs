@@ -152,6 +152,55 @@ fn oversized_output_is_rejected_and_the_child_does_not_hang() {
 }
 
 #[test]
+fn oversized_output_followed_by_a_clean_exit_is_still_rejected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = script(
+        dir.path(),
+        "big.sh",
+        "head -c 70000 /dev/zero | tr '\\0' 'x'\nexit 0",
+    );
+    assert_eq!(
+        provider(path).busy(at(0), at(1)),
+        Err(CalendarError::Failed)
+    );
+}
+
+#[test]
+fn a_timeout_kills_the_whole_process_group() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("grandchild.pid");
+    let path = script(
+        dir.path(),
+        "group.sh",
+        &format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()),
+    );
+    let calendar = HelperCalendar::new(Some(path), Duration::from_millis(400));
+    assert_eq!(calendar.busy(at(0), at(1)), Err(CalendarError::Timeout));
+    let pid = fs::read_to_string(&pid_file)
+        .expect("grandchild pid")
+        .trim()
+        .to_owned();
+    // Give the signal a moment to land, then the grandchild must be gone.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("kill -0")
+            .success();
+        if !alive {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "grandchild {pid} survived the timeout"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn a_slow_helper_times_out_and_is_killed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let marker = dir.path().join("finished");

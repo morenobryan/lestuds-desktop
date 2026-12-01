@@ -22,8 +22,8 @@ use time::{Duration, OffsetDateTime};
 
 use crate::background;
 use crate::calendar::{
-    CalendarAccess, CalendarApplied, CalendarOutcome, CalendarState, CalendarTicket,
-    CalendarTrigger, MomentSource, Verdict,
+    CalendarAccess, CalendarApplied, CalendarOutcome, CalendarSave, CalendarState, CalendarTicket,
+    CalendarToggle, CalendarTrigger, MomentSource, Verdict,
 };
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
@@ -1540,6 +1540,44 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Option<CalendarTicket> {
         self.calendar.set_enabled(enabled, now)
+    }
+
+    /// Start a toggle from Settings, keeping what a failed save must restore.
+    pub const fn toggle_calendar(&mut self, enabled: bool, now: OffsetDateTime) -> CalendarToggle {
+        let snapshot = self.calendar.snapshot();
+        let ticket = self.calendar.set_enabled(enabled, now);
+        CalendarToggle::new(ticket, snapshot)
+    }
+
+    /// Whether `ticket` still belongs to the current opt-in.
+    #[must_use]
+    pub const fn calendar_ticket_is_current(&self, ticket: CalendarTicket) -> bool {
+        self.calendar.ticket_is_current(ticket)
+    }
+
+    /// Finish a toggle after its save, deciding what the shell runs next.
+    pub const fn finish_calendar_save(
+        &mut self,
+        toggle: &CalendarToggle,
+        saved: bool,
+        _now: OffsetDateTime,
+    ) -> CalendarSave {
+        if saved {
+            return match toggle.ticket() {
+                Some(ticket) if self.calendar.ticket_is_current(ticket) => {
+                    CalendarSave::Request(ticket)
+                }
+                _ => CalendarSave::Nothing,
+            };
+        }
+        self.calendar.restore(toggle.snapshot());
+        let recheck = self.calendar.enabled()
+            && matches!(self.calendar.access(), None | Some(CalendarAccess::Granted));
+        if recheck {
+            CalendarSave::Recheck(self.calendar.recheck())
+        } else {
+            CalendarSave::Nothing
+        }
     }
 
     /// Begin a calendar prefill, or `None` when it must not run.

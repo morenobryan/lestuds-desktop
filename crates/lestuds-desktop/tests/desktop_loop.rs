@@ -23,7 +23,8 @@ use lestuds_core::{
     SectionKind, UuidGen,
 };
 use lestuds_desktop::calendar::{
-    BusyInterval, CalendarAccess, CalendarError, CalendarOutcome, CalendarProvider, Prefill,
+    BusyInterval, CalendarAccess, CalendarError, CalendarOutcome, CalendarProvider, CalendarSave,
+    Prefill,
 };
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
@@ -5954,8 +5955,7 @@ fn calendar_acceptance_opt_in_prefill_manual_override_and_opt_out() {
         FakeCalendar::undecided_then(CalendarAccess::Granted, vec![busy_in(now, 35, 95)]);
 
     // 1. Opt in: the flag persists and the helper grants access.
-    let state = block_on(settings.set_calendar_awareness(true)).unwrap();
-    assert!(state.calendar_awareness);
+    block_on(settings.set_calendar_awareness(true)).unwrap();
     assert!(Config::load(&home).unwrap().calendar_awareness);
     let ticket = controller.set_calendar_awareness(true, now).unwrap();
     let outcome = background::calendar_opt_in(&*provider, now);
@@ -5989,8 +5989,7 @@ fn calendar_acceptance_opt_in_prefill_manual_override_and_opt_out() {
     );
 
     // 4. Opt out: persisted off, nothing more reaches the provider.
-    let state = block_on(settings.set_calendar_awareness(false)).unwrap();
-    assert!(!state.calendar_awareness);
+    block_on(settings.set_calendar_awareness(false)).unwrap();
     assert!(controller.set_calendar_awareness(false, now).is_none());
     let calls = provider.calls();
     for trigger in [
@@ -6003,4 +6002,116 @@ fn calendar_acceptance_opt_in_prefill_manual_override_and_opt_out() {
     assert_eq!(provider.calls(), calls);
     assert_eq!(controller.calendar_status(), "Off");
     assert!(!Config::load(&home).unwrap().calendar_awareness);
+}
+
+// ---- M7 final review fixes ----
+
+#[test]
+fn a_failed_save_restores_the_exact_pre_toggle_state() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]);
+    run_prefill(&mut controller, &*provider, CalendarTrigger::Startup, now);
+    controller.set_minutes_manual(Some(15));
+    assert!(controller.moment_overridden());
+
+    let toggle = controller.toggle_calendar(false, now);
+    assert!(!controller.calendar_enabled());
+    let saved = controller.finish_calendar_save(&toggle, false, now);
+
+    assert!(controller.calendar_enabled());
+    assert!(
+        controller.moment_overridden(),
+        "the override survives a failed save"
+    );
+    assert_eq!(controller.moment_source(), MomentSource::Manual);
+    assert_eq!(controller.calendar_access(), Some(CalendarAccess::Granted));
+    assert_eq!(controller.calendar_status(), "Allowed");
+    assert!(matches!(saved, CalendarSave::Recheck(_)));
+    // A later prefill is still dropped.
+    assert_eq!(
+        run_prefill(&mut controller, &*provider, CalendarTrigger::Refresh, now),
+        None
+    );
+    assert_eq!(controller.moment().minutes, Some(15));
+}
+
+#[test]
+fn a_failed_save_never_leaves_the_status_stuck_on_checking() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    assert_eq!(controller.calendar_status(), "Checking…");
+
+    let toggle = controller.toggle_calendar(false, now);
+    let CalendarSave::Recheck(ticket) = controller.finish_calendar_save(&toggle, false, now) else {
+        panic!("an enabled state with unknown access must be rechecked");
+    };
+    let provider = FakeCalendar::new(CalendarAccess::Granted, vec![]);
+    let outcome = background::calendar_prefill(&*provider, now);
+    controller.apply_calendar_outcome(ticket, &outcome);
+    assert_eq!(controller.calendar_status(), "Allowed");
+}
+
+#[test]
+fn a_failed_opt_in_save_restores_off_and_starts_no_request() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    let toggle = controller.toggle_calendar(true, now);
+    let ticket = toggle.ticket().expect("opting in has a ticket");
+    assert!(controller.calendar_ticket_is_current(ticket));
+    let saved = controller.finish_calendar_save(&toggle, false, now);
+    assert_eq!(saved, CalendarSave::Nothing);
+    assert!(!controller.calendar_enabled());
+    assert!(!controller.calendar_ticket_is_current(ticket));
+    assert_eq!(controller.calendar_status(), "Off");
+}
+
+#[test]
+fn the_access_request_starts_only_after_the_save_succeeds() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    let provider = FakeCalendar::undecided_then(CalendarAccess::Granted, vec![]);
+    let toggle = controller.toggle_calendar(true, now);
+    // Nothing has asked the provider while the save is in flight.
+    assert_eq!(provider.calls(), 0);
+    let CalendarSave::Request(ticket) = controller.finish_calendar_save(&toggle, true, now) else {
+        panic!("a saved opt-in starts the request");
+    };
+    let outcome = background::calendar_opt_in(&*provider, now);
+    assert_eq!(provider.request_calls.load(Ordering::SeqCst), 1);
+    controller.apply_calendar_outcome(ticket, &outcome);
+    assert_eq!(controller.calendar_status(), "Allowed");
+
+    // Opting out saves without any request.
+    let off = controller.toggle_calendar(false, now);
+    assert_eq!(
+        controller.finish_calendar_save(&off, true, now),
+        CalendarSave::Nothing
+    );
+}
+
+#[test]
+fn an_older_result_cannot_overwrite_a_newer_access_state() {
+    let now = OffsetDateTime::now_utc();
+    let (_dir, mut controller) = calendar_controller();
+    controller.set_calendar_awareness(true, now);
+    let older = controller
+        .begin_calendar_prefill(CalendarTrigger::Startup, now)
+        .unwrap();
+    let newer = controller
+        .begin_calendar_prefill(CalendarTrigger::Refresh, now)
+        .unwrap();
+    let granted = background::calendar_prefill(
+        &*FakeCalendar::new(CalendarAccess::Granted, vec![busy_in(now, 40, 70)]),
+        now,
+    );
+    let denied =
+        background::calendar_prefill(&*FakeCalendar::new(CalendarAccess::Denied, vec![]), now);
+    controller.apply_calendar_outcome(newer, &granted);
+    assert_eq!(controller.calendar_status(), "Allowed");
+    controller.apply_calendar_outcome(older, &denied);
+    assert_eq!(controller.calendar_access(), Some(CalendarAccess::Granted));
+    assert_eq!(controller.calendar_status(), "Allowed");
 }

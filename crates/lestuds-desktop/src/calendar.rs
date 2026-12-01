@@ -205,13 +205,16 @@ impl HelperCalendar {
 
     fn run(&self, args: &[String], timeout: Duration) -> Result<Vec<u8>, CalendarError> {
         let path = self.path.as_ref().ok_or(CalendarError::Unavailable)?;
-        let mut child = Command::new(path)
+        let mut command = Command::new(path);
+        command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| CalendarError::Unavailable)?;
+            .stderr(Stdio::null());
+        // Its own process group, so a timeout can take down anything it spawned.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(|_| CalendarError::Unavailable)?;
         let Some(mut stdout) = child.stdout.take() else {
             stop(&mut child);
             return Err(CalendarError::Failed);
@@ -240,8 +243,22 @@ impl HelperCalendar {
     }
 }
 
-/// Kill a child and reap it so it never lingers as a zombie.
+/// Kill a child's whole process group, then the child itself, and reap it so it
+/// never lingers as a zombie.
+///
+/// std has no group kill and the workspace forbids unsafe code, so the group
+/// signal goes through `/bin/kill`; a failure there still leaves the direct kill.
 fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("/bin/kill")
+            .args(["-KILL", "--"])
+            .arg(format!("-{}", child.id()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -428,6 +445,53 @@ pub enum Verdict {
     Prefill(Option<u32>),
 }
 
+/// A copy of the opt-in state taken before a toggle, so a failed save can put
+/// everything back exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarSnapshot {
+    enabled: bool,
+    access: Option<CalendarAccess>,
+    note: Option<Prefill>,
+    overridden: bool,
+    source: MomentSource,
+    last_request: Option<OffsetDateTime>,
+}
+
+/// A started toggle: the snapshot to restore and, when opting in, the ticket
+/// for the access request that may only start once the save succeeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarToggle {
+    ticket: Option<CalendarTicket>,
+    snapshot: CalendarSnapshot,
+}
+
+impl CalendarToggle {
+    pub(crate) const fn new(ticket: Option<CalendarTicket>, snapshot: CalendarSnapshot) -> Self {
+        Self { ticket, snapshot }
+    }
+
+    pub(crate) const fn snapshot(&self) -> CalendarSnapshot {
+        self.snapshot
+    }
+
+    /// The access-request ticket, present when opting in.
+    #[must_use]
+    pub const fn ticket(&self) -> Option<CalendarTicket> {
+        self.ticket
+    }
+}
+
+/// What the shell does after a toggle's save finishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarSave {
+    /// The save worked and the user opted in: run the access request now.
+    Request(CalendarTicket),
+    /// The save failed and the previous state is back: re-check its access.
+    Recheck(CalendarTicket),
+    /// Nothing to run.
+    Nothing,
+}
+
 /// Calendar-awareness session state.
 ///
 /// Two counters guard late results. The epoch moves only when the opt-in
@@ -441,6 +505,7 @@ pub struct CalendarState {
     note: Option<Prefill>,
     epoch: u64,
     generation: u64,
+    access_generation: u64,
     overridden: bool,
     source: MomentSource,
     last_request: Option<OffsetDateTime>,
@@ -456,6 +521,7 @@ impl CalendarState {
             note: None,
             epoch: 0,
             generation: 0,
+            access_generation: 0,
             overridden: false,
             source: MomentSource::Default,
             last_request: None,
@@ -531,6 +597,7 @@ impl CalendarState {
         self.enabled = enabled;
         self.epoch = self.epoch.wrapping_add(1);
         self.generation = self.generation.wrapping_add(1);
+        self.access_generation = self.generation;
         self.overridden = false;
         self.access = None;
         self.note = None;
@@ -563,12 +630,54 @@ impl CalendarState {
         Some(self.ticket())
     }
 
+    /// Capture the state so a failed save can restore it.
+    #[must_use]
+    pub const fn snapshot(&self) -> CalendarSnapshot {
+        CalendarSnapshot {
+            enabled: self.enabled,
+            access: self.access,
+            note: self.note,
+            overridden: self.overridden,
+            source: self.source,
+            last_request: self.last_request,
+        }
+    }
+
+    /// Put back a snapshot after a failed save.
+    ///
+    /// Everything the toggle changed returns as it was, and results from the
+    /// toggled state are retired.
+    pub const fn restore(&mut self, snapshot: CalendarSnapshot) {
+        self.enabled = snapshot.enabled;
+        self.access = snapshot.access;
+        self.note = snapshot.note;
+        self.overridden = snapshot.overridden;
+        self.source = snapshot.source;
+        self.last_request = snapshot.last_request;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
+        self.access_generation = self.generation;
+    }
+
+    /// A ticket for a status-only re-check of the current state.
+    ///
+    /// Unlike a prefill it ignores the override: it only refreshes the status.
+    pub const fn recheck(&mut self) -> CalendarTicket {
+        self.generation = self.generation.wrapping_add(1);
+        self.ticket()
+    }
+
     /// Judge a finished check against the current state.
     pub const fn accept(&mut self, ticket: CalendarTicket, outcome: &CalendarOutcome) -> Verdict {
         if !self.enabled || ticket.epoch != self.epoch {
             return Verdict::Dropped;
         }
-        self.access = Some(outcome.access);
+        // Only the newest check may set the access state, so a slow older
+        // answer cannot overwrite a newer one.
+        if ticket.generation >= self.access_generation {
+            self.access = Some(outcome.access);
+            self.access_generation = ticket.generation;
+        }
         if ticket.generation != self.generation || self.overridden {
             return Verdict::Dropped;
         }
@@ -580,6 +689,12 @@ impl CalendarState {
             }
             Some(Prefill::Busy | Prefill::TooShort) | None => Verdict::Recorded,
         }
+    }
+
+    /// Whether `ticket` belongs to the current opt-in.
+    #[must_use]
+    pub const fn ticket_is_current(&self, ticket: CalendarTicket) -> bool {
+        self.enabled && ticket.epoch == self.epoch
     }
 
     const fn ticket(&self) -> CalendarTicket {

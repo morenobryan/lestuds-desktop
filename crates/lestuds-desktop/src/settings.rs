@@ -392,8 +392,6 @@ pub struct SettingsState {
     pub reader_font_size: ReaderFontSize,
     /// Offline reader column width.
     pub reader_line_width: ReaderLineWidth,
-    /// Whether calendar free/busy may suggest the moment.
-    pub calendar_awareness: bool,
 }
 
 impl SettingsState {
@@ -409,7 +407,6 @@ impl SettingsState {
             section_commands: config.section_commands.clone(),
             reader_font_size: config.reader_font_size,
             reader_line_width: config.reader_line_width,
-            calendar_awareness: config.calendar_awareness,
         }
     }
 }

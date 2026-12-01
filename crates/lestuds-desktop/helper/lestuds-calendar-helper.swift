@@ -5,8 +5,10 @@
 //   busy <from_unix> <to_unix> -> {"busy":[{"start":<unix>,"end":<unix>}]}
 //                                or {"access":"<state>"} when not granted
 //
-// Only start and end times are ever read into the output. Titles, attendees,
-// locations and notes are never touched. Only `request` may show a prompt.
+// Only start and end times are ever written to the output. Titles, locations
+// and notes are never read. Attendee status is checked in memory only to skip
+// events the current user declined; nothing from attendees is output, logged
+// or stored. Only `request` may show a prompt.
 
 import EventKit
 import Foundation
@@ -52,7 +54,8 @@ case "request":
     } else {
         store.requestAccess(to: .event, completion: completion)
     }
-    if semaphore.wait(timeout: .now() + 30) == .timedOut { exit(1) }
+    // A timeout is not a failure: report whatever access is current.
+    _ = semaphore.wait(timeout: .now() + 30)
     emitAccess()
 
 case "busy":

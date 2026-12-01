@@ -7,7 +7,7 @@ unless the SDD ledger records a ruling that changes them.
 
 When Bryan opts in, the desktop app reads his macOS calendars' **free/busy only** and
 prefills the bench's moment ("how many minutes do I have?") with the time until his next
-busy block. It never stores, displays or logs event titles, attendees, locations or notes,
+busy block. It never stores, displays or logs event titles, attendee data, locations or notes,
 never touches the network, and silently falls back to the normal default when access is
 off, denied, unavailable or slow.
 
@@ -32,11 +32,11 @@ stay at the desktop edge, and core, store, API and MCP gain no dependency.
 | Invocation | Output |
 |---|---|
 | `status` | `{"access":"not_determined"|"denied"|"restricted"|"granted"}` |
-| `request` | Prompts once via `requestFullAccessToEvents` (macOS 14+; older systems use `requestAccess(to:.event)`), then the same shape as `status` |
+| `request` | Prompts once via `requestFullAccessToEvents` (macOS 14+; older systems use `requestAccess(to:.event)`), then the same shape as `status`; if the user has not answered after 30 s it reports the current access and exits 0 |
 | `busy <from_unix> <to_unix>` | `{"busy":[{"start":<unix>,"end":<unix>},...]}`; or `{"access":"denied"}` (or another non-granted status) when not granted |
 
 `busy` returns only events whose `availability` is not `.free`, that are not all-day, and
-that are not declined by the user. Titles and other fields are never read into the output.
+that are not declined by the user. Titles, locations and notes are never read. Attendee status is checked in memory only to skip events the user declined; nothing from attendees is ever output, logged or stored.
 The helper never prompts except under `request`. It embeds an `Info.plist` section
 (`-Xlinker -sectcreate __TEXT __info_plist`) with `NSCalendarsFullAccessUsageDescription`
 and `NSCalendarsUsageDescription`. The future `.app` bundle carries the same keys.
@@ -144,7 +144,7 @@ records the thread name, so a test can assert that render/key paths never call i
   - throttling of activation events
   - `moment_source` label
   - startup with opt-in off never calls the provider
-- Swift helper: compiled by `build.rs` in CI (macos-14). A `#[cfg(target_os = "macos")]`
+- Swift helper: compiled by `build.rs` in CI (macos-15). A `#[cfg(target_os = "macos")]`
   test runs `status` against the real helper and accepts any valid access value. It never
   calls `request` or `busy`, so CI never prompts.
 
