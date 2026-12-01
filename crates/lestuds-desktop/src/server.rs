@@ -113,6 +113,7 @@ impl HostedApi {
                     extraction_trigger: Arc::clone(&notify),
                     mode: ApiMode::Desktop,
                     pairing: Some(pairing.clone()),
+                    command_timeout: lestuds_api::COMMAND_TIMEOUT,
                 };
                 let state = match start(api_config) {
                     Ok(handle) => ServerState::Running(Box::new(handle)),

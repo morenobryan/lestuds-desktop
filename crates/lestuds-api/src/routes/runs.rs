@@ -1,8 +1,9 @@
-//! Freshness run routes: create, list, read and finish.
+//! Freshness run routes: create (trigger), list, read and finish.
 //!
-//! Task 3 wires command execution into `POST /runs`. Until then creating a run
-//! records the attempt and leaves it `running`; the command completion path and
-//! tests can finish it through `POST /runs/{id}/finish`.
+//! `POST /runs` and the section trigger aliases resolve the configured command,
+//! create a running run and hand execution to [`crate::commands`]. The response
+//! is the freshly created running run; completion is observed through
+//! `GET /runs/{id}` or `POST /runs/{id}/finish`.
 
 use axum::{
     extract::{Path, State},
@@ -55,19 +56,41 @@ pub async fn list_audits(
     Ok(Json(list_runs(&state, Some(RunKind::Audit), section)?))
 }
 
-/// `POST /api/v1/runs` — start a run for a section.
-#[allow(clippy::unused_async)]
+/// `POST /api/v1/runs` — start the configured command for a section.
 pub async fn create(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<CreateRunRequest>,
 ) -> Result<(StatusCode, Json<RunDto>), ApiError> {
     let kind = parse_kind(&request.kind)?;
     let section = parse_section_id(&request.section_id)?;
-    let run = state
-        .store
-        .create_run(kind, section, SystemClock.now())
-        .map_err(ApiError::from_store)?;
-    Ok((StatusCode::CREATED, Json(RunDto::from(run))))
+    triggered(&state, kind, section).await
+}
+
+/// `POST /api/v1/sections/{id}/refresh` — trigger a refresh run.
+pub async fn trigger_refresh(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let section = parse_section_id(&id)?;
+    triggered(&state, RunKind::Refresh, section).await
+}
+
+/// `POST /api/v1/sections/{id}/audit` — trigger an audit run.
+pub async fn trigger_audit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let section = parse_section_id(&id)?;
+    triggered(&state, RunKind::Audit, section).await
+}
+
+async fn triggered(
+    state: &AppState,
+    kind: RunKind,
+    section: lestuds_core::SectionId,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let run = crate::commands::trigger(state, kind, section).await?;
+    Ok((StatusCode::ACCEPTED, Json(RunDto::from(run))))
 }
 
 /// `GET /api/v1/runs/{id}` — one run.

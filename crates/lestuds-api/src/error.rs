@@ -174,6 +174,9 @@ impl ApiError {
                 Self::conflict("wrong_run_kind", "wrong run kind for this operation")
             }
             StoreError::RunNotRunning => Self::conflict("run_not_running", "run is not running"),
+            StoreError::RunAlreadyRunning => {
+                Self::conflict("already_running", "a run of this kind is already running")
+            }
             StoreError::InvalidSuggestion(detail) => {
                 Self::bad_request("invalid_suggestion", detail)
             }

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeKind};
 use lestuds_core::{ItemId, SectionId};
-use lestuds_store::config::{Config, Token};
+use lestuds_store::config::{CommandSpec, Config, Token};
 use lestuds_store::Store;
 use serde_json::Value;
 use tokio::sync::{broadcast, RwLock};
@@ -75,6 +75,7 @@ fn api_config(home: &Path, port: u16) -> (ApiConfig, String) {
         extraction_trigger: Arc::new(tokio::sync::Notify::new()),
         mode: ApiMode::Desktop,
         pairing: None,
+        command_timeout: lestuds_api::COMMAND_TIMEOUT,
     };
     (config, exposed)
 }
@@ -148,6 +149,23 @@ fn post_empty_json(handle: &ApiHandle, token: &str, path: &str) -> (u16, Value) 
     }
 }
 
+fn post_raw(
+    handle: &ApiHandle,
+    token: &str,
+    path: &str,
+    content_type: &str,
+    body: &str,
+) -> (u16, Value) {
+    let response = agent()
+        .post(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", content_type)
+        .send(body)
+        .expect("authorized raw post");
+    let status = response.status().as_u16();
+    (status, read_json(response))
+}
+
 fn create_section(handle: &ApiHandle, token: &str, name: &str) -> SectionId {
     let (status, body) = post_json(
         handle,
@@ -185,7 +203,21 @@ fn item(handle: &ApiHandle, token: &str, id: ItemId) -> (u16, Value) {
     get(handle, token, &format!("/api/v1/items/{id}"))
 }
 
+/// Configure a long-running command for both kinds so a contract test can drive
+/// run state itself. The test API shuts the process down on drop.
+fn configure_sleep_command(handle: &ApiHandle, section: SectionId) {
+    let mut config = handle.config.blocking_write();
+    config
+        .section_commands
+        .entry(section.to_string())
+        .or_insert_with(|| CommandSpec {
+            refresh: vec!["/bin/sleep".to_string(), "30".to_string()],
+            audit: vec!["/bin/sleep".to_string(), "30".to_string()],
+        });
+}
+
 fn create_run(handle: &ApiHandle, token: &str, kind: &str, section: SectionId) -> Value {
+    configure_sleep_command(handle, section);
     let (status, run) = post_json(
         handle,
         token,
@@ -195,7 +227,7 @@ fn create_run(handle: &ApiHandle, token: &str, kind: &str, section: SectionId) -
             "section_id": section.to_string(),
         }),
     );
-    assert_eq!(status, 201, "create {kind} run");
+    assert_eq!(status, 202, "create {kind} run");
     assert_eq!(run["status"], "running");
     run
 }
@@ -528,6 +560,7 @@ fn suggestion_batch_validates_run_section_and_payload() {
     assert_eq!(status, 404);
     assert_eq!(error_code(&body), "not_found");
 
+    assert_eq!(finish_run(&handle, &token, run_id, "finished", 0).0, 200);
     let audit = create_run(&handle, &token, "audit", section);
     let (status, body) = submit_suggestions(
         &handle,
@@ -1053,6 +1086,78 @@ fn delete_verdict_requires_confirmation_and_dismiss_leaves_item() {
     );
     assert_eq!(status, 200);
     assert_eq!(item(&handle, &token, doomed).0, 404);
+}
+
+#[test]
+fn optional_verdict_accept_parses_json_content_types_case_insensitively() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/case-type",
+        "Case type",
+    );
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("run id");
+    let (_, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![verdict(item_id, "dated", "archive", "Old")],
+    );
+    let verdict_id = body["items"][0]["id"].as_str().expect("verdict id");
+
+    let (status, accepted) = post_raw(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts/{verdict_id}/accept"),
+        "Application/JSON; charset=utf-8",
+        "{}",
+    );
+    assert_eq!(status, 200, "{accepted}");
+    assert_eq!(accepted["item_id"], Value::Null);
+}
+
+#[test]
+fn malformed_optional_verdict_accept_body_is_invalid_json() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/bad-body",
+        "Bad body",
+    );
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("run id");
+    let (_, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![verdict(item_id, "dated", "archive", "Old")],
+    );
+    let verdict_id = body["items"][0]["id"].as_str().expect("verdict id");
+
+    let (status, body) = post_raw(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts/{verdict_id}/accept"),
+        "application/json",
+        "{",
+    );
+    assert_eq!(status, 400);
+    assert_eq!(error_code(&body), "invalid_json");
+
+    // The malformed request did not decide the verdict.
+    let (_, listed) = get(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts?section={section}"),
+    );
+    assert_eq!(listed.as_array().expect("verdicts")[0]["status"], "pending");
 }
 
 #[test]

@@ -60,7 +60,10 @@ where
             return Ok(None);
         };
         let media_type = content_type.split(';').next().unwrap_or_default().trim();
-        if media_type != "application/json" && !media_type.ends_with("+json") {
+        let json_suffix = media_type
+            .get(media_type.len().saturating_sub("+json".len())..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("+json"));
+        if !media_type.eq_ignore_ascii_case("application/json") && !json_suffix {
             return Err(invalid_json());
         }
 

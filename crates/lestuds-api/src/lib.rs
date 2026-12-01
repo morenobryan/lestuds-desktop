@@ -31,6 +31,7 @@ use axum::{
 };
 
 mod auth;
+mod commands;
 mod config_store;
 mod cors;
 mod dto;
@@ -42,6 +43,7 @@ mod routes;
 mod state;
 mod worker;
 
+pub use commands::COMMAND_TIMEOUT;
 pub use config_store::{
     install_config_read_hook, remove_paired_origin, rotate_token, set_auto_file, set_port,
     update_config, ConfigLock, ConfigReadHookGuard,
@@ -93,6 +95,14 @@ fn router(state: state::AppState) -> Router {
         .route(
             "/api/v1/sections",
             get(routes::sections::list).post(routes::sections::create),
+        )
+        .route(
+            "/api/v1/sections/{id}/refresh",
+            post(routes::runs::trigger_refresh),
+        )
+        .route(
+            "/api/v1/sections/{id}/audit",
+            post(routes::runs::trigger_audit),
         )
         .route(
             "/api/v1/items",

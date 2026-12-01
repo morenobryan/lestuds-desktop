@@ -153,6 +153,40 @@ attaches to the first server. Stop it with `Ctrl-C` (SIGINT) or SIGTERM.
 `config.json`. `lestuds serve --port N` therefore persists the effective port (and
 prints a note), so later `add`/`list`/`search`/`triage` calls reach the listener.
 
+### Section commands (M4)
+
+Each section can name a refresh command and an audit command as direct argv
+arrays in `config.json`. They are keyed by the section id; an empty array means
+"not configured".
+
+```json
+"section_commands": {
+  "550e8400-e29b-41d4-a716-446655440000": {
+    "refresh": ["/usr/local/bin/research", "--section", "AI fundamentals"],
+    "audit": []
+  }
+}
+```
+
+`POST /api/v1/sections/{id}/refresh`, `POST /api/v1/sections/{id}/audit` and
+`POST /api/v1/runs` (`{"kind","section_id"}`) start the configured argv and
+return `202` with the running run. A missing command returns
+`409 no_command`; a second running run for the same section and kind returns
+`409 already_running`. Commands never pass through a shell, so metacharacters
+are ordinary argument text; use an absolute executable path because `PATH` is
+not inherited. The child receives only these values:
+
+- `LESTUDS_API_URL` — the live loopback API base URL
+- `LESTUDS_TOKEN` — the live bearer token
+- `LESTUDS_RUN_ID` — the created run's id
+- `LESTUDS_SECTION` — the section display name
+- `LESTUDS_SECTION_KIND` — `evergreen` or `fast-moving`
+
+Stdout and stderr are retained as a bounded 8 KiB tail in `log_excerpt`. A
+command has 120 seconds, after which it is killed and the run is marked failed.
+On exit the run records `finished` or `failed` and the number of suggestions or
+verdicts the command posted for that run.
+
 ### Single-process configuration
 
 M3 has **one writer** for `config.json` and the token file: no OS lockfile is

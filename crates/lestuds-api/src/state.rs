@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
     thread::JoinHandle,
+    time::Duration,
 };
 
 use lestuds_store::{
@@ -55,6 +56,8 @@ pub struct ApiConfig {
     pub mode: ApiMode,
     /// The in-memory pairing service; `None` in headless mode.
     pub pairing: Option<PairingManager>,
+    /// Maximum wall-clock time for one configured section command.
+    pub command_timeout: Duration,
 }
 
 /// State cloned into middleware and route handlers.
@@ -69,10 +72,14 @@ pub struct AppState {
     pub extraction_trigger: Arc<Notify>,
     pub mode: ApiMode,
     pub pairing: Option<PairingManager>,
+    /// The actual loopback base URL after binding.
+    pub api_url: String,
+    /// Maximum wall-clock time for one configured section command.
+    pub command_timeout: Duration,
 }
 
 impl AppState {
-    fn from_config(config: &ApiConfig) -> Self {
+    fn from_config(config: &ApiConfig, addr: SocketAddr) -> Self {
         Self {
             home: config.home.clone(),
             store: Arc::clone(&config.store),
@@ -83,6 +90,8 @@ impl AppState {
             extraction_trigger: Arc::clone(&config.extraction_trigger),
             mode: config.mode,
             pairing: config.pairing.clone(),
+            api_url: format!("http://{addr}"),
+            command_timeout: config.command_timeout,
         }
     }
 }
@@ -208,7 +217,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         .map_err(StartError::Listener)?;
     let addr = listener.local_addr().map_err(StartError::Listener)?;
 
-    let state = AppState::from_config(&config);
+    let state = AppState::from_config(&config, addr);
     if let Some(pairing) = state.pairing.as_ref() {
         pairing.set_api_url(format!("http://{addr}"));
     }
@@ -288,9 +297,10 @@ mod tests {
             extraction_trigger: Arc::new(Notify::new()),
             mode: ApiMode::Desktop,
             pairing: None,
+            command_timeout: crate::commands::COMMAND_TIMEOUT,
         };
 
-        let state = AppState::from_config(&api);
+        let state = AppState::from_config(&api, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
         let handle = start(api).expect("start");
 
         assert!(state.events.same_channel(&events));

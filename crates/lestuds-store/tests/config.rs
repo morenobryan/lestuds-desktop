@@ -7,13 +7,14 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Barrier};
 
 use base64::Engine as _;
 use lestuds_core::{Clock, Section, SectionId, SectionKind, SystemClock, UuidGen};
-use lestuds_store::config::{init, Config, ConfigError, Token};
+use lestuds_store::config::{init, CommandSpec, Config, ConfigError, Token};
 use lestuds_store::Store;
 
 #[test]
@@ -27,6 +28,7 @@ fn first_init_creates_defaults_and_a_private_token() {
     assert!(!config.auto_file_captures);
     assert_eq!(config.default_section_id, None);
     assert_eq!(config.paired_origins.len(), 0);
+    assert!(config.section_commands.is_empty());
 
     let raw = fs::read_to_string(Config::path(&home)).expect("read config");
     let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
@@ -34,6 +36,7 @@ fn first_init_creates_defaults_and_a_private_token() {
     assert_eq!(document["auto_file_captures"], false);
     assert!(document["default_section_id"].is_null());
     assert_eq!(document["paired_origins"], serde_json::json!([]));
+    assert_eq!(document["section_commands"], serde_json::json!({}));
 
     let exposed = token.expose();
     assert_eq!(exposed.len(), 43, "32 bytes base64url without padding");
@@ -80,16 +83,77 @@ fn config_round_trips_through_disk() {
     let directory = tempfile::tempdir().expect("tempdir");
     let home = directory.path();
 
+    let section = SectionId::new();
     let config = Config {
         port: 7000,
         auto_file_captures: true,
         default_section_id: Some(SectionId::new()),
         paired_origins: vec!["chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()],
+        section_commands: BTreeMap::from([(
+            section.to_string(),
+            CommandSpec {
+                refresh: vec!["/usr/bin/research".to_string(), "--section".to_string()],
+                audit: vec!["/usr/bin/audit".to_string()],
+            },
+        )]),
     };
     config.save(home).expect("save");
 
     let loaded = Config::load(home).expect("load");
     assert_eq!(loaded, config);
+    assert_eq!(
+        loaded.section_commands[&section.to_string()].refresh,
+        vec!["/usr/bin/research", "--section"]
+    );
+}
+
+#[test]
+fn invalid_section_commands_are_errors_and_are_not_reset() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    fs::create_dir_all(home).expect("create home");
+    let path = Config::path(home);
+    let invalid = serde_json::json!({
+        "section_commands": {
+            "not-a-section-id": { "refresh": ["/bin/echo", "hi"] }
+        }
+    });
+    let raw = serde_json::to_vec(&invalid).expect("encode");
+    fs::write(&path, &raw).expect("write invalid commands");
+
+    let error = Config::load(home).expect_err("invalid section key must fail");
+    assert!(matches!(error, ConfigError::InvalidCommand(_)));
+    assert_eq!(fs::read(&path).expect("read config"), raw);
+
+    let mut config = Config::default();
+    config.section_commands.insert(
+        SectionId::new().to_string(),
+        CommandSpec {
+            refresh: vec![String::new()],
+            audit: Vec::new(),
+        },
+    );
+    let error = config.save(home).expect_err("empty executable must fail");
+    assert!(matches!(error, ConfigError::InvalidCommand(_)));
+    assert_eq!(fs::read(&path).expect("read config"), raw);
+}
+
+#[test]
+fn section_command_arguments_may_not_contain_nul_bytes() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut config = Config::default();
+    config.section_commands.insert(
+        SectionId::new().to_string(),
+        CommandSpec {
+            refresh: Vec::new(),
+            audit: vec!["/bin/echo".to_string(), "bad\0argument".to_string()],
+        },
+    );
+
+    let error = config
+        .save(directory.path())
+        .expect_err("NUL argument must fail");
+    assert!(matches!(error, ConfigError::InvalidCommand(_)));
 }
 
 #[test]

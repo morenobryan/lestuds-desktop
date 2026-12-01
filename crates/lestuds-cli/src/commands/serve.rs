@@ -75,6 +75,7 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<std::process::ExitCode> {
         extraction_trigger: Arc::clone(&extraction_trigger),
         mode: ApiMode::Headless,
         pairing: None,
+        command_timeout: lestuds_api::COMMAND_TIMEOUT,
     })
     .context("start the API")?;
 

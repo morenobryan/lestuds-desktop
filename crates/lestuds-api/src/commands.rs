@@ -1,0 +1,308 @@
+//! Execution of configured section commands.
+//!
+//! A trigger creates a running run, then a background task spawns the configured
+//! argv directly (never through a shell), hands it only the documented
+//! `LESTUDS_*` environment and waits up to the configured timeout while retaining
+//! a bounded tail of stdout and stderr. Completion records the terminal status,
+//! the log excerpt and the number of suggestions or verdicts the command posted.
+//!
+//! The executor owns finishing. If a client (or another path) already finished
+//! the run while the process was unwinding, the terminal row is left untouched.
+
+use std::{process::Stdio, sync::Arc, time::Duration};
+
+use lestuds_core::{Clock, SectionId, SectionKind, SystemClock};
+use lestuds_store::{Run, RunKind, RunStatus, Store, StoreError};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+};
+
+use crate::{error::ApiError, state::AppState};
+
+/// Default maximum wall-clock time for one configured command.
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The environment handed to a configured command.
+///
+/// It contains only the documented values; the child never inherits the API
+/// process's environment or secrets.
+#[derive(Debug, Clone)]
+pub struct CommandEnvironment {
+    /// The live loopback API base URL.
+    pub api_url: String,
+    /// The live bearer token.
+    pub token: String,
+    /// The section the run belongs to.
+    pub section: String,
+    /// `evergreen` or `fast-moving`.
+    pub section_kind: &'static str,
+}
+
+/// The result of one command execution after the run row has been updated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutcome {
+    /// The final run status.
+    pub status: RunStatus,
+    /// The bounded output tail, when the command produced any.
+    pub log_excerpt: Option<String>,
+    /// Suggestions or verdicts recorded for the run.
+    pub proposal_count: u32,
+}
+
+/// Resolve the configured command and start a run for `section`.
+///
+/// The command configuration and live token are read under the shared config
+/// lock so a concurrent settings save cannot mix an old command with a new
+/// token. A missing command is rejected before a run row exists.
+///
+/// # Errors
+///
+/// Returns `404 section_not_found` for an unknown or archived section,
+/// `409 no_command` when the section has no command for `kind`, and
+/// `409 already_running` when this section/kind pair is already running.
+pub async fn trigger(
+    state: &AppState,
+    kind: RunKind,
+    section_id: SectionId,
+) -> Result<Run, ApiError> {
+    let section = state
+        .store
+        .get_section(section_id)
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("section_not_found", "section does not exist"))?;
+
+    let (argv, token) = {
+        let _guard = state.config_lock.lock().await;
+        let config = state.config.read().await;
+        let argv = config
+            .section_commands
+            .get(&section_id.to_string())
+            .and_then(|spec| spec.argv(kind))
+            .map(<[String]>::to_vec)
+            .ok_or_else(|| {
+                ApiError::conflict("no_command", "no command is configured for this section")
+            })?;
+        drop(config);
+        let token = state.token.read().await.expose().to_string();
+        (argv, token)
+    };
+
+    let run = state
+        .store
+        .create_run_unless_running(kind, section_id, SystemClock.now())
+        .map_err(ApiError::from_store)?;
+
+    let environment = CommandEnvironment {
+        api_url: state.api_url.clone(),
+        token,
+        section: section.name,
+        section_kind: section_kind_name(section.kind),
+    };
+    let store = Arc::clone(&state.store);
+    let timeout = state.command_timeout;
+    let started = run.clone();
+    tokio::spawn(async move {
+        let _ = run_command(store, started, &argv, &environment, timeout).await;
+    });
+
+    Ok(run)
+}
+
+/// Execute `argv` for `run`, then record the terminal row.
+///
+/// A spawn failure, nonzero exit or timeout marks the run failed with an
+/// explanatory tail. Success finishes it. When the run is already terminal, the
+/// existing row wins; nothing is overwritten.
+pub async fn run_command(
+    store: Arc<Store>,
+    run: Run,
+    argv: &[String],
+    environment: &CommandEnvironment,
+    timeout: Duration,
+) -> CommandOutcome {
+    let Some((program, arguments)) = argv.split_first() else {
+        return complete(
+            &store,
+            &run,
+            RunStatus::Failed,
+            Some("no command was supplied".to_string()),
+        );
+    };
+
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .env_clear()
+        .env("LESTUDS_API_URL", &environment.api_url)
+        .env("LESTUDS_TOKEN", &environment.token)
+        .env("LESTUDS_RUN_ID", run.id.to_string())
+        .env("LESTUDS_SECTION", &environment.section)
+        .env("LESTUDS_SECTION_KIND", environment.section_kind)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return complete(
+                &store,
+                &run,
+                RunStatus::Failed,
+                Some(format!("failed to start command: {error}")),
+            );
+        }
+    };
+
+    let stdout = child
+        .stdout
+        .take()
+        .map(|pipe| tokio::spawn(read_tail(pipe, lestuds_store::LOG_EXCERPT_LIMIT)));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| tokio::spawn(read_tail(pipe, lestuds_store::LOG_EXCERPT_LIMIT)));
+
+    let (status, mut note) = match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(exit)) if exit.success() => (RunStatus::Finished, None),
+        Ok(Ok(exit)) => (
+            RunStatus::Failed,
+            Some(format!("command exited with {exit}")),
+        ),
+        Ok(Err(error)) => (
+            RunStatus::Failed,
+            Some(format!("could not wait for the command: {error}")),
+        ),
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            (
+                RunStatus::Failed,
+                Some(format!("command timed out after {timeout:?}")),
+            )
+        }
+    };
+
+    let mut log = String::new();
+    append_tail(&mut log, stdout).await;
+    append_tail(&mut log, stderr).await;
+    if let Some(note) = note.take() {
+        if !log.is_empty() && !log.ends_with('\n') {
+            log.push('\n');
+        }
+        log.push_str(&note);
+    }
+    let log = bounded_log(&log);
+    let excerpt = (!log.is_empty()).then_some(log);
+
+    complete(&store, &run, status, excerpt)
+}
+
+/// Read a pipe to EOF while retaining only its last `limit` bytes.
+async fn read_tail(mut pipe: impl AsyncRead + Unpin, limit: usize) -> Vec<u8> {
+    let mut tail = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                if let Some(bytes) = chunk.get(..read) {
+                    tail.extend_from_slice(bytes);
+                }
+                if tail.len() > limit {
+                    let excess = tail.len() - limit;
+                    tail.drain(..excess);
+                }
+            }
+        }
+    }
+    tail
+}
+
+/// Append one pipe's tail as UTF-8 text.
+///
+/// A descendant that outlives the command can keep a pipe open after the child
+/// exits; wait only briefly so the run still reaches a terminal row.
+async fn append_tail(log: &mut String, task: Option<tokio::task::JoinHandle<Vec<u8>>>) {
+    let Some(mut task) = task else {
+        return;
+    };
+    let bytes = match tokio::time::timeout(Duration::from_secs(1), &mut task).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            task.abort();
+            return;
+        }
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    if !log.is_empty() && !log.ends_with('\n') {
+        log.push('\n');
+    }
+    log.push_str(&String::from_utf8_lossy(&bytes));
+}
+
+/// Update the run row to its terminal state and report what is stored.
+fn complete(
+    store: &Store,
+    run: &Run,
+    status: RunStatus,
+    log_excerpt: Option<String>,
+) -> CommandOutcome {
+    let proposal_count = store.count_run_proposals(run.id).unwrap_or(0);
+    match store.finish_run(
+        run.id,
+        status,
+        log_excerpt.as_deref(),
+        proposal_count,
+        SystemClock.now(),
+    ) {
+        Ok(finished) => outcome(finished),
+        Err(StoreError::RunNotRunning) => store.get_run(run.id).ok().flatten().map_or_else(
+            || CommandOutcome {
+                status,
+                log_excerpt,
+                proposal_count,
+            },
+            outcome,
+        ),
+        Err(_) => CommandOutcome {
+            status,
+            log_excerpt,
+            proposal_count,
+        },
+    }
+}
+
+fn outcome(run: Run) -> CommandOutcome {
+    CommandOutcome {
+        status: run.status,
+        log_excerpt: run.log_excerpt,
+        proposal_count: run.proposal_count,
+    }
+}
+
+/// Retain the last [`lestuds_store::LOG_EXCERPT_LIMIT`] bytes on a character boundary.
+fn bounded_log(log: &str) -> String {
+    let limit = lestuds_store::LOG_EXCERPT_LIMIT;
+    if log.len() <= limit {
+        return log.to_string();
+    }
+    let mut start = log.len() - limit;
+    while start < log.len() && !log.is_char_boundary(start) {
+        start += 1;
+    }
+    log.get(start..).map_or_else(String::new, str::to_string)
+}
+
+/// The environment spelling of a section kind.
+const fn section_kind_name(kind: lestuds_core::SectionKind) -> &'static str {
+    match kind {
+        SectionKind::Evergreen => "evergreen",
+        SectionKind::FastMoving => "fast-moving",
+    }
+}

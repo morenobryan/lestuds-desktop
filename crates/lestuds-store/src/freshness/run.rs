@@ -100,6 +100,65 @@ impl Store {
         Ok(run)
     }
 
+    /// Create a running run unless the same section already has a running run
+    /// of the same kind.
+    ///
+    /// The running check and the insert share one immediate transaction, so two
+    /// concurrent triggers cannot both start a command for the section.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSection`] if the section does not exist or
+    /// has been archived, [`StoreError::RunAlreadyRunning`] when this
+    /// section/kind pair is already running, or [`StoreError::Sqlite`] if the
+    /// insert fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn create_run_unless_running(
+        &self,
+        kind: RunKind,
+        section_id: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<Run, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !section_available(&tx, section_id)? {
+            return Err(StoreError::InvalidSection);
+        }
+        let running: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs \
+             WHERE section_id = ?1 AND kind = ?2 AND status = 'running')",
+            params![section_id.to_string(), kind_str(kind)],
+            |row| row.get(0),
+        )?;
+        if running {
+            return Err(StoreError::RunAlreadyRunning);
+        }
+
+        let run = Run {
+            id: RunId::new(),
+            kind,
+            section_id,
+            status: RunStatus::Running,
+            started_at: now,
+            finished_at: None,
+            log_excerpt: None,
+            proposal_count: 0,
+        };
+        tx.execute(
+            "INSERT INTO runs (id, kind, section_id, status, started_at, finished_at, \
+             log_excerpt, proposal_count) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, 0)",
+            params![
+                run.id.to_string(),
+                kind_str(kind),
+                section_id.to_string(),
+                status_str(RunStatus::Running),
+                ts_to_text(now),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(run)
+    }
+
     /// Finish a running run with a terminal status, log tail and proposal count.
     ///
     /// The log excerpt is truncated to [`LOG_EXCERPT_LIMIT`] bytes on a character
@@ -163,6 +222,26 @@ impl Store {
     /// Returns [`StoreError::Sqlite`] if the query fails.
     pub fn get_run(&self, id: RunId) -> Result<Option<Run>, StoreError> {
         self.with_reader(|conn| run_on(conn, id))
+    }
+
+    /// Count the suggestions and verdicts recorded for a run.
+    ///
+    /// A refresh run records suggestions and an audit run records verdicts, so
+    /// the sum is that run's proposal count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the query fails.
+    pub fn count_run_proposals(&self, id: RunId) -> Result<u32, StoreError> {
+        self.with_reader(|conn| {
+            let total: i64 = conn.query_row(
+                "SELECT (SELECT count(*) FROM suggestions WHERE run_id = ?1) \
+                        + (SELECT count(*) FROM verdicts WHERE run_id = ?1)",
+                [id.to_string()],
+                |row| row.get(0),
+            )?;
+            Ok(u32::try_from(total).unwrap_or(u32::MAX))
+        })
     }
 
     /// List runs newest first, optionally filtered by kind and section.

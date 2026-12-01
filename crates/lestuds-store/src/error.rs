@@ -98,8 +98,8 @@ pub enum StoreError {
     #[error("invalid terminal run status: {0:?}")]
     InvalidRunStatus(crate::freshness::RunStatus),
 
-    /// A refresh run has already proposed the maximum number of suggestions.
-    #[error("this run has reached the suggestion cap of {0}")]
+    /// A suggestion batch would exceed the per-run or per-section cap.
+    #[error("a suggestion cap of {0} has been reached")]
     SuggestionCap(u32),
 
     /// An audit run has already proposed the maximum number of verdicts.
@@ -113,6 +113,10 @@ pub enum StoreError {
     /// The run has already finished or failed.
     #[error("run is not running")]
     RunNotRunning,
+
+    /// Another run of the same kind is already running for the section.
+    #[error("a run of this kind is already running for the section")]
+    RunAlreadyRunning,
 
     /// A suggestion payload failed validation.
     #[error("invalid suggestion: {0}")]

@@ -120,6 +120,7 @@ fn start_api_with_window(mode: ApiMode, window: Option<Duration>) -> TestApi {
         extraction_trigger: Arc::new(Notify::new()),
         mode,
         pairing,
+        command_timeout: lestuds_api::COMMAND_TIMEOUT,
     })
     .expect("start api");
 

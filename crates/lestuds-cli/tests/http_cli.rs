@@ -316,6 +316,7 @@ impl ApiServer {
             extraction_trigger: Arc::new(Notify::new()),
             mode: ApiMode::Headless,
             pairing: None,
+            command_timeout: lestuds_api::COMMAND_TIMEOUT,
         })
         .expect("start API");
 

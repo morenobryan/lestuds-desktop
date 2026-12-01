@@ -6,10 +6,12 @@
 //! defaults on first use; an existing invalid file is reported instead of reset, so a
 //! configuration mistake never silently replaces credentials or settings.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -17,7 +19,7 @@ use lestuds_core::SectionId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Store, StoreError};
+use crate::{freshness::RunKind, Store, StoreError};
 
 /// Name of the configuration file inside the data directory.
 const CONFIG_FILE: &str = "config.json";
@@ -63,6 +65,57 @@ pub enum ConfigError {
     /// The data directory path had no parent directory.
     #[error("the data directory has no parent")]
     MissingParent,
+
+    /// A configured section command is malformed.
+    #[error("invalid section command: {0}")]
+    InvalidCommand(String),
+}
+
+/// Direct argv commands that keep one section current.
+///
+/// Commands run without a shell; each `Vec` is the executable followed by its
+/// arguments. An empty vector means the section has no command for that kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommandSpec {
+    /// The command that proposes new material for the section.
+    pub refresh: Vec<String>,
+    /// The command that audits material already in the section.
+    pub audit: Vec<String>,
+}
+
+impl CommandSpec {
+    /// The configured argv for `kind`, or `None` when it is unset.
+    #[must_use]
+    pub fn argv(&self, kind: RunKind) -> Option<&[String]> {
+        let argv = match kind {
+            RunKind::Refresh => &self.refresh,
+            RunKind::Audit => &self.audit,
+        };
+        (!argv.is_empty()).then_some(argv.as_slice())
+    }
+
+    fn validate(&self, section: &str) -> Result<(), ConfigError> {
+        validate_argv(&self.refresh, section, "refresh")?;
+        validate_argv(&self.audit, section, "audit")
+    }
+}
+
+fn validate_argv(argv: &[String], section: &str, kind: &str) -> Result<(), ConfigError> {
+    if argv.is_empty() {
+        return Ok(());
+    }
+    if argv.first().is_none_or(String::is_empty) {
+        return Err(ConfigError::InvalidCommand(format!(
+            "section {section} {kind} command has an empty executable"
+        )));
+    }
+    if argv.iter().any(|argument| argument.contains('\0')) {
+        return Err(ConfigError::InvalidCommand(format!(
+            "section {section} {kind} command contains a NUL byte"
+        )));
+    }
+    Ok(())
 }
 
 /// The lane an implicit capture should land in under the shared settings.
@@ -93,6 +146,8 @@ pub struct Config {
     pub default_section_id: Option<SectionId>,
     /// Chrome extension origins approved through pairing.
     pub paired_origins: Vec<String>,
+    /// Direct argv commands keyed by section id.
+    pub section_commands: BTreeMap<String, CommandSpec>,
 }
 
 impl Default for Config {
@@ -102,6 +157,7 @@ impl Default for Config {
             auto_file_captures: false,
             default_section_id: None,
             paired_origins: Vec::new(),
+            section_commands: BTreeMap::new(),
         }
     }
 }
@@ -122,10 +178,32 @@ impl Config {
     /// and [`ConfigError::Io`] when it cannot be read or the default cannot be written.
     pub fn load(home: &Path) -> Result<Self, ConfigError> {
         match fs::read(Self::path(home)) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => {
+                let config: Self = serde_json::from_slice(&bytes)?;
+                config.validate()?;
+                Ok(config)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create_default(home),
             Err(error) => Err(ConfigError::Io(error)),
         }
+    }
+
+    /// Check that every configured section command names a section id and a
+    /// non-empty executable without NUL bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidCommand`] for a malformed key or argv.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (section, spec) in &self.section_commands {
+            if SectionId::from_str(section).is_err() {
+                return Err(ConfigError::InvalidCommand(format!(
+                    "section key {section:?} is not a section id"
+                )));
+            }
+            spec.validate(section)?;
+        }
+        Ok(())
     }
 
     /// Create the default file without replacing a file another entry point just won,
@@ -147,6 +225,7 @@ impl Config {
     /// Returns [`ConfigError::Io`] when the data directory or temporary file cannot be
     /// written, or [`ConfigError::InvalidConfig`] when the document cannot be encoded.
     pub fn save(&self, home: &Path) -> Result<(), ConfigError> {
+        self.validate()?;
         let bytes = serde_json::to_vec_pretty(self)?;
         write_atomic(&Self::path(home), &bytes, 0o600)
     }
