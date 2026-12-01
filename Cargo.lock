@@ -3000,6 +3000,7 @@ dependencies = [
  "lestuds-extract",
  "lestuds-store",
  "scraper",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "time",
