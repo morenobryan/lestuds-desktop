@@ -56,3 +56,9 @@ pub fn resolve_home() -> Result<PathBuf, HomeError> {
 pub fn database_path(home: &std::path::Path) -> PathBuf {
     home.join(DB_FILE)
 }
+
+/// The directory that holds verified backups inside the resolved data directory.
+#[must_use]
+pub fn backups_dir(home: &std::path::Path) -> PathBuf {
+    home.join("backups")
+}

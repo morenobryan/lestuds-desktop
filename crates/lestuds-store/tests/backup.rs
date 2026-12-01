@@ -9,11 +9,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+use std::time::{Duration as StdDuration, SystemTime};
 
 use lestuds_core::{Item, ItemId, Medium, NewItem};
-use lestuds_store::{Content, Store};
+use lestuds_store::{Content, Store, DEFAULT_BACKUP_RETENTION};
 use rusqlite::{Connection, OpenFlags};
-use time::{Date, Duration, OffsetDateTime};
+use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 fn migrated_store(path: &Path) -> Store {
     let mut store = Store::open(path).expect("open");
@@ -82,6 +84,32 @@ fn file_name(path: &Path) -> String {
         .expect("file name")
         .to_string_lossy()
         .into_owned()
+}
+
+fn local_instant(year: i32, month: Month, day: u8, hour: u8, minute: u8) -> OffsetDateTime {
+    let date = Date::from_calendar_date(year, month, day).expect("date");
+    let time = Time::from_hms(hour, minute, 0).expect("time");
+    let offset = UtcOffset::from_hms(-5, 0, 0).expect("offset");
+    PrimitiveDateTime::new(date, time).assume_offset(offset)
+}
+
+/// Every entry name in `dir`, sorted so assertions are stable.
+fn directory_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("read backup directory")
+        .map(|entry| file_name(&entry.expect("entry").path()))
+        .collect();
+    names.sort();
+    names
+}
+
+fn set_modified(path: &Path, modified: SystemTime) {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open temporary file");
+    file.set_times(fs::FileTimes::new().set_modified(modified))
+        .expect("set modification time");
 }
 
 #[test]
@@ -172,6 +200,8 @@ fn a_second_backup_on_the_same_day_gets_a_time_suffix() {
         "got {}",
         file_name(&second.path)
     );
+    assert!(!first.has_time, "a date-only name has no real time");
+    assert!(second.has_time, "the suffixed name carries a real time");
     assert!(first.path.is_file());
     assert!(second.path.is_file());
     assert_eq!(store.list_backups(&backups).expect("list").len(), 2);
@@ -205,11 +235,14 @@ fn prune_keeps_the_newest_fourteen_and_ignores_unrelated_files() {
     fs::create_dir_all(&nested).expect("nested");
     fs::write(nested.join("lestuds-2020-01-01.db"), b"nested").expect("nested file");
 
-    let removed = store.prune_backups(&backups, 14).expect("prune");
+    assert_eq!(DEFAULT_BACKUP_RETENTION, 14);
+    let removed = store
+        .prune_backups(&backups, DEFAULT_BACKUP_RETENTION)
+        .expect("prune");
     assert_eq!(removed, 6);
 
     let listed = store.list_backups(&backups).expect("list");
-    assert_eq!(listed.len(), 14);
+    assert_eq!(listed.len(), DEFAULT_BACKUP_RETENTION);
     let names: Vec<String> = listed.iter().map(|info| file_name(&info.path)).collect();
     assert_eq!(names, expected[6..]);
 
@@ -260,4 +293,189 @@ fn backup_due_tracks_the_local_date_of_the_newest_backup() {
 
     store.backup_now(&backups, tomorrow).expect("next backup");
     assert!(!store.backup_due(&backups, tomorrow).expect("backed up"));
+}
+
+#[test]
+fn a_backup_is_due_once_per_local_day_across_the_utc_boundary() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+
+    // 23:30 in UTC-05:00 is already the next UTC day, but still 1 December locally.
+    let late = local_instant(2026, Month::December, 1, 23, 30);
+    let utc = late.to_offset(UtcOffset::UTC);
+    assert_eq!(
+        utc.date(),
+        Date::from_calendar_date(2026, Month::December, 2).expect("utc date")
+    );
+
+    assert!(store.backup_due(&backups, late).expect("first local day"));
+    let first = store.backup_now(&backups, late).expect("backup");
+    assert_eq!(file_name(&first.path), "lestuds-2026-12-01.db");
+    assert!(!store.backup_due(&backups, late).expect("same local day"));
+
+    // 00:10 on 2 December locally shares the *same* UTC date as `late`; only a
+    // local-date check can notice that a new day began.
+    let after_midnight = local_instant(2026, Month::December, 2, 0, 10);
+    assert_eq!(
+        after_midnight.to_offset(UtcOffset::UTC).date(),
+        utc.date(),
+        "both instants fall on the same UTC date"
+    );
+    assert!(store
+        .backup_due(&backups, after_midnight)
+        .expect("new local day"));
+    let second = store
+        .backup_now(&backups, after_midnight)
+        .expect("second local-day backup");
+    assert_eq!(file_name(&second.path), "lestuds-2026-12-02.db");
+    assert!(!store
+        .backup_due(&backups, after_midnight)
+        .expect("backed up for the local day"));
+}
+
+#[test]
+fn concurrent_backups_on_the_same_day_do_not_overwrite_one_another() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    let now = fixed_now();
+    let barrier = Arc::new(Barrier::new(2));
+
+    let created: Vec<PathBuf> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let backups = backups.clone();
+                let store = &store;
+                scope.spawn(move || {
+                    barrier.wait();
+                    store.backup_now(&backups, now).expect("backup").path
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("backup thread"))
+            .collect()
+    });
+
+    let mut unique = created.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        2,
+        "backups overwrote one another: {created:?}"
+    );
+
+    let listed = store.list_backups(&backups).expect("list");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed.iter().filter(|info| info.has_time).count(), 1);
+    for info in &listed {
+        let conn = open_read_only(&info.path);
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("integrity");
+        assert_eq!(integrity, "ok");
+    }
+
+    let leftovers: Vec<String> = directory_names(&backups)
+        .into_iter()
+        .filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("tmp"))
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temporary files left behind: {leftovers:?}"
+    );
+}
+
+#[test]
+fn a_destination_collision_removes_the_temporary_copy() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).expect("backups dir");
+
+    let date_only = "lestuds-2026-12-01.db";
+    let with_time = "lestuds-2026-12-01-123456.db";
+    fs::write(backups.join(date_only), b"existing").expect("existing date backup");
+    fs::write(backups.join(with_time), b"existing").expect("existing timed backup");
+
+    let date = Date::from_calendar_date(2026, Month::December, 1).expect("date");
+    let time = Time::from_hms(12, 34, 56).expect("time");
+    let now = PrimitiveDateTime::new(date, time).assume_utc();
+
+    let error = store
+        .backup_now(&backups, now)
+        .expect_err("both same-day destinations already exist");
+    assert!(matches!(
+        error,
+        lestuds_store::StoreError::InvalidBackupPath(_)
+    ));
+    assert!(error.to_string().contains("already exists"));
+
+    let names = directory_names(&backups);
+    let mut expected = vec![date_only.to_owned(), with_time.to_owned()];
+    expected.sort();
+    assert_eq!(names, expected);
+    assert!(
+        names.iter().all(|name| !Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("tmp"))),
+        "a failed backup left a temporary file: {names:?}"
+    );
+}
+
+#[test]
+fn a_backup_sweeps_stale_temporary_files_but_keeps_fresh_ones() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).expect("backups dir");
+
+    let stale = backups.join(".lestuds-backup-999-0.tmp");
+    let fresh = backups.join(".lestuds-backup-999-1.tmp");
+    fs::write(&stale, b"stale").expect("stale temp");
+    fs::write(&fresh, b"fresh").expect("fresh temp");
+    let two_days = StdDuration::from_hours(48);
+    set_modified(&stale, SystemTime::now() - two_days);
+
+    store.backup_now(&backups, fixed_now()).expect("backup");
+
+    assert!(
+        !stale.try_exists().expect("stat stale"),
+        "stale temp survived"
+    );
+    assert!(fresh.is_file(), "a fresh temp belongs to a live backup");
+    assert_eq!(store.list_backups(&backups).expect("list").len(), 1);
+}
+
+#[test]
+fn the_stale_temporary_sweep_uses_a_one_day_cutoff() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).expect("backups dir");
+
+    let temp = backups.join(".lestuds-backup-999-0.tmp");
+    fs::write(&temp, b"temp").expect("temp file");
+    set_modified(&temp, SystemTime::now());
+
+    let removed = store
+        .sweep_stale_backup_temps(&backups, OffsetDateTime::now_utc())
+        .expect("sweep");
+    assert_eq!(removed, 0, "a fresh temp is not stale");
+    assert!(temp.is_file());
+
+    let future = OffsetDateTime::now_utc() + Duration::days(2);
+    let removed = store
+        .sweep_stale_backup_temps(&backups, future)
+        .expect("sweep");
+    assert_eq!(removed, 1);
+    assert!(!temp.try_exists().expect("stat temp"));
 }

@@ -27,6 +27,8 @@ enum Command {
     Suggest(commands::suggest::SuggestArgs),
     /// Trigger a section's audit command and wait for its verdicts.
     Audit(commands::audit::AuditArgs),
+    /// Back up the database into `<home>/backups`.
+    Backup(commands::backup::BackupArgs),
     /// Show items, newest first.
     List(commands::list::ListArgs),
     /// Full-text search over titles and bodies.
@@ -53,6 +55,7 @@ fn run() -> anyhow::Result<ExitCode> {
         Command::Add(args) => commands::add::run(&args),
         Command::Suggest(args) => commands::suggest::run(&args),
         Command::Audit(args) => commands::audit::run(&args),
+        Command::Backup(args) => commands::backup::run(&args),
         Command::List(args) => commands::list::run(&args),
         Command::Search(args) => commands::search::run(&args),
         Command::Triage(args) => commands::triage::run(&args),

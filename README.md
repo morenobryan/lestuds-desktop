@@ -83,6 +83,12 @@ show the proposal or audited-item URL, plus a replacement URL for a `replace`
 verdict, with an **Open** button that hands the link to the system browser; the
 desktop never fetches it on the render thread.
 
+**Settings → Backup** shows the newest verified backup, the retention limit (14)
+and **Back up now**. The daily check runs once per local day in the background
+after the store opens, so it never blocks the window; a failed backup is shown in
+the card and the rest of the app keeps working. A date-only name shows only its
+date; a same-day manual backup shows the real `HH:MM:SS`.
+
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
 
@@ -349,6 +355,28 @@ settings screen states this whenever the app is not serving.
   list until it restarts. Use one canonical host.
 
 
+### Backups (M5)
+
+Backups are verified SQLite copies, not raw file copies: `VACUUM INTO` runs
+through a temporary file in the same directory, the copy is opened and its
+`PRAGMA user_version` checked against the live store, then it is published with a
+hard link and the directory is synced. A failed backup leaves no partial
+destination; a same-day manual backup gets an `-HHMMSS` suffix instead of
+overwriting the date-only backup.
+
+```console
+$ lestuds backup
+/Users/you/Library/Application Support/lestuds/backups/lestuds-2026-12-01.db
+```
+
+Backups live in `<data directory>/backups/`. Names are
+`lestuds-YYYY-MM-DD.db` (or `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
+the same local day). Retention keeps the newest 14 matching files and ignores
+unrelated files and subdirectories. The date is the local calendar date, so a
+backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
+day. Both the desktop daily check and `lestuds backup` use the same store code.
+Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backup.
+
 ## Command surface
 
 | Command | What it does |
@@ -359,6 +387,7 @@ settings screen states this whenever the app is not serving.
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
+| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. Errors print their message and exit 1. |
 
 ```console
 $ lestuds add https://example.com/post
@@ -381,8 +410,9 @@ an inbox item into a lane.
 ## Data location
 
 The data directory is `~/Library/Application Support/lestuds/` by default and
-holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
-`LESTUDS_HOME` environment variable to point the CLI at a different directory.
+holds the SQLite database `lestuds.db` (with WAL sidecar files) and the
+`backups/` directory. Set the `LESTUDS_HOME` environment variable to point the
+CLI at a different directory.
 
 ## Quality gate
 

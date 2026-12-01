@@ -1,6 +1,7 @@
 //! Desktop actions over the shared lestuds store.
 
 pub mod background;
+pub mod backup;
 pub mod controller;
 pub mod pairing_ui;
 pub mod reader_document;
@@ -9,6 +10,7 @@ pub mod server;
 mod service;
 pub mod settings;
 
+pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use controller::{
     ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
     ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate, View, MAX_EXTRACTION_JOBS,

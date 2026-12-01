@@ -90,11 +90,12 @@ use lestuds_core::{ItemId, Place};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, command_key_route, command_kind_label, ChangeInbox, CommandField, CommandKeyAction,
-    CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService, ExtractionTicket,
-    HostedApi, KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh,
-    ReviewTicket, RunNotice, RunUpdate, SectionCommandsState, SettingsAction, SettingsError,
-    SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, BackupService, BackupState, ChangeInbox,
+    CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError,
+    DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers, PairingInbox,
+    PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
+    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
+    SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -146,6 +147,7 @@ pub(crate) struct Shell {
     pairing_ui: PairingUi,
     pub(crate) hosted: HostedApi,
     pub(crate) settings_ui: SettingsUi,
+    pub(crate) backup_ui: BackupState,
     pub(crate) settings_port_focus: FocusHandle,
     pub(crate) settings_command_focus: FocusHandle,
 }
@@ -199,12 +201,88 @@ impl Shell {
             pairing_ui: PairingUi::default(),
             hosted,
             settings_ui: SettingsUi::default(),
+            backup_ui: BackupState::default(),
             settings_port_focus,
             settings_command_focus,
         };
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
+        Self::start_daily_backup(cx);
         shell
+    }
+
+    /// Run the once-per-local-day backup after the store is open.
+    ///
+    /// The whole flow stays on the background executor; the render thread only
+    /// receives the resulting state. A failure is recorded in the Backup card
+    /// and never prevents the window or any later action from working.
+    fn start_daily_backup(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            let service = weak.update(cx, |this, _| {
+                this.backup_ui.apply_started();
+                BackupService::new(
+                    this.controller.home().to_path_buf(),
+                    this.controller.store(),
+                    SharedArc::new(SystemBackupClock),
+                )
+            });
+            let Ok(service) = service else {
+                return;
+            };
+            let task = cx.background_executor().spawn(async move {
+                let check = service.daily_check();
+                let snapshot = service.snapshot();
+                (check, snapshot)
+            });
+            let (check, snapshot) = task.await;
+            weak.update(cx, |this, cx| {
+                if let Ok(state) = snapshot {
+                    this.backup_ui = state;
+                }
+                match check {
+                    Ok(Some(backup)) => this.backup_ui.apply_backup(backup),
+                    Ok(None) => this.backup_ui.running = false,
+                    Err(error) => this.backup_ui.apply_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Take a manual backup off the render thread.
+    pub(crate) fn backup_now_async(&mut self, cx: &mut Context<Self>) {
+        if self.backup_ui.running {
+            return;
+        }
+        let service = BackupService::new(
+            self.controller.home().to_path_buf(),
+            self.controller.store(),
+            SharedArc::new(SystemBackupClock),
+        );
+        self.backup_ui.apply_started();
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let result = service.backup_now();
+            let snapshot = service.snapshot();
+            (result, snapshot)
+        });
+        cx.spawn(async move |weak, cx| {
+            let (result, snapshot) = task.await;
+            weak.update(cx, |this, cx| {
+                if let Ok(state) = snapshot {
+                    this.backup_ui = state;
+                }
+                match result {
+                    Ok(backup) => this.backup_ui.apply_backup(backup),
+                    Err(error) => this.backup_ui.apply_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Drain forwarded API events on the shell's timer and refresh when needed.

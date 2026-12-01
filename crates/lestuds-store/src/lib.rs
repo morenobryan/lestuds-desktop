@@ -23,7 +23,7 @@ mod jobs;
 pub mod paths;
 mod sections;
 
-pub use backup::BackupInfo;
+pub use backup::{local_now, BackupInfo, DEFAULT_BACKUP_RETENTION};
 pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
