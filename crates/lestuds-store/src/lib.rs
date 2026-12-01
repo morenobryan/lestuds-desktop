@@ -13,18 +13,24 @@
     )
 )]
 
+pub mod backup;
 pub mod config;
 mod content;
 mod error;
+pub mod export;
 pub mod freshness;
 mod items;
 mod jobs;
 pub mod paths;
 mod sections;
 
+pub use backup::{
+    local_now, BackupInfo, BackupRun, DEFAULT_BACKUP_RETENTION, MAX_BACKUP_COLLISION_SUFFIX,
+};
 pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;
+pub use export::{ExportOptions, ExportSummary};
 pub use freshness::{
     NewSuggestion, NewVerdict, ReviewFilter, ReviewQueue, Run, RunId, RunKind, RunStatus,
     Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade, VerdictId,
@@ -78,6 +84,22 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         Self::new_with(|| open_file_connection(path))
+    }
+
+    /// Open an existing database without creating one.
+    ///
+    /// This is the read/write counterpart to [`Store::open`] for commands that
+    /// must not turn a mistyped data directory into an empty library. A missing
+    /// database, or any path that cannot be opened read/write, is an error; no
+    /// parent directory, database file or sidecar is created by the open itself.
+    /// Once open, normal WAL sidecars behave as for [`Store::open`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the file does not exist or cannot be
+    /// opened read/write, or when a connection cannot be configured.
+    pub fn open_existing(path: &Path) -> Result<Self, StoreError> {
+        Self::new_with(|| open_existing_file_connection(path))
     }
 
     /// Open an in-memory database shared across all of the store's connections.
@@ -150,6 +172,41 @@ impl Store {
         f(&conn).map_err(StoreError::from)
     }
 
+    /// Run `f` on one pooled reader inside a single `BEGIN DEFERRED` transaction.
+    ///
+    /// The transaction pins one SQLite snapshot for every query in `f`, so a
+    /// multi-query read such as an export observes a consistent database even
+    /// while other connections commit. No other pooled reader is used for the
+    /// closure, and the transaction is always rolled back because `f` is
+    /// read-only. Holding one reader briefly is the intended cost.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the transaction cannot start or roll
+    /// back, or the error returned by `f`.
+    // The reader guard must outlive `tx` (the transaction borrows the
+    // connection), and holding one reader for the whole snapshot is the point.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn with_snapshot<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let conn = lock_reader(self);
+        let tx = conn.unchecked_transaction()?;
+        let value = f(&tx)?;
+        tx.rollback()?;
+        Ok(value)
+    }
+
+    /// Run a store-level read on one pooled reader.
+    fn with_reader_store<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let conn = lock_reader(self);
+        f(&conn)
+    }
+
     fn new_with<F>(open: F) -> Result<Self, StoreError>
     where
         F: Fn() -> Result<Connection, StoreError>,
@@ -168,6 +225,13 @@ impl Store {
 
 fn open_file_connection(path: &Path) -> Result<Connection, StoreError> {
     let conn = Connection::open(path)?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+/// `SQLITE_OPEN_CREATE` is deliberately absent: a missing file is an error.
+fn open_existing_file_connection(path: &Path) -> Result<Connection, StoreError> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     configure(&conn)?;
     Ok(conn)
 }

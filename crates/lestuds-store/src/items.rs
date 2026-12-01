@@ -501,60 +501,7 @@ impl Store {
     /// Returns [`StoreError::InvalidCursor`] if the cursor is malformed, or
     /// [`StoreError::Sqlite`] if the query fails.
     pub fn list_items(&self, f: &ItemFilter) -> Result<Page, StoreError> {
-        let limit = f.limit.clamp(1, MAX_LIMIT);
-        let fetch = i64::from(limit) + 1;
-        let limit_usize = usize::try_from(limit).unwrap_or(MAX_LIMIT as usize);
-
-        let mut clauses: Vec<&str> = Vec::new();
-        let mut values: Vec<Value> = Vec::new();
-
-        if let Some(state) = f.state {
-            clauses.push("state = ?");
-            values.push(Value::Text(state_str(state).to_string()));
-        }
-        if let Some(section) = f.section {
-            clauses.push("section_id = ?");
-            values.push(Value::Text(section.to_string()));
-        }
-        if let Some(since) = f.since {
-            clauses.push("updated_at > ?");
-            values.push(Value::Text(ts_to_text(since)));
-        }
-        if let Some(cursor) = &f.cursor {
-            let (ts, id) = decode_cursor(cursor)?;
-            clauses.push("(updated_at, id) < (?, ?)");
-            values.push(Value::Text(ts));
-            values.push(Value::Text(id));
-        }
-
-        let where_sql = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
-        };
-        let sql = format!(
-            "SELECT {ITEM_COLS} FROM items{where_sql} \
-             ORDER BY updated_at DESC, id DESC LIMIT ?"
-        );
-        values.push(Value::Integer(fetch));
-
-        self.with_reader(|conn| {
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt
-                .query_map(params_from_iter(values.iter()), item_from_row)?
-                .collect::<Result<Vec<Item>, _>>()?;
-
-            let has_more = rows.len() > limit_usize;
-            if has_more {
-                rows.truncate(limit_usize);
-            }
-            let next = if has_more {
-                rows.last().map(Cursor::from_item)
-            } else {
-                None
-            };
-            Ok(Page { items: rows, next })
-        })
+        self.with_reader_store(|conn| list_items_on(conn, f))
     }
 
     /// Overwrite the mutable columns of the item with the given id.
@@ -612,6 +559,62 @@ impl Store {
         tx.commit()?;
         Ok(item)
     }
+}
+
+/// One keyset page of items on the caller's connection or read snapshot.
+pub fn list_items_on(conn: &Connection, f: &ItemFilter) -> Result<Page, StoreError> {
+    let limit = f.limit.clamp(1, MAX_LIMIT);
+    let fetch = i64::from(limit) + 1;
+    let limit_usize = usize::try_from(limit).unwrap_or(MAX_LIMIT as usize);
+
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(state) = f.state {
+        clauses.push("state = ?");
+        values.push(Value::Text(state_str(state).to_string()));
+    }
+    if let Some(section) = f.section {
+        clauses.push("section_id = ?");
+        values.push(Value::Text(section.to_string()));
+    }
+    if let Some(since) = f.since {
+        clauses.push("updated_at > ?");
+        values.push(Value::Text(ts_to_text(since)));
+    }
+    if let Some(cursor) = &f.cursor {
+        let (ts, id) = decode_cursor(cursor)?;
+        clauses.push("(updated_at, id) < (?, ?)");
+        values.push(Value::Text(ts));
+        values.push(Value::Text(id));
+    }
+
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    let sql = format!(
+        "SELECT {ITEM_COLS} FROM items{where_sql} \
+         ORDER BY updated_at DESC, id DESC LIMIT ?"
+    );
+    values.push(Value::Integer(fetch));
+
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt
+        .query_map(params_from_iter(values.iter()), item_from_row)?
+        .collect::<rusqlite::Result<Vec<Item>>>()?;
+
+    let has_more = rows.len() > limit_usize;
+    if has_more {
+        rows.truncate(limit_usize);
+    }
+    let next = if has_more {
+        rows.last().map(Cursor::from_item)
+    } else {
+        None
+    };
+    Ok(Page { items: rows, next })
 }
 
 /// Write one fully-formed item row, its full-text seed and, when requested, an

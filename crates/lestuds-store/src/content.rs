@@ -5,6 +5,7 @@ use std::str::FromStr;
 use lestuds_core::{ItemId, JobId};
 use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::Serialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
@@ -16,7 +17,7 @@ use crate::{lock, Store};
 const MAX_SEARCH_LIMIT: u32 = 500;
 
 /// Stored extracted content for an item.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Content {
     /// The original, raw HTML as extracted from the source.
     pub html: String,
@@ -200,20 +201,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlite`] if the query fails.
     pub fn get_content(&self, item_id: ItemId) -> Result<Option<Content>, StoreError> {
-        self.with_reader(|conn| {
-            conn.query_row(
-                "SELECT html, text, word_count FROM item_content WHERE item_id = ?1",
-                [item_id.to_string()],
-                |row| {
-                    Ok(Content {
-                        html: row.get(0)?,
-                        text: row.get(1)?,
-                        word_count: row.get(2)?,
-                    })
-                },
-            )
-            .optional()
-        })
+        self.with_reader_store(|conn| content_on(conn, item_id))
     }
 
     /// Full-text search over item titles and extracted bodies.
@@ -360,6 +348,26 @@ fn require_job_change(tx: &Transaction<'_>, job: &str, changed: usize) -> Result
         });
     }
     Ok(())
+}
+
+/// Return the stored content for an item on the caller's connection or snapshot.
+pub fn content_on(
+    conn: &rusqlite::Connection,
+    item_id: ItemId,
+) -> Result<Option<Content>, StoreError> {
+    conn.query_row(
+        "SELECT html, text, word_count FROM item_content WHERE item_id = ?1",
+        [item_id.to_string()],
+        |row| {
+            Ok(Content {
+                html: row.get(0)?,
+                text: row.get(1)?,
+                word_count: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(StoreError::from)
 }
 
 /// Decode one full-text hit from a result row.

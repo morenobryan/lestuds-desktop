@@ -197,6 +197,13 @@ impl ApiError {
             ),
             StoreError::ExtractionSourceChanged
             | StoreError::ExtractionJobCancelled
+            | StoreError::InvalidBackupPath(_)
+            | StoreError::BackupVerification(_)
+            | StoreError::HardLinksUnsupported(_)
+            | StoreError::ExportExists(_)
+            | StoreError::ExportDirectoryNotEmpty(_)
+            | StoreError::ExportNotDirectory(_)
+            | StoreError::Export(_)
             | StoreError::Sqlite(_)
             | StoreError::Io(_)
             | StoreError::Migration(_) => {

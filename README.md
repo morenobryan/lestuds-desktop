@@ -83,6 +83,17 @@ show the proposal or audited-item URL, plus a replacement URL for a `replace`
 verdict, with an **Open** button that hands the link to the system browser; the
 desktop never fetches it on the render thread.
 
+**Settings → Backup** shows the newest verified backup, the retention limit (14)
+and **Back up now**. Opening Settings only reloads the backup list, so a
+`lestuds backup` taken while the app was elsewhere appears immediately; it never
+starts a backup itself. The daily check runs once per local day in the background
+on app start and on a cheap once-a-minute timer while the app keeps running, so
+an app that never quits still backs up after midnight. The timer is the only
+daily path, and its `running` guard means it cannot overlap a manual backup or a
+Settings reload. None of this blocks the window; a failed backup is shown in the
+card and the rest of the app keeps working. A date-only name shows only its date;
+a same-day manual backup shows the real `HH:MM:SS`.
+
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
 
@@ -349,6 +360,124 @@ settings screen states this whenever the app is not serving.
   list until it restarts. Use one canonical host.
 
 
+### Backups (M5)
+
+Backups are verified SQLite copies, not raw file copies: `VACUUM INTO` runs
+through a temporary file in the same directory, the copy is opened and its
+`PRAGMA user_version` checked against the live store, then it is published with a
+hard link and the directory is synced. A failed backup leaves no partial
+destination; a same-day manual backup gets an `-HHMMSS` suffix instead of
+overwriting the date-only backup, and further copies in the same second use a
+bounded `-HHMMSS-N` suffix so two simultaneous manual backups both succeed.
+
+Publishing relies on hard links. Local APFS/ext4-style filesystems support them;
+some exFAT volumes and network shares do not. A genuine `ENOTSUP`/`EOPNOTSUPP`
+failure surfaces as `StoreError::HardLinksUnsupported`, whose message includes
+the OS error and says `filesystem does not support hard links (<os error>);
+choose a local APFS/ext4 data directory`, rather than falling back to an
+overwriting rename. A plain `EPERM`/`EACCES` is reported as an ordinary I/O
+error. If the directory sync fails after publishing, the just-published file is
+unlinked before the error is returned, so a reported success always has a synced
+directory entry. If pruning fails after a successful backup, the backup is kept,
+the path is still printed, and the prune problem is a warning (exit 0) that also
+reports how many old backups were removed before the failure; only the backup
+itself can make `lestuds backup` fail. The partial prune count is printed by the
+CLI only; the desktop Backup card shows the warning without a count.
+
+`lestuds backup` refuses to run when the data directory has no database: it
+exits 1 with `no lestuds database at <path> (set LESTUDS_HOME?)` instead of
+creating an empty database and backing that up. `lestuds export` applies the same
+check. Both open the file with a no-create flag (`Store::open_existing`), so a
+database that disappears between any earlier check and the open is refused
+rather than recreated as an empty library.
+
+```console
+$ lestuds backup
+/Users/you/Library/Application Support/lestuds/backups/lestuds-2026-12-01.db
+```
+
+Backups live in `<data directory>/backups/`. Names are
+`lestuds-YYYY-MM-DD.db`, `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
+the same local day, or `lestuds-YYYY-MM-DD-HHMMSS-N.db` for further copies in the
+same second. `N` is bounded to `1..=99`, matching the writer; a larger suffix is
+not a recognised backup name. Retention keeps the newest 14 matching files and ignores
+unrelated files, symlinks and subdirectories. The date is the local calendar date, so a
+backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
+day. `BackupInfo::created_at` is not that instant: it is the UTC-shaped calendar
+stamp encoded in the file name, used only for ordering and the local-day check.
+Both the desktop daily check and `lestuds backup` use the same store code.
+Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backup.
+
+### Exports (M5)
+
+An export is a read-only snapshot of the library for portability; it never
+contains the API token or the configuration. The `lestuds export` command opens
+(and migrates) an existing local database directly, so no server needs to be
+running; a missing database is refused rather than created. Exactly one of
+`--json <file>` or `--markdown <dir>` is required, and `--include-text` is valid
+only with `--json`.
+
+Sections, every item page and stored content are read on one reader connection
+inside a single deferred SQLite transaction. A concurrent write therefore cannot
+make an item appear twice or vanish between pages. Items stream page by page in
+`list_items` keyset order (`updated_at` newest first, then descending id), so the
+JSON export's memory is bounded by one 500-item page of metadata plus one item's
+content; Markdown uses the same page-at-a-time read. The JSON file and the
+Markdown directory are fsynced after publication.
+
+```console
+$ lestuds export --json ~/Desktop/lestuds.json
+exported 42 items, 5 sections, 1 file to /Users/you/Desktop/lestuds.json
+
+$ lestuds export --json ~/Desktop/lestuds.json --include-text
+
+$ lestuds export --markdown ~/Desktop/lestuds-export
+exported 42 items, 5 sections, 42 files to /Users/you/Desktop/lestuds-export
+```
+
+JSON is one versioned document: `format` is `"lestuds-export"`, `version` is
+`1`, and `exported_at` is an RFC 3339 timestamp. `sections` and `items` carry
+the same shapes the API returns; each item entry is `{ "item": { … } }`, with a
+`content` object (`html`, `text`, `word_count`) added only when
+`--include-text` is set. An item with no stored content has no `content` key even
+then. Items are in `list_items` keyset order (`updated_at` newest first, then
+descending id) and sections by position, so exporting the same snapshot at the
+same clock instant is byte-identical (the `exported_at` field otherwise changes).
+The destination's parent directory must already exist, and an existing file is
+refused rather than overwritten; a failure leaves no temporary or partial file.
+
+Markdown creates the target directory when it does not exist, refuses an
+existing directory that is not empty, and reports a regular file at the target
+path as "not a directory". Each item becomes `NNNN-slug.md`: `NNNN` is a running
+index, so duplicate titles still produce distinct files, and the slug is
+lowercase ASCII letters, digits and hyphens. Names are truncated to 80 bytes and
+cannot contain a path separator, so an export can never write outside its target
+directory. YAML front matter records `id`, `url`, `title`, `medium`, `section`,
+`state`, `est_minutes`, `progress` and `added_at`; string values are quoted and
+escaped. The body is the stored text when content exists, otherwise the item's
+URL (or its title for a manual item). Files are written atomically. If a file
+fails mid-export, the files this run already wrote are removed and a directory
+it created is removed too; ancestors created implicitly for that directory may
+remain.
+
+### M5 limits (accepted)
+
+- There is no import or restore UI. A backup is a complete SQLite database: to
+  restore, quit the app, replace `lestuds.db` with the chosen
+  `backups/lestuds-*.db`, and delete any stale `lestuds.db-wal` and
+  `lestuds.db-shm` files first. Exports are for portability, not a restorable
+  database.
+- Backups and exports are unencrypted plain files under the user's home. They
+  never contain the API token or `config.json`, but they do contain the library's
+  text and metadata, so protect them like the database itself. M5 has no
+  encryption at rest, cloud sync, incremental backup or point-in-time recovery.
+- Retention is filename-based and runs after a successful backup (and when
+  called directly). It only deletes names matching the backup pattern beyond the
+  newest 14; unrelated files, directories and malformed names are left alone.
+- Export is CLI-only in M5. The desktop Settings panel shows backups and can
+  take one, but it has no export button. JSON text is opt-in via
+  `--include-text`; Markdown always contains the stored body or its fallback.
+
 ## Command surface
 
 | Command | What it does |
@@ -359,6 +488,8 @@ settings screen states this whenever the app is not serving.
 | `lestuds list [--state inbox\|queued\|reading\|done\|archived] [--section NAME] [--limit N]` | Show items newest first, one aligned row per item. |
 | `lestuds search <query> [--limit N]` | Full-text search over titles and extracted bodies, with a highlighted snippet. |
 | `lestuds triage <id> --section NAME [--est N]` | Move an inbox item to the end of a section queue. Accepts the full UUID or an unambiguous prefix, such as the one printed by `list`. |
+| `lestuds backup` | Take a verified backup under `<data directory>/backups/`, prune to the newest 14, and print the backup path. Refuses a missing database with exit 1. A backup error prints its message and exits 1; a prune-only failure prints a warning (including any partial count), keeps the path, and exits 0. |
+| `lestuds export --json <file> [--include-text]` / `--markdown <dir>` | Export the library directly from an existing store (no server; a missing database exits 1). Exactly one destination is required; `--include-text` is JSON-only. JSON is a versioned document that never includes the token or config. Markdown writes one `NNNN-slug.md` per item with YAML front matter and the stored body or a URL/title fallback. Neither form overwrites an existing destination, and errors exit 1. |
 
 ```console
 $ lestuds add https://example.com/post
@@ -381,8 +512,9 @@ an inbox item into a lane.
 ## Data location
 
 The data directory is `~/Library/Application Support/lestuds/` by default and
-holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
-`LESTUDS_HOME` environment variable to point the CLI at a different directory.
+holds the SQLite database `lestuds.db` (with WAL sidecar files) and the
+`backups/` directory. Set the `LESTUDS_HOME` environment variable to point the
+CLI at a different directory.
 
 ## Quality gate
 

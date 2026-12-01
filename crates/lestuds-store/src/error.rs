@@ -18,6 +18,40 @@ pub enum StoreError {
     #[error("migration failed: {0}")]
     Migration(String),
 
+    /// A backup directory or destination path is invalid.
+    #[error("invalid backup path: {0}")]
+    InvalidBackupPath(String),
+
+    /// A backup copy did not match the store it was taken from.
+    #[error("backup verification failed: {0}")]
+    BackupVerification(String),
+
+    /// The backup destination filesystem cannot create the hard link used for
+    /// atomic, non-overwriting publication.
+    ///
+    /// Carries the underlying `ENOTSUP`/`EOPNOTSUPP` I/O error so the message
+    /// names what the filesystem actually reported.
+    #[error(
+        "filesystem does not support hard links ({0}); choose a local APFS/ext4 data directory"
+    )]
+    HardLinksUnsupported(std::io::Error),
+
+    /// An export destination already exists and is never overwritten.
+    #[error("export destination already exists: {0}")]
+    ExportExists(String),
+
+    /// A Markdown export target exists and is not an empty directory.
+    #[error("export directory is not empty: {0}")]
+    ExportDirectoryNotEmpty(String),
+
+    /// An export destination or its parent exists but is not a directory.
+    #[error("export path is not a directory: {0}")]
+    ExportNotDirectory(String),
+
+    /// An export could not be prepared or serialised.
+    #[error("export failed: {0}")]
+    Export(String),
+
     /// A section with this name already exists.
     #[error("a section with this name already exists")]
     DuplicateSection,

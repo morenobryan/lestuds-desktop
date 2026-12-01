@@ -128,16 +128,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlite`] if the query fails.
     pub fn list_sections(&self) -> Result<Vec<Section>, StoreError> {
-        self.with_reader(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, name, kind, position, is_focus \
-                 FROM sections \
-                 WHERE archived_at IS NULL \
-                 ORDER BY position, id",
-            )?;
-            let rows = stmt.query_map([], section_from_row)?;
-            rows.collect()
-        })
+        self.with_reader_store(list_sections_on)
     }
 
     /// Return the section named `name`, creating it if it does not exist yet.
@@ -282,6 +273,19 @@ fn parse_kind(kind: &str) -> rusqlite::Result<SectionKind> {
             format!("unknown section kind {other:?}").into(),
         )),
     }
+}
+
+/// List every non-archived section on the caller's connection or snapshot.
+pub fn list_sections_on(conn: &Connection) -> Result<Vec<Section>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, kind, position, is_focus \
+         FROM sections \
+         WHERE archived_at IS NULL \
+         ORDER BY position, id",
+    )?;
+    let rows = stmt.query_map([], section_from_row)?;
+    rows.collect::<rusqlite::Result<Vec<Section>>>()
+        .map_err(StoreError::from)
 }
 
 fn section_from_row(row: &Row<'_>) -> rusqlite::Result<Section> {

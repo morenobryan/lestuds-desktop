@@ -30,6 +30,10 @@ freshness-e2e:
     cargo test -p lestuds-api --test freshness_e2e
     cargo test -p lestuds-mcp --test freshness_e2e
 
+# The M5 lifecycle loop: verified backup, retention, JSON and Markdown export.
+lifecycle-e2e:
+    cargo test -p lestuds-cli --test lifecycle_e2e
+
 # Unused-dependency policy; part of the milestone gate.
 machete:
     cargo machete
@@ -39,5 +43,6 @@ coverage:
     cargo llvm-cov -p lestuds-core --fail-under-lines 90
 
 # The milestone bar: formatting, lints, tests, deny, extension units, acceptance,
-# the M3 capture loop, the M4 freshness loop, coverage, machete.
-gate: check extension-test e2e capture-e2e freshness-e2e coverage machete
+# the M3 capture loop, the M4 freshness loop, the M5 lifecycle loop, coverage,
+# machete.
+gate: check extension-test e2e capture-e2e freshness-e2e lifecycle-e2e coverage machete

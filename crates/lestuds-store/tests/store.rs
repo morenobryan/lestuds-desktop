@@ -536,3 +536,63 @@ mod content {
         );
     }
 }
+
+#[test]
+fn open_existing_refuses_a_missing_database_without_creating_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("missing.db");
+
+    let error = Store::open_existing(&path)
+        .err()
+        .expect("a missing database is an error");
+    assert!(matches!(error, StoreError::Sqlite(_)));
+    assert!(
+        !path.exists(),
+        "open_existing must never create the database file"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .expect("read data directory")
+            .count(),
+        0,
+        "no database or sidecar may be created"
+    );
+}
+
+#[test]
+fn open_existing_opens_an_existing_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+
+    {
+        let mut store = Store::open(&path).expect("create");
+        store.migrate().expect("migrate");
+    }
+
+    let mut store = Store::open_existing(&path).expect("open an existing database");
+    assert_eq!(store.schema_version().expect("schema version"), 2);
+    store.migrate().expect("migrate is idempotent");
+}
+
+#[test]
+fn open_existing_cannot_recreate_a_file_that_vanished_before_the_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+
+    {
+        let mut store = Store::open(&path).expect("create");
+        store.migrate().expect("migrate");
+    }
+    // This is the point where an `is_file` check would have passed.
+    assert!(path.is_file(), "the database exists before the race");
+    std::fs::remove_file(&path).expect("simulate removal before the open");
+
+    let error = Store::open_existing(&path)
+        .err()
+        .expect("the vanished file is refused");
+    assert!(matches!(error, StoreError::Sqlite(_)));
+    assert!(
+        !path.exists(),
+        "the no-create open cannot turn a vanished file into a new database"
+    );
+}

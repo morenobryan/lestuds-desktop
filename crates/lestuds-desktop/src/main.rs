@@ -90,11 +90,12 @@ use lestuds_core::{ItemId, Place};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, command_key_route, command_kind_label, ChangeInbox, CommandField, CommandKeyAction,
-    CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService, ExtractionTicket,
-    HostedApi, KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh,
-    ReviewTicket, RunNotice, RunUpdate, SectionCommandsState, SettingsAction, SettingsError,
-    SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, BackupService, BackupState, ChangeInbox,
+    CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError,
+    DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers, PairingInbox,
+    PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
+    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
+    SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -146,6 +147,7 @@ pub(crate) struct Shell {
     pairing_ui: PairingUi,
     pub(crate) hosted: HostedApi,
     pub(crate) settings_ui: SettingsUi,
+    pub(crate) backup_ui: BackupState,
     pub(crate) settings_port_focus: FocusHandle,
     pub(crate) settings_command_focus: FocusHandle,
 }
@@ -199,12 +201,159 @@ impl Shell {
             pairing_ui: PairingUi::default(),
             hosted,
             settings_ui: SettingsUi::default(),
+            backup_ui: BackupState::default(),
             settings_port_focus,
             settings_command_focus,
         };
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
+        Self::start_daily_backup(cx);
+        Self::start_backup_probe(cx);
         shell
+    }
+
+    /// The service over this shell's home and store.
+    fn backup_service(&self) -> BackupService {
+        BackupService::new(
+            self.controller.home().to_path_buf(),
+            self.controller.store(),
+            SharedArc::new(SystemBackupClock),
+        )
+    }
+
+    /// Run the once-per-local-day backup after the store is open.
+    ///
+    /// The whole flow stays on the background executor; the render thread only
+    /// receives the resulting state. A failure is recorded in the Backup card
+    /// and never prevents the window or any later action from working.
+    fn start_daily_backup(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            let service = weak.update(cx, |this, _| {
+                if this.backup_ui.running {
+                    return None;
+                }
+                this.backup_ui.apply_started();
+                Some(this.backup_service())
+            });
+            let Ok(Some(service)) = service else {
+                return;
+            };
+            let task = cx.background_executor().spawn(async move {
+                let check = service.daily_check();
+                let snapshot = service.snapshot();
+                (check, snapshot)
+            });
+            let (check, snapshot) = task.await;
+            weak.update(cx, |this, cx| {
+                this.backup_ui.finish_due(&check);
+                // Startup also populates the card when today's backup already
+                // existed, so it does not briefly say "No backup yet".
+                if let Ok(snapshot) = snapshot {
+                    this.backup_ui.apply_refresh(&snapshot);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Probe once a minute for a newly due daily backup.
+    ///
+    /// An app that never quits still crosses local midnight, so startup alone is
+    /// not enough. The probe is one cheap directory read off-thread; only a due
+    /// day claims the card with [`BackupState::claim_due`], runs the normal
+    /// daily check, and merges the result with [`BackupState::finish_due`]. That
+    /// split is the same due→backup→apply sequence [`BackupService::run_due`]
+    /// composes for tests, with the running flag visible before the blocking
+    /// work starts.
+    fn start_backup_probe(cx: &Context<Self>) {
+        cx.spawn(async move |weak, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(60))
+                .await;
+            let service = match weak.update(cx, |this, _| {
+                if this.backup_ui.running {
+                    None
+                } else {
+                    Some(this.backup_service())
+                }
+            }) {
+                Ok(Some(service)) => service,
+                Ok(None) => continue,
+                Err(_) => break,
+            };
+            let due = cx
+                .background_executor()
+                .spawn(async move { service.backup_due() })
+                .await;
+            match due {
+                Ok(true) => {
+                    let service = match weak.update(cx, |this, cx| {
+                        if !this.backup_ui.claim_due(true) {
+                            return None;
+                        }
+                        cx.notify();
+                        Some(this.backup_service())
+                    }) {
+                        Ok(Some(service)) => service,
+                        Ok(None) => continue,
+                        Err(_) => break,
+                    };
+                    let task = cx
+                        .background_executor()
+                        .spawn(async move { service.daily_check() });
+                    let check = task.await;
+                    let alive = weak
+                        .update(cx, |this, cx| {
+                            this.backup_ui.finish_due(&check);
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let alive = weak
+                        .update(cx, |this, cx| {
+                            this.backup_ui.apply_refresh_failure(error.to_string());
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Take a manual backup off the render thread.
+    pub(crate) fn backup_now_async(&mut self, cx: &mut Context<Self>) {
+        if self.backup_ui.running {
+            return;
+        }
+        let service = self.backup_service();
+        self.backup_ui.apply_started();
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { service.backup_now() });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(run) => this.backup_ui.apply_run(&run),
+                    Err(error) => this.backup_ui.apply_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Drain forwarded API events on the shell's timer and refresh when needed.
@@ -294,6 +443,39 @@ impl Shell {
             self.exit_reader_async(View::Settings, cx);
         }
         Self::refresh_settings_async(self, cx);
+        self.refresh_backup_async(cx);
+    }
+
+    /// Reload the Backup card when Settings opens.
+    ///
+    /// This is refresh-only. The once-a-minute timer is the single daily path,
+    /// so opening Settings can never start a backup beside it. A CLI backup or
+    /// a backup from another process still becomes visible without restarting.
+    /// The background read is merged with [`BackupState::apply_refresh`], which
+    /// refuses while a run owns the card; a read failure is recorded only when
+    /// no run is active.
+    fn refresh_backup_async(&self, cx: &Context<Self>) {
+        if self.backup_ui.running {
+            return;
+        }
+        let service = self.backup_service();
+        let task = cx
+            .background_executor()
+            .spawn(async move { service.snapshot() });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok(snapshot) => {
+                        this.backup_ui.apply_refresh(&snapshot);
+                    }
+                    Err(error) => this.backup_ui.apply_refresh_failure(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_review(&mut self, cx: &mut Context<Self>) {

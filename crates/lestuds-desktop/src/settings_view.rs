@@ -350,7 +350,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .text_color(rgb(0x8a_8a8a))
                         .child("Auto-file sends captures to the last used lane; with it off they land in the inbox."),
                 ),
-        );
+        )
+        .child(backup_card(shell, cx));
 
     let commands = &ui.section_commands;
     let mut commands_card = card("Section commands")
@@ -571,6 +572,75 @@ fn command_editor_row(
             ))
         });
     editor.into_any_element()
+}
+
+fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let backup = &shell.backup_ui;
+    let running = backup.running;
+    let mut card = card("Backup")
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child("Last backup"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xcf_cfcf))
+                        .child(backup.last_backup_label()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child("Retention"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xcf_cfcf))
+                        .child(format!("Newest {} backups", backup.retention)),
+                ),
+        )
+        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+            "A verified copy is written to the data folder's backups directory. \
+                     The app checks on start and once a day while running; opening \
+                     Settings only reloads this list. Failures appear here and never \
+                     block the rest of the app.",
+        ));
+    if let Some(warning) = backup.warning.clone() {
+        card = card.child(div().text_sm().text_color(rgb(0xf0_c674)).child(warning));
+    }
+    if let Some(error) = backup.error.clone() {
+        card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(error));
+    }
+    card.child(action_button(
+        if running {
+            "Backing up…"
+        } else {
+            "Back up now"
+        },
+        "backup-now",
+        cx,
+        |this, cx| {
+            this.backup_now_async(cx);
+        },
+    ))
+    .into_any_element()
 }
 
 fn card(title: &str) -> gpui::Div {
