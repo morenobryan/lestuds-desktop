@@ -109,6 +109,9 @@ impl ApiError {
     ///
     /// Validation failures are `400`, missing rows `404`, state and duplicate
     /// conflicts `409`, and anything unrecognised `500` without leaking internals.
+    // The mapping is deliberately one flat table of arms per store error so a
+    // new error cannot be added without deciding its status code here.
+    #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn from_store(error: StoreError) -> Self {
         match error {
@@ -123,6 +126,21 @@ impl ApiError {
             StoreError::InvalidPriority => {
                 Self::bad_request("invalid_priority", "priority must be finite")
             }
+            StoreError::InvalidPages => Self::bad_request(
+                "invalid_pages",
+                "total pages must be positive and the page must not exceed it",
+            ),
+            StoreError::EmptyBatch => {
+                Self::bad_request("empty_batch", "no items were supplied for batch triage")
+            }
+            StoreError::PagesNotAllowed(state) => Self::conflict(
+                "pages_not_allowed",
+                format!("cannot set pages for an item in the {state:?} state"),
+            ),
+            StoreError::ReorderNotAllowed(state) => Self::conflict(
+                "reorder_not_allowed",
+                format!("cannot reorder an item in the {state:?} state"),
+            ),
             StoreError::AmbiguousItemId => Self::bad_request(
                 "ambiguous_item_id",
                 "item id prefix matches more than one item",

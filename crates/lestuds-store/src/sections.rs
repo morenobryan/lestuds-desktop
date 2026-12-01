@@ -101,6 +101,39 @@ impl Store {
         Ok(section)
     }
 
+    /// Set the single focus section, or clear the focus with `None`.
+    ///
+    /// One immediate transaction clears every `is_focus` flag and then sets the
+    /// target, so there is never a visible state with two focus sections. The
+    /// target must exist and not be archived; a rejected call rolls back the
+    /// clear, leaving the previous focus in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSection`] if the target is unknown or
+    /// archived, or [`StoreError::Sqlite`] if the transaction fails.
+    // The writer guard is intentionally held for the whole transaction (see
+    // `insert_section` for the rationale).
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_focus(&self, section: Option<SectionId>) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        tx.execute("UPDATE sections SET is_focus = 0 WHERE is_focus = 1", [])?;
+        if let Some(id) = section {
+            let changed = tx.execute(
+                "UPDATE sections SET is_focus = 1 WHERE id = ?1 AND archived_at IS NULL",
+                [id.to_string()],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::InvalidSection);
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Return a non-archived section by id.
     ///
     /// Archived sections are treated as missing so auto-file can fall back to the

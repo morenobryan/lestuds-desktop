@@ -112,6 +112,22 @@ pub enum StoreError {
     #[error("reading progress must be finite")]
     InvalidProgress,
 
+    /// A book page or total was out of range.
+    #[error("total pages must be positive and the page must not exceed it")]
+    InvalidPages,
+
+    /// Page progress cannot be written in the item's current state.
+    #[error("cannot set pages for an item in the {0:?} state")]
+    PagesNotAllowed(ItemState),
+
+    /// The item cannot be reordered in its current state.
+    #[error("cannot reorder an item in the {0:?} state")]
+    ReorderNotAllowed(ItemState),
+
+    /// A batch triage was called without any items.
+    #[error("no items were supplied for batch triage")]
+    EmptyBatch,
+
     /// A metadata priority was not a finite number.
     #[error("priority must be finite")]
     InvalidPriority,

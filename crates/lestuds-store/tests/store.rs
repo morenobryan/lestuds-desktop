@@ -353,6 +353,96 @@ mod sections {
 
         assert_eq!(store.get_section(archived.id).expect("get"), None);
     }
+
+    /// The ids of every section the store reports as the focus.
+    fn focus_ids(store: &Store) -> Vec<SectionId> {
+        store
+            .list_sections()
+            .expect("list")
+            .into_iter()
+            .filter(|section| section.is_focus)
+            .map(|section| section.id)
+            .collect()
+    }
+
+    #[test]
+    fn set_focus_moves_the_single_focus_to_the_target() {
+        let (_dir, store) = migrated_store();
+        let first = store
+            .insert_section_with_kind("First", SectionKind::Evergreen, &UuidGen)
+            .expect("first");
+        let second = store
+            .insert_section_with_kind("Second", SectionKind::Evergreen, &UuidGen)
+            .expect("second");
+
+        store.set_focus(Some(first.id)).expect("focus first");
+        assert_eq!(focus_ids(&store), [first.id]);
+
+        // Focusing another section clears the previous focus in the same
+        // transaction, so there is never a moment with two.
+        store.set_focus(Some(second.id)).expect("focus second");
+        assert_eq!(focus_ids(&store), [second.id]);
+
+        let listed = store.list_sections().expect("list");
+        assert_eq!(
+            listed
+                .iter()
+                .find(|section| section.is_focus)
+                .map(|s| s.name.as_str()),
+            Some("Second")
+        );
+    }
+
+    #[test]
+    fn set_focus_none_clears_the_focus() {
+        let (_dir, store) = migrated_store();
+        let only = store
+            .insert_section_with_kind("Only", SectionKind::Evergreen, &UuidGen)
+            .expect("only");
+        store.set_focus(Some(only.id)).expect("focus");
+        assert_eq!(focus_ids(&store), [only.id]);
+
+        store.set_focus(None).expect("clear");
+        assert_eq!(focus_ids(&store), Vec::<SectionId>::new());
+
+        // Clearing an already empty focus is a no-op, not an error.
+        store.set_focus(None).expect("clear again");
+        assert_eq!(focus_ids(&store), Vec::<SectionId>::new());
+    }
+
+    #[test]
+    fn set_focus_rejects_archived_and_unknown_sections() {
+        let (_dir, store) = migrated_store();
+        let live = store
+            .insert_section_with_kind("Live", SectionKind::Evergreen, &UuidGen)
+            .expect("live");
+        let archived = store
+            .insert_section_with_kind("Archived", SectionKind::Evergreen, &UuidGen)
+            .expect("archived");
+        store
+            .with_reader(|conn| {
+                conn.execute(
+                    "UPDATE sections SET archived_at = '2024-01-01T00:00:00.000000000Z' \
+                     WHERE id = ?1",
+                    [archived.id.to_string()],
+                )
+            })
+            .expect("archive");
+        store.set_focus(Some(live.id)).expect("focus live");
+
+        let err = store
+            .set_focus(Some(archived.id))
+            .expect_err("archived focus");
+        assert!(matches!(err, StoreError::InvalidSection));
+        assert_eq!(focus_ids(&store), [live.id]);
+
+        let err = store
+            .set_focus(Some(SectionId::new()))
+            .expect_err("unknown focus");
+        assert!(matches!(err, StoreError::InvalidSection));
+        // A rejected call rolls back the clear, so the live focus survives.
+        assert_eq!(focus_ids(&store), [live.id]);
+    }
 }
 
 mod content {

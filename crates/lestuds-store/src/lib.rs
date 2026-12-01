@@ -38,7 +38,7 @@ pub use freshness::{
     SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT, VERDICTS_PER_RUN,
     VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
-pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};
+pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, Page};
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
 use std::path::Path;
