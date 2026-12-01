@@ -25,6 +25,11 @@ e2e:
 capture-e2e:
     cargo test -p lestuds-cli --test capture_e2e
 
+# The M4 freshness loop: configured commands -> review decisions, failures and MCP.
+freshness-e2e:
+    cargo test -p lestuds-api --test freshness_e2e
+    cargo test -p lestuds-mcp --test freshness_e2e
+
 # Unused-dependency policy; part of the milestone gate.
 machete:
     cargo machete
@@ -34,5 +39,5 @@ coverage:
     cargo llvm-cov -p lestuds-core --fail-under-lines 90
 
 # The milestone bar: formatting, lints, tests, deny, extension units, acceptance,
-# the M3 capture loop, coverage, machete.
-gate: check extension-test e2e capture-e2e coverage machete
+# the M3 capture loop, the M4 freshness loop, coverage, machete.
+gate: check extension-test e2e capture-e2e freshness-e2e coverage machete

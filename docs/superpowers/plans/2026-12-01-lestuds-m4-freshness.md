@@ -125,10 +125,10 @@ docs/superpowers/plans/...                     # this plan
 
 **Files:** Create `crates/lestuds-api/tests/freshness_e2e.rs` (or CLI test); modify README, justfile; test extension unchanged.
 
-- [ ] Write failing acceptance: fixture refresh command posts suggestions through the API; review lists them; accept creates a queued lane-tail item; duplicate posting is counted; audit publish verdicts then archive/replace; MCP submit → review; run timeout marks failed.
-- [ ] Implement fixtures/docs; ensure `just gate` runs M4 suites and MCP tests (workspace) and extension tests.
-- [ ] Run `just gate`, `RUSTFLAGS='-D warnings' cargo check --workspace --all-targets --all-features`; record results.
-- [ ] Commit `test: M4 freshness end-to-end and gates`.
+- [x] Write failing acceptance: fixture refresh command posts suggestions through the API; review lists them; accept creates a queued lane-tail item; duplicate posting is counted; audit publish verdicts then archive/replace; MCP submit → review; run timeout marks failed.
+- [x] Implement fixtures/docs; ensure `just gate` runs M4 suites and MCP tests (workspace) and extension tests.
+- [x] Run `just gate`, `RUSTFLAGS='-D warnings' cargo check --workspace --all-targets --all-features`; record results.
+- [x] Commit `test: M4 freshness end-to-end and gates`.
 
 ## Coverage and Handoff
 

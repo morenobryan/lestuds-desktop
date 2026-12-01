@@ -3029,12 +3029,15 @@ dependencies = [
 name = "lestuds-mcp"
 version = "0.1.0"
 dependencies = [
+ "lestuds-api",
+ "lestuds-core",
  "lestuds-store",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tiny_http",
+ "tokio",
  "ureq",
 ]
 

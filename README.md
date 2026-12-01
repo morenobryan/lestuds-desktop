@@ -359,12 +359,24 @@ holds the SQLite database `lestuds.db` (with WAL sidecar files). Set the
 
 The milestone bar is `just gate`, which runs formatting, clippy, the full test
 suite, `cargo deny`, the Chrome extension units (`just extension-test`), the
-M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), core
-coverage (≥ 90% lines for `lestuds-core`), and `cargo machete`:
+M1 acceptance test, the M3 capture acceptance loop (`just capture-e2e`), the
+M4 freshness acceptance loop (`just freshness-e2e`), core coverage (≥ 90%
+lines for `lestuds-core`), and `cargo machete`:
 
 ```console
 $ just gate
 ```
+
+`just freshness-e2e` starts the real loopback API with Python 3 command
+fixtures. It proves that a configured refresh command posts proposals with only
+the documented `LESTUDS_*` environment, duplicates are recorded rather than
+inserted, an accepted suggestion lands at the lane tail, audit archive/replace
+decisions apply (and delete needs `confirm`), a timed-out command fails with a
+redacted log tail while allowing a retry, and the suggestion cap holds. It also
+spawns the real `lestuds-mcp` binary against that API: `submit_suggestions`
+appears in `/reviews`, accept is absent and refused by default, and it works
+after `allow_review_actions` is enabled. The M4 suites also run inside the
+workspace test phase.
 
 `just capture-e2e` starts the real `lestuds serve` binary against a temporary
 home and a loopback fixture page, then proves capture, immediate-pending
