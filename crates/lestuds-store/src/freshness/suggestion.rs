@@ -11,7 +11,8 @@ use crate::error::StoreError;
 use crate::freshness::run::{run_on, RunKind, RunStatus};
 use crate::freshness::{
     constraint_error, id_error, section_available, unknown_enum, RunId, SuggestionId,
-    SUGGESTIONS_PER_RUN,
+    SUGGESTIONS_PER_RUN, SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT,
+    SUGGESTION_TITLE_LIMIT,
 };
 use crate::items::{
     append_priority, find_id_by_url_key, insert_item_row_on, parse_medium, ts_from_text, ts_to_text,
@@ -91,6 +92,9 @@ impl Store {
     /// that matches an existing item (canonical URL or title similarity ≥ 0.9)
     /// or another pending suggestion is stored with [`SuggestionStatus::Duplicate`]
     /// and `existing_item_id` when an item is known, never as a new item.
+    /// Titles, rationales and sources are bounded by
+    /// [`SUGGESTION_TITLE_LIMIT`], [`SUGGESTION_RATIONALE_LIMIT`] and
+    /// [`SUGGESTION_SOURCE_LIMIT`] bytes respectively.
     ///
     /// # Errors
     ///
@@ -151,11 +155,31 @@ impl Store {
                     "title cannot be empty".to_string(),
                 ));
             }
+            if title.len() > SUGGESTION_TITLE_LIMIT {
+                return Err(StoreError::InvalidSuggestion(format!(
+                    "title exceeds {SUGGESTION_TITLE_LIMIT} bytes"
+                )));
+            }
             let rationale = input.rationale.trim();
             if rationale.is_empty() {
                 return Err(StoreError::InvalidSuggestion(
                     "rationale cannot be empty".to_string(),
                 ));
+            }
+            if rationale.len() > SUGGESTION_RATIONALE_LIMIT {
+                return Err(StoreError::InvalidSuggestion(format!(
+                    "rationale exceeds {SUGGESTION_RATIONALE_LIMIT} bytes"
+                )));
+            }
+            let source = input
+                .source
+                .as_deref()
+                .map(str::trim)
+                .filter(|source| !source.is_empty());
+            if source.is_some_and(|source| source.len() > SUGGESTION_SOURCE_LIMIT) {
+                return Err(StoreError::InvalidSuggestion(format!(
+                    "source exceeds {SUGGESTION_SOURCE_LIMIT} bytes"
+                )));
             }
             if input.est_minutes == Some(0) {
                 return Err(StoreError::InvalidSuggestion(
@@ -165,7 +189,7 @@ impl Store {
 
             let (status, existing_item_id) = match duplicate_on(&tx, &canonical.key, title)? {
                 Some(Duplicate::Item(id)) => (SuggestionStatus::Duplicate, Some(id)),
-                Some(Duplicate::Proposal(id)) => (SuggestionStatus::Duplicate, id),
+                Some(Duplicate::Proposal) => (SuggestionStatus::Duplicate, None),
                 None => (SuggestionStatus::Pending, None),
             };
 
@@ -179,12 +203,7 @@ impl Store {
                 medium: input.medium,
                 est_minutes: input.est_minutes,
                 rationale: rationale.to_string(),
-                source: input
-                    .source
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|source| !source.is_empty())
-                    .map(str::to_string),
+                source: source.map(str::to_string),
                 status,
                 existing_item_id,
                 created_at: now,
@@ -313,11 +332,12 @@ impl Store {
     }
 }
 
-/// A duplicate target: a stored item, or another pending proposal with whatever
-/// item id it already knows.
+/// A duplicate target: a stored item, or another pending proposal. A pending
+/// proposal can never have an item id yet (the schema allows `existing_item_id`
+/// only on accepted and duplicate rows).
 enum Duplicate {
     Item(ItemId),
-    Proposal(Option<ItemId>),
+    Proposal,
 }
 
 /// Find a duplicate of `url_key`/`title` among items and pending suggestions.
@@ -330,23 +350,15 @@ fn duplicate_on(
         return Ok(Some(Duplicate::Item(item)));
     }
 
-    let mut stmt = conn.prepare(
-        "SELECT url_key, title, existing_item_id FROM suggestions WHERE status = 'pending'",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT url_key, title FROM suggestions WHERE status = 'pending'")?;
     let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
     for row in rows {
-        let (pending_key, pending_title, existing) = row?;
+        let (pending_key, pending_title) = row?;
         if pending_key == url_key || titles_similar(title, &pending_title) {
-            let existing = existing
-                .map(|id| ItemId::from_str(&id).map_err(id_error))
-                .transpose()?;
-            return Ok(Some(Duplicate::Proposal(existing)));
+            return Ok(Some(Duplicate::Proposal));
         }
     }
     Ok(None)

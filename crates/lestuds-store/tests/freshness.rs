@@ -11,6 +11,8 @@ use lestuds_core::{Item, ItemId, ItemState, Medium, NewItem, SectionId, SectionK
 use lestuds_store::{
     ItemFilter, NewSuggestion, NewVerdict, ReviewFilter, RunKind, RunStatus, Store, StoreError,
     SuggestionStatus, VerdictAction, VerdictGrade, VerdictStatus, LOG_EXCERPT_LIMIT,
+    SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT,
+    VERDICT_REASON_LIMIT,
 };
 use rusqlite::Connection;
 use time::OffsetDateTime;
@@ -124,6 +126,97 @@ fn migration_reaches_version_two_and_is_idempotent() {
 }
 
 #[test]
+fn schema_checks_reject_invalid_freshness_values() {
+    let (dir, store) = migrated_store();
+    let section = add_section(&store, "Schema");
+    let refresh = refresh_run(&store, section, ts(100));
+    let audit = audit_run(&store, section, ts(101));
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let conn = Connection::open(dir.path().join("t.db")).expect("direct connection");
+    let created = "2024-01-01T00:00:00.000000000Z";
+
+    let suggestion_sql = "INSERT INTO suggestions (id, run_id, section_id, url, url_key, title, \
+         medium, est_minutes, rationale, source, status, existing_item_id, created_at) \
+         VALUES (?1, ?2, ?3, 'https://a.test/x', 'https://a.test/x', 'Title', ?4, NULL, \
+                 'Rationale', NULL, ?5, NULL, ?6)";
+
+    let bad_status = conn.execute(
+        suggestion_sql,
+        rusqlite::params![
+            "s1",
+            refresh.id.to_string(),
+            section.to_string(),
+            "article",
+            "maybe",
+            created
+        ],
+    );
+    assert!(bad_status.is_err(), "unknown suggestion status is rejected");
+
+    let bad_medium = conn.execute(
+        suggestion_sql,
+        rusqlite::params![
+            "s2",
+            refresh.id.to_string(),
+            section.to_string(),
+            "podcast",
+            "pending",
+            created
+        ],
+    );
+    assert!(bad_medium.is_err(), "unknown suggestion medium is rejected");
+
+    let verdict_sql = "INSERT INTO verdicts (id, run_id, item_id, grade, reason, replacement_url, \
+         proposed_action, status, created_at) \
+         VALUES (?1, ?2, ?3, ?4, 'Reason', NULL, ?5, ?6, ?7)";
+
+    let bad_grade = conn.execute(
+        verdict_sql,
+        rusqlite::params![
+            "v1",
+            audit.id.to_string(),
+            item.id.to_string(),
+            "stale",
+            "none",
+            "pending",
+            created
+        ],
+    );
+    assert!(bad_grade.is_err(), "unknown verdict grade is rejected");
+
+    let bad_action = conn.execute(
+        verdict_sql,
+        rusqlite::params![
+            "v2",
+            audit.id.to_string(),
+            item.id.to_string(),
+            "dated",
+            "purge",
+            "pending",
+            created
+        ],
+    );
+    assert!(bad_action.is_err(), "unknown verdict action is rejected");
+
+    let bad_verdict_status = conn.execute(
+        verdict_sql,
+        rusqlite::params![
+            "v3",
+            audit.id.to_string(),
+            item.id.to_string(),
+            "dated",
+            "none",
+            "queued",
+            created
+        ],
+    );
+    assert!(
+        bad_verdict_status.is_err(),
+        "unknown verdict status is rejected"
+    );
+}
+
+#[test]
 fn create_finish_get_and_list_runs() {
     let (_dir, store) = migrated_store();
     let first_section = add_section(&store, "First");
@@ -202,6 +295,90 @@ fn create_finish_get_and_list_runs() {
     let excerpt = failed.log_excerpt.expect("log excerpt");
     assert_eq!(excerpt.len(), LOG_EXCERPT_LIMIT);
     assert!(excerpt.ends_with("TAIL"));
+}
+
+#[test]
+fn review_decisions_are_allowed_after_the_run_finishes() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/audit", "Audit item");
+
+    let refresh = refresh_run(&store, section, ts(100));
+    let suggestions = store
+        .insert_suggestions(
+            refresh.id,
+            &[
+                suggestion(section, "https://a.test/accept", "Accept me"),
+                suggestion(section, "https://a.test/reject", "Reject me"),
+            ],
+            ts(101),
+        )
+        .expect("suggestions");
+    let audit = audit_run(&store, section, ts(200));
+    let verdicts = store
+        .insert_verdicts(
+            audit.id,
+            &[
+                verdict(item.id, VerdictAction::Archive, None),
+                verdict(item.id, VerdictAction::None, None),
+            ],
+            ts(201),
+        )
+        .expect("verdicts");
+
+    store
+        .finish_run(refresh.id, RunStatus::Finished, None, 2, ts(300))
+        .expect("finish refresh");
+    store
+        .finish_run(audit.id, RunStatus::Finished, None, 2, ts(301))
+        .expect("finish audit");
+
+    // Decisions remain available after the producer run has finished.
+    store
+        .accept_suggestion(suggestions[0].id, ts(400))
+        .expect("accept after finish");
+    store
+        .reject_suggestion(suggestions[1].id)
+        .expect("reject after finish");
+    store
+        .accept_verdict(verdicts[0].id, false, ts(401))
+        .expect("accept verdict after finish");
+    store
+        .dismiss_verdict(verdicts[1].id)
+        .expect("dismiss after finish");
+
+    assert_eq!(
+        store
+            .get_suggestion(suggestions[0].id)
+            .expect("get suggestion")
+            .expect("suggestion")
+            .status,
+        SuggestionStatus::Accepted
+    );
+    assert_eq!(
+        store
+            .get_suggestion(suggestions[1].id)
+            .expect("get suggestion")
+            .expect("suggestion")
+            .status,
+        SuggestionStatus::Rejected
+    );
+    assert_eq!(
+        store
+            .get_verdict(verdicts[0].id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Accepted
+    );
+    assert_eq!(
+        store
+            .get_verdict(verdicts[1].id)
+            .expect("get verdict")
+            .expect("verdict")
+            .status,
+        VerdictStatus::Dismissed
+    );
 }
 
 #[test]
@@ -308,6 +485,73 @@ fn suggestions_validate_section_url_title_and_rationale() {
     ));
 
     // Nothing from the rejected batches was written.
+    assert_eq!(
+        store
+            .list_suggestions(None, Some(run.id))
+            .expect("suggestions")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn a_batch_with_one_invalid_suggestion_writes_nothing() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    let valid = suggestion(section, "https://a.test/valid", "Valid title");
+    let mut invalid = suggestion(section, "https://a.test/invalid", "Invalid title");
+    invalid.rationale = "  ".to_string();
+
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[valid, invalid], ts(101))
+            .expect_err("second row is invalid"),
+        StoreError::InvalidSuggestion(_)
+    ));
+    assert_eq!(
+        store
+            .list_suggestions(None, Some(run.id))
+            .expect("suggestions")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn suggestion_fields_are_bounded() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    let mut long_title = suggestion(section, "https://a.test/title", "ok");
+    long_title.title = "x".repeat(SUGGESTION_TITLE_LIMIT + 1);
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[long_title], ts(101))
+            .expect_err("title too long"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    let mut long_rationale = suggestion(section, "https://a.test/rationale", "Title");
+    long_rationale.rationale = "x".repeat(SUGGESTION_RATIONALE_LIMIT + 1);
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[long_rationale], ts(102))
+            .expect_err("rationale too long"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    let mut long_source = suggestion(section, "https://a.test/source", "Title");
+    long_source.source = Some("x".repeat(SUGGESTION_SOURCE_LIMIT + 1));
+    assert!(matches!(
+        store
+            .insert_suggestions(run.id, &[long_source], ts(103))
+            .expect_err("source too long"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
     assert_eq!(
         store
             .list_suggestions(None, Some(run.id))
@@ -445,6 +689,47 @@ fn duplicates_against_pending_suggestions_are_recorded() {
 }
 
 #[test]
+fn title_similarity_dedups_against_a_pending_proposal() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+
+    let first = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://a.test/quick-brown-fox",
+                "The Quick Brown Fox",
+            )],
+            ts(101),
+        )
+        .expect("first proposal");
+    assert_eq!(first[0].status, SuggestionStatus::Pending);
+
+    let second = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://mirror.test/quick-brown-fox",
+                "Quick Brown Fox",
+            )],
+            ts(102),
+        )
+        .expect("second proposal");
+    assert_eq!(second[0].status, SuggestionStatus::Duplicate);
+    assert_eq!(second[0].existing_item_id, None);
+    assert_eq!(
+        store
+            .list_suggestions(Some(SuggestionStatus::Pending), Some(run.id))
+            .expect("pending")
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn accepting_a_suggestion_creates_a_queued_item_at_the_lane_tail() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");
@@ -497,6 +782,55 @@ fn accepting_a_suggestion_creates_a_queued_item_at_the_lane_tail() {
             .expect_err("already accepted"),
         StoreError::SuggestionNotPending
     ));
+}
+
+#[test]
+fn accepting_a_suggestion_rechecks_duplicates_created_after_the_proposal() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let inserted = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://a.test/late-arrival",
+                "Late arrival",
+            )],
+            ts(101),
+        )
+        .expect("suggestion");
+    assert_eq!(inserted[0].status, SuggestionStatus::Pending);
+
+    // The same article is captured after the proposal but before acceptance.
+    let existing = queued_item(
+        &store,
+        section,
+        "https://a.test/late-arrival?utm_source=later",
+        "Late arrival",
+    );
+
+    let accepted_id = store
+        .accept_suggestion(inserted[0].id, ts(200))
+        .expect("accept");
+    assert_eq!(accepted_id, existing.id);
+    assert_eq!(
+        store
+            .get_suggestion(inserted[0].id)
+            .expect("get suggestion")
+            .expect("suggestion")
+            .existing_item_id,
+        Some(existing.id)
+    );
+    // No second item was created for the suggestion.
+    assert_eq!(
+        store
+            .list_items(&ItemFilter::default())
+            .expect("items")
+            .items
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -651,6 +985,56 @@ fn verdicts_require_an_audit_run_and_valid_items() {
             .expect_err("finished run"),
         StoreError::RunNotRunning
     ));
+}
+
+#[test]
+fn verdict_reason_is_bounded() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+
+    let mut long_reason = verdict(item.id, VerdictAction::None, None);
+    long_reason.reason = "x".repeat(VERDICT_REASON_LIMIT + 1);
+    assert!(matches!(
+        store
+            .insert_verdicts(run.id, &[long_reason], ts(101))
+            .expect_err("reason too long"),
+        StoreError::InvalidVerdict(_)
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("verdicts")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn a_batch_with_one_invalid_verdict_writes_nothing() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let run = audit_run(&store, section, ts(100));
+
+    let valid = verdict(item.id, VerdictAction::None, None);
+    let mut invalid = verdict(item.id, VerdictAction::Archive, None);
+    invalid.reason = "  ".to_string();
+
+    assert!(matches!(
+        store
+            .insert_verdicts(run.id, &[valid, invalid], ts(101))
+            .expect_err("second row is invalid"),
+        StoreError::InvalidVerdict(_)
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("verdicts")
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -950,4 +1334,65 @@ fn review_queue_returns_pending_rows_in_fifo_order() {
     let all = store.review_queue(ReviewFilter::All).expect("all queue");
     assert_eq!(all.suggestions.len(), 2);
     assert_eq!(all.verdicts.len(), 2);
+}
+
+#[test]
+fn review_queue_omits_verdicts_whose_item_was_deleted() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+
+    // A pending verdict loses its item to a delete outside the verdict flow.
+    let orphaned = queued_item(&store, section, "https://a.test/orphan", "Orphan");
+    let audit = audit_run(&store, section, ts(100));
+    let pending = store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(orphaned.id, VerdictAction::Archive, None)],
+            ts(101),
+        )
+        .expect("pending verdict");
+    store.delete_item(orphaned.id).expect("delete item");
+
+    // An accepted delete verdict also points at an item that no longer exists.
+    let deleted = queued_item(&store, section, "https://a.test/deleted", "Deleted");
+    let delete_run = audit_run(&store, section, ts(200));
+    let accepted = store
+        .insert_verdicts(
+            delete_run.id,
+            &[verdict(deleted.id, VerdictAction::Delete, None)],
+            ts(201),
+        )
+        .expect("delete verdict");
+    store
+        .accept_verdict(accepted[0].id, true, ts(300))
+        .expect("delete");
+
+    assert_eq!(
+        store.list_verdicts(None, None).expect("history").len(),
+        2,
+        "list_verdicts keeps orphaned history"
+    );
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("section history")
+            .len(),
+        0
+    );
+
+    let pending_queue = store
+        .review_queue(ReviewFilter::Pending)
+        .expect("pending queue");
+    assert_eq!(pending_queue.verdicts.len(), 0);
+    assert!(!pending_queue
+        .verdicts
+        .iter()
+        .any(|row| row.id == pending[0].id));
+
+    let all_queue = store.review_queue(ReviewFilter::All).expect("all queue");
+    assert_eq!(all_queue.verdicts.len(), 0);
+    assert!(!all_queue
+        .verdicts
+        .iter()
+        .any(|row| row.id == accepted[0].id));
 }

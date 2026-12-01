@@ -11,7 +11,8 @@ use crate::content::delete_item_on;
 use crate::error::StoreError;
 use crate::freshness::run::{run_on, RunKind, RunStatus};
 use crate::freshness::{
-    constraint_error, id_error, section_available, unknown_enum, RunId, VerdictId, VERDICTS_PER_RUN,
+    constraint_error, id_error, section_available, unknown_enum, RunId, VerdictId,
+    VERDICTS_PER_RUN, VERDICT_REASON_LIMIT,
 };
 use crate::items::{find_id_by_url_key, get_item_on, insert_item_row_on, ts_from_text, ts_to_text};
 use crate::{lock, Store};
@@ -100,7 +101,8 @@ impl Store {
     /// The batch is validated and written in one immediate transaction. At most
     /// [`VERDICTS_PER_RUN`] rows may exist per run, counting earlier batches;
     /// exceeding the cap inserts nothing. Every verdict must name an existing
-    /// item, and `replace` requires a distinct canonical replacement URL.
+    /// item, reasons are bounded by [`VERDICT_REASON_LIMIT`] bytes, and `replace`
+    /// requires a distinct canonical replacement URL.
     ///
     /// # Errors
     ///
@@ -152,6 +154,11 @@ impl Store {
                 return Err(StoreError::InvalidVerdict(
                     "reason cannot be empty".to_string(),
                 ));
+            }
+            if reason.len() > VERDICT_REASON_LIMIT {
+                return Err(StoreError::InvalidVerdict(format!(
+                    "reason exceeds {VERDICT_REASON_LIMIT} bytes"
+                )));
             }
 
             let replacement = match input
@@ -225,6 +232,9 @@ impl Store {
 
     /// List verdicts newest first, optionally filtered by status and the
     /// section of the item they judge.
+    ///
+    /// Verdicts whose item has since been deleted remain in the unfiltered
+    /// history (with no section), while the review queue omits them.
     ///
     /// # Errors
     ///

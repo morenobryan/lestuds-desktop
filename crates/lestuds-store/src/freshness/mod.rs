@@ -34,6 +34,18 @@ pub const VERDICTS_PER_RUN: u32 = 50;
 /// The maximum number of bytes of command output retained for a run.
 pub const LOG_EXCERPT_LIMIT: usize = 8 * 1024;
 
+/// The maximum length in bytes of a suggested title.
+pub const SUGGESTION_TITLE_LIMIT: usize = 512;
+
+/// The maximum length in bytes of a suggestion rationale.
+pub const SUGGESTION_RATIONALE_LIMIT: usize = 4096;
+
+/// The maximum length in bytes of a suggestion's optional source label.
+pub const SUGGESTION_SOURCE_LIMIT: usize = 256;
+
+/// The maximum length in bytes of a verdict reason.
+pub const VERDICT_REASON_LIMIT: usize = 4096;
+
 macro_rules! id_type {
     ($name:ident) => {
         /// A strongly-typed freshness identifier.
@@ -108,7 +120,9 @@ impl crate::Store {
     /// Return the unified review queue, oldest pending row first.
     ///
     /// [`ReviewFilter::Pending`] includes only rows still awaiting a decision;
-    /// [`ReviewFilter::All`] includes every stored row.
+    /// [`ReviewFilter::All`] includes every stored row. Verdicts whose item has
+    /// since been deleted are omitted here; [`crate::Store::list_verdicts`]
+    /// retains them as history.
     ///
     /// # Errors
     ///
@@ -134,10 +148,14 @@ impl crate::Store {
             let verdict_sql = if pending {
                 "SELECT id, run_id, item_id, grade, reason, replacement_url, proposed_action, \
                  status, created_at FROM verdicts \
-                 WHERE status = 'pending' ORDER BY created_at, id"
+                 WHERE status = 'pending' \
+                   AND EXISTS (SELECT 1 FROM items WHERE items.id = verdicts.item_id) \
+                 ORDER BY created_at, id"
             } else {
                 "SELECT id, run_id, item_id, grade, reason, replacement_url, proposed_action, \
-                 status, created_at FROM verdicts ORDER BY created_at, id"
+                 status, created_at FROM verdicts \
+                 WHERE EXISTS (SELECT 1 FROM items WHERE items.id = verdicts.item_id) \
+                 ORDER BY created_at, id"
             };
             let verdicts = {
                 let mut stmt = conn.prepare(verdict_sql)?;
