@@ -9,12 +9,13 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, InsertOutcome, ItemFilter, Store, StoreError,
+    paths, InsertOutcome, ItemFilter, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::reader_document::ReaderDocument;
+use crate::review::{ReviewDecision, ReviewService, ReviewSnapshot};
 
 /// A failure while opening the desktop store or applying an action.
 #[derive(Debug, Error)]
@@ -52,6 +53,15 @@ pub enum DesktopError {
     /// Progress cannot be saved in the item's current lifecycle state.
     #[error("cannot save progress for an item in the {0:?} state")]
     ProgressNotAllowed(ItemState),
+    /// No section is available as a refresh/audit target.
+    #[error("no section is available")]
+    NoSection,
+    /// The hosted API is not running, so commands have nowhere to report.
+    #[error("section commands are unavailable because the API is not running")]
+    RunTriggerUnavailable,
+    /// A configured section command could not be started.
+    #[error(transparent)]
+    RunTrigger(#[from] lestuds_api::RunTriggerError),
 }
 
 /// Everything the reader needs to display one article offline.
@@ -120,6 +130,7 @@ impl BenchSnapshot {
 pub struct DesktopService {
     home: std::path::PathBuf,
     store: Arc<Store>,
+    reviews: ReviewService,
 }
 
 impl DesktopService {
@@ -131,9 +142,11 @@ impl DesktopService {
     pub fn open(home: &Path) -> Result<Self, DesktopError> {
         let mut store = Store::open(&paths::database_path(home))?;
         store.migrate()?;
+        let store = Arc::new(store);
         Ok(Self {
             home: home.to_path_buf(),
-            store: Arc::new(store),
+            reviews: ReviewService::new(Arc::clone(&store)),
+            store,
         })
     }
 
@@ -213,6 +226,83 @@ impl DesktopService {
     #[must_use]
     pub const fn store(&self) -> &Arc<Store> {
         &self.store
+    }
+
+    /// The review queue with section and item display names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the queue cannot be read.
+    pub fn reviews(&self) -> Result<ReviewSnapshot, DesktopError> {
+        Ok(self.reviews.reviews()?)
+    }
+
+    /// Accept a pending freshness suggestion.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store's accept rule.
+    pub fn accept_suggestion(
+        &self,
+        id: SuggestionId,
+        now: OffsetDateTime,
+    ) -> Result<ItemId, DesktopError> {
+        Ok(self.reviews.accept_suggestion(id, now)?)
+    }
+
+    /// Reject a pending freshness suggestion.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store's reject rule.
+    pub fn reject_suggestion(&self, id: SuggestionId) -> Result<(), DesktopError> {
+        Ok(self.reviews.reject_suggestion(id)?)
+    }
+
+    /// Accept a pending audit verdict.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store's verdict rule, including the
+    /// required delete confirmation.
+    pub fn accept_verdict(
+        &self,
+        id: VerdictId,
+        confirm_delete: bool,
+        now: OffsetDateTime,
+    ) -> Result<Option<ItemId>, DesktopError> {
+        Ok(self.reviews.accept_verdict(id, confirm_delete, now)?)
+    }
+
+    /// Dismiss a pending audit verdict.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as the store's dismiss rule.
+    pub fn dismiss_verdict(&self, id: VerdictId) -> Result<(), DesktopError> {
+        Ok(self.reviews.dismiss_verdict(id)?)
+    }
+
+    /// Apply a prepared review decision.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error that rejected the decision.
+    pub fn review_decision(
+        &self,
+        decision: ReviewDecision,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        Ok(self.reviews.decide(decision, now)?)
+    }
+
+    /// Read the current state of one freshness run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the run cannot be read.
+    pub fn run(&self, id: RunId) -> Result<Option<Run>, DesktopError> {
+        Ok(self.reviews.run(id)?)
     }
 
     /// Compose the bench for `moment` from every queued and reading item.

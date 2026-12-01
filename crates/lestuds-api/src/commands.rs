@@ -20,13 +20,18 @@ use std::{
 };
 
 use lestuds_core::{Clock, SectionId, SectionKind, SystemClock};
-use lestuds_store::{Run, RunKind, RunStatus, Store, StoreError};
+use lestuds_store::{
+    config::{Config, Token},
+    Run, RunKind, RunStatus, Store, StoreError,
+};
+use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
+    sync::RwLock,
 };
 
-use crate::{error::ApiError, state::AppState};
+use crate::{config_store::ConfigLock, error::ApiError, state::AppState};
 
 /// Default maximum wall-clock time for one configured command.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -58,6 +63,58 @@ pub struct CommandOutcome {
     pub proposal_count: u32,
 }
 
+/// A failure to resolve or start a configured section command.
+#[derive(Debug, Error)]
+pub enum RunTriggerError {
+    /// The section does not exist or has been archived.
+    #[error("section does not exist")]
+    SectionNotFound,
+    /// The section has no command configured for the requested kind.
+    #[error("no command is configured for this section")]
+    NoCommand,
+    /// The configured executable path is not usable.
+    #[error("invalid command: {0}")]
+    InvalidCommand(String),
+    /// This section/kind pair already has a running command.
+    #[error("a run of this kind is already running")]
+    AlreadyRunning,
+    /// The run row could not be created or read.
+    #[error(transparent)]
+    Store(StoreError),
+    /// The execution task could not be started.
+    #[error("could not start the run: {0}")]
+    Thread(String),
+}
+
+impl From<StoreError> for RunTriggerError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::InvalidSection => Self::SectionNotFound,
+            StoreError::RunAlreadyRunning => Self::AlreadyRunning,
+            other => Self::Store(other),
+        }
+    }
+}
+
+impl From<RunTriggerError> for ApiError {
+    fn from(error: RunTriggerError) -> Self {
+        match error {
+            RunTriggerError::SectionNotFound => {
+                Self::not_found("section_not_found", "section does not exist")
+            }
+            RunTriggerError::NoCommand => {
+                Self::conflict("no_command", "no command is configured for this section")
+            }
+            RunTriggerError::InvalidCommand(detail) => Self::conflict("invalid_command", detail),
+            RunTriggerError::AlreadyRunning => {
+                Self::conflict("already_running", "a run of this kind is already running")
+            }
+            RunTriggerError::Store(error) => Self::from_store(error),
+            RunTriggerError::Thread(message) => Self::internal("run_start_failed", message),
+        }
+    }
+}
+
 /// Resolve the configured command and start a run for `section`.
 ///
 /// The command configuration and live token are read under the shared config
@@ -75,41 +132,17 @@ pub async fn trigger(
     kind: RunKind,
     section_id: SectionId,
 ) -> Result<Run, ApiError> {
-    let section = state
-        .store
-        .get_section(section_id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("section_not_found", "section does not exist"))?;
+    let (run, argv, environment) = prepare_run(
+        &state.store,
+        &state.config,
+        &state.config_lock,
+        &state.token,
+        &state.api_url,
+        kind,
+        section_id,
+    )
+    .await?;
 
-    let (argv, token) = {
-        let _guard = state.config_lock.lock().await;
-        let config = state.config.read().await;
-        let argv = config
-            .section_commands
-            .get(&section_id.to_string())
-            .and_then(|spec| spec.argv(kind))
-            .map(<[String]>::to_vec)
-            .ok_or_else(|| {
-                ApiError::conflict("no_command", "no command is configured for this section")
-            })?;
-        lestuds_store::config::validate_executable_path(&argv)
-            .map_err(|error| ApiError::conflict("invalid_command", error.to_string()))?;
-        drop(config);
-        let token = state.token.read().await.expose().to_string();
-        (argv, token)
-    };
-
-    let run = state
-        .store
-        .create_run_unless_running(kind, section_id, SystemClock.now())
-        .map_err(ApiError::from_store)?;
-
-    let environment = CommandEnvironment {
-        api_url: state.api_url.clone(),
-        token,
-        section: section.name,
-        section_kind: section_kind_name(section.kind),
-    };
     let store = Arc::clone(&state.store);
     let timeout = state.command_timeout;
     let started = run.clone();
@@ -118,6 +151,152 @@ pub async fn trigger(
     });
 
     Ok(run)
+}
+
+/// Resolve a command, create its running row and build the child environment.
+///
+/// The caller owns execution. The shared HTTP route spawns [`run_command`] on
+/// the API runtime; [`RunTrigger`] runs the same sequence on its own execution
+/// thread for the desktop shell.
+async fn prepare_run(
+    store: &Arc<Store>,
+    config: &Arc<RwLock<Config>>,
+    config_lock: &ConfigLock,
+    token: &Arc<RwLock<Token>>,
+    api_url: &str,
+    kind: RunKind,
+    section_id: SectionId,
+) -> Result<(Run, Vec<String>, CommandEnvironment), RunTriggerError> {
+    let section = store
+        .get_section(section_id)?
+        .ok_or(RunTriggerError::SectionNotFound)?;
+
+    let (argv, token) = {
+        let _guard = config_lock.lock().await;
+        let config = config.read().await;
+        let argv = config
+            .section_commands
+            .get(&section_id.to_string())
+            .and_then(|spec| spec.argv(kind))
+            .map(<[String]>::to_vec)
+            .ok_or(RunTriggerError::NoCommand)?;
+        lestuds_store::config::validate_executable_path(&argv)
+            .map_err(|error| RunTriggerError::InvalidCommand(error.to_string()))?;
+        drop(config);
+        let token = token.read().await.expose().to_string();
+        (argv, token)
+    };
+
+    let run = store.create_run_unless_running(kind, section_id, SystemClock.now())?;
+    let environment = CommandEnvironment {
+        api_url: api_url.to_owned(),
+        token,
+        section: section.name,
+        section_kind: section_kind_name(section.kind),
+    };
+    Ok((run, argv, environment))
+}
+
+/// A cloneable handle that starts configured section commands off the UI thread.
+///
+/// The API route uses the same [`prepare_run`] and [`run_command`] functions, so
+/// the desktop Refresh/Audit buttons cannot diverge from
+/// `POST /api/v1/sections/{id}/refresh|audit`. Each trigger runs on its own
+/// named thread with a current-thread Tokio runtime, which keeps the GPUI
+/// background executor free of a runtime dependency.
+#[derive(Clone)]
+pub struct RunTrigger {
+    store: Arc<Store>,
+    config: Arc<RwLock<Config>>,
+    token: Arc<RwLock<Token>>,
+    config_lock: ConfigLock,
+    api_url: String,
+    command_timeout: Duration,
+}
+
+impl RunTrigger {
+    /// Build a trigger over the live API state components.
+    #[must_use]
+    pub const fn new(
+        store: Arc<Store>,
+        config: Arc<RwLock<Config>>,
+        token: Arc<RwLock<Token>>,
+        config_lock: ConfigLock,
+        api_url: String,
+        command_timeout: Duration,
+    ) -> Self {
+        Self {
+            store,
+            config,
+            token,
+            config_lock,
+            api_url,
+            command_timeout,
+        }
+    }
+
+    /// Resolve the configured command, create a running run and return it.
+    ///
+    /// Execution continues on the trigger's own thread after this returns, so
+    /// the caller observes `running` first and completion through the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunTriggerError`] when the section, command or run is invalid,
+    /// or when the execution thread cannot be started.
+    pub fn trigger(&self, kind: RunKind, section_id: SectionId) -> Result<Run, RunTriggerError> {
+        let trigger = self.clone();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("lestuds-run".to_owned())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let _ = sender.send(Err(RunTriggerError::Thread(error.to_string())));
+                        return;
+                    }
+                };
+                runtime.block_on(async move {
+                    match prepare_run(
+                        &trigger.store,
+                        &trigger.config,
+                        &trigger.config_lock,
+                        &trigger.token,
+                        &trigger.api_url,
+                        kind,
+                        section_id,
+                    )
+                    .await
+                    {
+                        Ok((run, argv, environment)) => {
+                            let _ = sender.send(Ok(run.clone()));
+                            let _ = run_command(
+                                trigger.store,
+                                run,
+                                &argv,
+                                &environment,
+                                trigger.command_timeout,
+                            )
+                            .await;
+                        }
+                        Err(error) => {
+                            let _ = sender.send(Err(error));
+                        }
+                    }
+                });
+            })
+            .map_err(|error| RunTriggerError::Thread(error.to_string()))?;
+
+        receiver.recv().unwrap_or_else(|_| {
+            Err(RunTriggerError::Thread(
+                "the run thread stopped before creating a run".to_owned(),
+            ))
+        })
+    }
 }
 
 /// Execute `argv` for `run`, then record the terminal row.

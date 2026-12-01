@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
-use lestuds_api::ExtractionGate;
+use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
-use lestuds_store::{InsertOutcome, Store};
+use lestuds_store::{InsertOutcome, Run, RunId, RunKind, RunStatus, Store, VerdictAction};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
+use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
     BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer, ReaderSnapshot,
@@ -41,8 +42,139 @@ pub enum View {
     Inbox,
     /// One article in the offline reader.
     Reader,
+    /// The freshness suggestion and audit verdict queue.
+    Review,
     /// Connection, token and capture settings.
     Settings,
+}
+
+/// Which review column is showing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewTab {
+    /// Pending refresh suggestions.
+    #[default]
+    Suggestions,
+    /// Pending audit verdicts.
+    Verdicts,
+}
+
+/// The run-status line under the Review trigger buttons.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunNotice {
+    /// The command was started and is still executing.
+    Running {
+        /// Refresh or audit.
+        kind: RunKind,
+        /// The section display name.
+        section: String,
+        /// The created run.
+        run_id: RunId,
+    },
+    /// The command finished; proposals may have been posted.
+    Finished {
+        /// Refresh or audit.
+        kind: RunKind,
+        /// The section display name.
+        section: String,
+        /// The terminal run.
+        run_id: RunId,
+        /// How many suggestions or verdicts the run recorded.
+        proposals: u32,
+        /// The bounded output tail, when the command produced one.
+        log: Option<String>,
+    },
+    /// The command failed, timed out or was interrupted.
+    Failed {
+        /// Refresh or audit.
+        kind: RunKind,
+        /// The section display name.
+        section: String,
+        /// The terminal run.
+        run_id: RunId,
+        /// The bounded output tail or failure explanation.
+        log: Option<String>,
+    },
+    /// The trigger itself was rejected before a run started.
+    Error {
+        /// Refresh or audit.
+        kind: RunKind,
+        /// A user-facing reason.
+        message: String,
+    },
+}
+
+impl RunNotice {
+    /// A one-line description for the review banner.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Running { kind, section, .. } => {
+                format!("{kind:?} running for {section}…")
+            }
+            Self::Finished {
+                kind,
+                section,
+                proposals,
+                ..
+            } => format!(
+                "{kind:?} finished for {section}: {proposals} proposal{}",
+                if *proposals == 1 { "" } else { "s" }
+            ),
+            Self::Failed { kind, section, .. } => format!("{kind:?} failed for {section}"),
+            Self::Error { kind, message } => format!("{kind:?} could not start: {message}"),
+        }
+    }
+
+    /// Whether the run is still executing.
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+
+    /// The bounded log tail, when the terminal notice carries one.
+    #[must_use]
+    pub fn log(&self) -> Option<&str> {
+        match self {
+            Self::Finished { log, .. } | Self::Failed { log, .. } => log.as_deref(),
+            Self::Running { .. } | Self::Error { .. } => None,
+        }
+    }
+}
+
+/// The interactive state of the freshness review screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewState {
+    /// Pending suggestions and verdicts, oldest first.
+    pub queue: ReviewSnapshot,
+    /// The visible column.
+    pub tab: ReviewTab,
+    /// The selected suggestion on the Suggestions tab.
+    pub selected_suggestion: Option<lestuds_store::SuggestionId>,
+    /// The selected verdict on the Verdicts tab.
+    pub selected_verdict: Option<lestuds_store::VerdictId>,
+    /// Whether a delete verdict is waiting for its second `d`.
+    pub confirm_delete: bool,
+    /// Restrict rows and trigger buttons to one section; `None` shows all.
+    pub section_filter: Option<SectionId>,
+    /// The newest hint or action result.
+    pub notice: Option<String>,
+    /// The newest refresh/audit run status.
+    pub run: Option<RunNotice>,
+}
+
+impl Default for ReviewState {
+    fn default() -> Self {
+        Self {
+            queue: ReviewSnapshot::default(),
+            tab: ReviewTab::Suggestions,
+            selected_suggestion: None,
+            selected_verdict: None,
+            confirm_delete: false,
+            section_filter: None,
+            notice: None,
+            run: None,
+        }
+    }
 }
 
 /// A ticket identifying one action attempt.
@@ -109,6 +241,12 @@ pub enum KeyAction {
     BeginUrlEdit,
     /// Blur/clear the inline URL field.
     CancelUrlEdit,
+    /// Accept the selected suggestion or verdict.
+    ReviewAccept,
+    /// Reject the selected suggestion or dismiss the selected verdict.
+    ReviewReject,
+    /// Arm or execute the delete-verdict confirmation.
+    ReviewConfirmDelete,
 }
 
 /// A consistent read of every collection the session displays.
@@ -122,6 +260,8 @@ pub struct Refresh {
     pub sections: Vec<Section>,
     /// Extraction status for each inbox row.
     pub inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
+    /// Pending freshness rows with display names.
+    pub reviews: ReviewSnapshot,
 }
 
 /// One reading-progress write prepared for a background task.
@@ -194,6 +334,9 @@ pub struct Controller {
     action_commit_generation: u64,
     extraction_generation: u64,
     retired_progress: Option<(ItemId, ProgressBuffer)>,
+    review: ReviewState,
+    run_trigger: Option<RunTrigger>,
+    active_run: Option<RunId>,
 }
 
 impl Controller {
@@ -239,6 +382,9 @@ impl Controller {
             action_commit_generation: 0,
             extraction_generation: 0,
             retired_progress: None,
+            review: ReviewState::default(),
+            run_trigger: None,
+            active_run: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -340,7 +486,7 @@ impl Controller {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
             View::Reader => self.reader_id(),
-            View::Settings => None,
+            View::Review | View::Settings => None,
         }
     }
 
@@ -522,7 +668,10 @@ impl Controller {
         self.inbox = refresh.inbox;
         self.sections = refresh.sections;
         self.inbox_extraction = refresh.inbox_extraction;
+        self.review.queue = refresh.reviews;
         self.ensure_selections();
+        self.ensure_review_filter();
+        self.ensure_review_selections();
         self.update_extraction_flags();
     }
 
@@ -1203,7 +1352,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Settings => Ok(()),
+            View::Inbox | View::Review | View::Settings => Ok(()),
         }
     }
 
@@ -1279,7 +1428,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Settings => Ok(()),
+            View::Inbox | View::Review | View::Settings => Ok(()),
         }
     }
 
@@ -1374,6 +1523,9 @@ impl Controller {
         }
         if editing {
             return self.edit_key(key);
+        }
+        if self.view == View::Review {
+            return self.review_key(key, repeat);
         }
         self.shortcut_key(key, repeat)
     }
@@ -1509,6 +1661,624 @@ impl Controller {
         }
     }
 
+    /// The interactive review state.
+    #[must_use]
+    pub const fn review(&self) -> &ReviewState {
+        &self.review
+    }
+
+    /// The total pending row count for the Review nav badge.
+    #[must_use]
+    pub const fn review_pending_count(&self) -> usize {
+        self.review.queue.pending_count()
+    }
+
+    /// Pending suggestions after applying the section filter.
+    #[must_use]
+    pub fn review_suggestions(&self) -> Vec<SuggestionRow> {
+        self.review
+            .queue
+            .suggestions
+            .iter()
+            .filter(|row| self.review_filter_allows(row.suggestion.section_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Pending verdicts after applying the section filter.
+    #[must_use]
+    pub fn review_verdicts(&self) -> Vec<VerdictRow> {
+        self.review
+            .queue
+            .verdicts
+            .iter()
+            .filter(|row| {
+                row.section_id
+                    .is_none_or(|section| self.review_filter_allows(section))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The section a Refresh/Audit button would target.
+    ///
+    /// The filter wins; with no filter the first section is used so the buttons
+    /// work before the user narrows the queue.
+    #[must_use]
+    pub fn review_section(&self) -> Option<Section> {
+        self.review
+            .section_filter
+            .and_then(|id| self.sections.iter().find(|section| section.id == id))
+            .or_else(|| self.sections.first())
+            .cloned()
+    }
+
+    /// Restrict the queue and trigger buttons to one section.
+    pub fn set_review_section(&mut self, section: Option<SectionId>) {
+        self.review.section_filter = section;
+        self.review.confirm_delete = false;
+        self.ensure_review_filter();
+        self.ensure_review_selections();
+    }
+
+    /// Show one review column.
+    pub fn set_review_tab(&mut self, tab: ReviewTab) {
+        self.review.tab = tab;
+        self.review.confirm_delete = false;
+        self.review.notice = None;
+        self.ensure_review_selections();
+    }
+
+    /// Toggle between Suggestions and Verdicts.
+    pub fn toggle_review_tab(&mut self) {
+        self.set_review_tab(match self.review.tab {
+            ReviewTab::Suggestions => ReviewTab::Verdicts,
+            ReviewTab::Verdicts => ReviewTab::Suggestions,
+        });
+    }
+
+    /// Adopt the hosted API's command trigger.
+    pub fn set_run_trigger(&mut self, trigger: Option<RunTrigger>) {
+        self.run_trigger = trigger;
+    }
+
+    /// A clone of the hosted command trigger, if the API is running.
+    #[must_use]
+    pub fn run_trigger(&self) -> Option<RunTrigger> {
+        self.run_trigger.clone()
+    }
+
+    /// Select a suggestion by id, if it is visible.
+    pub fn select_suggestion(&mut self, id: lestuds_store::SuggestionId) {
+        if self.review_suggestion_ids().contains(&id) {
+            self.review.selected_suggestion = Some(id);
+            self.review.confirm_delete = false;
+        }
+    }
+
+    /// Select a verdict by id, if it is visible.
+    pub fn select_verdict(&mut self, id: lestuds_store::VerdictId) {
+        if self.review_verdict_ids().contains(&id) {
+            self.review.selected_verdict = Some(id);
+            self.review.confirm_delete = false;
+        }
+    }
+
+    /// Move the selection down in the active review tab.
+    pub fn select_review_next(&mut self) {
+        match self.review.tab {
+            ReviewTab::Suggestions => {
+                let ids = self.review_suggestion_ids();
+                if ids.is_empty() {
+                    return;
+                }
+                let current = self
+                    .review
+                    .selected_suggestion
+                    .and_then(|id| ids.iter().position(|candidate| *candidate == id));
+                let next = current.map_or(0, |index| (index + 1) % ids.len());
+                self.review.selected_suggestion = ids.get(next).copied();
+            }
+            ReviewTab::Verdicts => {
+                let ids = self.review_verdict_ids();
+                if ids.is_empty() {
+                    return;
+                }
+                let current = self
+                    .review
+                    .selected_verdict
+                    .and_then(|id| ids.iter().position(|candidate| *candidate == id));
+                let next = current.map_or(0, |index| (index + 1) % ids.len());
+                self.review.selected_verdict = ids.get(next).copied();
+            }
+        }
+        self.review.confirm_delete = false;
+    }
+
+    /// Move the selection up in the active review tab.
+    pub fn select_review_prev(&mut self) {
+        match self.review.tab {
+            ReviewTab::Suggestions => {
+                let ids = self.review_suggestion_ids();
+                if ids.is_empty() {
+                    return;
+                }
+                let last = ids.len().saturating_sub(1);
+                let current = self
+                    .review
+                    .selected_suggestion
+                    .and_then(|id| ids.iter().position(|candidate| *candidate == id));
+                let previous = current.map_or(0, |index| index.checked_sub(1).unwrap_or(last));
+                self.review.selected_suggestion = ids.get(previous).copied();
+            }
+            ReviewTab::Verdicts => {
+                let ids = self.review_verdict_ids();
+                if ids.is_empty() {
+                    return;
+                }
+                let last = ids.len().saturating_sub(1);
+                let current = self
+                    .review
+                    .selected_verdict
+                    .and_then(|id| ids.iter().position(|candidate| *candidate == id));
+                let previous = current.map_or(0, |index| index.checked_sub(1).unwrap_or(last));
+                self.review.selected_verdict = ids.get(previous).copied();
+            }
+        }
+        self.review.confirm_delete = false;
+    }
+
+    /// Prepare the accept action for the selected row.
+    ///
+    /// A delete verdict is never accepted without confirmation: the first call
+    /// only arms `confirm_delete` and returns `None`; the second returns the
+    /// confirmed decision.
+    pub fn prepare_review_accept(&mut self) -> Option<ReviewDecision> {
+        match self.review.tab {
+            ReviewTab::Suggestions => self
+                .review
+                .selected_suggestion
+                .map(ReviewDecision::AcceptSuggestion),
+            ReviewTab::Verdicts => {
+                let id = self.review.selected_verdict?;
+                let row = self
+                    .review
+                    .queue
+                    .verdicts
+                    .iter()
+                    .find(|row| row.verdict.id == id)?;
+                if row.verdict.proposed_action == VerdictAction::Delete {
+                    if self.review.confirm_delete {
+                        Some(ReviewDecision::AcceptVerdict {
+                            id,
+                            confirm_delete: true,
+                        })
+                    } else {
+                        self.arm_delete_confirmation();
+                        None
+                    }
+                } else {
+                    Some(ReviewDecision::AcceptVerdict {
+                        id,
+                        confirm_delete: false,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Prepare the reject/dismiss action for the selected row.
+    pub fn prepare_review_reject(&mut self) -> Option<ReviewDecision> {
+        self.review.confirm_delete = false;
+        match self.review.tab {
+            ReviewTab::Suggestions => self
+                .review
+                .selected_suggestion
+                .map(ReviewDecision::RejectSuggestion),
+            ReviewTab::Verdicts => self
+                .review
+                .selected_verdict
+                .map(ReviewDecision::DismissVerdict),
+        }
+    }
+
+    /// Prepare a delete confirmation: arm on the first press, execute on the second.
+    pub fn prepare_review_delete(&mut self) -> Option<ReviewDecision> {
+        if self.review.tab != ReviewTab::Verdicts {
+            return None;
+        }
+        let id = self.review.selected_verdict?;
+        let row = self
+            .review
+            .queue
+            .verdicts
+            .iter()
+            .find(|row| row.verdict.id == id)?;
+        if row.verdict.proposed_action != VerdictAction::Delete {
+            self.review.notice = Some("The selected verdict is not a delete.".to_owned());
+            return None;
+        }
+        if self.review.confirm_delete {
+            Some(ReviewDecision::AcceptVerdict {
+                id,
+                confirm_delete: true,
+            })
+        } else {
+            self.arm_delete_confirmation();
+            None
+        }
+    }
+
+    /// Accept the selected suggestion or verdict synchronously.
+    ///
+    /// Native views call [`Controller::prepare_review_accept`] and run the
+    /// returned decision on their background executor instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error that rejected the decision.
+    pub fn accept_review_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(decision) = self.prepare_review_accept() else {
+            return Ok(());
+        };
+        let result = background::review_decision(&self.service, decision, &self.moment, now);
+        self.apply_review_decision_result(decision, result)
+    }
+
+    /// Reject the selected suggestion or dismiss the selected verdict synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error that rejected the decision.
+    pub fn reject_review_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(decision) = self.prepare_review_reject() else {
+            return Ok(());
+        };
+        let result = background::review_decision(&self.service, decision, &self.moment, now);
+        self.apply_review_decision_result(decision, result)
+    }
+
+    /// Arm or execute the delete-verdict confirmation synchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error that rejected the confirmed delete.
+    pub fn confirm_delete_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+        let Some(decision) = self.prepare_review_delete() else {
+            return Ok(());
+        };
+        let result = background::review_decision(&self.service, decision, &self.moment, now);
+        self.apply_review_decision_result(decision, result)
+    }
+
+    /// Apply a decision performed by a background task.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store or read error that rejected the decision.
+    pub fn apply_review_decision_result(
+        &mut self,
+        decision: ReviewDecision,
+        result: Result<Refresh, DesktopError>,
+    ) -> Result<(), DesktopError> {
+        let old_index = self.decision_index(decision);
+        match result {
+            Ok(refresh) => {
+                self.apply_refresh(refresh);
+                self.review.confirm_delete = false;
+                self.select_review_successor(decision.is_suggestion(), old_index);
+                self.review.notice = Some(decision.success_notice().to_owned());
+                self.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.review.confirm_delete = false;
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Start a refresh/audit run for `section` synchronously.
+    ///
+    /// Native views clone [`Controller::run_trigger`] and call the trigger on
+    /// their background executor instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::RunTriggerUnavailable`] without a hosted API, or
+    /// the trigger error when the section/command cannot run.
+    pub fn trigger_run(&mut self, kind: RunKind, section: &Section) -> Result<(), DesktopError> {
+        let Some(trigger) = self.run_trigger.clone() else {
+            let error = DesktopError::RunTriggerUnavailable;
+            self.review.run = Some(RunNotice::Error {
+                kind,
+                message: error.to_string(),
+            });
+            self.report_error(&error);
+            return Err(error);
+        };
+        match trigger.trigger(kind, section.id) {
+            Ok(run) => {
+                self.active_run = Some(run.id);
+                self.review.run = Some(RunNotice::Running {
+                    kind,
+                    section: section.name.clone(),
+                    run_id: run.id,
+                });
+                self.review.notice = None;
+                self.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.review.run = Some(RunNotice::Error {
+                    kind,
+                    message: error.to_string(),
+                });
+                let error = DesktopError::RunTrigger(error);
+                self.report_error(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply a trigger performed by a background task.
+    pub fn apply_trigger_result(
+        &mut self,
+        kind: RunKind,
+        section: &Section,
+        result: Result<Run, RunTriggerError>,
+    ) {
+        match result {
+            Ok(run) => {
+                self.active_run = Some(run.id);
+                self.review.run = Some(RunNotice::Running {
+                    kind,
+                    section: section.name.clone(),
+                    run_id: run.id,
+                });
+                self.review.notice = None;
+                self.error = None;
+            }
+            Err(error) => {
+                self.review.run = Some(RunNotice::Error {
+                    kind,
+                    message: error.to_string(),
+                });
+                self.report_error(&DesktopError::RunTrigger(error));
+            }
+        }
+    }
+
+    /// Apply the newest state of the active run.
+    ///
+    /// Returns whether the run is still executing, so the native poll loop can
+    /// stop when it reaches a terminal row.
+    pub fn apply_run_update(&mut self, run: &Run) -> bool {
+        if self.active_run != Some(run.id) {
+            return false;
+        }
+        let section = self
+            .sections
+            .iter()
+            .find(|candidate| candidate.id == run.section_id)
+            .map_or_else(
+                || "Unknown section".to_owned(),
+                |section| section.name.clone(),
+            );
+        self.review.run = Some(match run.status {
+            RunStatus::Running => RunNotice::Running {
+                kind: run.kind,
+                section,
+                run_id: run.id,
+            },
+            RunStatus::Finished => RunNotice::Finished {
+                kind: run.kind,
+                section,
+                run_id: run.id,
+                proposals: run.proposal_count,
+                log: run.log_excerpt.clone(),
+            },
+            RunStatus::Failed => RunNotice::Failed {
+                kind: run.kind,
+                section,
+                run_id: run.id,
+                log: run.log_excerpt.clone(),
+            },
+        });
+        let running = run.status == RunStatus::Running;
+        if !running {
+            self.active_run = None;
+        }
+        running
+    }
+
+    /// Poll the active run once and update the notice.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the run row cannot be read.
+    pub fn refresh_run_notice(&mut self) -> Result<(), DesktopError> {
+        let Some(id) = self.active_run else {
+            return Ok(());
+        };
+        if let Some(run) = self.service.run(id)? {
+            self.apply_run_update(&run);
+        }
+        Ok(())
+    }
+
+    /// Start a refresh run for the selected/first section.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Controller::trigger_run`].
+    pub fn trigger_refresh(&mut self) -> Result<(), DesktopError> {
+        self.trigger_selected_section(RunKind::Refresh)
+    }
+
+    /// Start an audit run for the selected/first section.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Controller::trigger_run`].
+    pub fn trigger_audit(&mut self) -> Result<(), DesktopError> {
+        self.trigger_selected_section(RunKind::Audit)
+    }
+
+    fn trigger_selected_section(&mut self, kind: RunKind) -> Result<(), DesktopError> {
+        let Some(section) = self.review_section() else {
+            let error = DesktopError::NoSection;
+            self.review.run = Some(RunNotice::Error {
+                kind,
+                message: error.to_string(),
+            });
+            self.report_error(&error);
+            return Err(error);
+        };
+        self.trigger_run(kind, &section)
+    }
+
+    fn review_key(&mut self, key: &str, repeat: bool) -> KeyAction {
+        let normalized = normalized_key(key).to_ascii_lowercase();
+        if repeat && matches!(normalized.as_str(), "a" | "r" | "d") {
+            return KeyAction::None;
+        }
+        match normalized.as_str() {
+            "j" | "down" => {
+                self.select_review_next();
+                KeyAction::None
+            }
+            "k" | "up" => {
+                self.select_review_prev();
+                KeyAction::None
+            }
+            "tab" => {
+                self.toggle_review_tab();
+                KeyAction::None
+            }
+            "1" => {
+                self.set_review_tab(ReviewTab::Suggestions);
+                KeyAction::None
+            }
+            "2" => {
+                self.set_review_tab(ReviewTab::Verdicts);
+                KeyAction::None
+            }
+            "a" => KeyAction::ReviewAccept,
+            "r" => KeyAction::ReviewReject,
+            "d" => KeyAction::ReviewConfirmDelete,
+            "escape" => {
+                if self.review.confirm_delete {
+                    self.review.confirm_delete = false;
+                    self.review.notice = None;
+                } else {
+                    self.set_view(View::Bench);
+                }
+                KeyAction::None
+            }
+            _ => KeyAction::None,
+        }
+    }
+
+    fn arm_delete_confirmation(&mut self) {
+        self.review.confirm_delete = true;
+        self.review.notice = Some("Press d again to confirm delete.".to_owned());
+    }
+
+    fn review_filter_allows(&self, section: SectionId) -> bool {
+        self.review
+            .section_filter
+            .is_none_or(|filter| filter == section)
+    }
+
+    fn review_suggestion_ids(&self) -> Vec<lestuds_store::SuggestionId> {
+        self.review
+            .queue
+            .suggestions
+            .iter()
+            .filter(|row| self.review_filter_allows(row.suggestion.section_id))
+            .map(|row| row.suggestion.id)
+            .collect()
+    }
+
+    fn review_verdict_ids(&self) -> Vec<lestuds_store::VerdictId> {
+        self.review
+            .queue
+            .verdicts
+            .iter()
+            .filter(|row| {
+                row.section_id
+                    .is_none_or(|section| self.review_filter_allows(section))
+            })
+            .map(|row| row.verdict.id)
+            .collect()
+    }
+
+    fn ensure_review_filter(&mut self) {
+        if self
+            .review
+            .section_filter
+            .is_some_and(|id| !self.sections.iter().any(|section| section.id == id))
+        {
+            self.review.section_filter = None;
+        }
+    }
+
+    fn ensure_review_selections(&mut self) {
+        match self.review.tab {
+            ReviewTab::Suggestions => {
+                let ids = self.review_suggestion_ids();
+                if !self
+                    .review
+                    .selected_suggestion
+                    .is_some_and(|id| ids.contains(&id))
+                {
+                    self.review.selected_suggestion = ids.first().copied();
+                }
+            }
+            ReviewTab::Verdicts => {
+                let ids = self.review_verdict_ids();
+                if !self
+                    .review
+                    .selected_verdict
+                    .is_some_and(|id| ids.contains(&id))
+                {
+                    self.review.selected_verdict = ids.first().copied();
+                }
+            }
+        }
+    }
+
+    fn decision_index(&self, decision: ReviewDecision) -> Option<usize> {
+        match decision {
+            ReviewDecision::AcceptSuggestion(id) | ReviewDecision::RejectSuggestion(id) => self
+                .review_suggestion_ids()
+                .iter()
+                .position(|candidate| *candidate == id),
+            ReviewDecision::AcceptVerdict { id, .. } | ReviewDecision::DismissVerdict(id) => self
+                .review_verdict_ids()
+                .iter()
+                .position(|candidate| *candidate == id),
+        }
+    }
+
+    fn select_review_successor(&mut self, suggestions: bool, old_index: Option<usize>) {
+        if suggestions {
+            let ids = self.review_suggestion_ids();
+            let successor = old_index
+                .and_then(|index| ids.get(index).or_else(|| ids.last()))
+                .copied();
+            self.review.selected_suggestion = successor.or_else(|| ids.first().copied());
+        } else {
+            let ids = self.review_verdict_ids();
+            let successor = old_index
+                .and_then(|index| ids.get(index).or_else(|| ids.last()))
+                .copied();
+            self.review.selected_verdict = successor.or_else(|| ids.first().copied());
+        }
+    }
+
     fn active_ids(&self) -> Vec<ItemId> {
         match self.view {
             View::Bench => self
@@ -1519,7 +2289,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
-            View::Reader | View::Settings => Vec::new(),
+            View::Reader | View::Review | View::Settings => Vec::new(),
         }
     }
 
@@ -1527,7 +2297,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
-            View::Reader | View::Settings => {}
+            View::Reader | View::Review | View::Settings => {}
         }
     }
 

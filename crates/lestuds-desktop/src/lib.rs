@@ -4,15 +4,17 @@ pub mod background;
 pub mod controller;
 pub mod pairing_ui;
 pub mod reader_document;
+pub mod review;
 pub mod server;
 mod service;
 pub mod settings;
 
 pub use controller::{
     ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
-    View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    ReviewState, ReviewTab, RunNotice, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
+pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
 pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};
 pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressRecorder,

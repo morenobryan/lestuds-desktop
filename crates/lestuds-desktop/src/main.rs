@@ -28,6 +28,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     let hosted = HostedApi::start(&home, controller.store());
     controller.set_extraction_gate(hosted.extraction_gate());
     controller.set_settings(hosted.settings().cloned());
+    controller.set_run_trigger(hosted.run_trigger());
     let window_failed = Arc::new(AtomicBool::new(false));
     let failed_in_window = Arc::clone(&window_failed);
     app.run(move |cx: &mut App| {
@@ -72,6 +73,8 @@ mod inbox;
 #[cfg(target_os = "macos")]
 mod reader;
 #[cfg(target_os = "macos")]
+mod review_view;
+#[cfg(target_os = "macos")]
 mod settings_view;
 
 #[cfg(target_os = "macos")]
@@ -88,10 +91,14 @@ use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, SettingsAction,
-    SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SNOOZE_WINDOW,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewDecision,
+    RunNotice, SettingsAction, SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS,
+    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
+#[cfg(target_os = "macos")]
+use lestuds_store::RunKind;
+#[cfg(target_os = "macos")]
+use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
 
@@ -109,6 +116,10 @@ type ExtractionTask = Task<
 /// One settings read or mutation running off the render thread.
 #[cfg(target_os = "macos")]
 type SettingsTask = Task<Result<SettingsState, SettingsError>>;
+
+/// One review decision plus the refreshed collections it produced.
+#[cfg(target_os = "macos")]
+type ReviewTask = Task<Result<(ReviewDecision, Result<Refresh, DesktopError>), DesktopError>>;
 
 /// The native window's view over the GPUI-free controller.
 #[cfg(target_os = "macos")]
@@ -263,6 +274,141 @@ impl Shell {
             self.exit_reader_async(View::Settings, cx);
         }
         Self::refresh_settings_async(self, cx);
+    }
+
+    fn open_review(&mut self, cx: &mut Context<Self>) {
+        if self.controller.view() != View::Review {
+            self.exit_reader_async(View::Review, cx);
+        }
+        self.refresh_async(cx);
+    }
+
+    fn apply_review_decision(cx: &Context<Self>, task: ReviewTask, decision: ReviewDecision) {
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((decision, refresh)) => {
+                        this.controller
+                            .apply_review_decision_result(decision, refresh)
+                            .ok();
+                    }
+                    Err(error) => {
+                        this.controller
+                            .apply_review_decision_result(decision, Err(error))
+                            .ok();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn review_decide_async(&self, decision: Option<ReviewDecision>, cx: &mut Context<Self>) {
+        let Some(decision) = decision else {
+            cx.notify();
+            return;
+        };
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            let refresh = background::review_decision(&service, decision, &moment, now);
+            Ok((decision, refresh))
+        });
+        Self::apply_review_decision(cx, task, decision);
+    }
+
+    pub(crate) fn review_accept_async(&mut self, cx: &mut Context<Self>) {
+        let decision = self.controller.prepare_review_accept();
+        self.review_decide_async(decision, cx);
+    }
+
+    pub(crate) fn review_reject_async(&mut self, cx: &mut Context<Self>) {
+        let decision = self.controller.prepare_review_reject();
+        self.review_decide_async(decision, cx);
+    }
+
+    pub(crate) fn review_confirm_delete_async(&mut self, cx: &mut Context<Self>) {
+        let decision = self.controller.prepare_review_delete();
+        self.review_decide_async(decision, cx);
+    }
+
+    pub(crate) fn review_trigger_async(&mut self, kind: RunKind, cx: &mut Context<Self>) {
+        let Some(section) = self.controller.review_section() else {
+            let error = DesktopError::NoSection;
+            self.controller.report_error(&error);
+            cx.notify();
+            return;
+        };
+        let Some(trigger) = self.controller.run_trigger() else {
+            let error = DesktopError::RunTriggerUnavailable;
+            self.controller.report_error(&error);
+            cx.notify();
+            return;
+        };
+        let section_id = section.id;
+        let task = cx
+            .background_executor()
+            .spawn(async move { trigger.trigger(kind, section_id) });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let run_id = weak
+                .update(cx, |this, cx| {
+                    this.controller.apply_trigger_result(kind, &section, result);
+                    let run_id = this.controller.review().run.as_ref().and_then(|notice| {
+                        if let RunNotice::Running { run_id, .. } = notice {
+                            Some(*run_id)
+                        } else {
+                            None
+                        }
+                    });
+                    if run_id.is_some() {
+                        this.refresh_async(cx);
+                    }
+                    cx.notify();
+                    run_id
+                })
+                .ok()
+                .flatten();
+            let Some(run_id) = run_id else {
+                return;
+            };
+            let store = weak.update(cx, |this, _| this.controller.store()).ok();
+            let Some(store) = store else {
+                return;
+            };
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let read_store = SharedArc::clone(&store);
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { read_store.get_run(run_id) });
+                let run = task.await;
+                let still_running = weak
+                    .update(cx, |this, cx| match run {
+                        Ok(Some(run)) => {
+                            let running = this.controller.apply_run_update(&run);
+                            if !running {
+                                this.refresh_async(cx);
+                            }
+                            cx.notify();
+                            running
+                        }
+                        Ok(None) | Err(_) => false,
+                    })
+                    .unwrap_or(false);
+                if !still_running {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn settings_begin_port_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -984,6 +1130,9 @@ impl Shell {
                 self.controller.cancel_url_edit();
                 window.focus(&self.root_focus);
             }
+            KeyAction::ReviewAccept => self.review_accept_async(cx),
+            KeyAction::ReviewReject => self.review_reject_async(cx),
+            KeyAction::ReviewConfirmDelete => self.review_confirm_delete_async(cx),
         }
         cx.notify();
     }
@@ -1102,6 +1251,7 @@ impl Shell {
         let error = self.controller.error().map(str::to_owned);
         let notice = self.controller.notice().map(str::to_owned);
         let inbox_label = format!("Inbox ({})", self.controller.inbox().len());
+        let review_label = format!("Review ({})", self.controller.review_pending_count());
         let moment = self.controller.moment();
         let section = moment
             .section
@@ -1146,6 +1296,14 @@ impl Shell {
                 cx,
                 |this, cx| {
                     this.exit_reader_async(View::Inbox, cx);
+                },
+            ))
+            .child(nav_button(
+                review_label,
+                view == View::Review,
+                cx,
+                |this, cx| {
+                    this.open_review(cx);
                 },
             ))
             .child(nav_button(
@@ -1273,6 +1431,7 @@ impl Render for Shell {
             View::Bench => bench::render(self, cx),
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, cx),
+            View::Review => review_view::render(self, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
