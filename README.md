@@ -392,14 +392,15 @@ Stale `.lestuds-backup-*.tmp` files older than a day are swept on the next backu
 
 ### Exports (M5)
 
-Exports are read-only snapshots for portability; they never contain the API token
-or the configuration. `lestuds export` reads the database directly, so no server
-needs to be running. Exactly one of `--json <file>` or `--markdown <dir>` is
-required, and `--include-text` is valid only with `--json`.
+An export is a read-only snapshot of the library for portability; it never
+contains the API token or the configuration. The `lestuds export` command opens
+(and migrates) the local database directly, so no server needs to be running.
+Exactly one of `--json <file>` or `--markdown <dir>` is required, and
+`--include-text` is valid only with `--json`.
 
 ```console
 $ lestuds export --json ~/Desktop/lestuds.json
-exported 42 items, 5 sections, 1 files to /Users/you/Desktop/lestuds.json
+exported 42 items, 5 sections, 1 file to /Users/you/Desktop/lestuds.json
 
 $ lestuds export --json ~/Desktop/lestuds.json --include-text
 
@@ -413,19 +414,24 @@ the same shapes the API returns; each item entry is `{ "item": { … } }`, with 
 `content` object (`html`, `text`, `word_count`) added only when
 `--include-text` is set. An item with no stored content has no `content` key even
 then. Items are ordered by id and sections by position, so exporting the same
-data twice is byte-identical. The destination's parent directory must already
-exist, and an existing file is refused rather than overwritten; a failure leaves
-no temporary or partial file.
+data at the same clock instant is byte-identical (the `exported_at` field
+otherwise changes). The destination's parent directory must already exist, and
+an existing file is refused rather than overwritten; a failure leaves no
+temporary or partial file.
 
-Markdown creates the target directory when it does not exist and refuses an
-existing directory that is not empty. Each item becomes `NNNN-slug.md`: `NNNN`
-is a running index, so duplicate titles still produce distinct files, and the
-slug is lowercase ASCII letters, digits and hyphens. Names are truncated to 80
-bytes and cannot contain a path separator, so an export can never write outside
-its target directory. YAML front matter records `id`, `url`, `title`, `medium`,
-`section`, `state`, `est_minutes`, `progress` and `added_at`. The body is the
-stored text when content exists, otherwise the item's URL (or its title for a
-manual item). Files are written atomically.
+Markdown creates the target directory when it does not exist, refuses an
+existing directory that is not empty, and reports a regular file at the target
+path as "not a directory". Each item becomes `NNNN-slug.md`: `NNNN` is a running
+index, so duplicate titles still produce distinct files, and the slug is
+lowercase ASCII letters, digits and hyphens. Names are truncated to 80 bytes and
+cannot contain a path separator, so an export can never write outside its target
+directory. YAML front matter records `id`, `url`, `title`, `medium`, `section`,
+`state`, `est_minutes`, `progress` and `added_at`; string values are quoted and
+escaped. The body is the stored text when content exists, otherwise the item's
+URL (or its title for a manual item). Files are written atomically. If a file
+fails mid-export, the files this run already wrote are removed and a directory
+it created is removed too; ancestors created implicitly for that directory may
+remain.
 
 ## Command surface
 

@@ -271,12 +271,44 @@ fn json_export_requires_an_existing_parent_directory() {
     let store = migrated_store(&dir.path().join("t.db"));
     let path = dir.path().join("missing").join("export.json");
 
-    store
+    let error = store
         .export_json(&path, ExportOptions::default(), fixed_now())
         .expect_err("a missing parent must be refused");
+    assert!(
+        error.to_string().contains("does not exist"),
+        "a missing parent should be described as missing: {error}"
+    );
 
     assert!(!path.exists());
     assert!(!dir.path().join("missing").exists());
+}
+
+#[test]
+fn json_export_reports_a_parent_file_as_not_a_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let parent = dir.path().join("parent-file");
+    fs::write(&parent, b"not a directory").expect("parent file");
+    let path = parent.join("export.json");
+
+    let error = store
+        .export_json(&path, ExportOptions::default(), fixed_now())
+        .expect_err("a parent file must be refused");
+
+    assert!(
+        matches!(error, StoreError::ExportNotDirectory(_)),
+        "unexpected error: {error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("not a directory"),
+        "the message should name the real problem: {message}"
+    );
+    assert!(
+        !message.contains("does not exist"),
+        "a file that exists must not be reported as missing: {message}"
+    );
+    assert_eq!(fs::read(&parent).expect("parent file"), b"not a directory");
 }
 
 #[test]
@@ -345,7 +377,7 @@ fn markdown_export_writes_front_matter_and_content_or_fallback_bodies() {
 
     let output = dir.path().join("markdown");
     let summary = store
-        .export_markdown(&output, ExportOptions::default(), now)
+        .export_markdown(&output, ExportOptions::default())
         .expect("markdown export");
 
     assert_eq!(
@@ -408,7 +440,7 @@ fn markdown_filenames_are_sanitized_bounded_and_unique() {
 
     let output = dir.path().join("markdown");
     store
-        .export_markdown(&output, ExportOptions::default(), now)
+        .export_markdown(&output, ExportOptions::default())
         .expect("markdown export");
 
     let entries = names(&output);
@@ -456,7 +488,7 @@ fn markdown_export_refuses_a_non_empty_directory() {
     fs::write(output.join("keep.txt"), b"keep me").expect("existing file");
 
     let error = store
-        .export_markdown(&output, ExportOptions::default(), fixed_now())
+        .export_markdown(&output, ExportOptions::default())
         .expect_err("a non-empty directory must be refused");
 
     assert!(matches!(error, StoreError::ExportDirectoryNotEmpty(_)));
@@ -468,6 +500,38 @@ fn markdown_export_refuses_a_non_empty_directory() {
 }
 
 #[test]
+fn markdown_export_reports_a_regular_file_as_not_a_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    insert_item(&store, "Note", None, None, fixed_now());
+
+    let output = dir.path().join("not-a-directory");
+    fs::write(&output, b"not a directory").expect("blocking file");
+
+    let error = store
+        .export_markdown(&output, ExportOptions::default())
+        .expect_err("a regular file must be refused");
+
+    assert!(
+        matches!(error, StoreError::ExportNotDirectory(_)),
+        "unexpected error: {error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("not a directory"),
+        "the message should name the real problem: {message}"
+    );
+    assert!(
+        !message.contains("not empty"),
+        "an existing file is not an empty directory: {message}"
+    );
+    assert_eq!(
+        fs::read(&output).expect("blocking file"),
+        b"not a directory"
+    );
+}
+
+#[test]
 fn markdown_export_creates_a_missing_target_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = migrated_store(&dir.path().join("t.db"));
@@ -475,11 +539,69 @@ fn markdown_export_creates_a_missing_target_directory() {
 
     let output = dir.path().join("nested").join("markdown");
     let summary = store
-        .export_markdown(&output, ExportOptions::default(), fixed_now())
+        .export_markdown(&output, ExportOptions::default())
         .expect("markdown export");
 
     assert!(output.is_dir());
     assert_eq!(summary.items, 1);
     assert_eq!(summary.files, 1);
     assert_eq!(names(&output).len(), 1);
+}
+
+#[test]
+fn markdown_front_matter_escapes_quotes_backslashes_and_controls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = migrated_store(&dir.path().join("t.db"));
+    let now = fixed_now();
+
+    let section_name = "Sec \"q\" \\ b\nl\r\t\u{0001}";
+    let section = store
+        .insert_section_with_kind(section_name, SectionKind::Evergreen, &UuidGen)
+        .expect("section");
+    let title = "He said \"hi\" \\ and\nnext\r\t\u{0001}";
+    let id = insert_item(&store, title, None, Some(section.id), now);
+    store
+        .put_content(id, &content("body line"))
+        .expect("content");
+
+    let output = dir.path().join("markdown");
+    store
+        .export_markdown(&output, ExportOptions::default())
+        .expect("markdown export");
+
+    let text = read(&markdown_file_for(&output, id));
+    let front = text.split("---\n").nth(1).expect("front matter block");
+    let lines: Vec<&str> = front.lines().collect();
+    assert_eq!(
+        lines.len(),
+        9,
+        "escaped values must not introduce raw line breaks: {lines:?}"
+    );
+
+    let expected_title = "title: \"He said \\\"hi\\\" \\\\ and\\nnext\\r\\t\\u0001\"";
+    let expected_section = "section: \"Sec \\\"q\\\" \\\\ b\\nl\\r\\t\\u0001\"";
+    assert!(
+        text.contains(expected_title),
+        "title escapes: {}",
+        lines.join(" | ")
+    );
+    assert!(
+        text.contains(expected_section),
+        "section escapes: {}",
+        lines.join(" | ")
+    );
+
+    // Every value is emitted as a JSON-compatible YAML scalar; parse each one
+    // back so the front matter is proven to be well-formed, not just pretty.
+    for line in &lines {
+        let (key, value) = line.split_once(": ").expect("key: value");
+        let parsed: Value = serde_json::from_str(value)
+            .unwrap_or_else(|error| panic!("{key} is not a parseable scalar: {value:?}: {error}"));
+        if key == "title" {
+            assert_eq!(parsed.as_str(), Some(title));
+        }
+        if key == "section" {
+            assert_eq!(parsed.as_str(), Some(section_name));
+        }
+    }
 }

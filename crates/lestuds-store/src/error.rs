@@ -34,6 +34,10 @@ pub enum StoreError {
     #[error("export directory is not empty: {0}")]
     ExportDirectoryNotEmpty(String),
 
+    /// An export destination or its parent exists but is not a directory.
+    #[error("export path is not a directory: {0}")]
+    ExportNotDirectory(String),
+
     /// An export could not be prepared or serialised.
     #[error("export failed: {0}")]
     Export(String),

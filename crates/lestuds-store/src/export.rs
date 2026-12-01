@@ -141,8 +141,9 @@ impl Store {
     /// Write one Markdown file per item into `dir`.
     ///
     /// The directory is created when missing; an existing directory must be
-    /// empty. Each file is named `NNNN-slug.md`, where the numeric index keeps
-    /// names unique even when titles repeat and the slug is a lowercase
+    /// empty, and a path that is a regular file is rejected as not a directory.
+    /// Each file is named `NNNN-slug.md`, where the numeric index keeps names
+    /// unique even when titles repeat and the slug is a lowercase
     /// alphanumeric/hyphen rendering of the title. Each file starts with YAML
     /// front matter (`id`, `url`, `title`, `medium`, `section`, `state`,
     /// `est_minutes`, `progress`, `added_at`) and its body is the stored text,
@@ -150,20 +151,30 @@ impl Store {
     ///
     /// Files are written through temporary siblings and published without
     /// clobbering, so a complete file is never observed half-written. If a file
-    /// cannot be written, files already written by this call are removed so a
-    /// failed export does not leave a partial set behind.
+    /// cannot be written, files already written by this call are removed; a
+    /// directory this call created is removed too, while ancestors created by
+    /// `create_dir_all` are left in place.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::ExportDirectoryNotEmpty`] if `dir` exists and is not
-    /// an empty directory, [`StoreError::Io`] if the directory or a file cannot
-    /// be written, or a query error from the store.
+    /// Returns [`StoreError::ExportNotDirectory`] if `dir` is a regular file,
+    /// [`StoreError::ExportDirectoryNotEmpty`] if it is a non-empty directory,
+    /// [`StoreError::Io`] if the directory or a file cannot be written, or a
+    /// query error from the store.
     pub fn export_markdown(
         &self,
         dir: &Path,
         _options: ExportOptions,
-        _now: OffsetDateTime,
     ) -> Result<ExportSummary, StoreError> {
+        self.export_markdown_with(dir, write_new_file)
+    }
+
+    /// The Markdown export with an injectable file writer, used by tests to
+    /// exercise a failure after some files have been published.
+    fn export_markdown_with<F>(&self, dir: &Path, mut write: F) -> Result<ExportSummary, StoreError>
+    where
+        F: FnMut(&Path, &[u8]) -> Result<(), StoreError>,
+    {
         let sections = self.list_sections()?;
         let items = self.all_items()?;
         let created = prepare_markdown_directory(dir)?;
@@ -190,7 +201,7 @@ impl Store {
                 .and_then(|id| section_names.get(&id).copied());
             let document = render_markdown(item, section, &body);
             let path = dir.join(markdown_filename(position + 1, &item.title));
-            if let Err(error) = write_new_file(&path, document.as_bytes()) {
+            if let Err(error) = write(&path, document.as_bytes()) {
                 discard_written(&written, dir, created);
                 return Err(error);
             }
@@ -219,16 +230,17 @@ impl Store {
                 None => break,
             }
         }
-        items.sort_by_key(|item| item.id.to_string());
+        // `Uuid` is `Ord` and `Copy`, so ordering does not allocate per item.
+        items.sort_by_key(|item| uuid::Uuid::from(item.id));
         Ok(items)
     }
 }
 
 fn write_json_document(path: &Path, document: &ExportDocument) -> Result<(), StoreError> {
+    let parent = existing_parent(path)?;
     if path.try_exists()? {
         return Err(StoreError::ExportExists(path.display().to_string()));
     }
-    let parent = existing_parent(path)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer_pretty(temporary.as_file_mut(), document)
         .map_err(|error| StoreError::Export(error.to_string()))?;
@@ -243,10 +255,18 @@ fn existing_parent(path: &Path) -> Result<&Path, StoreError> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if !parent.is_dir() {
-        return Err(StoreError::Export(format!(
-            "parent directory {} does not exist",
-            parent.display()
-        )));
+        return if parent.try_exists()? {
+            Err(StoreError::ExportNotDirectory(format!(
+                "{} (parent of {})",
+                parent.display(),
+                path.display()
+            )))
+        } else {
+            Err(StoreError::Export(format!(
+                "parent directory {} does not exist",
+                parent.display()
+            )))
+        };
     }
     Ok(parent)
 }
@@ -257,9 +277,7 @@ fn prepare_markdown_directory(dir: &Path) -> Result<bool, StoreError> {
         return Ok(true);
     }
     if !dir.is_dir() {
-        return Err(StoreError::ExportDirectoryNotEmpty(
-            dir.display().to_string(),
-        ));
+        return Err(StoreError::ExportNotDirectory(dir.display().to_string()));
     }
     let mut entries = fs::read_dir(dir)?;
     if entries.next().transpose()?.is_some() {
@@ -408,5 +426,116 @@ const fn state_str(state: ItemState) -> &'static str {
         ItemState::Reading => "reading",
         ItemState::Done => "done",
         ItemState::Archived => "archived",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::path::Path;
+
+    use lestuds_core::{Item, ItemId, Medium, NewItem};
+    use time::OffsetDateTime;
+
+    use super::{discard_written, write_new_file};
+    use crate::{ExportOptions, Store, StoreError};
+
+    fn seeded_store(path: &Path) -> Store {
+        let mut store = Store::open(path).expect("open store");
+        store.migrate().expect("migrate");
+        for index in 0..3 {
+            let item = Item::new(
+                ItemId::new(),
+                NewItem {
+                    url: None,
+                    title: format!("Note {index}"),
+                    medium: Medium::Project,
+                    section_id: None,
+                    est_minutes: None,
+                },
+                OffsetDateTime::UNIX_EPOCH,
+            )
+            .expect("item");
+            store.insert_item(&item).expect("insert");
+        }
+        store
+    }
+
+    #[test]
+    fn discard_written_removes_files_and_a_directory_it_created() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("created");
+        fs::create_dir(&dir).expect("created directory");
+        let first = dir.join("0001-a.md");
+        let second = dir.join("0002-b.md");
+        fs::write(&first, b"a").expect("first file");
+        fs::write(&second, b"b").expect("second file");
+
+        discard_written(&[first, second], &dir, true);
+
+        assert!(!dir.exists(), "the created directory must be removed");
+    }
+
+    #[test]
+    fn discard_written_leaves_a_preexisting_directory_but_empties_it() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("existing");
+        fs::create_dir(&dir).expect("existing directory");
+        let file = dir.join("0001-a.md");
+        fs::write(&file, b"a").expect("written file");
+
+        discard_written(&[file], &dir, false);
+
+        assert!(dir.is_dir(), "a pre-existing directory must survive");
+        assert_eq!(
+            fs::read_dir(&dir).expect("read directory").count(),
+            0,
+            "the partial files must be removed"
+        );
+    }
+
+    #[test]
+    fn a_failure_after_some_files_removes_the_partial_markdown_set() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("created").join("markdown");
+        let store = seeded_store(&temp.path().join("t.db"));
+        let mut writes = 0;
+
+        let error = store
+            .export_markdown_with(&dir, |path, bytes| {
+                writes += 1;
+                if writes == 3 {
+                    return Err(StoreError::Io(io::Error::other("forced write failure")));
+                }
+                write_new_file(path, bytes)
+            })
+            .expect_err("the third write must fail the export");
+
+        assert!(
+            error.to_string().contains("forced write failure"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(writes, 3, "two files were written before the failure");
+        assert!(
+            !dir.exists(),
+            "the partial set and the directory created for it must be removed"
+        );
+        assert!(
+            dir.parent().is_some_and(std::path::Path::is_dir),
+            "ancestors created by create_dir_all are documented leftovers"
+        );
+    }
+
+    #[test]
+    fn markdown_export_accepts_the_same_options_as_json() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = seeded_store(&temp.path().join("t.db"));
+        let dir = temp.path().join("markdown");
+        let summary = store
+            .export_markdown(&dir, ExportOptions { include_text: true })
+            .expect("markdown export");
+        assert_eq!(summary.items, 3);
+        assert_eq!(summary.files, 3);
     }
 }

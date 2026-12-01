@@ -99,8 +99,10 @@ fn json_export_prints_a_summary_and_omits_text_by_default() {
     );
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("2 items"), "summary: {stdout}");
-    assert!(stdout.contains("1 sections"), "summary: {stdout}");
-    assert!(stdout.contains("1 files"), "summary: {stdout}");
+    assert!(stdout.contains("1 section"), "summary: {stdout}");
+    assert!(stdout.contains("1 file"), "summary: {stdout}");
+    assert!(!stdout.contains("1 sections"), "summary: {stdout}");
+    assert!(!stdout.contains("1 files"), "summary: {stdout}");
 
     let document: Value = serde_json::from_str(&read(&output)).expect("parse export");
     assert_eq!(document["format"], "lestuds-export");
@@ -168,6 +170,7 @@ fn markdown_export_creates_one_file_per_item() {
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("2 items"), "summary: {stdout}");
     assert!(stdout.contains("2 files"), "summary: {stdout}");
+    assert!(stdout.contains("1 section"), "summary: {stdout}");
 
     let files: Vec<String> = fs::read_dir(&output)
         .expect("read markdown directory")
@@ -275,6 +278,29 @@ fn export_fails_on_an_existing_json_destination_and_non_empty_directory() {
     assert_eq!(
         fs::read(markdown.join("keep.txt")).expect("existing file"),
         b"keep me"
+    );
+
+    let file_target = home.path().join("markdown-file");
+    fs::write(&file_target, b"not a directory").expect("blocking file");
+    let result = lestuds()
+        .args(["export", "--markdown"])
+        .arg(&file_target)
+        .env("LESTUDS_HOME", home.path())
+        .output()
+        .expect("run export");
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("not a directory"),
+        "a regular file target should say so: {stderr}"
+    );
+    assert!(
+        !stderr.contains("not empty"),
+        "a regular file is not a non-empty directory: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&file_target).expect("blocking file"),
+        b"not a directory"
     );
 }
 

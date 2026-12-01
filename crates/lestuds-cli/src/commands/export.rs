@@ -55,13 +55,12 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<ExitCode> {
     let options = ExportOptions {
         include_text: args.include_text,
     };
-    let now = local_now();
     let summary = match destination {
         Destination::Json(path) => store
-            .export_json(path, options, now)
+            .export_json(path, options, local_now())
             .context("export JSON")?,
         Destination::Markdown(dir) => store
-            .export_markdown(dir, options, now)
+            .export_markdown(dir, options)
             .context("export Markdown")?,
     };
     let destination = match destination {
@@ -73,10 +72,36 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Print the exported counts and destination on one line.
+/// Print the exported counts and destination on one line, pluralising counts.
 fn print_summary(summary: &ExportSummary, destination: &str) {
     println!(
-        "exported {} items, {} sections, {} files to {destination}",
-        summary.items, summary.sections, summary.files
+        "exported {} {}, {} {}, {} {} to {destination}",
+        summary.items,
+        plural(summary.items, "item"),
+        summary.sections,
+        plural(summary.sections, "section"),
+        summary.files,
+        plural(summary.files, "file"),
     );
+}
+
+/// The singular noun when `count` is one, the regular plural otherwise.
+fn plural(count: usize, singular: &str) -> String {
+    if count == 1 {
+        singular.to_string()
+    } else {
+        format!("{singular}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plural;
+
+    #[test]
+    fn counts_pluralise_singulars_and_zero() {
+        assert_eq!(plural(0, "item"), "items");
+        assert_eq!(plural(1, "item"), "item");
+        assert_eq!(plural(2, "item"), "items");
+    }
 }
