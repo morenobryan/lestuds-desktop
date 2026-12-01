@@ -13,6 +13,7 @@
     )
 )]
 
+pub mod backup;
 pub mod config;
 mod content;
 mod error;
@@ -22,6 +23,7 @@ mod jobs;
 pub mod paths;
 mod sections;
 
+pub use backup::BackupInfo;
 pub use config::{CaptureDestination, Config, ConfigError, Token};
 pub use content::{Content, ExtractionWrite, SearchHit};
 pub use error::StoreError;

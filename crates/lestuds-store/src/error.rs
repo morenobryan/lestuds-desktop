@@ -18,6 +18,14 @@ pub enum StoreError {
     #[error("migration failed: {0}")]
     Migration(String),
 
+    /// A backup directory or destination path is invalid.
+    #[error("invalid backup path: {0}")]
+    InvalidBackupPath(String),
+
+    /// A backup copy did not match the store it was taken from.
+    #[error("backup verification failed: {0}")]
+    BackupVerification(String),
+
     /// A section with this name already exists.
     #[error("a section with this name already exists")]
     DuplicateSection,
