@@ -2,7 +2,9 @@
 
 use std::str::FromStr;
 
-use lestuds_core::{canonicalize, titles_similar, Item, ItemId, Medium, NewItem, SectionId};
+use lestuds_core::{
+    canonicalize, titles_similar, Item, ItemId, ItemState, Medium, NewItem, SectionId,
+};
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -15,7 +17,8 @@ use crate::freshness::{
     SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT,
 };
 use crate::items::{
-    append_priority, find_id_by_url_key, insert_item_row_on, parse_medium, ts_from_text, ts_to_text,
+    append_priority, find_id_by_url_key, get_item_on, insert_item_row_on, parse_medium,
+    ts_from_text, ts_to_text,
 };
 use crate::{lock, Store};
 
@@ -217,14 +220,17 @@ impl Store {
     /// The status transition, lane-tail allocation, item insert, search seed and
     /// extraction job share one immediate transaction. If an item with the same
     /// canonical URL or a similar title appeared after the proposal, that item is
-    /// linked instead of creating a second one.
+    /// linked instead of creating a second one. An archived duplicate is not
+    /// linked; the proposal stays pending and the call fails, because accepting
+    /// it would add nothing to the visible queue.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the suggestion or its section is
     /// missing, [`StoreError::SuggestionNotPending`] if it was already decided,
     /// [`StoreError::InvalidSuggestion`] if the stored payload no longer
-    /// validates, or [`StoreError::Sqlite`] if the transaction fails.
+    /// validates or its duplicate is archived, or [`StoreError::Sqlite`] if the
+    /// transaction fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn accept_suggestion(
         &self,
@@ -244,6 +250,15 @@ impl Store {
         let canonical = canonicalize(&suggestion.url)
             .map_err(|e| StoreError::InvalidSuggestion(e.to_string()))?;
         if let Some(existing) = find_duplicate_item_on(&tx, &canonical.key, &suggestion.title)? {
+            let item = get_item_on(&tx, existing)?.ok_or(StoreError::NotFound)?;
+            if item.state == ItemState::Archived {
+                // Linking an archived row would mark the proposal accepted while
+                // adding nothing the user can see. Keep it pending so the user
+                // can restore the item or reject the proposal deliberately.
+                return Err(StoreError::InvalidSuggestion(
+                    "the duplicate item is archived".to_string(),
+                ));
+            }
             accept_suggestion_row(&tx, id, existing)?;
             tx.commit()?;
             return Ok(existing);

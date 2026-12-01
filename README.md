@@ -14,8 +14,8 @@ background, triage it from the inbox, pick it on the moment-aware bench, read it
 offline, save progress and finish it. Section focus controls, full lane
 management and reordering, batch triage, the search palette, richer reader
 settings, and the book/video/paper/project desktop interfaces belong to M2's
-second slice. M3 adds the local API and the Chrome extension; AI commands remain
-out of scope.
+second slice. M3 adds the local API and the Chrome extension. M4 adds configured
+refresh/audit commands, the review queue and the MCP server.
 
 
 ## Build and install
@@ -77,6 +77,11 @@ the newest value is also flushed when the reader closes or the window closes. On
 reopen it restores the persisted fraction with a best-effort scroll offset computed
 from the laid-out document height; it is not pixel-accurate, and the persisted
 fraction is authoritative.
+
+The **Review** screen lists pending refresh proposals and audit verdicts. Rows
+show the proposal or audited-item URL, plus a replacement URL for a `replace`
+verdict, with an **Open** button that hands the link to the system browser; the
+desktop never fetches it on the render thread.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
@@ -175,8 +180,9 @@ return `202` with the running run. A missing command returns
 `409 already_running`. Commands never pass through a shell, so metacharacters
 are ordinary argument text. A bare executable name is resolved through the API
 process's `PATH`; an executable that contains a path separator must be absolute,
-so `./script` is rejected with `409 invalid_command`. The child environment
-itself contains only these values:
+so `./script` is rejected with `409 invalid_command`. The child environment is
+cleared — the API process's own environment is not inherited — and contains only
+these values:
 
 - `LESTUDS_API_URL` — the live loopback API base URL
 - `LESTUDS_TOKEN` — the live bearer token
@@ -192,6 +198,17 @@ the configured command locally. An unknown section lists the available names; a
 The trigger is followed by `GET /api/v1/runs/{id}` every 250 ms with a 300 s
 deadline. A finished run exits 0 and prints its proposal count; a failed run
 prints the same line, writes its `log_excerpt` tail to stderr, and exits 1.
+
+`POST /api/v1/suggestions` without a `run_id` opens and immediately finishes an
+ad-hoc refresh run in the same request. A concurrent `POST /runs` or section
+trigger for the same section and kind can therefore observe `409
+already_running` for the duration of that request.
+
+Review load is bounded in the store. A run records at most 10 suggestions or 50
+verdicts, and a section accumulates at most 30 pending suggestions and 50 pending
+verdicts across runs. An audit cannot queue the same item and proposed action
+twice while the first is pending; a batch that exceeds a cap or repeats a pending
+finding is rejected whole before any row is written.
 
 A minimal refresh fixture reads the documented environment and posts a batch:
 
@@ -314,10 +331,22 @@ settings screen states this whenever the app is not serving.
   answers `503 pairing_unavailable`.
 - The extension is Chrome MV3 only, saves metadata rather than article text,
   and stores its token in `chrome.storage.local` (never sync).
-- Duplicates keep one row; there is no deep link yet, so the extension shows the
-  existing item id instead of opening it.
-- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are not part
-  of M3 and are not stubbed.
+- Duplicates keep one row; the extension has no deep link yet, so it shows the
+  existing item id instead of opening it. The desktop review rows do open the
+  proposal, audited-item and replacement URLs in the system browser.
+- Runs, suggestions, verdicts, reviews, MCP and the M4 AI surfaces are covered by
+  M4; they are not part of M3.
+
+### M4 limits (accepted)
+
+- A command that exceeds its 120 s timeout has the directly spawned process
+  killed, but descendants it started are not guaranteed to be terminated. The
+  run is still marked `failed` and the child cannot report new proposals after
+  the run leaves `running`.
+- Configuration remains single-writer: run either the desktop app or `lestuds
+  serve` as the config editor, not both. The API has no OS lockfile, so a second
+  process can overwrite `config.json` or keep an older in-memory token/origin
+  list until it restarts. Use one canonical host.
 
 
 ## Command surface

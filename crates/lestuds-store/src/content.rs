@@ -284,7 +284,26 @@ impl Store {
 
 /// Delete an item and everything that references it, reusing the caller's
 /// transaction. Used by [`Store::delete_item`] and by an accepted delete verdict.
+///
+/// Every pending audit verdict about the item is dismissed as part of the same
+/// transaction; an accepted delete verdict uses
+/// [`delete_item_keeping_verdict_on`] so its own row can be marked accepted.
 pub fn delete_item_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<(), StoreError> {
+    delete_item_keeping_verdict_on(conn, item_id, None)
+}
+
+/// Delete an item while leaving one verdict pending so its caller can mark it
+/// accepted in the same transaction. Used by an accepted delete verdict.
+pub fn delete_item_keeping_verdict_on(
+    conn: &rusqlite::Connection,
+    item_id: ItemId,
+    keep: Option<crate::freshness::VerdictId>,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE verdicts SET status = 'dismissed' \
+         WHERE item_id = ?1 AND status = 'pending' AND (?2 IS NULL OR id != ?2)",
+        params![item_id.to_string(), keep.map(|id| id.to_string())],
+    )?;
     conn.execute(
         "DELETE FROM item_fts WHERE item_id = ?1",
         [item_id.to_string()],

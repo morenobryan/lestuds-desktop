@@ -5,6 +5,7 @@
 //! flag is false those three tools are absent from `tools/list` and unknown to
 //! `tools/call`.
 
+use lestuds_store::{SUGGESTIONS_PER_RUN, VERDICTS_PER_RUN};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -13,8 +14,11 @@ use crate::client::{ApiClient, ApiError};
 /// Prefix for the error returned when a tool is absent or unknown.
 const UNKNOWN_TOOL: &str = "unknown tool";
 
-/// Largest suggestion or verdict batch accepted in one call, mirrored by `maxItems`.
-const MAX_BATCH_ITEMS: usize = 100;
+/// Largest suggestion batch accepted in one call, mirrored by `maxItems`.
+const MAX_SUGGESTION_ITEMS: usize = SUGGESTIONS_PER_RUN as usize;
+
+/// Largest verdict batch accepted in one call, mirrored by `maxItems`.
+const MAX_VERDICT_ITEMS: usize = VERDICTS_PER_RUN as usize;
 
 /// One MCP tool advertised by `tools/list`.
 #[derive(Debug, Serialize)]
@@ -205,9 +209,9 @@ impl ToolRegistry {
         if items.is_empty() {
             return Err(ToolError::invalid("items must not be empty"));
         }
-        if items.len() > MAX_BATCH_ITEMS {
+        if items.len() > MAX_SUGGESTION_ITEMS {
             return Err(ToolError::invalid(format!(
-                "items must contain at most {MAX_BATCH_ITEMS} entries"
+                "items must contain at most {MAX_SUGGESTION_ITEMS} entries"
             )));
         }
         for item in items {
@@ -231,9 +235,9 @@ impl ToolRegistry {
         if verdicts.is_empty() {
             return Err(ToolError::invalid("verdicts must not be empty"));
         }
-        if verdicts.len() > MAX_BATCH_ITEMS {
+        if verdicts.len() > MAX_VERDICT_ITEMS {
             return Err(ToolError::invalid(format!(
-                "verdicts must contain at most {MAX_BATCH_ITEMS} entries"
+                "verdicts must contain at most {MAX_VERDICT_ITEMS} entries"
             )));
         }
         for verdict in verdicts {
@@ -346,7 +350,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     },
                     "est_minutes": {"type": "integer", "minimum": 1},
                     "total_minutes": {"type": "integer", "minimum": 0},
-                    "section_id": {"type": "string", "minLength": 1},
+                    "section_id": {"type": "string", "format": "uuid"},
                     "section_name": {"type": "string", "minLength": 1},
                 },
                 "additionalProperties": false,
@@ -359,12 +363,12 @@ fn read_tools() -> Vec<ToolDefinition> {
             json!({
                 "type": "object",
                 "properties": {
-                    "run_id": {"type": "string", "minLength": 1},
-                    "section_id": {"type": "string", "minLength": 1},
+                    "run_id": {"type": "string", "format": "uuid"},
+                    "section_id": {"type": "string", "format": "uuid"},
                     "items": {
                         "type": "array",
                         "minItems": 1,
-                        "maxItems": 100,
+                        "maxItems": 10,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -395,15 +399,15 @@ fn read_tools() -> Vec<ToolDefinition> {
             json!({
                 "type": "object",
                 "properties": {
-                    "run_id": {"type": "string", "minLength": 1},
+                    "run_id": {"type": "string", "format": "uuid"},
                     "verdicts": {
                         "type": "array",
                         "minItems": 1,
-                        "maxItems": 100,
+                        "maxItems": 50,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "item_id": {"type": "string", "minLength": 1},
+                                "item_id": {"type": "string", "format": "uuid"},
                                 "grade": {
                                     "type": "string",
                                     "enum": ["fresh", "dated", "superseded", "broken"],
@@ -455,7 +459,7 @@ fn review_tools() -> Vec<ToolDefinition> {
             json!({
                 "type": "object",
                 "properties": {
-                    "suggestion_id": {"type": "string", "minLength": 1},
+                    "suggestion_id": {"type": "string", "format": "uuid"},
                 },
                 "required": ["suggestion_id"],
                 "additionalProperties": false,
@@ -467,7 +471,7 @@ fn review_tools() -> Vec<ToolDefinition> {
             json!({
                 "type": "object",
                 "properties": {
-                    "verdict_id": {"type": "string", "minLength": 1},
+                    "verdict_id": {"type": "string", "format": "uuid"},
                     "confirm": {"type": "boolean", "default": false},
                 },
                 "required": ["verdict_id"],
@@ -480,7 +484,7 @@ fn review_tools() -> Vec<ToolDefinition> {
             json!({
                 "type": "object",
                 "properties": {
-                    "verdict_id": {"type": "string", "minLength": 1},
+                    "verdict_id": {"type": "string", "format": "uuid"},
                 },
                 "required": ["verdict_id"],
                 "additionalProperties": false,

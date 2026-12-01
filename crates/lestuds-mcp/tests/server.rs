@@ -923,10 +923,12 @@ fn submit_audit_schema_declares_type_required_fields_and_enums() {
     assert_eq!(schema["type"], "object");
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], json!(["run_id", "verdicts"]));
+    assert_eq!(schema["properties"]["run_id"]["format"], "uuid");
     let verdicts = &schema["properties"]["verdicts"];
     assert_eq!(verdicts["type"], "array");
-    assert_eq!(verdicts["maxItems"], 100);
+    assert_eq!(verdicts["maxItems"], 50);
     let verdict = &verdicts["items"];
+    assert_eq!(verdict["properties"]["item_id"]["format"], "uuid");
     assert_eq!(
         verdict["required"],
         json!(["item_id", "grade", "reason", "proposed_action"])
@@ -940,6 +942,33 @@ fn submit_audit_schema_declares_type_required_fields_and_enums() {
         json!(["none", "archive", "delete", "replace"])
     );
     assert_eq!(verdict["then"]["required"], json!(["replacement_url"]));
+}
+
+#[test]
+fn proposal_and_review_schemas_declare_caps_and_uuid_formats() {
+    let token = test_token();
+    let responses = serve_lines(
+        true,
+        "http://127.0.0.1:1",
+        &token,
+        &[request(1, "tools/list", json!({}))],
+    );
+    let schema = &tool_definition(&responses[0], "submit_suggestions")["inputSchema"];
+    assert_eq!(schema["properties"]["items"]["maxItems"], 10);
+    assert_eq!(schema["properties"]["run_id"]["format"], "uuid");
+    assert_eq!(schema["properties"]["section_id"]["format"], "uuid");
+
+    for (tool, field) in [
+        ("accept_suggestion", "suggestion_id"),
+        ("accept_verdict", "verdict_id"),
+        ("dismiss_verdict", "verdict_id"),
+    ] {
+        let schema = &tool_definition(&responses[0], tool)["inputSchema"];
+        assert_eq!(
+            schema["properties"][field]["format"], "uuid",
+            "{tool}.{field}"
+        );
+    }
 }
 
 #[test]

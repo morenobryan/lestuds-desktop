@@ -102,8 +102,8 @@ pub enum StoreError {
     #[error("a suggestion cap of {0} has been reached")]
     SuggestionCap(u32),
 
-    /// An audit run has already proposed the maximum number of verdicts.
-    #[error("this run has reached the audit cap of {0}")]
+    /// A verdict batch would exceed the per-run or per-section cap.
+    #[error("an audit cap of {0} has been reached")]
     AuditCap(u32),
 
     /// The run kind does not accept this kind of proposal.

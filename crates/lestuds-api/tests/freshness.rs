@@ -1589,6 +1589,63 @@ fn finish_run_missing_body_fields_default() {
 }
 
 #[test]
+fn proposals_and_run_changes_emit_review_events() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let mut events = handle.events.subscribe();
+
+    // An ad-hoc refresh posts proposals without a run lifecycle call.
+    let (status, _body) = submit_suggestions(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "section_id": section.to_string(),
+            "items": [suggestion("https://example.com/proposals-event", "Proposal event")],
+        }),
+    );
+    assert_eq!(status, 201);
+    let event = events.try_recv().expect("ad-hoc suggestions emit an event");
+    assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.item_id, None);
+    assert_eq!(event.section_id, Some(section));
+
+    // Creating a run changes the queue's run banner and pending state.
+    let run = create_run(&handle, &token, "refresh", section);
+    let run_id = run["id"].as_str().expect("run id").to_string();
+    let event = events.try_recv().expect("run create emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.section_id, Some(section));
+
+    // Finishing a run changes the proposal count and terminal state.
+    assert_eq!(finish_run(&handle, &token, &run_id, "finished", 1).0, 200);
+    let event = events.try_recv().expect("run finish emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.section_id, Some(section));
+
+    // An audit batch is a review-queue proposal too.
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/audit-event-target",
+        "Audit event target",
+    );
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("audit id");
+    let _ = events.try_recv().expect("audit create emits an event");
+    let (status, _) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![verdict(item_id, "dated", "archive", "Stale")],
+    );
+    assert_eq!(status, 201);
+    let event = events.try_recv().expect("audit batch emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.section_id, Some(section));
+}
+
+#[test]
 fn review_decisions_emit_targeted_events() {
     let (_home, handle, token) = start_api();
     let section = create_section(&handle, &token, "Reading");
@@ -1672,7 +1729,7 @@ fn review_decisions_emit_targeted_events() {
 }
 
 #[test]
-fn accepting_a_verdict_tolerates_a_missing_item_when_enriching_the_event() {
+fn deleting_an_item_dismisses_sibling_verdicts_over_http() {
     let (_home, handle, token) = start_api();
     let section = create_section(&handle, &token, "Reading");
     let item_id = capture(
@@ -1706,8 +1763,45 @@ fn accepting_a_verdict_tolerates_a_missing_item_when_enriching_the_event() {
     assert_eq!(status, 200);
     assert_eq!(item(&handle, &token, item_id).0, 404);
 
-    // The orphaned verdict can still be accepted; event enrichment must not fail
-    // because the item (and therefore its section) is gone.
+    // The pending sibling about the same item was dismissed in the same
+    // transaction, so it can no longer be applied.
+    let (status, body) = post_empty(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts/{none_id}/accept"),
+    );
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "verdict_not_pending");
+}
+
+#[test]
+fn accepting_a_verdict_tolerates_a_missing_item_when_enriching_the_event() {
+    let (home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/about-to-go",
+        "About to go",
+    );
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("run id");
+    let (status, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![verdict(item_id, "fresh", "none", "Still cited elsewhere")],
+    );
+    assert_eq!(status, 201);
+    let none_id = body["items"][0]["id"].as_str().expect("verdict id");
+
+    // Simulate a legacy orphan row: an item removed by an older build that did
+    // not dismiss pending verdicts. The ledger keeps the pending row.
+    let conn = rusqlite::Connection::open(home.path().join("lestuds.db")).expect("database");
+    conn.execute("DELETE FROM items WHERE id = ?1", [item_id.to_string()])
+        .expect("direct delete");
+
     let mut events = handle.events.subscribe();
     let (status, accepted) = post_empty(
         &handle,

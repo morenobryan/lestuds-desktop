@@ -17,6 +17,7 @@ use serde::Deserialize;
 use crate::{
     dto::{CreateRunRequest, FinishRunRequest, RunDto},
     error::ApiError,
+    events::{ChangeEvent, ChangeKind},
     extract::{ApiJson, ApiQuery},
     routes::{parse_run_id, parse_section_id},
     state::AppState,
@@ -90,6 +91,9 @@ async fn triggered(
     section: lestuds_core::SectionId,
 ) -> Result<(StatusCode, Json<RunDto>), ApiError> {
     let run = crate::commands::trigger(state, kind, section).await?;
+    let _ = state
+        .events
+        .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(section));
     Ok((StatusCode::ACCEPTED, Json(RunDto::from(run))))
 }
 
@@ -132,6 +136,9 @@ pub async fn finish(
             SystemClock.now(),
         )
         .map_err(ApiError::from_store)?;
+    let _ = state
+        .events
+        .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(run.section_id));
     Ok(Json(RunDto::from(run)))
 }
 

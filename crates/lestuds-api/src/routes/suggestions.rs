@@ -10,7 +10,7 @@ use axum::{
     Json,
 };
 use lestuds_core::{Clock, Medium, SystemClock};
-use lestuds_store::{NewSuggestion, RunKind, RunStatus, SuggestionStatus};
+use lestuds_store::{NewSuggestion, RunId, RunKind, RunStatus, Store, SuggestionStatus};
 use serde::Deserialize;
 
 use crate::{
@@ -107,6 +107,10 @@ pub async fn submit(
         insert_ad_hoc(&state, section, &items, now)?
     };
 
+    let _ = state
+        .events
+        .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(section));
+
     Ok((
         StatusCode::CREATED,
         Json(SuggestionBatchResponse {
@@ -134,10 +138,7 @@ fn insert_ad_hoc(
     match state.store.insert_suggestions(run.id, items, now) {
         Ok(recorded) => {
             let count = u32::try_from(recorded.len()).unwrap_or(u32::MAX);
-            let _ =
-                state
-                    .store
-                    .finish_run(run.id, RunStatus::Finished, None, count, SystemClock.now());
+            finish_ad_hoc_run(&state.store, run.id, count)?;
             Ok(recorded)
         }
         Err(error) => {
@@ -151,6 +152,19 @@ fn insert_ad_hoc(
             Err(ApiError::from_store(error))
         }
     }
+}
+
+/// Finish the ad-hoc run, recording `failed` when the finish itself fails.
+///
+/// A failed terminal update must never leave the row `running` for the next
+/// trigger to collide with; the second best-effort update records the failure.
+fn finish_ad_hoc_run(store: &Store, run_id: RunId, count: u32) -> Result<(), ApiError> {
+    let now = SystemClock.now();
+    if let Err(error) = store.finish_run(run_id, RunStatus::Finished, None, count, now) {
+        let _ = store.finish_run(run_id, RunStatus::Failed, Some(&error.to_string()), 0, now);
+        return Err(ApiError::from_store(error));
+    }
+    Ok(())
 }
 
 /// `POST /api/v1/suggestions/{id}/accept` — insert a queued item at the lane tail.
@@ -240,5 +254,49 @@ fn parse_status(input: &str) -> Result<SuggestionStatus, ApiError> {
             "invalid_status",
             format!("unknown suggestion status {input:?}"),
         )),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::finish_ad_hoc_run;
+    use lestuds_core::{SectionKind, UuidGen};
+    use lestuds_store::{RunKind, RunStatus, Store};
+    use rusqlite::Connection;
+    use time::OffsetDateTime;
+
+    #[test]
+    fn a_failed_finish_marks_the_ad_hoc_run_failed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("t.db");
+        let mut store = Store::open(&path).expect("store");
+        store.migrate().expect("migrate");
+        let section = store
+            .insert_section_with_kind("AI", SectionKind::FastMoving, &UuidGen)
+            .expect("section");
+        let run = store
+            .create_run(RunKind::Refresh, section.id, OffsetDateTime::UNIX_EPOCH)
+            .expect("run");
+
+        // Force the first terminal update to fail while allowing the fallback.
+        let conn = Connection::open(&path).expect("connection");
+        conn.execute_batch(
+            "CREATE TRIGGER block_finished BEFORE UPDATE OF status ON runs \
+             WHEN NEW.status = 'finished' BEGIN \
+                 SELECT RAISE(ABORT, 'finish blocked'); \
+             END;",
+        )
+        .expect("trigger");
+
+        assert!(
+            finish_ad_hoc_run(&store, run.id, 0).is_err(),
+            "the failed finish is reported"
+        );
+        assert_eq!(
+            store.get_run(run.id).expect("get run").expect("run").status,
+            RunStatus::Failed,
+            "the ad-hoc run is failed instead of left running"
+        );
     }
 }

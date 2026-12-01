@@ -55,10 +55,10 @@ docs/superpowers/plans/...                     # this plan
 
 **Interfaces:** `RunKind { Refresh, Audit }`, `RunStatus { Running, Finished, Failed }`, `Run`, `Suggestion`, `SuggestionStatus`, `Verdict`, `VerdictGrade`, `VerdictAction`, `VerdictStatus`; `Store::{create_run, finish_run, get_run, list_runs, insert_suggestions, list_suggestions, accept_suggestion, reject_suggestion, insert_verdicts, list_verdicts, accept_verdict, dismiss_verdict, review_queue}`. IDs `RunId`, `SuggestionId`, `VerdictId`; errors in `StoreError`.
 
-- [ ] Write failing tests: migration reaches version 2 and is idempotent; create/finish/get/list runs; insertion validates kind/section/status; suggestion insert enforces the cap and marks duplicates (existing URL + similar title) without inserting; accept transitions pending→accepted in one transaction and returns the created item id; reject/duplicate guards; verdict insert validates item/grade/action and `replace` requires a URL; accept archive/delete/replace (delete without confirm errors); review queue returns pending suggestions + verdicts ordered.
-- [ ] Run `cargo test -p lestuds-store --test freshness`; expect missing types.
-- [ ] Implement the schema and typed queries with immediate transactions; reuse `canonicalize`, `titles_similar`, lane-tail allocation and core state rules. Cap constants live in the store and are public.
-- [ ] Run the suite and `just check`; commit `feat(store): add freshness runs, suggestions and verdicts`.
+- [x] Write failing tests: migration reaches version 2 and is idempotent; create/finish/get/list runs; insertion validates kind/section/status; suggestion insert enforces the cap and marks duplicates (existing URL + similar title) without inserting; accept transitions pending→accepted in one transaction and returns the created item id; reject/duplicate guards; verdict insert validates item/grade/action and `replace` requires a URL; accept archive/delete/replace (delete without confirm errors); review queue returns pending suggestions + verdicts ordered.
+- [x] Run `cargo test -p lestuds-store --test freshness`; expect missing types.
+- [x] Implement the schema and typed queries with immediate transactions; reuse `canonicalize`, `titles_similar`, lane-tail allocation and core state rules. Cap constants live in the store and are public.
+- [x] Run the suite and `just check`; commit `feat(store): add freshness runs, suggestions and verdicts`.
 
 ### Task 2: API — runs, suggestions, verdicts, reviews
 
@@ -66,10 +66,10 @@ docs/superpowers/plans/...                     # this plan
 
 **Interfaces:** endpoints from design §8; DTOs `RunDto`, `SuggestionDto`, `VerdictDto`, `ReviewQueue { suggestions, verdicts }`; accept body `{ confirm?: bool }` for delete.
 
-- [ ] Write failing contract tests: run create/list/finish with 409s; suggestion batch validation (section exists, rationale, medium, URL, cap, duplicates) and status codes; accept creates a queued lane-tail item and rejects non-pending; verdict batch + accept archive/delete/replace (confirm required), dismiss; reviews shape; all endpoints inherit auth/CORS and error envelope.
-- [ ] Run `cargo test -p lestuds-api --test freshness`; expect 404s.
-- [ ] Implement handlers over Task 1, emitting change events on accept/verdict apply; map errors to 400/404/409/500 with stable codes. Do not duplicate validation in the store. Ad-hoc batches are validated before their run is created, and the store's per-section pending cap (30) bounds review load.
-- [ ] Run focused tests and `just check`; commit `feat(api): expose freshness review endpoints`.
+- [x] Write failing contract tests: run create/list/finish with 409s; suggestion batch validation (section exists, rationale, medium, URL, cap, duplicates) and status codes; accept creates a queued lane-tail item and rejects non-pending; verdict batch + accept archive/delete/replace (confirm required), dismiss; reviews shape; all endpoints inherit auth/CORS and error envelope.
+- [x] Run `cargo test -p lestuds-api --test freshness`; expect 404s.
+- [x] Implement handlers over Task 1, emitting change events on accept/verdict apply; map errors to 400/404/409/500 with stable codes. Do not duplicate validation in the store. Ad-hoc batches are validated before their run is created, and the store's per-section pending cap (30) bounds review load.
+- [x] Run focused tests and `just check`; commit `feat(api): expose freshness review endpoints`.
 
 ### Task 3: Command hooks and triggers
 
@@ -79,10 +79,10 @@ docs/superpowers/plans/...                     # this plan
 
 **Ownership:** Task 3 owns command execution *and* finishing runs. `POST /runs` remains the run-creation control path; the executor must tolerate a run that is already terminal (for example a client finished it through `POST /runs/{id}/finish` while the process was unwinding) and must not report that as a crash or overwrite the terminal state.
 
-- [ ] Write failing tests with a fixture command: trigger creates a running run, env vars include run/section/kind and API URL/token, success finishes with log excerpt/proposal count; timeout marks failed; missing command 409; concurrent trigger 409; direct argv (no shell metacharacter expansion); an already-finished run is left terminal.
-- [ ] Run; expect missing executor.
-- [ ] Implement a tokio process with piped, bounded output, 120 s timeout, and completion update. Resolve the live token under the config lock. Add `section_commands` to config with defaults and validation.
-- [ ] Run focused tests and `just check`; commit `feat(api): run configured section commands`.
+- [x] Write failing tests with a fixture command: trigger creates a running run, env vars include run/section/kind and API URL/token, success finishes with log excerpt/proposal count; timeout marks failed; missing command 409; concurrent trigger 409; direct argv (no shell metacharacter expansion); an already-finished run is left terminal.
+- [x] Run; expect missing executor.
+- [x] Implement a tokio process with piped, bounded output, 120 s timeout, and completion update. Resolve the live token under the config lock. Add `section_commands` to config with defaults and validation.
+- [x] Run focused tests and `just check`; commit `feat(api): run configured section commands`.
 
 ### Task 4: Desktop review screen
 
@@ -90,26 +90,26 @@ docs/superpowers/plans/...                     # this plan
 
 **Interfaces:** `ReviewState { suggestions, verdicts, selected, tab }`, `Refresh`, `Accept(kind,id,confirm)`, `Reject/Dismiss`; service methods `reviews()`, `accept_suggestion()`, `reject_suggestion()`, `accept_verdict(confirm)`, `dismiss_verdict()`, `trigger_run(section, kind)`.
 
-- [ ] Write failing GPUI-free tests: review load, selection, accept/reject refresh, delete confirmation required, trigger run shows running then finished, empty/error states.
-- [ ] Run; expect missing.
-- [ ] Implement service calls, controller state/key routing (`a`/`r`/`j`/`k`/Esc, confirm `d` for delete), a `Review` nav view rendering rationale/source/grade and actions, and Refresh/Audit buttons on sections in Settings or Bench. All I/O off-thread; change events refresh.
-- [ ] Run tests and native smoke screenshot of review with seeded pending rows; commit `feat(desktop): add freshness review screen`.
+- [x] Write failing GPUI-free tests: review load, selection, accept/reject refresh, delete confirmation required, trigger run shows running then finished, empty/error states.
+- [x] Run; expect missing.
+- [x] Implement service calls, controller state/key routing (`a`/`r`/`j`/`k`/Esc, confirm `d` for delete), a `Review` nav view rendering rationale/source/grade and actions, and Refresh/Audit buttons on sections in Settings or Bench. All I/O off-thread; change events refresh.
+- [x] Run tests and native smoke screenshot of review with seeded pending rows; commit `feat(desktop): add freshness review screen`.
 
 ### Task 5: Settings — section commands
 
 **Files:** Modify `crates/lestuds-desktop/src/settings.rs`, `settings_view.rs`, `main.rs`; test `tests/settings.rs`.
 
-- [ ] Write failing tests: per-section refresh/audit argv parse/save round-trip; invalid/empty clears; config lock respected; settings snapshot includes commands; UI state edits one section without touching others.
-- [ ] Implement a list of sections with two text fields each, a help block for env vars, save under `ConfigLock`, and no shell parsing beyond whitespace splitting (document quoting limits).
-- [ ] Run tests and screenshot; commit `feat(desktop): configure section commands`.
+- [x] Write failing tests: per-section refresh/audit argv parse/save round-trip; invalid/empty clears; config lock respected; settings snapshot includes commands; UI state edits one section without touching others.
+- [x] Implement a list of sections with two text fields each, a help block for env vars, save under `ConfigLock`, and no shell parsing beyond whitespace splitting (document quoting limits).
+- [x] Run tests and screenshot; commit `feat(desktop): configure section commands`.
 
 ### Task 6: CLI suggest/audit
 
 **Files:** Create `crates/lestuds-cli/src/commands/{suggest,audit}.rs`; modify `main.rs`, `api_client.rs`; test `tests/http_cli.rs`.
 
-- [ ] Write failing tests: `suggest <section>`/`audit <section>` resolve a section, trigger the run, poll status, print counts; missing command 409 message; unreachable server errors (no direct command execution); token mismatch.
-- [ ] Implement API client methods and polling with a bounded deadline; print `run <id>: finished|failed <n> proposals` and the log tail on failure.
-- [ ] Run tests and `just check`; commit `feat(cli): trigger refresh and audit runs`.
+- [x] Write failing tests: `suggest <section>`/`audit <section>` resolve a section, trigger the run, poll status, print counts; missing command 409 message; unreachable server errors (no direct command execution); token mismatch.
+- [x] Implement API client methods and polling with a bounded deadline; print `run <id>: finished|failed <n> proposals` and the log tail on failure.
+- [x] Run tests and `just check`; commit `feat(cli): trigger refresh and audit runs`.
 
 ### Task 7: MCP server
 
@@ -117,9 +117,9 @@ docs/superpowers/plans/...                     # this plan
 
 **Interfaces:** stdio JSON-RPC; tools `list_sections`, `search_items`, `get_item_content`, `add_item`, `submit_suggestions`, `submit_audit`, `list_review_queue`; optional accept only with config flag; HTTP client reused from CLI patterns.
 
-- [ ] Write failing tests: initialize handshake, tools/list exact set, tools/call add/search with a mock API, submit suggestions/audit, review queue, no accept tools by default, config flag adds them, malformed JSON-RPC error.
-- [ ] Implement a line-delimited JSON-RPC server on stdin/stdout, stderr logs only, token/config from the lestuds home, and tool schemas.
-- [ ] Run tests and `just check`; document the MCP config in README; commit `feat(mcp): expose the freshness contract over stdio`.
+- [x] Write failing tests: initialize handshake, tools/list exact set, tools/call add/search with a mock API, submit suggestions/audit, review queue, no accept tools by default, config flag adds them, malformed JSON-RPC error.
+- [x] Implement a line-delimited JSON-RPC server on stdin/stdout, stderr logs only, token/config from the lestuds home, and tool schemas.
+- [x] Run tests and `just check`; document the MCP config in README; commit `feat(mcp): expose the freshness contract over stdio`.
 
 ### Task 8: E2E, gate and docs
 

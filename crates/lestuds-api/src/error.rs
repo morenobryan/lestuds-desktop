@@ -168,7 +168,7 @@ impl ApiError {
             ),
             StoreError::AuditCap(cap) => Self::conflict(
                 "audit_cap",
-                format!("this run has reached the audit cap of {cap}"),
+                format!("the audit cap of {cap} has been reached"),
             ),
             StoreError::WrongRunKind => {
                 Self::conflict("wrong_run_kind", "wrong run kind for this operation")

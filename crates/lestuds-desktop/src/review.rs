@@ -3,7 +3,8 @@
 //! Every decision goes through the store's own methods, so caps, dedup,
 //! lane-tail insertion, archive/delete/replace rules and pending-only guards
 //! are the same ones the HTTP API uses. This module only adds the display
-//! fields the review view needs (section names and the audited item's title).
+//! fields the review view needs (section names, the audited item's title and the
+//! proposal, audited-item and replacement URLs the rows expose as links).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,6 +35,8 @@ pub struct VerdictRow {
     pub section_name: Option<String>,
     /// The audited item's title, or a stable fallback if it disappeared.
     pub item_title: String,
+    /// The audited item's source URL, when it still exists and has one.
+    pub item_url: Option<String>,
 }
 
 /// The queue the review view renders, oldest row first.
@@ -133,7 +136,7 @@ impl ReviewService {
         let mut verdicts = Vec::with_capacity(queue.verdicts.len());
         for verdict in queue.verdicts {
             let item = self.store.get_item(verdict.item_id)?;
-            let (section_id, section_name, item_title) = match item {
+            let (section_id, section_name, item_title, item_url) = match item {
                 Some(item) => {
                     let section_id = item.section_id;
                     (
@@ -142,15 +145,17 @@ impl ReviewService {
                             .and_then(|id| names.get(&id).copied())
                             .map(str::to_owned),
                         item.title,
+                        item.url,
                     )
                 }
-                None => (None, None, "Item no longer exists".to_owned()),
+                None => (None, None, "Item no longer exists".to_owned(), None),
             };
             verdicts.push(VerdictRow {
                 verdict,
                 section_id,
                 section_name,
                 item_title,
+                item_url,
             });
         }
 

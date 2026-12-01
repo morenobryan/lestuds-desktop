@@ -92,6 +92,8 @@ fn change_inbox_forwards_events_and_stays_quiet_without_them() {
         ChangeKind::Completed,
         ChangeKind::Extracted,
         ChangeKind::Progressed,
+        ChangeKind::ReviewProposed,
+        ChangeKind::ReviewDecided,
     ] {
         events
             .send(ChangeEvent::new(kind))

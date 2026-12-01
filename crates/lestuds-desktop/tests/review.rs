@@ -200,6 +200,49 @@ fn review_loads_pending_rows_in_store_order_with_display_names() {
 }
 
 #[test]
+fn review_rows_expose_proposal_and_audited_item_links() {
+    let (_dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    let replacement_item = queued_item(
+        controller.store().as_ref(),
+        section.id,
+        "https://example.test/replacement-target",
+        "Replacement target",
+    );
+    let audit = controller
+        .store()
+        .create_run(RunKind::Audit, section.id, NOW)
+        .expect("audit run");
+    let mut finding = verdict(replacement_item.id, VerdictAction::Replace);
+    finding.replacement_url = Some("https://example.test/replacement".to_owned());
+    let inserted = controller
+        .store()
+        .insert_verdicts(audit.id, &[finding], NOW)
+        .expect("replace verdict");
+    controller.refresh(NOW).expect("refresh");
+    open_review(&mut controller);
+
+    let state = controller.review();
+    assert_eq!(
+        state.queue.suggestions[0].suggestion.url, "https://example.test/first",
+        "the proposal URL is available to render"
+    );
+    let row = state
+        .queue
+        .verdicts
+        .iter()
+        .find(|row| row.verdict.id == inserted[0].id)
+        .expect("replace row");
+    assert_eq!(
+        row.item_url.as_deref(),
+        Some("https://example.test/replacement-target")
+    );
+    assert_eq!(
+        row.verdict.replacement_url.as_deref(),
+        Some("https://example.test/replacement")
+    );
+}
+
+#[test]
 fn selection_wraps_within_the_active_tab_and_tab_keys_switch() {
     let (_dir, mut controller, _section, suggestion_ids, _item, verdict_ids) = seeded();
     open_review(&mut controller);
@@ -373,7 +416,7 @@ fn delete_verdict_requires_the_confirmation_key_twice() {
     assert!(controller.review().confirm_delete);
     assert_eq!(
         controller.review().notice.as_deref(),
-        Some("Press d again to confirm delete.")
+        Some("Press d or click Confirm delete again to confirm.")
     );
     assert!(
         controller
@@ -884,6 +927,99 @@ fn accept_button_confirms_a_delete_verdict_with_a_second_press() {
 }
 
 #[test]
+fn clicking_accept_then_confirm_delete_completes_the_delete() {
+    let (_dir, mut controller, _section, _suggestions, item, _verdicts) = seeded();
+    open_review(&mut controller);
+    press(&mut controller, "2");
+    press(&mut controller, "j");
+    let delete_id = controller
+        .review()
+        .selected_verdict
+        .expect("delete selected");
+
+    // The native row's Accept button selects the row before asking the
+    // controller to decide. Selecting the already-selected row must not disarm
+    // the confirmation the first click armed.
+    controller.select_verdict(delete_id);
+    assert!(controller.prepare_review_accept().is_none());
+    assert_eq!(controller.review().confirm_delete_for, Some(delete_id));
+
+    // The same button now reads "Confirm delete"; its listener selects the row
+    // again before deciding, which used to clear the confirmation forever.
+    controller.select_verdict(delete_id);
+    assert_eq!(
+        controller.review().confirm_delete_for,
+        Some(delete_id),
+        "re-selecting the armed row preserves the confirmation"
+    );
+    let ticket = controller
+        .prepare_review_accept()
+        .expect("Confirm delete applies the decision");
+    assert_eq!(
+        ticket.decision,
+        ReviewDecision::AcceptVerdict {
+            id: delete_id,
+            confirm_delete: true,
+        }
+    );
+    let service = DesktopService::open(controller.home()).expect("service");
+    let refresh = background::review_decision(&service, ticket.decision, &controller.moment(), NOW)
+        .expect("delete");
+    controller
+        .apply_review_decision_result(ticket, Ok(refresh))
+        .expect("apply delete");
+    assert!(controller
+        .store()
+        .get_item(item.id)
+        .expect("item")
+        .is_none());
+}
+
+#[test]
+fn a_review_proposal_event_refreshes_the_queue() {
+    let (_dir, mut controller, section, _suggestion_ids, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let (events, receiver) = tokio::sync::broadcast::channel(8);
+    let inbox = ChangeInbox::spawn(receiver).expect("change inbox");
+
+    let run = controller
+        .store()
+        .create_run(RunKind::Refresh, section.id, NOW)
+        .expect("refresh run");
+    let added = controller
+        .store()
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section.id,
+                "https://example.test/proposed-event",
+                "Proposed event",
+            )],
+            NOW,
+        )
+        .expect("proposal");
+
+    events
+        .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(section.id))
+        .expect("send proposal change");
+
+    let deadline = Instant::now() + StdDuration::from_secs(2);
+    while !inbox.has_pending() {
+        assert!(Instant::now() < deadline, "event was not forwarded");
+        std::thread::sleep(StdDuration::from_millis(10));
+    }
+    assert!(controller.consume_change_refresh(&inbox));
+    controller.refresh(NOW).expect("refresh");
+    assert_eq!(controller.review().queue.suggestions.len(), 3);
+    assert!(controller
+        .review()
+        .queue
+        .suggestions
+        .iter()
+        .any(|row| row.suggestion.id == added[0].id));
+}
+
+#[test]
 fn a_change_event_refresh_updates_the_review_queue() {
     let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
     open_review(&mut controller);
@@ -966,7 +1102,11 @@ fn the_run_poll_deadline_marks_the_notice_failed() {
     open_review(&mut controller);
     controller.set_review_section(Some(section.id));
     controller.trigger_refresh().expect("trigger");
-    controller.expire_run_notice();
+    let run_id = match controller.review().run.as_ref().expect("run notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running notice, got {other:?}"),
+    };
+    controller.expire_run_notice(run_id);
 
     match controller.review().run.as_ref().expect("run notice") {
         RunNotice::Failed { log, .. } => {
@@ -977,6 +1117,55 @@ fn the_run_poll_deadline_marks_the_notice_failed() {
         }
         other => panic!("expected failed notice, got {other:?}"),
     }
+}
+
+#[test]
+fn a_stale_expiry_does_not_fail_the_newer_run() {
+    let (dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
+    controller.set_run_trigger(Some(trigger));
+    open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
+
+    controller.trigger_refresh().expect("refresh");
+    let refresh_id = match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running refresh, got {other:?}"),
+    };
+    controller.trigger_audit().expect("audit");
+    let audit_id = match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running audit, got {other:?}"),
+    };
+
+    controller.expire_run_notice(refresh_id);
+    match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => assert_eq!(
+            *run_id, audit_id,
+            "an expired older run must not replace the newer notice"
+        ),
+        other => panic!("stale expiry changed the notice: {other:?}"),
+    }
+}
+
+#[test]
+fn a_failed_poll_clears_the_running_notice() {
+    let (dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
+    controller.set_run_trigger(Some(trigger));
+    open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
+
+    controller.trigger_refresh().expect("refresh");
+    let run_id = match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running refresh, got {other:?}"),
+    };
+    controller.abandon_run_notice(run_id);
+    assert!(
+        controller.review().run.is_none(),
+        "a poll that cannot read the run clears the stale notice"
+    );
 }
 
 #[test]

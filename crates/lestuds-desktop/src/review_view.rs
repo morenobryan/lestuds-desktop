@@ -189,6 +189,67 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+/// A visible link target attached to a review row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkTarget {
+    /// Short description of what the URL points at.
+    label: &'static str,
+    /// The URL opened in the system browser.
+    url: String,
+}
+
+/// Links shown for a proposal: its source URL.
+fn suggestion_links(row: &SuggestionRow) -> Vec<LinkTarget> {
+    vec![LinkTarget {
+        label: "Proposal",
+        url: row.suggestion.url.clone(),
+    }]
+}
+
+/// Links shown for an audit finding: the audited item and, only for a
+/// `replace` action, the replacement URL. Stored replacement URLs on other
+/// actions are legacy data and are not actionable.
+fn verdict_links(row: &VerdictRow) -> Vec<LinkTarget> {
+    let mut links = Vec::new();
+    if let Some(url) = &row.item_url {
+        links.push(LinkTarget {
+            label: "Audited item",
+            url: url.clone(),
+        });
+    }
+    if row.verdict.proposed_action == VerdictAction::Replace {
+        if let Some(url) = &row.verdict.replacement_url {
+            links.push(LinkTarget {
+                label: "Replacement",
+                url: url.clone(),
+            });
+        }
+    }
+    links
+}
+
+/// A URL caption with an **Open** button that hands the URL to the system
+/// browser. Opening a URL does no database or network work on the UI thread.
+fn link_row(id: String, link: LinkTarget, cx: &Context<Shell>) -> AnyElement {
+    let url = link.url;
+    let opened = url.clone();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x6e_a8fe))
+                .child(format!("{}: {url}", link.label)),
+        )
+        .child(action_button("Open", id, cx, move |_, cx| {
+            cx.open_url(&opened);
+        }))
+        .into_any_element()
+}
+
 fn suggestion_list(
     state: &lestuds_desktop::ReviewState,
     rows: &[SuggestionRow],
@@ -220,6 +281,20 @@ fn suggestion_list(
                 .est_minutes
                 .map_or_else(|| "—".to_owned(), |minutes| minutes.to_string())
         );
+        let mut details = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_lg().child(title))
+            .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
+            .child(div().text_sm().child(rationale));
+        for (index, link) in suggestion_links(row).into_iter().enumerate() {
+            details = details.child(link_row(
+                format!("review-suggestion-{id}-link-{index}"),
+                link,
+                cx,
+            ));
+        }
 
         list = list.child(
             div()
@@ -242,9 +317,7 @@ fn suggestion_list(
                     this.controller.select_suggestion(id);
                     cx.notify();
                 }))
-                .child(div().text_lg().child(title))
-                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
-                .child(div().text_sm().child(rationale))
+                .child(details)
                 .child(
                     div()
                         .flex()
@@ -310,20 +383,19 @@ fn verdict_list(
             .child(div().text_lg().child(row.item_title.clone()))
             .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
             .child(div().text_sm().child(row.verdict.reason.clone()));
-        if let Some(replacement) = &row.verdict.replacement_url {
-            details = details.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0x9f_c97a))
-                    .child(format!("Replace with {replacement}")),
-            );
+        for (index, link) in verdict_links(row).into_iter().enumerate() {
+            details = details.child(link_row(
+                format!("review-verdict-{id}-link-{index}"),
+                link,
+                cx,
+            ));
         }
         if confirm {
             details = details.child(
                 div()
                     .text_sm()
                     .text_color(rgb(0xf0_a0a0))
-                    .child("Delete needs confirmation: press d or Accept again."),
+                    .child("Delete needs confirmation: press d or click Confirm delete again."),
             );
         }
 
@@ -450,4 +522,121 @@ fn log_tail(log: &str) -> String {
         start += 1;
     }
     log.get(start..).map_or_else(String::new, str::to_owned)
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::{suggestion_links, verdict_links, LinkTarget};
+    use lestuds_core::{ItemId, Medium};
+    use lestuds_desktop::{SuggestionRow, VerdictRow};
+    use lestuds_store::{
+        RunId, Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade,
+        VerdictId, VerdictStatus,
+    };
+    use time::OffsetDateTime;
+
+    fn verdict_row(
+        action: VerdictAction,
+        replacement: Option<&str>,
+        item_url: Option<&str>,
+    ) -> VerdictRow {
+        VerdictRow {
+            verdict: Verdict {
+                id: VerdictId::new(),
+                run_id: RunId::new(),
+                item_id: ItemId::new(),
+                grade: VerdictGrade::Dated,
+                reason: "reason".to_owned(),
+                replacement_url: replacement.map(str::to_owned),
+                proposed_action: action,
+                status: VerdictStatus::Pending,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+            },
+            section_id: None,
+            section_name: None,
+            item_title: "Item".to_owned(),
+            item_url: item_url.map(str::to_owned),
+        }
+    }
+
+    fn suggestion_row(url: &str) -> SuggestionRow {
+        SuggestionRow {
+            suggestion: Suggestion {
+                id: SuggestionId::new(),
+                run_id: RunId::new(),
+                section_id: lestuds_core::SectionId::new(),
+                url: url.to_owned(),
+                url_key: url.to_owned(),
+                title: "Proposal".to_owned(),
+                medium: Medium::Article,
+                est_minutes: None,
+                rationale: "reason".to_owned(),
+                source: None,
+                status: SuggestionStatus::Pending,
+                existing_item_id: None,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+            },
+            section_name: "Lane".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_proposal_row_links_its_source_url() {
+        assert_eq!(
+            suggestion_links(&suggestion_row("https://example.test/proposal")),
+            vec![LinkTarget {
+                label: "Proposal",
+                url: "https://example.test/proposal".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_verdict_row_links_the_item_and_only_replace_adds_the_replacement() {
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Replace,
+                Some("https://example.test/replacement"),
+                Some("https://example.test/item"),
+            )),
+            vec![
+                LinkTarget {
+                    label: "Audited item",
+                    url: "https://example.test/item".to_owned(),
+                },
+                LinkTarget {
+                    label: "Replacement",
+                    url: "https://example.test/replacement".to_owned(),
+                },
+            ]
+        );
+
+        // A stored replacement URL on a non-replace action is not rendered.
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Archive,
+                Some("https://example.test/stale-replacement"),
+                Some("https://example.test/item"),
+            )),
+            vec![LinkTarget {
+                label: "Audited item",
+                url: "https://example.test/item".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_missing_item_url_leaves_only_the_replacement_link() {
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Replace,
+                Some("https://example.test/replacement"),
+                None,
+            )),
+            vec![LinkTarget {
+                label: "Replacement",
+                url: "https://example.test/replacement".to_owned(),
+            }]
+        );
+    }
 }

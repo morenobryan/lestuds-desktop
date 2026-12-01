@@ -405,7 +405,7 @@ impl Shell {
             loop {
                 if std::time::Instant::now() >= deadline {
                     weak.update(cx, |this, cx| {
-                        this.controller.expire_run_notice();
+                        this.controller.expire_run_notice(run_id);
                         this.refresh_async(cx);
                         cx.notify();
                     })
@@ -421,18 +421,27 @@ impl Shell {
                     .spawn(async move { read_store.get_run(run_id) });
                 let run = task.await;
                 let keep_polling = weak
-                    .update(cx, |this, cx| match run {
-                        Ok(Some(run)) => match this.controller.apply_run_update(&run) {
-                            RunUpdate::Running => true,
-                            RunUpdate::Terminal | RunUpdate::Stale => {
-                                // A terminal row or a replaced/old run both need a
-                                // fresh queue snapshot.
-                                this.refresh_async(cx);
-                                cx.notify();
-                                false
+                    .update(cx, |this, cx| {
+                        if let Ok(Some(run)) = run {
+                            match this.controller.apply_run_update(&run) {
+                                RunUpdate::Running => true,
+                                RunUpdate::Terminal | RunUpdate::Stale => {
+                                    // A terminal row or a replaced/old run both need
+                                    // a fresh queue snapshot.
+                                    this.refresh_async(cx);
+                                    cx.notify();
+                                    false
+                                }
                             }
-                        },
-                        Ok(None) | Err(_) => false,
+                        } else {
+                            // A failed poll cannot confirm the run: clear the
+                            // stale banner and refresh the queue instead of
+                            // polling a row that may never appear.
+                            this.controller.abandon_run_notice(run_id);
+                            this.refresh_async(cx);
+                            cx.notify();
+                            false
+                        }
                     })
                     .unwrap_or(false);
                 if !keep_polling {

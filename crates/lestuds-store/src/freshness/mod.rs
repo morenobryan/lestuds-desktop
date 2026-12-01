@@ -39,6 +39,15 @@ pub const SUGGESTIONS_PER_SECTION: u32 = 30;
 /// The maximum number of verdicts one audit run may record.
 pub const VERDICTS_PER_RUN: u32 = 50;
 
+/// The maximum number of *pending* verdicts one section may accumulate across
+/// audit runs.
+///
+/// Ad-hoc audits are trusted local tooling, but a command that repeatedly
+/// proposes findings must not be able to flood the review queue. A pending
+/// verdict is identified by its item and proposed action, so the same finding
+/// cannot be queued twice; different actions for one item remain separate.
+pub const VERDICTS_PER_SECTION: u32 = 50;
+
 /// The maximum number of bytes of command output retained for a run.
 pub const LOG_EXCERPT_LIMIT: usize = 8 * 1024;
 

@@ -1,5 +1,6 @@
 //! Audit verdicts about existing items and human decisions on them.
 
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use lestuds_core::{apply, canonicalize, Item, ItemEvent, ItemId, NewItem, SectionId};
@@ -7,12 +8,12 @@ use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::content::delete_item_on;
+use crate::content::delete_item_keeping_verdict_on;
 use crate::error::StoreError;
 use crate::freshness::run::{run_on, RunKind, RunStatus};
 use crate::freshness::{
     constraint_error, id_error, section_available, unknown_enum, RunId, VerdictId,
-    VERDICTS_PER_RUN, VERDICT_REASON_LIMIT,
+    VERDICTS_PER_RUN, VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
 use crate::items::{find_id_by_url_key, get_item_on, insert_item_row_on, ts_from_text, ts_to_text};
 use crate::{lock, Store};
@@ -95,22 +96,131 @@ pub struct NewVerdict {
     pub proposed_action: VerdictAction,
 }
 
+/// A validated verdict waiting to be written with its run metadata.
+struct PreparedVerdict {
+    item_id: ItemId,
+    grade: VerdictGrade,
+    reason: String,
+    replacement_url: Option<String>,
+    proposed_action: VerdictAction,
+}
+
+/// Load the item/action pairs already pending in the run's section.
+fn pending_pairs_in_section(
+    conn: &rusqlite::Connection,
+    section_id: SectionId,
+) -> Result<HashSet<(ItemId, VerdictAction)>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT verdicts.item_id, verdicts.proposed_action FROM verdicts \
+         JOIN items ON items.id = verdicts.item_id \
+         WHERE verdicts.status = 'pending' AND items.section_id = ?1",
+    )?;
+    let rows = stmt.query_map([section_id.to_string()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut pairs = HashSet::new();
+    for row in rows {
+        let (item, action) = row?;
+        let item = ItemId::from_str(&item).map_err(id_error)?;
+        pairs.insert((item, parse_action(&action)?));
+    }
+    Ok(pairs)
+}
+
+/// Validate one verdict and reserve its pending (item, action) pair.
+fn prepare_verdict(
+    conn: &rusqlite::Connection,
+    input: &NewVerdict,
+    pending_pairs: &mut HashSet<(ItemId, VerdictAction)>,
+) -> Result<PreparedVerdict, StoreError> {
+    let reason = input.reason.trim();
+    if reason.is_empty() {
+        return Err(StoreError::InvalidVerdict(
+            "reason cannot be empty".to_string(),
+        ));
+    }
+    if reason.len() > VERDICT_REASON_LIMIT {
+        return Err(StoreError::InvalidVerdict(format!(
+            "reason exceeds {VERDICT_REASON_LIMIT} bytes"
+        )));
+    }
+
+    let replacement = match input
+        .replacement_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        Some(url) => {
+            Some(canonicalize(url).map_err(|e| StoreError::InvalidVerdict(e.to_string()))?)
+        }
+        None => None,
+    };
+    if input.proposed_action == VerdictAction::Replace && replacement.is_none() {
+        return Err(StoreError::InvalidVerdict(
+            "replace requires a replacement URL".to_string(),
+        ));
+    }
+
+    let old_url_key: Option<String> = conn
+        .query_row(
+            "SELECT url_key FROM items WHERE id = ?1",
+            [input.item_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::InvalidVerdict("item does not exist".to_string()))?;
+
+    if let Some(replacement) = &replacement {
+        if old_url_key.as_deref() == Some(replacement.key.as_str()) {
+            return Err(StoreError::InvalidVerdict(
+                "replacement URL must differ from the item URL".to_string(),
+            ));
+        }
+        if let Some(other) = find_id_by_url_key(conn, &replacement.key)? {
+            if other != input.item_id {
+                return Err(StoreError::InvalidVerdict(
+                    "replacement URL already belongs to another item".to_string(),
+                ));
+            }
+        }
+    }
+
+    if !pending_pairs.insert((input.item_id, input.proposed_action)) {
+        return Err(StoreError::InvalidVerdict(
+            "a verdict for this item and action is already pending".to_string(),
+        ));
+    }
+
+    Ok(PreparedVerdict {
+        item_id: input.item_id,
+        grade: input.grade,
+        reason: reason.to_string(),
+        replacement_url: replacement.map(|url| url.url),
+        proposed_action: input.proposed_action,
+    })
+}
+
 impl Store {
     /// Record a batch of verdicts from a running audit run.
     ///
-    /// The batch is validated and written in one immediate transaction. At most
-    /// [`VERDICTS_PER_RUN`] rows may exist per run, counting earlier batches;
-    /// exceeding the cap inserts nothing. Every verdict must name an existing
-    /// item, reasons are bounded by [`VERDICT_REASON_LIMIT`] bytes, and `replace`
-    /// requires a distinct canonical replacement URL.
+    /// The batch is validated in full and then written in one immediate
+    /// transaction. At most [`VERDICTS_PER_RUN`] rows may exist per run (counting
+    /// earlier batches) and at most [`VERDICTS_PER_SECTION`] rows may be pending
+    /// for the section across runs. A pending verdict is unique per item and
+    /// proposed action, so a repeated finding is rejected before anything is
+    /// written. Every verdict must name an existing item, reasons are bounded by
+    /// [`VERDICT_REASON_LIMIT`] bytes, and `replace` requires a distinct canonical
+    /// replacement URL.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the run does not exist,
     /// [`StoreError::WrongRunKind`] if it is not an audit run,
     /// [`StoreError::RunNotRunning`] if it has finished,
-    /// [`StoreError::AuditCap`] when the batch would exceed the cap,
-    /// [`StoreError::InvalidVerdict`] for any invalid payload, or
+    /// [`StoreError::InvalidSection`] if the run's section is gone,
+    /// [`StoreError::AuditCap`] when the batch would exceed a cap,
+    /// [`StoreError::InvalidVerdict`] for any invalid or duplicate payload, or
     /// [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn insert_verdicts(
@@ -147,68 +257,36 @@ impl Store {
             return Err(StoreError::AuditCap(VERDICTS_PER_RUN));
         }
 
-        let mut recorded = Vec::with_capacity(verdicts.len());
+        let pending_in_section: u32 = tx.query_row(
+            "SELECT count(*) FROM verdicts \
+             JOIN items ON items.id = verdicts.item_id \
+             WHERE verdicts.status = 'pending' AND items.section_id = ?1",
+            [run.section_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let total_pending = pending_in_section
+            .checked_add(batch)
+            .ok_or(StoreError::AuditCap(VERDICTS_PER_SECTION))?;
+        if total_pending > VERDICTS_PER_SECTION {
+            return Err(StoreError::AuditCap(VERDICTS_PER_SECTION));
+        }
+
+        let mut pending_pairs = pending_pairs_in_section(&tx, run.section_id)?;
+
+        let mut prepared = Vec::with_capacity(verdicts.len());
         for input in verdicts {
-            let reason = input.reason.trim();
-            if reason.is_empty() {
-                return Err(StoreError::InvalidVerdict(
-                    "reason cannot be empty".to_string(),
-                ));
-            }
-            if reason.len() > VERDICT_REASON_LIMIT {
-                return Err(StoreError::InvalidVerdict(format!(
-                    "reason exceeds {VERDICT_REASON_LIMIT} bytes"
-                )));
-            }
+            prepared.push(prepare_verdict(&tx, input, &mut pending_pairs)?);
+        }
 
-            let replacement = match input
-                .replacement_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-            {
-                Some(url) => {
-                    Some(canonicalize(url).map_err(|e| StoreError::InvalidVerdict(e.to_string()))?)
-                }
-                None => None,
-            };
-            if input.proposed_action == VerdictAction::Replace && replacement.is_none() {
-                return Err(StoreError::InvalidVerdict(
-                    "replace requires a replacement URL".to_string(),
-                ));
-            }
-
-            let old_url_key: Option<String> = tx
-                .query_row(
-                    "SELECT url_key FROM items WHERE id = ?1",
-                    [input.item_id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or_else(|| StoreError::InvalidVerdict("item does not exist".to_string()))?;
-
-            if let Some(replacement) = &replacement {
-                if old_url_key.as_deref() == Some(replacement.key.as_str()) {
-                    return Err(StoreError::InvalidVerdict(
-                        "replacement URL must differ from the item URL".to_string(),
-                    ));
-                }
-                if let Some(other) = find_id_by_url_key(&tx, &replacement.key)? {
-                    if other != input.item_id {
-                        return Err(StoreError::InvalidVerdict(
-                            "replacement URL already belongs to another item".to_string(),
-                        ));
-                    }
-                }
-            }
-
+        let mut recorded = Vec::with_capacity(prepared.len());
+        for input in prepared {
             let verdict = Verdict {
                 id: VerdictId::new(),
                 run_id: run.id,
                 item_id: input.item_id,
                 grade: input.grade,
-                reason: reason.to_string(),
-                replacement_url: replacement.map(|url| url.url),
+                reason: input.reason,
+                replacement_url: input.replacement_url,
                 proposed_action: input.proposed_action,
                 status: VerdictStatus::Pending,
                 created_at: now,
@@ -307,7 +385,7 @@ impl Store {
                 if get_item_on(&tx, verdict.item_id)?.is_none() {
                     return Err(StoreError::NotFound);
                 }
-                delete_item_on(&tx, verdict.item_id)?;
+                delete_item_keeping_verdict_on(&tx, verdict.item_id, Some(id))?;
                 None
             }
             VerdictAction::Replace => Some(replace_item_on(&tx, &verdict, now)?),

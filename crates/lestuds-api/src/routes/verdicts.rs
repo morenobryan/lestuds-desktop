@@ -49,6 +49,11 @@ pub async fn submit(
     ApiJson(request): ApiJson<SubmitAuditRequest>,
 ) -> Result<(StatusCode, Json<VerdictBatchResponse>), ApiError> {
     let run_id = crate::routes::parse_run_id(&request.run_id)?;
+    let run = state
+        .store
+        .get_run(run_id)
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("not_found", "run not found"))?;
     let verdicts = request
         .verdicts
         .into_iter()
@@ -58,6 +63,9 @@ pub async fn submit(
         .store
         .insert_verdicts(run_id, &verdicts, SystemClock.now())
         .map_err(ApiError::from_store)?;
+    let _ = state
+        .events
+        .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(run.section_id));
     Ok((
         StatusCode::CREATED,
         Json(VerdictBatchResponse {

@@ -1811,8 +1811,12 @@ impl Controller {
     }
 
     /// Select a verdict by id, if it is visible.
+    ///
+    /// Selecting the row that is already selected is a no-op, so a row action
+    /// that selects before deciding (the native Accept/Confirm button) cannot
+    /// disarm the delete confirmation its earlier click armed.
     pub fn select_verdict(&mut self, id: lestuds_store::VerdictId) {
-        if self.review_verdict_ids().contains(&id) {
+        if self.review_verdict_ids().contains(&id) && self.review.selected_verdict != Some(id) {
             self.review.selected_verdict = Some(id);
             self.clear_delete_confirmation();
         }
@@ -2178,16 +2182,24 @@ impl Controller {
         }
     }
 
-    /// Mark a still-running notice as failed once the poll deadline expires.
-    pub fn expire_run_notice(&mut self) {
+    /// Mark a still-running notice as failed once its poll deadline expires.
+    ///
+    /// Only the run whose id is still displayed is affected, so a timer that
+    /// fired for an older run cannot fail a newer one's notice.
+    pub fn expire_run_notice(&mut self, run_id: RunId) {
         let Some(RunNotice::Running {
             kind,
             section,
-            run_id,
-        }) = self.review.run.take()
+            run_id: notice_id,
+        }) = self.review.run.as_ref()
         else {
             return;
         };
+        if *notice_id != run_id {
+            return;
+        }
+        let kind = *kind;
+        let section = section.clone();
         self.active_run = None;
         self.review.run = Some(RunNotice::Failed {
             kind,
@@ -2197,7 +2209,28 @@ impl Controller {
         });
     }
 
+    /// Clear a running notice when a poll cannot read its run.
+    ///
+    /// A missing row, a read failure, or a run replaced by a newer trigger must
+    /// not leave a stale "running" banner forever.
+    pub fn abandon_run_notice(&mut self, run_id: RunId) {
+        let Some(RunNotice::Running {
+            run_id: notice_id, ..
+        }) = self.review.run.as_ref()
+        else {
+            return;
+        };
+        if *notice_id != run_id {
+            return;
+        }
+        self.active_run = None;
+        self.review.run = None;
+    }
+
     /// Poll the active run once and update the notice.
+    ///
+    /// A poll that cannot read the run clears the running notice instead of
+    /// leaving it stuck.
     ///
     /// # Errors
     ///
@@ -2206,10 +2239,21 @@ impl Controller {
         let Some(id) = self.active_run else {
             return Ok(());
         };
-        if let Some(run) = self.service.run(id)? {
-            self.apply_run_update(&run);
+        match self.service.run(id) {
+            Ok(Some(run)) => {
+                self.apply_run_update(&run);
+                Ok(())
+            }
+            Ok(None) => {
+                self.abandon_run_notice(id);
+                Ok(())
+            }
+            Err(error) => {
+                self.abandon_run_notice(id);
+                self.report_error(&error);
+                Err(error)
+            }
         }
-        Ok(())
     }
 
     /// Start a refresh run for the selected/first section.
@@ -2288,7 +2332,7 @@ impl Controller {
     fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId) {
         self.review.confirm_delete = true;
         self.review.confirm_delete_for = Some(id);
-        self.review.notice = Some("Press d again to confirm delete.".to_owned());
+        self.review.notice = Some("Press d or click Confirm delete again to confirm.".to_owned());
     }
 
     const fn clear_delete_confirmation(&mut self) {

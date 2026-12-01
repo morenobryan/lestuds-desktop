@@ -15,7 +15,7 @@ use lestuds_store::{
     ItemFilter, NewSuggestion, NewVerdict, ReviewFilter, RunKind, RunStatus, Store, StoreError,
     SuggestionStatus, VerdictAction, VerdictGrade, VerdictStatus, LOG_EXCERPT_LIMIT,
     SUGGESTIONS_PER_SECTION, SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT,
-    SUGGESTION_TITLE_LIMIT, VERDICT_REASON_LIMIT,
+    SUGGESTION_TITLE_LIMIT, VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
 use rusqlite::Connection;
 use time::OffsetDateTime;
@@ -1199,6 +1199,61 @@ fn accepting_a_suggestion_rechecks_duplicates_created_after_the_proposal() {
 }
 
 #[test]
+fn accepting_a_suggestion_whose_duplicate_is_archived_keeps_it_pending() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let inserted = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://a.test/archived-arrival",
+                "Archived arrival",
+            )],
+            ts(101),
+        )
+        .expect("suggestion");
+
+    // The same article is captured and archived after the proposal. Linking
+    // the proposal to it would silently accept nothing, because the item is no
+    // longer in the queue.
+    let mut existing = queued_item(
+        &store,
+        section,
+        "https://a.test/archived-arrival",
+        "Archived arrival",
+    );
+    existing.state = ItemState::Archived;
+    store.update_item(&existing).expect("archive item");
+
+    assert!(matches!(
+        store
+            .accept_suggestion(inserted[0].id, ts(200))
+            .expect_err("an archived duplicate cannot satisfy the proposal"),
+        StoreError::InvalidSuggestion(_)
+    ));
+    assert_eq!(
+        store
+            .get_suggestion(inserted[0].id)
+            .expect("get suggestion")
+            .expect("suggestion")
+            .status,
+        SuggestionStatus::Pending,
+        "the failed decision leaves the proposal pending"
+    );
+    assert_eq!(
+        store
+            .list_items(&ItemFilter::default())
+            .expect("items")
+            .items
+            .len(),
+        1,
+        "no second item was created"
+    );
+}
+
+#[test]
 fn rejecting_only_pending_suggestions_is_allowed() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");
@@ -1406,11 +1461,21 @@ fn a_batch_with_one_invalid_verdict_writes_nothing() {
 fn audit_batches_are_capped_at_fifty_per_run() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");
-    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let items: Vec<Item> = (0..51)
+        .map(|index| {
+            queued_item(
+                &store,
+                section,
+                &format!("https://a.test/item-{index}"),
+                &format!("Item {index}"),
+            )
+        })
+        .collect();
     let run = audit_run(&store, section, ts(100));
 
-    let too_many: Vec<NewVerdict> = (0..51)
-        .map(|_| verdict(item.id, VerdictAction::None, None))
+    let too_many: Vec<NewVerdict> = items
+        .iter()
+        .map(|item| verdict(item.id, VerdictAction::None, None))
         .collect();
     assert!(matches!(
         store
@@ -1426,8 +1491,10 @@ fn audit_batches_are_capped_at_fifty_per_run() {
         0
     );
 
-    let full: Vec<NewVerdict> = (0..50)
-        .map(|_| verdict(item.id, VerdictAction::None, None))
+    let full: Vec<NewVerdict> = items
+        .iter()
+        .take(50)
+        .map(|item| verdict(item.id, VerdictAction::None, None))
         .collect();
     assert_eq!(
         store
@@ -1436,6 +1503,117 @@ fn audit_batches_are_capped_at_fifty_per_run() {
             .len(),
         50
     );
+}
+
+#[test]
+fn pending_verdicts_are_capped_at_fifty_per_section() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let items: Vec<Item> = (0..50)
+        .map(|index| {
+            queued_item(
+                &store,
+                section,
+                &format!("https://a.test/pending-{index}"),
+                &format!("Pending {index}"),
+            )
+        })
+        .collect();
+    let first = audit_run(&store, section, ts(100));
+    let batch: Vec<NewVerdict> = items
+        .iter()
+        .map(|item| verdict(item.id, VerdictAction::None, None))
+        .collect();
+    assert_eq!(
+        store
+            .insert_verdicts(first.id, &batch, ts(101))
+            .expect("exactly fifty pending")
+            .len(),
+        50
+    );
+
+    let extra = queued_item(&store, section, "https://a.test/extra", "Extra");
+    let second = audit_run(&store, section, ts(200));
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                second.id,
+                &[verdict(extra.id, VerdictAction::None, None)],
+                ts(201)
+            )
+            .expect_err("the section is full"),
+        StoreError::AuditCap(cap) if cap == VERDICTS_PER_SECTION
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(Some(VerdictStatus::Pending), Some(section))
+            .expect("pending verdicts")
+            .len(),
+        50,
+        "a rejected batch writes nothing"
+    );
+}
+
+#[test]
+fn duplicate_pending_verdicts_are_rejected_before_writing() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let item = queued_item(&store, section, "https://a.test/item", "Item");
+    let first = audit_run(&store, section, ts(100));
+    store
+        .insert_verdicts(
+            first.id,
+            &[verdict(item.id, VerdictAction::Archive, None)],
+            ts(101),
+        )
+        .expect("first archive verdict");
+
+    // The same item/action pair cannot be pending twice in the section, even
+    // from another run.
+    let second = audit_run(&store, section, ts(200));
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                second.id,
+                &[verdict(item.id, VerdictAction::Archive, None)],
+                ts(201)
+            )
+            .expect_err("duplicate pending verdict"),
+        StoreError::InvalidVerdict(_)
+    ));
+
+    // A batch that repeats a pair internally is rejected whole.
+    let third = audit_run(&store, section, ts(300));
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                third.id,
+                &[
+                    verdict(item.id, VerdictAction::Delete, None),
+                    verdict(item.id, VerdictAction::Delete, None),
+                ],
+                ts(301)
+            )
+            .expect_err("duplicate within the batch"),
+        StoreError::InvalidVerdict(_)
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(section))
+            .expect("verdicts")
+            .len(),
+        1,
+        "neither duplicate run wrote a row"
+    );
+
+    // A different action for the same item remains a distinct finding.
+    store
+        .insert_verdicts(
+            third.id,
+            &[verdict(item.id, VerdictAction::Delete, None)],
+            ts(302),
+        )
+        .expect("a different action is not a duplicate");
 }
 
 #[test]
@@ -1699,6 +1877,73 @@ fn review_queue_returns_pending_rows_in_fifo_order() {
     let all = store.review_queue(ReviewFilter::All).expect("all queue");
     assert_eq!(all.suggestions.len(), 2);
     assert_eq!(all.verdicts.len(), 2);
+}
+
+#[test]
+fn deleting_an_item_dismisses_sibling_pending_verdicts() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+
+    // A delete outside the verdict flow dismisses every pending finding about
+    // the item, not only the row that triggered it.
+    let orphaned = queued_item(&store, section, "https://a.test/orphan", "Orphan");
+    let audit = audit_run(&store, section, ts(100));
+    let pending = store
+        .insert_verdicts(
+            audit.id,
+            &[
+                verdict(orphaned.id, VerdictAction::Archive, None),
+                verdict(orphaned.id, VerdictAction::Delete, None),
+            ],
+            ts(101),
+        )
+        .expect("pending verdicts");
+    store.delete_item(orphaned.id).expect("delete item");
+    for row in &pending {
+        assert_eq!(
+            store
+                .get_verdict(row.id)
+                .expect("get verdict")
+                .expect("verdict")
+                .status,
+            VerdictStatus::Dismissed,
+            "sibling pending verdict is dismissed with the item"
+        );
+    }
+
+    // An accepted delete verdict leaves itself accepted and dismisses the
+    // still-pending siblings in the same transaction.
+    let deleted = queued_item(&store, section, "https://a.test/deleted", "Deleted");
+    let delete_run = audit_run(&store, section, ts(200));
+    let verdicts = store
+        .insert_verdicts(
+            delete_run.id,
+            &[
+                verdict(deleted.id, VerdictAction::Archive, None),
+                verdict(deleted.id, VerdictAction::Delete, None),
+            ],
+            ts(201),
+        )
+        .expect("delete verdicts");
+    store
+        .accept_verdict(verdicts[1].id, true, ts(300))
+        .expect("delete");
+    assert_eq!(
+        store
+            .get_verdict(verdicts[1].id)
+            .expect("get delete")
+            .expect("delete")
+            .status,
+        VerdictStatus::Accepted
+    );
+    assert_eq!(
+        store
+            .get_verdict(verdicts[0].id)
+            .expect("get sibling")
+            .expect("sibling")
+            .status,
+        VerdictStatus::Dismissed
+    );
 }
 
 #[test]
