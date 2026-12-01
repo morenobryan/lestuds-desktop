@@ -1129,7 +1129,23 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &mut Context<Self>) {
+    pub(crate) fn triage_batch_async(
+        &mut self,
+        section: SectionId,
+        from_pointer: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if from_pointer && self.controller.palette_triage_submitting() {
+            cx.notify();
+            return;
+        }
+        if self.controller.palette_triage_active()
+            && !self.controller.palette_triage_submitting()
+            && !self.controller.begin_palette_triage_submit(section)
+        {
+            cx.notify();
+            return;
+        }
         if !self.controller.require_inbox_batch() {
             self.controller.fail_palette_triage(None, &[]);
             cx.notify();
@@ -1833,7 +1849,7 @@ impl Shell {
             KeyAction::ReviewConfirmDelete => self.review_confirm_delete_async(cx),
             KeyAction::MoveSelected(direction) => self.move_selected_async(direction, cx),
             KeyAction::ToggleFocus => self.toggle_focus_async(cx),
-            KeyAction::TriageBatch(section) => self.triage_batch_async(section, cx),
+            KeyAction::TriageBatch(section) => self.triage_batch_async(section, false, cx),
             KeyAction::SearchPalette => self.schedule_search(cx),
             KeyAction::SearchActivate => self.search_activate_async(cx),
             KeyAction::SearchComplete => self.search_complete_async(cx),

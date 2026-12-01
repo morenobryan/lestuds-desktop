@@ -1752,7 +1752,8 @@ impl Controller {
         {
             self.close_lane_picker();
         }
-        if selection_at_commit == requested_selection
+        if owned.is_none()
+            && selection_at_commit == requested_selection
             && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
         {
             self.select_inbox_successor(old_index);
@@ -2551,6 +2552,48 @@ impl Controller {
         !self.palette_triage_submitting()
     }
 
+    /// Whether a palette triage is pending or still owns a guard.
+    #[must_use]
+    pub const fn palette_triage_active(&self) -> bool {
+        self.palette_triage.is_some() || self.palette_triage_guard.is_some()
+    }
+
+    /// Mark the pending palette triage submitting and return whether to start.
+    ///
+    /// The keyboard Enter path and the pointer lane-click path both call this
+    /// before beginning a write. A missing pending triage means an ordinary
+    /// inbox batch (the caller proceeds normally); already submitting means the
+    /// pointer click is inert.
+    pub fn begin_palette_triage_submit(&mut self, section: SectionId) -> bool {
+        let Some(pending) = self.palette_triage.as_ref() else {
+            return false;
+        };
+        if pending.submitting {
+            return false;
+        }
+        if !self
+            .sections
+            .iter()
+            .any(|candidate| candidate.id == section)
+        {
+            self.palette.notice = Some("That lane no longer exists.".to_owned());
+            return false;
+        }
+        let id = pending.id;
+        if self.palette_triage_guard.is_none() {
+            if !self.begin_item_action(id) {
+                self.palette.notice = Some("That item is already being changed.".to_owned());
+                return false;
+            }
+            self.palette_triage_guard = Some(id);
+        }
+        self.lane_picker = Some(section);
+        if let Some(pending) = self.palette_triage.as_mut() {
+            pending.submitting = true;
+        }
+        true
+    }
+
     /// Record the action ticket of the palette triage write that is in flight.
     pub fn note_palette_triage_ticket(&mut self, ticket: ActionTicket) {
         if self
@@ -2941,18 +2984,8 @@ impl Controller {
                     let Some(target) = target else {
                         return KeyAction::None;
                     };
-                    if self.palette_triage_guard.is_none() {
-                        let Some(id) = self.palette_triage.as_ref().map(|pending| pending.id)
-                        else {
-                            return KeyAction::None;
-                        };
-                        if !self.begin_item_action(id) {
-                            return KeyAction::None;
-                        }
-                        self.palette_triage_guard = Some(id);
-                    }
-                    if let Some(pending) = self.palette_triage.as_mut() {
-                        pending.submitting = true;
+                    if !self.begin_palette_triage_submit(target) {
+                        return KeyAction::None;
                     }
                     return KeyAction::TriageBatch(target);
                 }

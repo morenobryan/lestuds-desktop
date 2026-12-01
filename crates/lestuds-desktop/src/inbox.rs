@@ -190,7 +190,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         if !this.controller.palette_triage_pointer_allowed() {
                             return;
                         }
-                        this.triage_batch_async(lane_id, cx);
+                        this.triage_batch_async(lane_id, true, cx);
                     })),
             );
         }

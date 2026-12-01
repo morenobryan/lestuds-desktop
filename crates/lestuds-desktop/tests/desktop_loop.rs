@@ -3828,6 +3828,62 @@ fn a_second_palette_triage_cannot_orphan_the_first_guard() {
     assert!(!controller.item_action_in_flight(first.id));
 }
 
+#[test]
+fn a_pointer_submitted_palette_triage_restores_on_success() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    let third = inbox_item("Third Inbox", "https://example.test/third", now);
+    for item in [&first, &second, &third] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(first.id);
+    controller.toggle_batch(second.id);
+    controller.select_inbox(first.id);
+
+    controller.open_search();
+    assert!(controller.set_search_query("third"));
+    controller.search(now).unwrap();
+    controller.search_select(third.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(!controller.palette_triage_submitting());
+
+    // The picker lane click path marks submitting before the write starts.
+    assert!(controller.begin_palette_triage_submit(section.id));
+    assert!(controller.palette_triage_submitting());
+    assert!(!controller.begin_palette_triage_submit(section.id));
+
+    assert_eq!(controller.triage_batch(section.id, now).unwrap(), 1);
+    assert!(!controller.lane_picker_open());
+    assert!(!controller.palette_triage_submitting());
+    assert!(!controller.item_action_in_flight(third.id));
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert!(controller.inbox_batch_contains(first.id));
+    assert!(controller.inbox_batch_contains(second.id));
+    assert_eq!(controller.selected_inbox_id(), Some(first.id));
+    assert_eq!(
+        store.get_item(third.id).unwrap().expect("filed").state,
+        ItemState::Queued
+    );
+
+    // The first item can now start its own triage.
+    controller.open_search();
+    assert!(controller.set_search_query("first"));
+    controller.search(now).unwrap();
+    controller.search_select(first.id);
+    assert!(controller.search_triage_selected());
+    controller.close_lane_picker();
+}
+
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
     let (config, token) = init(home).unwrap();
     let config = Arc::new(RwLock::new(config));
