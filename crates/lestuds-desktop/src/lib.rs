@@ -2,6 +2,7 @@
 
 pub mod background;
 pub mod backup;
+pub mod calendar;
 pub mod controller;
 pub mod pairing_ui;
 pub mod reader_document;

@@ -309,6 +309,12 @@ pub struct Config {
     /// Offline reader column width.
     #[serde(default)]
     pub reader_line_width: ReaderLineWidth,
+    /// Let the desktop app read calendar free/busy to suggest the moment.
+    ///
+    /// Off by default; only the desktop app reads it, and only start/end times
+    /// ever leave the calendar helper.
+    #[serde(default)]
+    pub calendar_awareness: bool,
 }
 
 impl Default for Config {
@@ -322,6 +328,7 @@ impl Default for Config {
             allow_review_actions: false,
             reader_font_size: ReaderFontSize::Medium,
             reader_line_width: ReaderLineWidth::Medium,
+            calendar_awareness: false,
         }
     }
 }

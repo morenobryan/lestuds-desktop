@@ -302,6 +302,7 @@ fn sample_state(port: u16) -> SettingsState {
         section_commands: std::collections::BTreeMap::new(),
         reader_font_size: ReaderFontSize::Medium,
         reader_line_width: ReaderLineWidth::Medium,
+        calendar_awareness: false,
     }
 }
 
@@ -1252,4 +1253,38 @@ fn a_reader_typography_save_never_rebuilds_the_command_editor() {
     assert!(SettingsAction::Refresh.rebuilds_command_editor());
     assert!(!SettingsAction::ReaderTypography.rebuilds_command_editor());
     assert!(!SettingsAction::AutoFile.rebuilds_command_editor());
+}
+
+#[test]
+fn calendar_awareness_persists_under_the_shared_lock_and_reload() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (settings, config, _token) = service(home.path());
+
+    assert!(!block_on(settings.snapshot()).calendar_awareness);
+
+    let state = block_on(settings.set_calendar_awareness(true)).expect("opt in");
+    assert!(state.calendar_awareness);
+    assert!(config.try_read().expect("live config").calendar_awareness);
+    assert!(
+        Config::load(home.path())
+            .expect("reload")
+            .calendar_awareness
+    );
+
+    let (restarted, _, _) = service(home.path());
+    assert!(block_on(restarted.snapshot()).calendar_awareness);
+
+    let state = block_on(settings.set_calendar_awareness(false)).expect("opt out");
+    assert!(!state.calendar_awareness);
+    assert!(
+        !Config::load(home.path())
+            .expect("reload")
+            .calendar_awareness
+    );
+}
+
+#[test]
+fn a_calendar_save_never_rebuilds_the_command_editor() {
+    use lestuds_desktop::SettingsAction;
+    assert!(!SettingsAction::Calendar.rebuilds_command_editor());
 }
