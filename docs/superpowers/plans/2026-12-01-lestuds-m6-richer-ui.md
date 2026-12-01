@@ -77,7 +77,7 @@ MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, &dyn 
 **Files:** Modify config (`reader_font_size`, `reader_line_width`), settings/controller/reader; create `detail_view.rs`; tests.
 
 - [ ] Write failing tests: font/width persist under the config lock and apply immediately; defaults; reader switch keeps them. Detail: video/paper open external, mark watched/read, position hint; book page/total updates progress; project notes save via metadata; Done works; non-article bench opens detail, article opens reader; state rules preserved.
-- [ ] Implement config fields + Settings controls + reader application; detail state/view and medium routing; store `set_pages`/metadata.
+- [ ] Implement config fields + Settings controls + reader application; detail state/view and medium routing; store `set_pages`/metadata. Add the focus star per section in Settings here (S1 deferred from Task 2; the store/controller focus actions already exist).
 - [ ] Run tests, screenshots (reader settings, book detail); commit `feat(desktop): add reader typography and media detail screens`.
 
 ### Task 5: Acceptance, screenshots and gate

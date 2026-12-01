@@ -14,7 +14,8 @@ use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
 use lestuds_core::{Bench, Item, ItemId, ItemState, Moment, Place, Section, SectionId};
 use lestuds_extract::WorkerReport;
 use lestuds_store::{
-    InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, VerdictAction,
+    InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
+    VerdictAction,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -334,6 +335,35 @@ impl ReaderState {
     }
 }
 
+/// A focus value requested by a toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusChange {
+    /// Focus this section.
+    Set(SectionId),
+    /// Clear the focus.
+    Clear,
+}
+
+impl FocusChange {
+    /// Convert from the store's optional focus value.
+    #[must_use]
+    pub const fn from_value(value: Option<SectionId>) -> Self {
+        match value {
+            Some(id) => Self::Set(id),
+            None => Self::Clear,
+        }
+    }
+
+    /// Convert to the store's optional focus value.
+    #[must_use]
+    pub const fn value(self) -> Option<SectionId> {
+        match self {
+            Self::Set(id) => Some(id),
+            Self::Clear => None,
+        }
+    }
+}
+
 /// Session state over the desktop service.
 ///
 /// Actions are synchronous so tests can drive them directly. The native views
@@ -355,7 +385,10 @@ pub struct Controller {
     bench_selection: Option<ItemId>,
     inbox_selection: Option<ItemId>,
     inbox_batch: HashSet<ItemId>,
-    lane_picker: Option<usize>,
+    lane_picker: Option<SectionId>,
+    focus_committed: Option<SectionId>,
+    focus_pending: Option<FocusChange>,
+    focus_queued: Option<FocusChange>,
     view: View,
     reader: Option<ReaderState>,
     url_input: String,
@@ -407,6 +440,9 @@ impl Controller {
             inbox_selection: None,
             inbox_batch: HashSet::new(),
             lane_picker: None,
+            focus_committed: None,
+            focus_pending: None,
+            focus_queued: None,
             view: View::Bench,
             reader: None,
             url_input: String::new(),
@@ -471,7 +507,6 @@ impl Controller {
 
     /// Adopt the settings service so triage can remember the last-used lane.
     pub fn set_settings(&mut self, settings: Option<SettingsService>) {
-        self.service.set_settings(settings.clone());
         self.settings = settings;
     }
 
@@ -716,6 +751,7 @@ impl Controller {
         self.ensure_selections();
         self.prune_inbox_batch();
         self.clamp_lane_picker();
+        self.sync_focus_committed();
         self.ensure_review_filter();
         self.ensure_review_selections();
         self.clear_stale_delete_confirmation();
@@ -1070,12 +1106,66 @@ impl Controller {
         self.sections.iter().find(|section| section.is_focus)
     }
 
+    /// The bench header label for the committed focus.
+    #[must_use]
+    pub fn focus_label(&self) -> String {
+        self.focus_section().map_or_else(
+            || "No focus".to_owned(),
+            |section| format!("Focus: {}", section.name),
+        )
+    }
+
     /// The lane of the selected bench row, the target of the focus action.
     #[must_use]
     pub fn focus_target(&self) -> Option<SectionId> {
         self.bench_selection
             .and_then(|id| self.bench.row(id))
             .and_then(|row| row.section_id)
+    }
+
+    /// Require a selected lane item for focus, or record a hint.
+    pub fn require_focus_target(&mut self) -> Option<SectionId> {
+        let target = self.focus_target();
+        if target.is_none() {
+            self.notice = Some("Select a lane item to focus its lane.".to_owned());
+        }
+        target
+    }
+
+    /// Ask for a focus toggle on `target`.
+    ///
+    /// The decision uses the committed focus plus any request already in
+    /// flight, so a fast double toggle computes `set` then `clear` instead of
+    /// computing `set` twice from a stale snapshot. Returns the value to write
+    /// now, or `None` when a request was queued behind the in-flight one.
+    pub fn focus_toggle_request(&mut self, target: SectionId) -> Option<FocusChange> {
+        let current = self
+            .focus_queued
+            .or(self.focus_pending)
+            .map_or(self.focus_committed, FocusChange::value);
+        let next = FocusChange::from_value(focus_toggle_target(current, target));
+        if self.focus_pending.is_some() {
+            self.focus_queued = Some(next);
+            return None;
+        }
+        self.focus_pending = Some(next);
+        Some(next)
+    }
+
+    /// The focus request waiting behind the in-flight one, for tests.
+    #[must_use]
+    pub const fn queued_focus(&self) -> Option<FocusChange> {
+        self.focus_queued
+    }
+
+    /// Promote the queued focus write, if the in-flight one has committed.
+    pub fn take_queued_focus(&mut self) -> Option<FocusChange> {
+        if self.focus_pending.is_some() {
+            return None;
+        }
+        let next = self.focus_queued.take()?;
+        self.focus_pending = Some(next);
+        Some(next)
     }
 
     /// Set the focus to `section`, or clear it with `None`, then refresh.
@@ -1089,17 +1179,7 @@ impl Controller {
         section: Option<SectionId>,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
-        let ticket = self.begin_action();
-        match background::set_focus(&self.service, section, &self.moment, now) {
-            Ok(refresh) => {
-                self.apply_focus_commit(ticket, refresh);
-                Ok(())
-            }
-            Err(error) => {
-                self.report_error(&error);
-                Err(error)
-            }
-        }
+        self.dispatch_focus(section, now)
     }
 
     /// Focus the selected bench row's lane, or clear the focus when it is set.
@@ -1108,32 +1188,95 @@ impl Controller {
     ///
     /// Returns a focus or refresh error.
     pub fn toggle_focus(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
-        let Some(target) = self.focus_target() else {
-            self.notice = Some("Select a lane item to focus its lane.".to_owned());
+        let Some(target) = self.require_focus_target() else {
             return Ok(());
         };
-        let current = self.focus_section().map(|section| section.id);
-        let next = if current == Some(target) {
-            None
-        } else {
-            Some(target)
+        let Some(mut next) = self.focus_toggle_request(target) else {
+            return Ok(());
         };
-        self.set_focus(next, now)
+        loop {
+            self.dispatch_focus(next.value(), now)?;
+            let Some(queued) = self.take_queued_focus() else {
+                break;
+            };
+            next = queued;
+        }
+        Ok(())
+    }
+
+    fn dispatch_focus(
+        &mut self,
+        next: Option<SectionId>,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        let ticket = self.begin_action();
+        match background::set_focus(&self.service, next, &self.moment, now) {
+            Ok(refresh) => {
+                self.apply_focus_commit(ticket, refresh, next);
+                Ok(())
+            }
+            Err(error) => {
+                if self.focus_pending == Some(FocusChange::from_value(next)) {
+                    self.focus_pending = None;
+                }
+                self.report_error(&error);
+                Err(error)
+            }
+        }
     }
 
     /// Apply a focus change performed by a background task.
-    pub fn apply_focus(&mut self, refresh: Refresh) {
+    pub fn apply_focus(&mut self, requested: Option<SectionId>, refresh: Refresh) -> bool {
         let ticket = self.begin_action();
-        self.apply_focus_commit(ticket, refresh);
+        self.apply_focus_commit(ticket, refresh, requested)
     }
 
     /// Apply a focus change only if its ticket and moment/filter are current.
-    pub fn apply_focus_commit(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
+    pub fn apply_focus_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        requested: Option<SectionId>,
+    ) -> bool {
         if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
+        if self.focus_pending == Some(FocusChange::from_value(requested)) {
+            self.focus_pending = None;
+        }
         self.error = None;
         true
+    }
+
+    /// Report a failed focus write, releasing its pending slot.
+    pub fn report_focus_error(
+        &mut self,
+        ticket: ActionTicket,
+        error: &DesktopError,
+        requested: Option<SectionId>,
+    ) -> bool {
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        if self.focus_pending == Some(FocusChange::from_value(requested)) {
+            self.focus_pending = None;
+        }
+        self.report_error(error);
+        true
+    }
+
+    /// Whether a bench row can be reordered (only queued rows are movable).
+    #[must_use]
+    pub fn can_reorder(&self, id: ItemId) -> bool {
+        self.bench
+            .row(id)
+            .is_some_and(|row| row.state == ItemState::Queued)
+    }
+
+    /// Whether the selected bench row can be reordered.
+    #[must_use]
+    pub fn can_reorder_selected(&self) -> bool {
+        self.bench_selection.is_some_and(|id| self.can_reorder(id))
     }
 
     /// Move the selected queued item one row within its estimate group.
@@ -1141,7 +1284,8 @@ impl Controller {
     /// # Errors
     ///
     /// Returns [`DesktopError::NoSelection`] without a bench row, or a reorder
-    /// or refresh error.
+    /// or refresh error. A reading row is gated before the write; a store
+    /// rejection is a notice, not an error banner.
     pub fn move_selected(
         &mut self,
         direction: MoveDirection,
@@ -1153,37 +1297,60 @@ impl Controller {
         let ticket = self.begin_action();
         match background::move_item(&self.service, id, direction, &self.moment, now) {
             Ok((outcome, refresh)) => {
-                self.apply_move_commit(ticket, refresh, id, outcome);
+                self.apply_move_commit(ticket, refresh, id, outcome, Some(id));
                 Ok(outcome)
             }
             Err(error) => {
-                self.report_error(&error);
+                self.report_move_error(ticket, &error);
                 Err(error)
             }
         }
     }
 
+    /// Record a reorder failure, turning a pinned reading row into a notice.
+    pub fn report_move_error(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        if matches!(error, DesktopError::Store(StoreError::ReorderNotAllowed(_))) {
+            self.notice = Some("Reading items are pinned.".to_owned());
+            self.error = None;
+        } else {
+            self.report_error(error);
+        }
+        true
+    }
+
     /// Apply a reorder performed by a background task.
-    pub fn apply_move(&mut self, id: ItemId, outcome: MoveOutcome, refresh: Refresh) {
+    pub fn apply_move(
+        &mut self,
+        id: ItemId,
+        outcome: MoveOutcome,
+        requested: Option<ItemId>,
+        refresh: Refresh,
+    ) -> bool {
         let ticket = self.begin_action();
-        self.apply_move_commit(ticket, refresh, id, outcome);
+        self.apply_move_commit(ticket, refresh, id, outcome, requested)
     }
 
     /// Apply a reorder only if its ticket and moment/filter are current.
     ///
-    /// The selection is restored by id, so the moved row stays selected. A lane
-    /// edge or estimate-group boundary is a notice, never an error banner.
+    /// The selection captured at request time is restored only if it is still
+    /// the current selection, so a newer user choice always wins. A lane edge
+    /// or estimate-group boundary is a notice, never an error banner.
     pub fn apply_move_commit(
         &mut self,
         ticket: ActionTicket,
         refresh: Refresh,
         id: ItemId,
         outcome: MoveOutcome,
+        requested: Option<ItemId>,
     ) -> bool {
+        let selection_at_commit = self.bench_selection;
         if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
-        if self.bench_index(id).is_some() {
+        if selection_at_commit == requested && self.bench_index(id).is_some() {
             self.bench_selection = Some(id);
         }
         self.notice = match outcome {
@@ -1220,6 +1387,15 @@ impl Controller {
             .collect()
     }
 
+    /// Require at least one batch row, or record the shared hint.
+    pub fn require_inbox_batch(&mut self) -> bool {
+        if self.inbox_batch_count() > 0 {
+            return true;
+        }
+        self.notice = Some("Select inbox items with Space first.".to_owned());
+        false
+    }
+
     /// Toggle one inbox row's batch membership.
     pub fn toggle_batch(&mut self, id: ItemId) {
         if !self.inbox.iter().any(|item| item.id == id) {
@@ -1252,25 +1428,33 @@ impl Controller {
     /// The highlighted picker lane, if the picker is open.
     #[must_use]
     pub fn lane_picker_section(&self) -> Option<&Section> {
-        let index = self.lane_picker?;
-        self.sections.get(index)
+        let id = self.lane_picker?;
+        self.sections.iter().find(|section| section.id == id)
     }
 
     /// The highlighted picker index, for view highlighting.
     #[must_use]
-    pub const fn lane_picker_index(&self) -> Option<usize> {
-        self.lane_picker
+    pub fn lane_picker_index(&self) -> Option<usize> {
+        let id = self.lane_picker?;
+        self.sections.iter().position(|section| section.id == id)
     }
 
     /// Open the lane picker on the first existing lane.
-    pub fn open_lane_picker(&mut self) {
-        if self.sections.is_empty() {
+    ///
+    /// Returns `false` without opening when the batch is empty or no lane exists.
+    pub fn open_lane_picker(&mut self) -> bool {
+        if !self.require_inbox_batch() {
+            self.lane_picker = None;
+            return false;
+        }
+        let Some(first) = self.sections.first().map(|section| section.id) else {
             self.notice = Some("Create a lane before batch triage.".to_owned());
             self.lane_picker = None;
-            return;
-        }
-        self.lane_picker = Some(0);
+            return false;
+        };
+        self.lane_picker = Some(first);
         self.error = None;
+        true
     }
 
     /// Close the lane picker without triaging.
@@ -1280,33 +1464,41 @@ impl Controller {
 
     /// Highlight the next lane in the picker.
     pub fn lane_picker_next(&mut self) {
-        let len = self.sections.len();
-        if len == 0 {
-            self.lane_picker = None;
+        let Some(id) = self.lane_picker else {
             return;
-        }
-        self.lane_picker = Some(self.lane_picker.map_or(0, |index| (index + 1) % len));
+        };
+        let Some(index) = self.sections.iter().position(|section| section.id == id) else {
+            self.lane_picker = self.sections.first().map(|section| section.id);
+            return;
+        };
+        let Some(next) = self.sections.get((index + 1) % self.sections.len()) else {
+            return;
+        };
+        self.lane_picker = Some(next.id);
     }
 
     /// Highlight the previous lane in the picker.
     pub fn lane_picker_prev(&mut self) {
-        let len = self.sections.len();
-        if len == 0 {
-            self.lane_picker = None;
+        let Some(id) = self.lane_picker else {
             return;
+        };
+        let Some(index) = self.sections.iter().position(|section| section.id == id) else {
+            self.lane_picker = self.sections.first().map(|section| section.id);
+            return;
+        };
+        let previous = index
+            .checked_sub(1)
+            .unwrap_or_else(|| self.sections.len().saturating_sub(1));
+        if let Some(section) = self.sections.get(previous) {
+            self.lane_picker = Some(section.id);
         }
-        let last = len.saturating_sub(1);
-        self.lane_picker = Some(
-            self.lane_picker
-                .map_or(0, |index| index.checked_sub(1).unwrap_or(last)),
-        );
     }
 
     /// Triage the selected inbox batch into `section`.
     ///
-    /// The store commits the whole batch or nothing, and the service records the
-    /// returned lane as the last-used default under the config lock (R6). The
-    /// batch is cleared only after a successful commit.
+    /// The synchronous test path awaits nothing: it records the returned lane
+    /// with the blocking helper. The native shell uses the async
+    /// [`crate::background::triage_many`] instead.
     ///
     /// # Errors
     ///
@@ -1317,11 +1509,10 @@ impl Controller {
         section: SectionId,
         now: OffsetDateTime,
     ) -> Result<usize, DesktopError> {
-        let ids = self.inbox_batch_ids();
-        if ids.is_empty() {
-            self.notice = Some("Select inbox items with Space first.".to_owned());
+        if !self.require_inbox_batch() {
             return Ok(0);
         }
+        let ids = self.inbox_batch_ids();
         let Some(name) = self
             .sections
             .iter()
@@ -1331,10 +1522,25 @@ impl Controller {
             return Err(DesktopError::NoSection);
         };
         let ticket = self.begin_action();
-        let old_index = ids.first().and_then(|id| self.inbox_index(*id));
-        match background::triage_many(&self.service, &ids, &name, None, &self.moment, now) {
+        let requested_selection = self.inbox_selection;
+        let old_index = requested_selection.and_then(|id| self.inbox_index(id));
+        match background::triage_many_blocking(
+            &self.service,
+            &ids,
+            &name,
+            None,
+            self.settings.as_ref(),
+            &self.moment,
+            now,
+        ) {
             Ok((count, _, refresh)) => {
-                self.apply_triage_many_commit(ticket, refresh, old_index);
+                self.apply_triage_many_commit(
+                    ticket,
+                    refresh,
+                    &ids,
+                    requested_selection,
+                    old_index,
+                );
                 Ok(count)
             }
             Err(error) => {
@@ -1345,18 +1551,29 @@ impl Controller {
     }
 
     /// Apply a batch triage only if its ticket and moment/filter are current.
+    ///
+    /// Only the committed ids leave the batch, so rows selected after the
+    /// request survive. The row selection is restored as a successor only when
+    /// it is still the selection captured at request time.
     pub fn apply_triage_many_commit(
         &mut self,
         ticket: ActionTicket,
         refresh: Refresh,
+        committed: &[ItemId],
+        requested_selection: Option<ItemId>,
         old_index: Option<usize>,
     ) -> bool {
+        let selection_at_commit = self.inbox_selection;
         if !self.apply_action_refresh(ticket, refresh) {
             return false;
         }
-        self.inbox_batch.clear();
+        self.inbox_batch.retain(|id| !committed.contains(id));
         self.lane_picker = None;
-        self.select_inbox_successor(old_index);
+        if selection_at_commit == requested_selection
+            && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
+        {
+            self.select_inbox_successor(old_index);
+        }
         self.error = None;
         true
     }
@@ -1878,7 +2095,9 @@ impl Controller {
             return self.picker_key(key);
         }
         if modifiers.shift {
-            return self.shift_key(key, repeat);
+            if let Some(action) = self.shift_key(key, repeat) {
+                return action;
+            }
         }
         self.shortcut_key(key, repeat)
     }
@@ -1923,14 +2142,20 @@ impl Controller {
         }
     }
 
-    fn shift_key(&self, key: &str, repeat: bool) -> KeyAction {
-        if repeat || self.view != View::Bench {
-            return KeyAction::None;
-        }
+    fn shift_key(&self, key: &str, repeat: bool) -> Option<KeyAction> {
+        let reorderable = self.view == View::Bench && self.can_reorder_selected();
         match normalized_key(key).to_ascii_lowercase().as_str() {
-            "j" => KeyAction::MoveSelected(MoveDirection::Down),
-            "k" => KeyAction::MoveSelected(MoveDirection::Up),
-            _ => KeyAction::None,
+            "j" => Some(if repeat || !reorderable {
+                KeyAction::None
+            } else {
+                KeyAction::MoveSelected(MoveDirection::Down)
+            }),
+            "k" => Some(if repeat || !reorderable {
+                KeyAction::None
+            } else {
+                KeyAction::MoveSelected(MoveDirection::Up)
+            }),
+            _ => None,
         }
     }
 
@@ -1945,8 +2170,7 @@ impl Controller {
                 KeyAction::None
             }
             "enter" => {
-                if self.inbox_batch_count() == 0 {
-                    self.notice = Some("Select inbox items with Space first.".to_owned());
+                if !self.require_inbox_batch() {
                     self.close_lane_picker();
                     return KeyAction::None;
                 }
@@ -2892,14 +3116,21 @@ impl Controller {
     }
 
     fn clamp_lane_picker(&mut self) {
-        let Some(index) = self.lane_picker else {
+        let Some(id) = self.lane_picker else {
             return;
         };
-        if self.sections.is_empty() {
-            self.lane_picker = None;
-        } else {
-            self.lane_picker = Some(index.min(self.sections.len().saturating_sub(1)));
+        if self.sections.iter().any(|section| section.id == id) {
+            return;
         }
+        self.lane_picker = self.sections.first().map(|section| section.id);
+    }
+
+    fn sync_focus_committed(&mut self) {
+        self.focus_committed = self
+            .sections
+            .iter()
+            .find(|section| section.is_focus)
+            .map(|section| section.id);
     }
 
     fn update_extraction_flags(&mut self) {
@@ -2967,6 +3198,19 @@ impl Controller {
     #[must_use]
     pub fn bench_item_state(&self, id: ItemId) -> Option<ItemState> {
         self.bench.row(id).map(|row| row.state)
+    }
+}
+
+/// The next focus value for a toggle.
+///
+/// Shared by the synchronous controller and the native background action so
+/// both shipped and test paths make the same decision.
+#[must_use]
+pub fn focus_toggle_target(current: Option<SectionId>, target: SectionId) -> Option<SectionId> {
+    if current == Some(target) {
+        None
+    } else {
+        Some(target)
     }
 }
 

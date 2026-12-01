@@ -2,22 +2,17 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
-use std::sync::{Arc, Barrier};
+use std::sync::Barrier;
 use std::thread;
 
-use lestuds_api::ConfigLock;
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId,
     SectionKind, UuidGen,
 };
-use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{BenchSnapshot, DesktopError, DesktopService};
-use lestuds_store::config::{init, Config};
 use lestuds_store::{InsertOutcome, JobKind, MoveDirection, MoveOutcome, Store, StoreError};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
-use tokio::sync::RwLock;
 
 const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 const URL: &str = "https://example.test/article";
@@ -660,11 +655,9 @@ fn desktop_move_item_passes_every_outcome_through() {
 }
 
 #[test]
-fn desktop_triage_many_files_the_batch_and_remembers_the_lane() {
+fn desktop_triage_many_files_the_batch_in_input_order() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();
-    let (settings, config) = settings_service(home.path());
-    let desktop = desktop.with_settings(Some(settings));
     let store = Store::open(&home.path().join("lestuds.db")).unwrap();
     let first = article("https://example.test/batch-first");
     let second = article("https://example.test/batch-second");
@@ -684,9 +677,6 @@ fn desktop_triage_many_files_the_batch_and_remembers_the_lane() {
         vec![first.id, second.id]
     );
     assert!(lane.iter().all(|item| item.est_minutes == Some(9)));
-    assert_eq!(config.blocking_read().default_section_id, Some(section.id));
-    let stored = Config::load(home.path()).unwrap();
-    assert_eq!(stored.default_section_id, Some(section.id));
     assert!(store
         .list_items(&lestuds_store::ItemFilter::default())
         .unwrap()
@@ -696,18 +686,15 @@ fn desktop_triage_many_files_the_batch_and_remembers_the_lane() {
 }
 
 #[test]
-fn desktop_triage_many_records_no_lane_or_config_when_an_item_is_invalid() {
+fn desktop_triage_many_writes_no_lane_when_an_item_is_invalid() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();
-    let (settings, config) = settings_service(home.path());
-    let desktop = desktop.with_settings(Some(settings));
     let store = Store::open(&home.path().join("lestuds.db")).unwrap();
     let inbox = article("https://example.test/batch-valid");
     let queued_lane = create_section(&store, "Existing", 0);
     let queued_item = queued(&queued_lane, "already queued", Some(5), 1.0, NOW);
     store.insert_item(&inbox).unwrap();
     store.insert_item(&queued_item).unwrap();
-    let before = config.blocking_read().default_section_id;
 
     let result = desktop.triage_many(&[inbox.id, queued_item.id], "Study", None, NOW);
 
@@ -717,7 +704,6 @@ fn desktop_triage_many_records_no_lane_or_config_when_an_item_is_invalid() {
         .unwrap()
         .iter()
         .all(|section| section.name != "Study"));
-    assert_eq!(config.blocking_read().default_section_id, before);
     assert_eq!(
         store.get_item(inbox.id).unwrap().unwrap().state,
         ItemState::Inbox
@@ -726,17 +712,6 @@ fn desktop_triage_many_records_no_lane_or_config_when_an_item_is_invalid() {
         store.get_item(queued_item.id).unwrap().unwrap().state,
         ItemState::Queued
     );
-}
-
-fn settings_service(home: &Path) -> (SettingsService, Arc<RwLock<Config>>) {
-    let (config, token) = init(home).unwrap();
-    let config = Arc::new(RwLock::new(config));
-    let token = Arc::new(RwLock::new(token));
-    let lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
-    (
-        SettingsService::new(home.to_path_buf(), Arc::clone(&config), token, lock),
-        config,
-    )
 }
 
 fn article(url: &str) -> Item {

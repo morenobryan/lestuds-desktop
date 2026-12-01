@@ -17,7 +17,6 @@ use time::OffsetDateTime;
 
 use crate::reader_document::ReaderDocument;
 use crate::review::{ReviewDecision, ReviewService, ReviewSnapshot};
-use crate::settings::SettingsService;
 
 /// A failure while opening the desktop store or applying an action.
 #[derive(Debug, Error)]
@@ -135,7 +134,6 @@ pub struct DesktopService {
     home: std::path::PathBuf,
     store: Arc<Store>,
     reviews: ReviewService,
-    settings: Option<SettingsService>,
 }
 
 impl DesktopService {
@@ -152,24 +150,7 @@ impl DesktopService {
             home: home.to_path_buf(),
             reviews: ReviewService::new(Arc::clone(&store)),
             store,
-            settings: None,
         })
-    }
-
-    /// Attach the shared settings service so batch triage can record the lane.
-    ///
-    /// The native shell opens a fresh service for each background action; this
-    /// lets that short-lived service write the last-used lane under the same
-    /// [`lestuds_api::ConfigLock`] the API and settings view use.
-    #[must_use]
-    pub fn with_settings(mut self, settings: Option<SettingsService>) -> Self {
-        self.settings = settings;
-        self
-    }
-
-    /// Attach or clear the shared settings service in place.
-    pub fn set_settings(&mut self, settings: Option<SettingsService>) {
-        self.settings = settings;
     }
 
     /// Save an article, honouring the shared auto-file settings, and enqueue
@@ -563,11 +544,11 @@ impl DesktopService {
     /// File a batch of inbox items into one section in a single transaction.
     ///
     /// Every item must still be in the inbox; one invalid id rolls the whole
-    /// batch back, including a newly created lane. After a successful batch the
-    /// returned lane is recorded as the last-used default under the shared
-    /// config lock when this service has a [`SettingsService`] attached (R6).
-    /// Recording the default is best-effort: a config write failure does not
-    /// undo the triage.
+    /// batch back, including a newly created lane. This method only writes the
+    /// store: the caller records the returned lane as the last-used default
+    /// under the shared config lock (R6), using [`crate::background::triage_many`]
+    /// asynchronously or [`crate::background::triage_many_blocking`] from a
+    /// synchronous test path.
     ///
     /// # Errors
     ///
@@ -580,13 +561,9 @@ impl DesktopService {
         estimate: Option<u32>,
         now: OffsetDateTime,
     ) -> Result<(usize, Section), DesktopError> {
-        let (count, section) = self
+        Ok(self
             .store
-            .triage_many(ids, section, estimate, &UuidGen, now)?;
-        if let Some(settings) = &self.settings {
-            let _ = settings.remember_default_section_blocking(section.id);
-        }
-        Ok((count, section))
+            .triage_many(ids, section, estimate, &UuidGen, now)?)
     }
 
     /// Read every item in `state`, walking the store's keyset pages.

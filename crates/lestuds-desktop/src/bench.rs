@@ -41,6 +41,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     }
     for (id, row) in rows {
         let is_selected = Some(id) == selected;
+        let can_reorder = shell.controller.can_reorder(id);
         let progress = format!("{:.0}%", row.progress * 100.0);
         let estimate = row
             .est_minutes
@@ -77,6 +78,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             this.controller.select_bench(id);
             this.move_selected_async(MoveDirection::Down, cx);
         });
+        let mut controls = div().flex().gap_2();
+        if can_reorder {
+            controls = controls.child(up).child(down);
+        }
+        let controls = controls.child(open).child(done).child(snooze);
 
         list = list.child(
             div()
@@ -109,32 +115,17 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(div().text_lg().child(row.title))
                         .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta)),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(up)
-                        .child(down)
-                        .child(open)
-                        .child(done)
-                        .child(snooze),
-                ),
+                .child(controls),
         );
     }
 
-    let focus = shell
-        .controller
-        .focus_section()
-        .map(|section| section.name.clone());
+    let focus_label = shell.controller.focus_label();
     let focus_is_target = shell.controller.focus_target().is_some_and(|target| {
         shell
             .controller
             .focus_section()
             .is_some_and(|section| section.id == target)
     });
-    let focus_label = focus
-        .as_ref()
-        .map_or_else(|| "No focus".to_owned(), |name| format!("Focus: {name}"));
     let focus_action = action_button(
         if focus_is_target { "Unfocus" } else { "Focus" },
         "toggle-focus",

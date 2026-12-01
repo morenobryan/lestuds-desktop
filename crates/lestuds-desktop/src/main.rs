@@ -1039,16 +1039,18 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn toggle_focus_async(&mut self, cx: &Context<Self>) {
-        let current = self.controller.focus_section().map(|section| section.id);
-        let Some(target) = self.controller.focus_target() else {
+    pub(crate) fn toggle_focus_async(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.controller.require_focus_target() else {
+            cx.notify();
             return;
         };
-        let next = if current == Some(target) {
-            None
-        } else {
-            Some(target)
+        let Some(next) = self.controller.focus_toggle_request(target) else {
+            return;
         };
+        self.spawn_focus(next.value(), cx);
+    }
+
+    fn spawn_focus(&mut self, next: Option<SectionId>, cx: &Context<Self>) {
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
@@ -1062,10 +1064,17 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((refresh, generation)) => {
-                        this.controller.apply_focus_commit(generation, refresh);
+                        if this
+                            .controller
+                            .apply_focus_commit(generation, refresh, next)
+                        {
+                            if let Some(queued) = this.controller.take_queued_focus() {
+                                this.spawn_focus(queued.value(), cx);
+                            }
+                        }
                     }
                     Err(error) => {
-                        this.controller.report_error_generation(generation, &error);
+                        this.controller.report_focus_error(generation, &error, next);
                     }
                 }
                 cx.notify();
@@ -1097,11 +1106,16 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((outcome, refresh, generation, id)) => {
-                        this.controller
-                            .apply_move_commit(generation, refresh, id, outcome);
+                        this.controller.apply_move_commit(
+                            generation,
+                            refresh,
+                            id,
+                            outcome,
+                            Some(id),
+                        );
                     }
                     Err(error) => {
-                        this.controller.report_error_generation(generation, &error);
+                        this.controller.report_move_error(generation, &error);
                     }
                 }
                 cx.notify();
@@ -1111,11 +1125,12 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &Context<Self>) {
-        let ids = self.controller.inbox_batch_ids();
-        if ids.is_empty() {
+    pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &mut Context<Self>) {
+        if !self.controller.require_inbox_batch() {
+            cx.notify();
             return;
         }
+        let ids = self.controller.inbox_batch_ids();
         let Some(name) = self
             .controller
             .sections()
@@ -1125,11 +1140,13 @@ impl Shell {
         else {
             return;
         };
-        let old_index = ids.first().and_then(|id| {
+        let committed = ids.clone();
+        let requested_selection = self.controller.selected_inbox_id();
+        let old_index = requested_selection.and_then(|id| {
             self.controller
                 .inbox()
                 .iter()
-                .position(|item| item.id == *id)
+                .position(|item| item.id == id)
         });
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
@@ -1137,8 +1154,9 @@ impl Shell {
         let now = OffsetDateTime::now_utc();
         let settings = self.hosted.settings().cloned();
         let task = cx.background_executor().spawn(async move {
-            let service = DesktopService::open(&home)?.with_settings(settings);
-            background::triage_many(&service, &ids, &name, None, &moment, now)
+            let service = DesktopService::open(&home)?;
+            background::triage_many(&service, &ids, &name, None, settings.as_ref(), &moment, now)
+                .await
                 .map(|(_, _, refresh)| (refresh, generation, old_index))
         });
         cx.spawn(async move |weak, cx| {
@@ -1146,8 +1164,13 @@ impl Shell {
             weak.update(cx, |this, cx| {
                 match result {
                     Ok((refresh, generation, old_index)) => {
-                        this.controller
-                            .apply_triage_many_commit(generation, refresh, old_index);
+                        this.controller.apply_triage_many_commit(
+                            generation,
+                            refresh,
+                            &committed,
+                            requested_selection,
+                            old_index,
+                        );
                     }
                     Err(error) => {
                         this.controller.report_error_generation(generation, &error);

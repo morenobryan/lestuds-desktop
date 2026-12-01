@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
 use crate::service::{DesktopError, DesktopService, ReaderSnapshot};
+use crate::settings::SettingsService;
 
 /// Read the bench, inbox and sections used by a session.
 ///
@@ -172,22 +173,50 @@ pub fn triage(
 
 /// File a batch of inbox items, then read the refreshed collections.
 ///
-/// The service records the returned lane as the last-used default under the
-/// shared config lock before this returns, so the native task needs no separate
-/// config write.
+/// The returned lane is recorded as the last-used default by awaiting
+/// [`SettingsService::remember_default_section`]. This is the shipped path: it
+/// must never call the blocking helper from a background/async task.
 ///
 /// # Errors
 ///
 /// Returns a triage or read error.
-pub fn triage_many(
+pub async fn triage_many(
     service: &DesktopService,
     ids: &[ItemId],
     section: &str,
     estimate: Option<u32>,
+    settings: Option<&SettingsService>,
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<(usize, Section, Refresh), DesktopError> {
     let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    if let Some(settings) = settings {
+        let _ = settings.remember_default_section(section.id).await;
+    }
+    Ok((count, section, collect(service, moment, now)?))
+}
+
+/// Synchronous batch triage for the controller's test path.
+///
+/// The native shell uses the async [`triage_many`] instead, so no background
+/// task ever blocks on the tokio config lock.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub fn triage_many_blocking(
+    service: &DesktopService,
+    ids: &[ItemId],
+    section: &str,
+    estimate: Option<u32>,
+    settings: Option<&SettingsService>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(usize, Section, Refresh), DesktopError> {
+    let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    if let Some(settings) = settings {
+        let _ = settings.remember_default_section_blocking(section.id);
+    }
     Ok((count, section, collect(service, moment, now)?))
 }
 

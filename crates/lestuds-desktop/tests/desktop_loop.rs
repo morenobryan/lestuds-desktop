@@ -23,8 +23,8 @@ use lestuds_core::{
 };
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
-    background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, View,
-    SNOOZE_WINDOW,
+    background, focus_toggle_target, Controller, DesktopError, DesktopService, FocusChange,
+    KeyAction, KeyModifiers, View, SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config};
@@ -2058,17 +2058,446 @@ fn editable_focus_and_other_views_suppress_focus_reorder_and_batch_keys() {
     assert!(controller.focus_section().is_none());
 }
 
-fn attach_settings(controller: &mut Controller, home: &std::path::Path) -> Arc<RwLock<Config>> {
+#[test]
+fn background_batch_triage_awaits_the_async_config_helper() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first = inbox_item("first", "https://example.test/async-first", now);
+    let second = inbox_item(
+        "second",
+        "https://example.test/async-second",
+        now + Duration::seconds(1),
+    );
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+    let (settings, config) = settings_service(&home);
+    let service = DesktopService::open(&home).unwrap();
+    let moment = Moment {
+        minutes: Some(15),
+        place: Place::Desk,
+        section: None,
+    };
+
+    // A blocking config helper would panic inside this runtime.
+    let (count, section, refresh) = block_on(background::triage_many(
+        &service,
+        &[first.id, second.id],
+        "Study",
+        None,
+        Some(&settings),
+        &moment,
+        now,
+    ))
+    .unwrap();
+
+    assert_eq!(count, 2);
+    assert!(refresh.inbox.is_empty());
+    assert_eq!(config.blocking_read().default_section_id, Some(section.id));
+    let stored = Config::load(&home).unwrap();
+    assert_eq!(stored.default_section_id, Some(section.id));
+    let lane = store.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![first.id, second.id]
+    );
+}
+
+#[test]
+fn reorder_is_gated_for_reading_rows_and_store_rejection_is_a_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let queued = queued_item("queued", &lane, 5, 1.0, now);
+    let reading = queued_item("reading", &lane, 5, 2.0, now);
+    store.insert_item(&queued).unwrap();
+    store.insert_item(&reading).unwrap();
+    store.open_item(reading.id, now).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    controller.select_bench(reading.id);
+    assert!(!controller.can_reorder(reading.id));
+    assert!(controller.can_reorder(queued.id));
+
+    assert_eq!(press_shift(&mut controller, "J"), KeyAction::None);
+    assert!(controller.move_selected(MoveDirection::Down, now).is_err());
+    assert_eq!(controller.notice(), Some("Reading items are pinned."));
+    assert!(controller.error().is_none());
+    assert_eq!(controller.selected_bench_id(), Some(reading.id));
+    assert_eq!(
+        store.get_item(reading.id).unwrap().unwrap().state,
+        ItemState::Reading
+    );
+}
+
+#[test]
+fn a_reorder_does_not_restore_an_older_selection() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    let third = queued_item("third", &lane, 5, 3.0, now);
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    controller.select_bench(first.id);
+    let service = DesktopService::open(&home).unwrap();
+    let ticket = controller.begin_action();
+    let requested = controller.selected_bench_id();
+    let (outcome, refresh) = background::move_item(
+        &service,
+        first.id,
+        MoveDirection::Down,
+        &controller.moment(),
+        now,
+    )
+    .unwrap();
+
+    // The user moves on to another row while the write is in flight.
+    controller.select_bench(third.id);
+    assert!(controller.apply_move_commit(ticket, refresh, first.id, outcome, requested));
+    assert_eq!(controller.selected_bench_id(), Some(third.id));
+    assert_eq!(entry_ids(&controller), vec![second.id, first.id, third.id]);
+}
+
+#[test]
+fn a_batch_commit_retains_new_selections_and_a_newer_row_selection() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = inbox_item("first", "https://example.test/first", now);
+    let second = inbox_item(
+        "second",
+        "https://example.test/second",
+        now + Duration::seconds(1),
+    );
+    let third = inbox_item(
+        "third",
+        "https://example.test/third",
+        now + Duration::seconds(2),
+    );
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(first.id);
+    controller.toggle_batch(second.id);
+    let committed = controller.inbox_batch_ids();
+    let requested = controller.selected_inbox_id();
+    let old_index = committed
+        .first()
+        .and_then(|id| controller.inbox().iter().position(|item| item.id == *id));
+    let ticket = controller.begin_action();
+    let service = DesktopService::open(&home).unwrap();
+    let (_, _, refresh) = background::triage_many_blocking(
+        &service,
+        &committed,
+        "Study",
+        None,
+        None,
+        &controller.moment(),
+        now,
+    )
+    .unwrap();
+
+    // A concurrent toggle and a newer row selection happen before the commit.
+    controller.toggle_batch(third.id);
+    controller.select_inbox(third.id);
+    assert!(controller.apply_triage_many_commit(ticket, refresh, &committed, requested, old_index));
+
+    assert_eq!(controller.inbox_batch_ids(), vec![third.id]);
+    assert_eq!(controller.selected_inbox_id(), Some(third.id));
+    assert!(controller.inbox().iter().all(|item| item.id == third.id));
+}
+
+#[test]
+fn fast_double_f_uses_the_committed_and_pending_snapshot() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert_eq!(controller.focus_label(), "No focus");
+    assert_eq!(focus_toggle_target(None, lane.id), Some(lane.id));
+    assert_eq!(focus_toggle_target(Some(lane.id), lane.id), None);
+    assert_eq!(
+        focus_toggle_target(Some(SectionId::new()), lane.id),
+        Some(lane.id)
+    );
+
+    let service = DesktopService::open(&home).unwrap();
+    let first_ticket = controller.begin_action();
+    assert_eq!(
+        controller.focus_toggle_request(lane.id),
+        Some(FocusChange::Set(lane.id))
+    );
+    // The first write has not committed yet; the second press still toggles.
+    assert_eq!(controller.focus_toggle_request(lane.id), None);
+    assert_eq!(controller.queued_focus(), Some(FocusChange::Clear));
+
+    service.set_focus(Some(lane.id)).unwrap();
+    let refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_focus_commit(first_ticket, refresh, Some(lane.id)));
+    assert_eq!(controller.focus_label(), "Focus: Study");
+    assert_eq!(controller.take_queued_focus(), Some(FocusChange::Clear));
+
+    let second_ticket = controller.begin_action();
+    service.set_focus(None).unwrap();
+    let refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_focus_commit(second_ticket, refresh, None));
+    assert_eq!(controller.focus_label(), "No focus");
+    assert_eq!(controller.queued_focus(), None);
+}
+
+#[test]
+fn toggle_focus_sets_then_clears_and_without_selection_shows_a_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let item = queued_item("first", &lane, 5, 1.0, now);
+    store.insert_item(&item).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    controller.toggle_focus(now).unwrap();
+    assert_eq!(controller.focus_label(), "Focus: Study");
+    controller.toggle_focus(now).unwrap();
+    assert_eq!(controller.focus_label(), "No focus");
+
+    let empty_home = dir.path().join("empty");
+    let mut empty = Controller::open(&empty_home).unwrap();
+    empty.toggle_focus(now).unwrap();
+    assert!(empty
+        .notice()
+        .is_some_and(|notice| notice.contains("Select a lane item")));
+    assert_eq!(empty.focus_label(), "No focus");
+}
+
+#[test]
+fn shift_other_shortcuts_fall_through_but_shift_j_and_k_reorder() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    controller.select_bench(first.id);
+    assert_eq!(
+        press_shift(&mut controller, "J"),
+        KeyAction::MoveSelected(MoveDirection::Down)
+    );
+    assert_eq!(
+        press_shift(&mut controller, "X"),
+        KeyAction::CompleteSelected
+    );
+    assert_eq!(press_shift(&mut controller, "S"), KeyAction::SnoozeSelected);
+    assert_eq!(press_shift(&mut controller, "I"), KeyAction::None);
+    assert_eq!(controller.view(), View::Inbox);
+
+    assert_eq!(press_shift(&mut controller, " "), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 1);
+}
+
+#[test]
+fn lane_picker_clamps_by_section_id_across_inserts_and_removals() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first = section("First", 0);
+    let second = section("Second", 1);
+    let third = section("Third", 2);
+    for lane in [&first, &second, &third] {
+        store.insert_section(lane).unwrap();
+    }
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(inbox.id);
+    controller.open_lane_picker();
+    assert_eq!(
+        controller.lane_picker_section().map(|lane| lane.id),
+        Some(first.id)
+    );
+    controller.lane_picker_next();
+    assert_eq!(
+        controller.lane_picker_section().map(|lane| lane.id),
+        Some(second.id)
+    );
+
+    let service = DesktopService::open(&home).unwrap();
+    let mut refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    let inserted = section("Inserted", 0);
+    refresh.sections.insert(0, inserted);
+    controller.apply_refresh(refresh);
+    assert_eq!(
+        controller.lane_picker_section().map(|lane| lane.id),
+        Some(second.id),
+        "an inserted lane must not move the highlight by index"
+    );
+
+    let mut refresh = background::collect(&service, &controller.moment(), now).unwrap();
+    refresh.sections.retain(|lane| lane.id != second.id);
+    controller.apply_refresh(refresh);
+    let selected = controller.lane_picker_section().map(|lane| lane.id);
+    assert!(selected.is_some());
+    assert_ne!(selected, Some(second.id));
+}
+
+#[test]
+fn t_with_an_empty_batch_and_picker_clicks_share_the_same_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(!controller.lane_picker_open());
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("Space")));
+    assert!(!controller.require_inbox_batch());
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("Space")));
+    assert_eq!(controller.triage_batch(lane.id, now).unwrap(), 0);
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.contains("Space")));
+
+    controller.toggle_batch(inbox.id);
+    assert!(controller.require_inbox_batch());
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.lane_picker_open());
+}
+
+#[test]
+fn escape_closes_the_lane_picker_without_triaging() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(inbox.id);
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.lane_picker_open());
+    assert_eq!(press(&mut controller, "escape", false), KeyAction::None);
+    assert!(!controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 1);
+    assert_eq!(
+        store.get_item(inbox.id).unwrap().unwrap().state,
+        ItemState::Inbox
+    );
+}
+
+#[test]
+fn editable_focus_suppresses_new_shortcuts_from_the_inbox() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.begin_url_edit();
+    assert_eq!(press_shift(&mut controller, "K"), KeyAction::None);
+    assert_eq!(press_shift(&mut controller, " "), KeyAction::None);
+    assert_eq!(press(&mut controller, "t", true), KeyAction::None);
+    assert_eq!(press(&mut controller, "f", true), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert!(!controller.lane_picker_open());
+    assert_eq!(controller.view(), View::Inbox);
+}
+
+fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
     let (config, token) = init(home).unwrap();
     let config = Arc::new(RwLock::new(config));
     let token = Arc::new(RwLock::new(token));
     let lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
-    controller.set_settings(Some(SettingsService::new(
-        home.to_path_buf(),
-        Arc::clone(&config),
-        token,
-        lock,
-    )));
+    (
+        SettingsService::new(home.to_path_buf(), Arc::clone(&config), token, lock),
+        config,
+    )
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(future)
+}
+
+fn attach_settings(controller: &mut Controller, home: &std::path::Path) -> Arc<RwLock<Config>> {
+    let (settings, config) = settings_service(home);
+    controller.set_settings(Some(settings));
     config
 }
 
