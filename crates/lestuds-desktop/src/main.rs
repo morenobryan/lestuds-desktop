@@ -85,7 +85,7 @@ use gpui::{
     KeyDownEvent, Render, ScrollHandle, Task, Window,
 };
 #[cfg(target_os = "macos")]
-use lestuds_core::{ItemId, Place};
+use lestuds_core::{ItemId, Place, SectionId};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
@@ -1039,6 +1039,127 @@ impl Shell {
         .detach();
     }
 
+    pub(crate) fn toggle_focus_async(&mut self, cx: &Context<Self>) {
+        let current = self.controller.focus_section().map(|section| section.id);
+        let Some(target) = self.controller.focus_target() else {
+            return;
+        };
+        let next = if current == Some(target) {
+            None
+        } else {
+            Some(target)
+        };
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::set_focus(&service, next, &moment, now).map(|refresh| (refresh, generation))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, generation)) => {
+                        this.controller.apply_focus_commit(generation, refresh);
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn move_selected_async(
+        &mut self,
+        direction: lestuds_store::MoveDirection,
+        cx: &Context<Self>,
+    ) {
+        let Some(id) = self.controller.selected_bench_id() else {
+            return;
+        };
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?;
+            background::move_item(&service, id, direction, &moment, now)
+                .map(|(outcome, refresh)| (outcome, refresh, generation, id))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((outcome, refresh, generation, id)) => {
+                        this.controller
+                            .apply_move_commit(generation, refresh, id, outcome);
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &Context<Self>) {
+        let ids = self.controller.inbox_batch_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(name) = self
+            .controller
+            .sections()
+            .iter()
+            .find(|candidate| candidate.id == section)
+            .map(|candidate| candidate.name.clone())
+        else {
+            return;
+        };
+        let old_index = ids.first().and_then(|id| {
+            self.controller
+                .inbox()
+                .iter()
+                .position(|item| item.id == *id)
+        });
+        let generation = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let now = OffsetDateTime::now_utc();
+        let settings = self.hosted.settings().cloned();
+        let task = cx.background_executor().spawn(async move {
+            let service = DesktopService::open(&home)?.with_settings(settings);
+            background::triage_many(&service, &ids, &name, None, &moment, now)
+                .map(|(_, _, refresh)| (refresh, generation, old_index))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            weak.update(cx, |this, cx| {
+                match result {
+                    Ok((refresh, generation, old_index)) => {
+                        this.controller
+                            .apply_triage_many_commit(generation, refresh, old_index);
+                    }
+                    Err(error) => {
+                        this.controller.report_error_generation(generation, &error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn open_async(&mut self, cx: &Context<Self>) {
         let Some(id) = self.controller.selected_bench_id() else {
             return;
@@ -1453,6 +1574,7 @@ impl Shell {
             command: event.keystroke.modifiers.platform,
             control: event.keystroke.modifiers.control,
             alt: event.keystroke.modifiers.alt,
+            shift: event.keystroke.modifiers.shift,
         };
         if modifiers.command && key.eq_ignore_ascii_case("v") {
             self.paste_url(window, cx);
@@ -1481,6 +1603,9 @@ impl Shell {
             KeyAction::ReviewAccept => self.review_accept_async(cx),
             KeyAction::ReviewReject => self.review_reject_async(cx),
             KeyAction::ReviewConfirmDelete => self.review_confirm_delete_async(cx),
+            KeyAction::MoveSelected(direction) => self.move_selected_async(direction, cx),
+            KeyAction::ToggleFocus => self.toggle_focus_async(cx),
+            KeyAction::TriageBatch(section) => self.triage_batch_async(section, cx),
         }
         cx.notify();
     }

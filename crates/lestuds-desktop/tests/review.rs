@@ -637,6 +637,7 @@ fn review_keyboard_routes_and_editable_focus_is_unchanged() {
         command: true,
         control: false,
         alt: false,
+        shift: false,
     };
     assert_eq!(
         controller.handle_key("a", false, modified, false),

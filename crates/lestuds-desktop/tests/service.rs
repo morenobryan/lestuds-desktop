@@ -2,17 +2,22 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::sync::Barrier;
+use std::path::Path;
+use std::sync::{Arc, Barrier};
 use std::thread;
 
+use lestuds_api::ConfigLock;
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId,
     SectionKind, UuidGen,
 };
+use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{BenchSnapshot, DesktopError, DesktopService};
-use lestuds_store::{InsertOutcome, JobKind, Store, StoreError};
+use lestuds_store::config::{init, Config};
+use lestuds_store::{InsertOutcome, JobKind, MoveDirection, MoveOutcome, Store, StoreError};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
+use tokio::sync::RwLock;
 
 const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 const URL: &str = "https://example.test/article";
@@ -580,6 +585,158 @@ fn desktop_capture_honours_auto_file_and_the_inbox_fallback() {
         .expect("inbox capture");
     assert_eq!(inbox.state, ItemState::Inbox);
     assert_eq!(inbox.section_id, None);
+}
+
+#[test]
+fn desktop_set_focus_moves_or_clears_the_single_focus() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = create_section(&store, "Study", 0);
+    let second = create_section(&store, "Read", 1);
+
+    desktop.set_focus(Some(first.id)).unwrap();
+    let focused: Vec<SectionId> = store
+        .list_sections()
+        .unwrap()
+        .into_iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![first.id]);
+
+    desktop.set_focus(Some(second.id)).unwrap();
+    let focused: Vec<SectionId> = store
+        .list_sections()
+        .unwrap()
+        .into_iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![second.id]);
+
+    desktop.set_focus(None).unwrap();
+    assert!(store
+        .list_sections()
+        .unwrap()
+        .iter()
+        .all(|section| !section.is_focus));
+}
+
+#[test]
+fn desktop_move_item_passes_every_outcome_through() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&store, "Study", 0);
+    let first = queued(&lane, "first", Some(5), 1.0, NOW);
+    let second = queued(&lane, "second", Some(5), 2.0, NOW);
+    let unknown = queued(&lane, "unknown", None, 3.0, NOW);
+    for item in [&first, &second, &unknown] {
+        store.insert_item(item).unwrap();
+    }
+
+    assert_eq!(
+        desktop.move_item(first.id, MoveDirection::Down).unwrap(),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        store
+            .lane_items(lane.id)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![second.id, first.id, unknown.id]
+    );
+    assert_eq!(
+        desktop.move_item(first.id, MoveDirection::Down).unwrap(),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert_eq!(
+        desktop.move_item(second.id, MoveDirection::Up).unwrap(),
+        MoveOutcome::AtLaneEdge
+    );
+}
+
+#[test]
+fn desktop_triage_many_files_the_batch_and_remembers_the_lane() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let (settings, config) = settings_service(home.path());
+    let desktop = desktop.with_settings(Some(settings));
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let first = article("https://example.test/batch-first");
+    let second = article("https://example.test/batch-second");
+    for item in [&first, &second] {
+        store.insert_item(item).unwrap();
+    }
+
+    let (count, section) = desktop
+        .triage_many(&[first.id, second.id], "  Study  ", Some(9), NOW)
+        .unwrap();
+
+    assert_eq!(count, 2);
+    assert_eq!(section.name, "Study");
+    let lane = store.lane_items(section.id).unwrap();
+    assert_eq!(
+        lane.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![first.id, second.id]
+    );
+    assert!(lane.iter().all(|item| item.est_minutes == Some(9)));
+    assert_eq!(config.blocking_read().default_section_id, Some(section.id));
+    let stored = Config::load(home.path()).unwrap();
+    assert_eq!(stored.default_section_id, Some(section.id));
+    assert!(store
+        .list_items(&lestuds_store::ItemFilter::default())
+        .unwrap()
+        .items
+        .iter()
+        .all(|item| item.state != ItemState::Inbox));
+}
+
+#[test]
+fn desktop_triage_many_records_no_lane_or_config_when_an_item_is_invalid() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let (settings, config) = settings_service(home.path());
+    let desktop = desktop.with_settings(Some(settings));
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let inbox = article("https://example.test/batch-valid");
+    let queued_lane = create_section(&store, "Existing", 0);
+    let queued_item = queued(&queued_lane, "already queued", Some(5), 1.0, NOW);
+    store.insert_item(&inbox).unwrap();
+    store.insert_item(&queued_item).unwrap();
+    let before = config.blocking_read().default_section_id;
+
+    let result = desktop.triage_many(&[inbox.id, queued_item.id], "Study", None, NOW);
+
+    assert!(result.is_err());
+    assert!(store
+        .list_sections()
+        .unwrap()
+        .iter()
+        .all(|section| section.name != "Study"));
+    assert_eq!(config.blocking_read().default_section_id, before);
+    assert_eq!(
+        store.get_item(inbox.id).unwrap().unwrap().state,
+        ItemState::Inbox
+    );
+    assert_eq!(
+        store.get_item(queued_item.id).unwrap().unwrap().state,
+        ItemState::Queued
+    );
+}
+
+fn settings_service(home: &Path) -> (SettingsService, Arc<RwLock<Config>>) {
+    let (config, token) = init(home).unwrap();
+    let config = Arc::new(RwLock::new(config));
+    let token = Arc::new(RwLock::new(token));
+    let lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
+    (
+        SettingsService::new(home.to_path_buf(), Arc::clone(&config), token, lock),
+        config,
+    )
 }
 
 fn article(url: &str) -> Item {

@@ -60,9 +60,9 @@ MoveDirection)`, `Store::triage_many(&[ItemId], section_name, est_minutes, &dyn 
 
 **Files:** Modify `controller.rs`, `bench.rs`, `inbox.rs`, `service.rs`; tests `desktop_loop.rs`.
 
-- [ ] Write failing controller tests: set/clear focus refreshes bench and header; reorder keys (`Shift+K`/`Shift+J`) move the selected queued item and preserve selection; edge and estimate-group-boundary outcomes show a notice; Space multi-selects inbox items, `t` opens the lane picker, Enter triages all and clears selection; editable focus suppresses these keys.
-- [ ] Implement service/controller actions, batch selection state, lane picker, focus control in the bench/section header, and row up/down buttons; all IO off-thread. After a successful `triage_many`, record its returned section as `default_section_id` through `update_config` under the shared `ConfigLock` (the store returns the lane; it does not own the lock).
-- [ ] Run tests, native screenshot of focus + multi-select; commit `feat(desktop): steer and reorder the queue`.
+- [x] Write failing controller tests: set/clear focus refreshes bench and header; reorder keys (`Shift+K`/`Shift+J`) move the selected queued item and preserve selection; edge and estimate-group-boundary outcomes show a notice; Space multi-selects inbox items, `t` opens the lane picker, Enter triages all and clears selection; editable focus suppresses these keys.
+- [x] Implement service/controller actions, batch selection state, lane picker, focus control in the bench/section header, and row up/down buttons; all IO off-thread. After a successful `triage_many`, record its returned section as `default_section_id` through `update_config` under the shared `ConfigLock` (the store returns the lane; it does not own the lock).
+- [x] Run tests, native screenshot of focus + multi-select; commit `feat(desktop): steer and reorder the queue`.
 
 ### Task 3: Search palette
 

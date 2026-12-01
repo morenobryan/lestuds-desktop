@@ -7,9 +7,9 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, Moment, Section, SystemClock};
+use lestuds_core::{ItemId, Moment, Section, SectionId, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::InsertOutcome;
+use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
 
 use crate::controller::{ProgressWrite, Refresh};
@@ -168,6 +168,58 @@ pub fn triage(
 ) -> Result<(Section, Refresh), DesktopError> {
     let section = service.triage(id, section, estimate, now)?;
     Ok((section, collect(service, moment, now)?))
+}
+
+/// File a batch of inbox items, then read the refreshed collections.
+///
+/// The service records the returned lane as the last-used default under the
+/// shared config lock before this returns, so the native task needs no separate
+/// config write.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub fn triage_many(
+    service: &DesktopService,
+    ids: &[ItemId],
+    section: &str,
+    estimate: Option<u32>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(usize, Section, Refresh), DesktopError> {
+    let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    Ok((count, section, collect(service, moment, now)?))
+}
+
+/// Set or clear the single focus section, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a focus or read error.
+pub fn set_focus(
+    service: &DesktopService,
+    section: Option<SectionId>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    service.set_focus(section)?;
+    collect(service, moment, now)
+}
+
+/// Move one queued item and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a reorder or read error.
+pub fn move_item(
+    service: &DesktopService,
+    id: ItemId,
+    direction: MoveDirection,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(MoveOutcome, Refresh), DesktopError> {
+    let outcome = service.move_item(id, direction)?;
+    Ok((outcome, collect(service, moment, now)?))
 }
 
 /// Open an article and read the refreshed collections.

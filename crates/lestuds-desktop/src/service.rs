@@ -9,13 +9,15 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, InsertOutcome, ItemFilter, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
+    paths, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store, StoreError,
+    SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::reader_document::ReaderDocument;
 use crate::review::{ReviewDecision, ReviewService, ReviewSnapshot};
+use crate::settings::SettingsService;
 
 /// A failure while opening the desktop store or applying an action.
 #[derive(Debug, Error)]
@@ -91,8 +93,10 @@ pub struct ExtractionView {
 pub struct BenchRow {
     /// Display title.
     pub title: String,
-    /// The item's medium.
+    /// The medium.
     pub medium: Medium,
+    /// The section id, when the item is filed.
+    pub section_id: Option<SectionId>,
     /// The section name, when the section is still available.
     pub section_name: Option<String>,
     /// Estimated minutes, if known.
@@ -131,6 +135,7 @@ pub struct DesktopService {
     home: std::path::PathBuf,
     store: Arc<Store>,
     reviews: ReviewService,
+    settings: Option<SettingsService>,
 }
 
 impl DesktopService {
@@ -147,7 +152,24 @@ impl DesktopService {
             home: home.to_path_buf(),
             reviews: ReviewService::new(Arc::clone(&store)),
             store,
+            settings: None,
         })
+    }
+
+    /// Attach the shared settings service so batch triage can record the lane.
+    ///
+    /// The native shell opens a fresh service for each background action; this
+    /// lets that short-lived service write the last-used lane under the same
+    /// [`lestuds_api::ConfigLock`] the API and settings view use.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Option<SettingsService>) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Attach or clear the shared settings service in place.
+    pub fn set_settings(&mut self, settings: Option<SettingsService>) {
+        self.settings = settings;
     }
 
     /// Save an article, honouring the shared auto-file settings, and enqueue
@@ -351,6 +373,7 @@ impl DesktopService {
                     BenchRow {
                         title: item.title.clone(),
                         medium: item.medium,
+                        section_id: item.section_id,
                         section_name,
                         est_minutes: item.est_minutes,
                         progress: item.progress,
@@ -506,6 +529,64 @@ impl DesktopService {
             self.store
                 .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
         Ok(section)
+    }
+
+    /// Set the single focus section, or clear it with `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] if the section is unknown or archived, or
+    /// if the transactional write fails.
+    pub fn set_focus(&self, section: Option<SectionId>) -> Result<(), DesktopError> {
+        self.store.set_focus(section)?;
+        Ok(())
+    }
+
+    /// Move a queued item one row within its estimate group.
+    ///
+    /// The store owns the ordering rules; this passes [`MoveOutcome`] through so
+    /// the controller can show a notice for a lane edge or an estimate-group
+    /// boundary instead of treating either as an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] if the item is missing, not queued, or the
+    /// priority write fails.
+    pub fn move_item(
+        &self,
+        id: ItemId,
+        direction: MoveDirection,
+    ) -> Result<MoveOutcome, DesktopError> {
+        Ok(self.store.move_item(id, direction)?)
+    }
+
+    /// File a batch of inbox items into one section in a single transaction.
+    ///
+    /// Every item must still be in the inbox; one invalid id rolls the whole
+    /// batch back, including a newly created lane. After a successful batch the
+    /// returned lane is recorded as the last-used default under the shared
+    /// config lock when this service has a [`SettingsService`] attached (R6).
+    /// Recording the default is best-effort: a config write failure does not
+    /// undo the triage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for an empty batch, a missing or non-inbox
+    /// item, an invalid lane name, or a write failure.
+    pub fn triage_many(
+        &self,
+        ids: &[ItemId],
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(usize, Section), DesktopError> {
+        let (count, section) = self
+            .store
+            .triage_many(ids, section, estimate, &UuidGen, now)?;
+        if let Some(settings) = &self.settings {
+            let _ = settings.remember_default_section_blocking(section.id);
+        }
+        Ok((count, section))
     }
 
     /// Read every item in `state`, walking the store's keyset pages.

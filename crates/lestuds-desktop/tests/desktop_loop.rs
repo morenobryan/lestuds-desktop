@@ -16,19 +16,23 @@
 use std::sync::Arc;
 use std::thread;
 
+use lestuds_api::ConfigLock;
 use lestuds_core::{
     ExtractionStatus, Item, ItemId, ItemState, Medium, Moment, NewItem, Place, Section, SectionId,
-    SectionKind,
+    SectionKind, UuidGen,
 };
+use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
     background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, View,
     SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
-use lestuds_store::{InsertOutcome, Store};
+use lestuds_store::config::{init, Config};
+use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome, Store};
 use tempfile::tempdir;
 use time::{Duration, OffsetDateTime};
 use tiny_http::{Header, Response, Server};
+use tokio::sync::RwLock;
 
 const ARTICLE: &str = r#"<!DOCTYPE html>
 <html lang="en">
@@ -91,6 +95,18 @@ fn refresh_moment(controller: &mut Controller, now: OffsetDateTime) {
 
 fn press(controller: &mut Controller, key: &str, editing: bool) -> KeyAction {
     controller.handle_key(key, editing, KeyModifiers::default(), false)
+}
+
+fn press_shift(controller: &mut Controller, key: &str) -> KeyAction {
+    controller.handle_key(
+        key,
+        controller.url_editing(),
+        KeyModifiers {
+            shift: true,
+            ..KeyModifiers::default()
+        },
+        false,
+    )
 }
 
 #[test]
@@ -1686,6 +1702,374 @@ fn failed_extraction_can_be_rearmed_on_extract_and_startup() {
             .status,
         lestuds_core::ExtractionStatus::Pending
     );
+}
+
+#[test]
+fn focus_set_and_clear_refresh_the_bench_and_header() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let first_lane = section("Study", 0);
+    let second_lane = section("Read", 1);
+    store.insert_section(&first_lane).unwrap();
+    store.insert_section(&second_lane).unwrap();
+    let first = queued_item("first", &first_lane, 5, 1.0, now);
+    let second = queued_item("second", &second_lane, 5, 1.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert!(controller.focus_section().is_none());
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+
+    assert_eq!(press(&mut controller, "f", false), KeyAction::ToggleFocus);
+    assert!(
+        controller.focus_section().is_none(),
+        "the key only requests work"
+    );
+    controller.toggle_focus(now).unwrap();
+    assert_eq!(
+        controller
+            .focus_section()
+            .map(|section| section.name.as_str()),
+        Some("Study")
+    );
+    assert_eq!(
+        controller
+            .sections()
+            .iter()
+            .filter(|section| section.is_focus)
+            .count(),
+        1
+    );
+
+    controller.set_focus(Some(second_lane.id), now).unwrap();
+    assert_eq!(
+        controller
+            .focus_section()
+            .map(|section| section.name.as_str()),
+        Some("Read")
+    );
+    assert_eq!(entry_ids(&controller).first(), Some(&second.id));
+    assert!(controller.error().is_none());
+
+    controller.set_focus(None, now).unwrap();
+    assert!(controller.focus_section().is_none());
+    assert!(controller
+        .sections()
+        .iter()
+        .all(|section| !section.is_focus));
+    assert!(controller.error().is_none());
+}
+
+#[test]
+fn shift_j_and_k_reorder_the_selected_queued_item_and_keep_selection() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    let third = queued_item("third", &lane, 5, 3.0, now);
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+
+    assert_eq!(
+        press_shift(&mut controller, "J"),
+        KeyAction::MoveSelected(MoveDirection::Down)
+    );
+    assert_eq!(
+        entry_ids(&controller),
+        vec![first.id, second.id, third.id],
+        "the key press must not reorder on the render thread"
+    );
+    assert_eq!(
+        controller.move_selected(MoveDirection::Down, now).unwrap(),
+        MoveOutcome::Moved
+    );
+    assert_eq!(entry_ids(&controller), vec![second.id, first.id, third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    assert!(controller.notice().is_none());
+    assert!(controller.error().is_none());
+
+    assert_eq!(
+        press_shift(&mut controller, "K"),
+        KeyAction::MoveSelected(MoveDirection::Up)
+    );
+    controller.move_selected(MoveDirection::Up, now).unwrap();
+    assert_eq!(entry_ids(&controller), vec![first.id, second.id, third.id]);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+}
+
+#[test]
+fn reorder_edges_and_group_boundaries_show_a_notice_without_an_error() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    let mut unknown = queued_item("unknown", &lane, 5, 3.0, now);
+    unknown.est_minutes = None;
+    for item in [&first, &second, &unknown] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    assert_eq!(
+        entry_ids(&controller),
+        vec![first.id, second.id, unknown.id]
+    );
+
+    controller.select_bench(first.id);
+    assert_eq!(
+        controller.move_selected(MoveDirection::Up, now).unwrap(),
+        MoveOutcome::AtLaneEdge
+    );
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.to_lowercase().contains("edge")));
+    assert!(controller.error().is_none());
+    assert_eq!(
+        entry_ids(&controller),
+        vec![first.id, second.id, unknown.id]
+    );
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+
+    controller.select_bench(second.id);
+    assert_eq!(
+        controller.move_selected(MoveDirection::Down, now).unwrap(),
+        MoveOutcome::EstimateGroupBoundary
+    );
+    assert!(controller
+        .notice()
+        .is_some_and(|notice| notice.to_lowercase().contains("estimate")));
+    assert!(controller.error().is_none());
+    assert_eq!(
+        entry_ids(&controller),
+        vec![first.id, second.id, unknown.id]
+    );
+    assert_eq!(controller.selected_bench_id(), Some(second.id));
+}
+
+#[test]
+fn space_multi_selects_inbox_rows_and_the_lane_picker_triages_the_batch() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let study = section("Study", 0);
+    let read = section("Read", 1);
+    store.insert_section(&study).unwrap();
+    store.insert_section(&read).unwrap();
+    let first = inbox_item("first", "https://example.test/first", now);
+    let second = inbox_item(
+        "second",
+        "https://example.test/second",
+        now + Duration::seconds(1),
+    );
+    let third = inbox_item(
+        "third",
+        "https://example.test/third",
+        now + Duration::seconds(2),
+    );
+    for item in [&first, &second, &third] {
+        store.insert_item(item).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let config = attach_settings(&mut controller, &home);
+    controller.set_view(View::Inbox);
+    let inbox_ids: Vec<ItemId> = controller.inbox().iter().map(|item| item.id).collect();
+    assert_eq!(inbox_ids.len(), 3);
+    assert_eq!(controller.inbox_batch_count(), 0);
+
+    assert_eq!(press(&mut controller, "space", false), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 1);
+    assert_eq!(press(&mut controller, "j", false), KeyAction::None);
+    assert_eq!(press(&mut controller, " ", false), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 2);
+    assert!(config.blocking_read().default_section_id.is_none());
+
+    assert_eq!(press(&mut controller, "t", false), KeyAction::None);
+    assert!(controller.lane_picker_open());
+    assert_eq!(controller.lane_picker_sections().len(), 2);
+    assert_eq!(
+        controller
+            .lane_picker_section()
+            .map(|section| section.name.as_str()),
+        Some("Study")
+    );
+    assert_eq!(press(&mut controller, "j", false), KeyAction::None);
+    assert_eq!(
+        controller
+            .lane_picker_section()
+            .map(|section| section.name.as_str()),
+        Some("Read")
+    );
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(read.id)
+    );
+    assert!(!controller.lane_picker_open());
+    assert_eq!(
+        controller.inbox_batch_count(),
+        2,
+        "Enter only confirms the target"
+    );
+
+    assert_eq!(controller.triage_batch(read.id, now).unwrap(), 2);
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert_eq!(controller.inbox().len(), 1);
+    assert_eq!(
+        controller.inbox().first().map(|item| item.id),
+        Some(first.id)
+    );
+    let lane = store.lane_items(read.id).unwrap();
+    let lane_ids: Vec<ItemId> = lane.iter().map(|item| item.id).collect();
+    assert_eq!(
+        lane_ids,
+        vec![inbox_ids[0], inbox_ids[1]],
+        "the batch keeps inbox display order"
+    );
+    assert_eq!(config.blocking_read().default_section_id, Some(read.id));
+    let stored = Config::load(&home).unwrap();
+    assert_eq!(stored.default_section_id, Some(read.id));
+    assert!(controller.error().is_none());
+}
+
+#[test]
+fn a_batch_with_one_invalid_item_writes_nothing_and_keeps_the_selection() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = inbox_item("first", "https://example.test/first", now);
+    let second = inbox_item(
+        "second",
+        "https://example.test/second",
+        now + Duration::seconds(1),
+    );
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    let config = attach_settings(&mut controller, &home);
+    controller.set_view(View::Inbox);
+    assert_eq!(press(&mut controller, "space", false), KeyAction::None);
+    assert_eq!(press(&mut controller, "j", false), KeyAction::None);
+    assert_eq!(press(&mut controller, "space", false), KeyAction::None);
+    assert_eq!(controller.inbox_batch_count(), 2);
+    let selected = controller.selected_inbox_id();
+
+    // Another writer files the second row before the batch commits.
+    store
+        .triage_item(&second.id.to_string(), "Study", None, &UuidGen, now)
+        .unwrap();
+    let lane_before = store.lane_items(lane.id).unwrap().len();
+    let before = config.blocking_read().default_section_id;
+
+    assert!(controller.triage_batch(lane.id, now).is_err());
+    assert_eq!(
+        store.lane_items(lane.id).unwrap().len(),
+        lane_before,
+        "a partial batch must not add the valid item"
+    );
+    assert_eq!(
+        store.get_item(first.id).unwrap().unwrap().state,
+        ItemState::Inbox
+    );
+    assert_eq!(config.blocking_read().default_section_id, before);
+    assert_eq!(
+        controller.inbox_batch_count(),
+        2,
+        "failed batches keep the selection"
+    );
+    assert_eq!(controller.selected_inbox_id(), selected);
+    assert!(controller.error().is_some());
+}
+
+#[test]
+fn editable_focus_and_other_views_suppress_focus_reorder_and_batch_keys() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let first = queued_item("first", &lane, 5, 1.0, now);
+    let second = queued_item("second", &lane, 5, 2.0, now);
+    store.insert_item(&first).unwrap();
+    store.insert_item(&second).unwrap();
+    let inbox = inbox_item("inbox", "https://example.test/inbox", now);
+    store.insert_item(&inbox).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes(Some(15));
+    refresh_moment(&mut controller, now);
+    controller.select_bench(first.id);
+    controller.begin_url_edit();
+
+    assert_eq!(press_shift(&mut controller, "J"), KeyAction::None);
+    assert_eq!(press(&mut controller, " ", true), KeyAction::None);
+    assert_eq!(press(&mut controller, "t", true), KeyAction::None);
+    assert_eq!(press(&mut controller, "f", true), KeyAction::None);
+    assert_eq!(controller.selected_bench_id(), Some(first.id));
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert!(!controller.lane_picker_open());
+    assert!(controller.focus_section().is_none());
+    assert_eq!(
+        store
+            .lane_items(lane.id)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![first.id, second.id]
+    );
+
+    controller.cancel_url_edit();
+    controller.set_view(View::Inbox);
+    assert_eq!(press(&mut controller, "f", false), KeyAction::None);
+    assert_eq!(press_shift(&mut controller, "K"), KeyAction::None);
+    assert!(controller.focus_section().is_none());
+}
+
+fn attach_settings(controller: &mut Controller, home: &std::path::Path) -> Arc<RwLock<Config>> {
+    let (config, token) = init(home).unwrap();
+    let config = Arc::new(RwLock::new(config));
+    let token = Arc::new(RwLock::new(token));
+    let lock: ConfigLock = Arc::new(tokio::sync::Mutex::new(()));
+    controller.set_settings(Some(SettingsService::new(
+        home.to_path_buf(),
+        Arc::clone(&config),
+        token,
+        lock,
+    )));
+    config
 }
 
 fn section(name: &str, position: i32) -> Section {
