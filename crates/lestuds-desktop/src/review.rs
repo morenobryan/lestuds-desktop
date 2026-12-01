@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lestuds_core::{ItemId, Section, SectionId};
+use lestuds_core::{ItemId, SectionId};
 use lestuds_store::{
     ReviewFilter, Run, RunId, Store, StoreError, Suggestion, SuggestionId, Verdict, VerdictId,
 };
@@ -50,12 +50,6 @@ impl ReviewSnapshot {
     #[must_use]
     pub const fn pending_count(&self) -> usize {
         self.suggestions.len() + self.verdicts.len()
-    }
-
-    /// Whether both tabs are empty.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.suggestions.is_empty() && self.verdicts.is_empty()
     }
 }
 
@@ -237,17 +231,5 @@ impl ReviewService {
             ReviewDecision::DismissVerdict(id) => self.dismiss_verdict(id)?,
         }
         Ok(())
-    }
-}
-
-/// Display name lookup used by the controller when a section disappears.
-impl ReviewService {
-    /// The current sections, for filter controls and trigger targets.
-    ///
-    /// # Errors
-    ///
-    /// Returns a store error if the sections cannot be read.
-    pub fn sections(&self) -> Result<Vec<Section>, StoreError> {
-        self.store.list_sections()
     }
 }

@@ -18,21 +18,23 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let target = shell.controller.review_section();
     let error = shell.controller.error().map(str::to_owned);
 
-    let pending = state.queue.pending_count();
+    let suggestions_count = shell.controller.review_suggestion_count();
+    let verdicts_count = shell.controller.review_verdict_count();
+    let pending = shell.controller.review_pending_count();
     let tabs = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
         .child(tab_button(
-            format!("Suggestions ({})", state.queue.suggestions.len()),
+            format!("Suggestions ({suggestions_count})"),
             state.tab == ReviewTab::Suggestions,
             "review-tab-suggestions",
             cx,
             |this| this.controller.set_review_tab(ReviewTab::Suggestions),
         ))
         .child(tab_button(
-            format!("Verdicts ({})", state.queue.verdicts.len()),
+            format!("Verdicts ({verdicts_count})"),
             state.tab == ReviewTab::Verdicts,
             "review-tab-verdicts",
             cx,
@@ -43,7 +45,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .flex_1()
                 .text_sm()
                 .text_color(rgb(0x8a_8a8a))
-                .child(format!("{pending} pending")),
+                .child(format!("{pending} pending in this lane view")),
         );
 
     let mut filters = div()
@@ -70,31 +72,40 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         ));
     }
 
-    let target_name = target
-        .as_ref()
-        .map_or_else(|| "no section".to_owned(), |section| section.name.clone());
-    let trigger_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(
+    let trigger_row = target.as_ref().map_or_else(
+        || {
+            div().flex().flex_row().items_center().gap_2().child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x9a_9a9a))
+                    .child("Choose a lane to refresh or audit its command."),
+            )
+        },
+        |section| {
             div()
-                .text_sm()
-                .text_color(rgb(0x9a_9a9a))
-                .child(format!("Commands for {target_name}")),
-        )
-        .child(action_button(
-            "Refresh",
-            "review-refresh",
-            cx,
-            |this, cx| {
-                this.review_trigger_async(RunKind::Refresh, cx);
-            },
-        ))
-        .child(action_button("Audit", "review-audit", cx, |this, cx| {
-            this.review_trigger_async(RunKind::Audit, cx);
-        }));
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child(format!("Commands for {}", section.name)),
+                )
+                .child(action_button(
+                    "Refresh",
+                    "review-refresh",
+                    cx,
+                    |this, cx| {
+                        this.review_trigger_async(RunKind::Refresh, cx);
+                    },
+                ))
+                .child(action_button("Audit", "review-audit", cx, |this, cx| {
+                    this.review_trigger_async(RunKind::Audit, cx);
+                }))
+        },
+    );
 
     let mut column = div()
         .id("review-scroll")
@@ -290,7 +301,7 @@ fn verdict_list(
             row.verdict.grade, action
         );
         let delete_pending = action == VerdictAction::Delete;
-        let confirm = selected && delete_pending && state.confirm_delete;
+        let confirm = selected && delete_pending && state.confirm_delete_for == Some(id);
         let accept_label = if confirm { "Confirm delete" } else { "Accept" };
         let mut details = div()
             .flex()

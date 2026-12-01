@@ -117,12 +117,17 @@ pub async fn finish(
 ) -> Result<Json<RunDto>, ApiError> {
     let id = parse_run_id(&id)?;
     let status = parse_finish_status(&request.status)?;
+    let token = state.token.read().await.expose().to_string();
+    let log_excerpt = request
+        .log_excerpt
+        .as_deref()
+        .map(|log| crate::commands::redact_secret(log, &token));
     let run = state
         .store
         .finish_run(
             id,
             status,
-            request.log_excerpt.as_deref(),
+            log_excerpt.as_deref(),
             request.proposal_count,
             SystemClock.now(),
         )

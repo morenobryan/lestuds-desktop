@@ -15,18 +15,18 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
 
-use lestuds_api::RunTrigger;
+use lestuds_api::{ChangeEvent, ChangeKind, RunTrigger};
 use lestuds_core::{
     Item, ItemId, ItemState, Medium, NewItem, Section, SectionId, SectionKind, UuidGen,
 };
 use lestuds_desktop::{
-    background, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers, ReviewTab,
-    RunNotice, View,
+    background, ChangeInbox, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers,
+    ReviewDecision, ReviewTab, RunNotice, RunUpdate, View,
 };
 use lestuds_store::config::{CommandSpec, Config, Token};
 use lestuds_store::{
-    NewSuggestion, NewVerdict, RunKind, RunStatus, Store, SuggestionId, SuggestionStatus,
-    VerdictAction, VerdictGrade, VerdictId,
+    NewSuggestion, NewVerdict, RunKind, RunStatus, Store, StoreError, SuggestionId,
+    SuggestionStatus, VerdictAction, VerdictGrade, VerdictId,
 };
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -455,6 +455,7 @@ fn trigger_runs_show_running_then_finished_with_the_log_tail() {
     let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
     controller.set_run_trigger(Some(trigger));
     open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
 
     controller.trigger_refresh().expect("trigger refresh");
     match controller.review().run.as_ref().expect("run notice") {
@@ -506,6 +507,7 @@ fn a_failing_trigger_command_shows_a_failed_notice() {
     let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
     controller.set_run_trigger(Some(trigger));
     open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
 
     controller.trigger_audit().expect("trigger audit");
     let deadline = Instant::now() + StdDuration::from_secs(5);
@@ -585,21 +587,39 @@ fn review_keyboard_routes_and_editable_focus_is_unchanged() {
     );
     assert_eq!(controller.url_input(), "a");
     assert!(controller.url_editing());
+    controller.cancel_url_edit();
+
+    // Modified shortcuts are inert and do not start a review decision.
+    let modified = KeyModifiers {
+        command: true,
+        control: false,
+        alt: false,
+    };
+    assert_eq!(
+        controller.handle_key("a", false, modified, false),
+        KeyAction::None
+    );
+    assert_eq!(
+        controller.handle_key("d", false, modified, false),
+        KeyAction::None
+    );
+    assert!(controller.error().is_none());
+    assert!(controller.prepare_review_accept().is_some());
 }
 
 #[test]
 fn background_review_decision_applies_a_fresh_snapshot() {
     let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
     open_review(&mut controller);
-    let decision = controller
+    let ticket = controller
         .prepare_review_accept()
         .expect("decision for the selected suggestion");
     let service = DesktopService::open(controller.home()).expect("service");
-    let refresh = background::review_decision(&service, decision, &controller.moment(), NOW)
+    let refresh = background::review_decision(&service, ticket.decision, &controller.moment(), NOW)
         .expect("background accept");
 
     controller
-        .apply_review_decision_result(decision, Ok(refresh))
+        .apply_review_decision_result(ticket, Ok(refresh))
         .expect("apply decision");
     assert_eq!(controller.review().queue.suggestions.len(), 1);
     assert_eq!(
@@ -645,6 +665,8 @@ fn section_filter_limits_rows_and_scopes_the_trigger_target() {
     let mut controller = Controller::open(home).expect("controller");
     open_review(&mut controller);
     assert_eq!(controller.review().queue.suggestions.len(), 2);
+    assert_eq!(controller.review_total_pending_count(), 2);
+    assert_eq!(controller.review_pending_count(), 2);
 
     controller.set_review_section(Some(systems.id));
     let rows = controller.review_suggestions();
@@ -654,7 +676,355 @@ fn section_filter_limits_rows_and_scopes_the_trigger_target() {
         controller.review_section().map(|section| section.id),
         Some(systems.id)
     );
+    assert_eq!(
+        controller.review_suggestion_count(),
+        1,
+        "tab count follows the lane filter"
+    );
+    assert_eq!(controller.review_verdict_count(), 0);
+    assert_eq!(controller.review_pending_count(), 1);
+    assert_eq!(
+        controller.review_total_pending_count(),
+        2,
+        "nav total stays global but is separately named"
+    );
 
     controller.set_review_section(None);
     assert_eq!(controller.review_suggestions().len(), 2);
+    assert_eq!(controller.review_suggestion_count(), 2);
+}
+
+#[test]
+fn a_pre_decision_refresh_cannot_restore_a_decided_row() {
+    let (_dir, mut controller, _section, _suggestions, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let service = DesktopService::open(controller.home()).expect("service");
+    let stale = background::collect(&service, &controller.moment(), NOW).expect("stale snapshot");
+    assert_eq!(stale.reviews.suggestions.len(), 2);
+
+    let refresh_generation = controller.begin_refresh();
+    let ticket = controller.prepare_review_accept().expect("decision");
+    let refresh = background::review_decision(&service, ticket.decision, &controller.moment(), NOW)
+        .expect("accept");
+    controller
+        .apply_review_decision_result(ticket, Ok(refresh))
+        .expect("apply");
+
+    assert_eq!(controller.review().queue.suggestions.len(), 1);
+    assert!(
+        !controller.apply_refresh_generation(refresh_generation, stale),
+        "the refresh that began before the decision is retired"
+    );
+    assert_eq!(
+        controller.review().queue.suggestions.len(),
+        1,
+        "a pre-decision refresh cannot restore the accepted row"
+    );
+}
+
+#[test]
+fn review_decisions_are_single_flight_and_apply_in_order() {
+    let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let first = controller.prepare_review_accept().expect("first decision");
+    assert!(
+        controller.prepare_review_accept().is_none(),
+        "a second decision cannot start while the first is in flight"
+    );
+    assert_eq!(controller.review().queue.suggestions.len(), 2);
+
+    let service = DesktopService::open(controller.home()).expect("service");
+    let refresh = background::review_decision(&service, first.decision, &controller.moment(), NOW)
+        .expect("first accept");
+    controller
+        .apply_review_decision_result(first, Ok(refresh))
+        .expect("apply first");
+
+    let second = controller
+        .prepare_review_accept()
+        .expect("the next decision starts after the first applies");
+    assert_eq!(
+        second.decision,
+        ReviewDecision::AcceptSuggestion(suggestion_ids[1])
+    );
+}
+
+#[test]
+fn a_duplicate_decision_result_is_a_silent_no_op() {
+    let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let ticket = controller.prepare_review_accept().expect("decision");
+    let service = DesktopService::open(controller.home()).expect("service");
+    let refresh = background::review_decision(&service, ticket.decision, &controller.moment(), NOW)
+        .expect("accept");
+    controller
+        .apply_review_decision_result(ticket, Ok(refresh))
+        .expect("apply");
+
+    assert!(controller
+        .apply_review_decision_result(ticket, Err(DesktopError::Store(StoreError::NotFound)))
+        .is_ok());
+    assert!(
+        controller.error().is_none(),
+        "a duplicate result must not raise an error banner"
+    );
+    assert_eq!(controller.review().queue.suggestions.len(), 1);
+    assert_eq!(
+        controller.review().queue.suggestions[0].suggestion.id,
+        suggestion_ids[1]
+    );
+}
+
+#[test]
+fn delete_confirmation_is_bound_to_the_armed_verdict() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path();
+    let store = migrated_store(home);
+    let section = add_section(&store, "AI");
+    let first_item = queued_item(&store, section.id, "https://example.test/one", "One");
+    let second_item = queued_item(&store, section.id, "https://example.test/two", "Two");
+    let audit = store
+        .create_run(RunKind::Audit, section.id, NOW)
+        .expect("audit");
+    let first = store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(first_item.id, VerdictAction::Delete)],
+            NOW,
+        )
+        .expect("first verdict");
+    let second = store
+        .insert_verdicts(
+            audit.id,
+            &[verdict(second_item.id, VerdictAction::Delete)],
+            NOW + time::Duration::seconds(1),
+        )
+        .expect("second verdict");
+    store
+        .finish_run(audit.id, RunStatus::Finished, None, 2, NOW)
+        .expect("finish");
+
+    let mut controller = Controller::open(home).expect("controller");
+    open_review(&mut controller);
+    press(&mut controller, "2");
+    assert_eq!(controller.review().selected_verdict, Some(first[0].id));
+    assert!(controller.prepare_review_delete().is_none());
+    assert!(controller.review().confirm_delete);
+    assert_eq!(controller.review().confirm_delete_for, Some(first[0].id));
+
+    // The armed row is decided elsewhere and disappears before the user presses d.
+    controller
+        .store()
+        .accept_verdict(first[0].id, true, NOW)
+        .expect("decide externally");
+    controller.refresh(NOW).expect("refresh");
+    assert_eq!(controller.review().selected_verdict, Some(second[0].id));
+    assert!(
+        !controller.review().confirm_delete,
+        "refresh clears a confirmation for a row that is gone"
+    );
+    assert_eq!(controller.review().confirm_delete_for, None);
+
+    // The different verdict needs its own first press.
+    assert!(controller.prepare_review_delete().is_none());
+    assert!(
+        controller
+            .store()
+            .get_item(second_item.id)
+            .expect("item")
+            .is_some(),
+        "a different verdict must not be deletable with one press"
+    );
+    assert_eq!(controller.review().confirm_delete_for, Some(second[0].id));
+}
+
+#[test]
+fn accept_button_confirms_a_delete_verdict_with_a_second_press() {
+    let (_dir, mut controller, _section, _suggestions, item, _verdicts) = seeded();
+    open_review(&mut controller);
+    press(&mut controller, "2");
+    press(&mut controller, "j");
+    let delete_id = controller
+        .review()
+        .selected_verdict
+        .expect("delete selected");
+
+    assert!(
+        controller.prepare_review_accept().is_none(),
+        "the Accept button arms instead of deleting"
+    );
+    assert_eq!(controller.review().confirm_delete_for, Some(delete_id));
+    assert!(controller
+        .store()
+        .get_item(item.id)
+        .expect("item")
+        .is_some());
+
+    let ticket = controller
+        .prepare_review_accept()
+        .expect("the second Accept press confirms");
+    assert_eq!(
+        ticket.decision,
+        ReviewDecision::AcceptVerdict {
+            id: delete_id,
+            confirm_delete: true,
+        }
+    );
+    let service = DesktopService::open(controller.home()).expect("service");
+    let refresh = background::review_decision(&service, ticket.decision, &controller.moment(), NOW)
+        .expect("delete");
+    controller
+        .apply_review_decision_result(ticket, Ok(refresh))
+        .expect("apply delete");
+    assert!(controller
+        .store()
+        .get_item(item.id)
+        .expect("item")
+        .is_none());
+}
+
+#[test]
+fn a_change_event_refresh_updates_the_review_queue() {
+    let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let (events, receiver) = tokio::sync::broadcast::channel(8);
+    let inbox = ChangeInbox::spawn(receiver).expect("change inbox");
+
+    let service = DesktopService::open(controller.home()).expect("service");
+    service
+        .reject_suggestion(suggestion_ids[0])
+        .expect("external reject");
+    events
+        .send(ChangeEvent::new(ChangeKind::ReviewDecided))
+        .expect("send change");
+
+    let deadline = Instant::now() + StdDuration::from_secs(2);
+    while !inbox.has_pending() {
+        assert!(Instant::now() < deadline, "change event was not forwarded");
+        std::thread::sleep(StdDuration::from_millis(10));
+    }
+    assert!(controller.consume_change_refresh(&inbox));
+    controller.refresh(NOW).expect("refresh");
+    assert_eq!(controller.review().queue.suggestions.len(), 1);
+    assert_eq!(
+        controller.review().queue.suggestions[0].suggestion.id,
+        suggestion_ids[1]
+    );
+}
+
+#[test]
+fn a_rejected_decision_surfaces_an_error_and_keeps_the_queue() {
+    let (_dir, mut controller, _section, suggestion_ids, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    let ticket = controller.prepare_review_accept().expect("decision");
+    let service = DesktopService::open(controller.home()).expect("service");
+    service
+        .reject_suggestion(suggestion_ids[0])
+        .expect("decide elsewhere first");
+    let result = background::review_decision(&service, ticket.decision, &controller.moment(), NOW);
+
+    let error = controller
+        .apply_review_decision_result(ticket, result)
+        .expect_err("stale decision fails");
+    assert!(matches!(error, DesktopError::Store(_)));
+    assert!(
+        controller.error().is_some(),
+        "the failure is visible in the error banner"
+    );
+    assert_eq!(
+        controller.review().queue.suggestions.len(),
+        2,
+        "a failed decision leaves the last good queue in place"
+    );
+    assert_eq!(controller.review().notice, None);
+}
+
+#[test]
+fn an_unavailable_trigger_sets_the_run_error_notice() {
+    let (_dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    controller.set_run_trigger(None);
+    controller.set_review_section(Some(section.id));
+
+    let error = controller.trigger_refresh().expect_err("no trigger");
+    assert!(matches!(error, DesktopError::RunTriggerUnavailable));
+    match controller.review().run.as_ref().expect("run notice") {
+        RunNotice::Error { kind, message } => {
+            assert_eq!(*kind, RunKind::Refresh);
+            assert!(message.contains("unavailable"), "{message}");
+        }
+        other => panic!("expected run error, got {other:?}"),
+    }
+    assert!(controller.error().is_some());
+}
+
+#[test]
+fn the_run_poll_deadline_marks_the_notice_failed() {
+    let (dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
+    controller.set_run_trigger(Some(trigger));
+    open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
+    controller.trigger_refresh().expect("trigger");
+    controller.expire_run_notice();
+
+    match controller.review().run.as_ref().expect("run notice") {
+        RunNotice::Failed { log, .. } => {
+            assert!(
+                log.as_deref().is_some_and(|log| log.contains("polling")),
+                "timeout log: {log:?}"
+            );
+        }
+        other => panic!("expected failed notice, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_old_run_update_is_stale_and_does_not_replace_the_notice() {
+    let (dir, mut controller, section, _suggestions, _item, _verdicts) = seeded();
+    let trigger = test_run_trigger(dir.path(), controller.store(), section.id);
+    controller.set_run_trigger(Some(trigger));
+    open_review(&mut controller);
+    controller.set_review_section(Some(section.id));
+
+    controller.trigger_refresh().expect("refresh");
+    let refresh_id = match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running, got {other:?}"),
+    };
+    let refresh_run = controller
+        .store()
+        .get_run(refresh_id)
+        .expect("run")
+        .expect("refresh run");
+    controller.trigger_audit().expect("audit");
+    let audit_id = match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => *run_id,
+        other => panic!("expected running audit, got {other:?}"),
+    };
+
+    assert_eq!(controller.apply_run_update(&refresh_run), RunUpdate::Stale);
+    match controller.review().run.as_ref().expect("notice") {
+        RunNotice::Running { run_id, .. } => assert_eq!(*run_id, audit_id),
+        other => panic!("stale update must not replace the audit notice: {other:?}"),
+    }
+}
+
+#[test]
+fn run_trigger_redacts_the_live_token_from_rendered_logs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(migrated_store(dir.path()));
+    let token = Token::load_or_create(dir.path()).expect("token");
+    let exposed = token.expose().to_owned();
+    let trigger = RunTrigger::new(
+        store,
+        Arc::new(RwLock::new(Config::default())),
+        Arc::new(RwLock::new(token)),
+        Arc::new(Mutex::new(())),
+        "http://127.0.0.1:1".to_owned(),
+        StdDuration::from_secs(5),
+    );
+    let redacted = trigger.redact(&format!("before {exposed} after"));
+    assert!(!redacted.contains(&exposed));
+    assert!(redacted.contains("[redacted]"), "{redacted}");
 }

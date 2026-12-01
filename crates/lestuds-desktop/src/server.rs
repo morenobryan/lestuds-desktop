@@ -26,7 +26,7 @@ use lestuds_api::WorkerStartError;
 use lestuds_api::{
     start, worker_status_channel, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ConfigLock,
     ExtractionGate, ExtractionWorker, PairPrompt, PairingManager, RunTrigger, StartError,
-    WorkerTrigger, COMMAND_TIMEOUT, WORKER_INTERVAL,
+    WorkerTrigger, WORKER_INTERVAL,
 };
 use lestuds_store::{config, Store};
 use tokio::sync::{broadcast, watch, Notify};
@@ -268,7 +268,7 @@ impl HostedApi {
             Arc::clone(&handle.token),
             Arc::clone(&self.config_lock),
             format!("http://{}", handle.addr),
-            COMMAND_TIMEOUT,
+            handle.command_timeout,
         ))
     }
 

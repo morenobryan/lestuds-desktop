@@ -235,6 +235,25 @@ impl RunTrigger {
         }
     }
 
+    /// The timeout this trigger applies to each command.
+    #[must_use]
+    pub const fn command_timeout(&self) -> Duration {
+        self.command_timeout
+    }
+
+    /// Redact the live token from a log before it is rendered.
+    ///
+    /// New command logs are already redacted before storage; this is the
+    /// defense-in-depth pass for rows written by older processes or arbitrary
+    /// finish requests.
+    #[must_use]
+    pub fn redact(&self, text: &str) -> String {
+        self.token.try_read().map_or_else(
+            |_| text.to_owned(),
+            |token| redact_secret(text, token.expose()),
+        )
+    }
+
     /// Resolve the configured command, create a running run and return it.
     ///
     /// Execution continues on the trigger's own thread after this returns, so
@@ -391,10 +410,24 @@ pub async fn run_command(
         }
         log.push_str(&note);
     }
+    let log = redact_secret(&log, &environment.token);
     let log = bounded_log(&log);
     let excerpt = (!log.is_empty()).then_some(log);
 
     complete(&store, &run, status, excerpt)
+}
+
+/// Replace the live bearer token wherever it appears in command output.
+///
+/// Commands receive the token so they can post their proposals back, and a
+/// command that prints its environment would otherwise persist the secret in
+/// the run log. Redaction happens before the bounded tail is stored.
+#[must_use]
+pub fn redact_secret(text: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(secret, "[redacted]")
 }
 
 /// Resolve a bare executable name through the API process's `PATH`.

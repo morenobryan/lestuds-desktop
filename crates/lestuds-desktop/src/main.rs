@@ -91,9 +91,9 @@ use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, ChangeInbox, Controller, DesktopError, DesktopService, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewDecision,
-    RunNotice, SettingsAction, SettingsError, SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS,
-    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket,
+    RunNotice, RunUpdate, SettingsAction, SettingsError, SettingsState, SettingsUi, View,
+    MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -119,7 +119,11 @@ type SettingsTask = Task<Result<SettingsState, SettingsError>>;
 
 /// One review decision plus the refreshed collections it produced.
 #[cfg(target_os = "macos")]
-type ReviewTask = Task<Result<(ReviewDecision, Result<Refresh, DesktopError>), DesktopError>>;
+type ReviewTask = Task<Result<(ReviewTicket, Result<Refresh, DesktopError>), DesktopError>>;
+
+/// Upper bound on how long the native shell polls one run row.
+#[cfg(target_os = "macos")]
+const REVIEW_RUN_POLL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// The native window's view over the GPUI-free controller.
 #[cfg(target_os = "macos")]
@@ -283,19 +287,19 @@ impl Shell {
         self.refresh_async(cx);
     }
 
-    fn apply_review_decision(cx: &Context<Self>, task: ReviewTask, decision: ReviewDecision) {
+    fn apply_review_decision(cx: &Context<Self>, task: ReviewTask, ticket: ReviewTicket) {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             weak.update(cx, |this, cx| {
                 match result {
-                    Ok((decision, refresh)) => {
+                    Ok((ticket, refresh)) => {
                         this.controller
-                            .apply_review_decision_result(decision, refresh)
+                            .apply_review_decision_result(ticket, refresh)
                             .ok();
                     }
                     Err(error) => {
                         this.controller
-                            .apply_review_decision_result(decision, Err(error))
+                            .apply_review_decision_result(ticket, Err(error))
                             .ok();
                     }
                 }
@@ -306,8 +310,8 @@ impl Shell {
         .detach();
     }
 
-    fn review_decide_async(&self, decision: Option<ReviewDecision>, cx: &mut Context<Self>) {
-        let Some(decision) = decision else {
+    fn review_decide_async(&self, ticket: Option<ReviewTicket>, cx: &mut Context<Self>) {
+        let Some(ticket) = ticket else {
             cx.notify();
             return;
         };
@@ -316,25 +320,25 @@ impl Shell {
         let now = OffsetDateTime::now_utc();
         let task = cx.background_executor().spawn(async move {
             let service = DesktopService::open(&home)?;
-            let refresh = background::review_decision(&service, decision, &moment, now);
-            Ok((decision, refresh))
+            let refresh = background::review_decision(&service, ticket.decision, &moment, now);
+            Ok((ticket, refresh))
         });
-        Self::apply_review_decision(cx, task, decision);
+        Self::apply_review_decision(cx, task, ticket);
     }
 
     pub(crate) fn review_accept_async(&mut self, cx: &mut Context<Self>) {
-        let decision = self.controller.prepare_review_accept();
-        self.review_decide_async(decision, cx);
+        let ticket = self.controller.prepare_review_accept();
+        self.review_decide_async(ticket, cx);
     }
 
     pub(crate) fn review_reject_async(&mut self, cx: &mut Context<Self>) {
-        let decision = self.controller.prepare_review_reject();
-        self.review_decide_async(decision, cx);
+        let ticket = self.controller.prepare_review_reject();
+        self.review_decide_async(ticket, cx);
     }
 
     pub(crate) fn review_confirm_delete_async(&mut self, cx: &mut Context<Self>) {
-        let decision = self.controller.prepare_review_delete();
-        self.review_decide_async(decision, cx);
+        let ticket = self.controller.prepare_review_delete();
+        self.review_decide_async(ticket, cx);
     }
 
     pub(crate) fn review_trigger_async(&mut self, kind: RunKind, cx: &mut Context<Self>) {
@@ -381,7 +385,17 @@ impl Shell {
             let Some(store) = store else {
                 return;
             };
+            let deadline = std::time::Instant::now() + REVIEW_RUN_POLL_DEADLINE;
             loop {
+                if std::time::Instant::now() >= deadline {
+                    weak.update(cx, |this, cx| {
+                        this.controller.expire_run_notice();
+                        this.refresh_async(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                    break;
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(200))
                     .await;
@@ -390,20 +404,22 @@ impl Shell {
                     .background_executor()
                     .spawn(async move { read_store.get_run(run_id) });
                 let run = task.await;
-                let still_running = weak
+                let keep_polling = weak
                     .update(cx, |this, cx| match run {
-                        Ok(Some(run)) => {
-                            let running = this.controller.apply_run_update(&run);
-                            if !running {
+                        Ok(Some(run)) => match this.controller.apply_run_update(&run) {
+                            RunUpdate::Running => true,
+                            RunUpdate::Terminal | RunUpdate::Stale => {
+                                // A terminal row or a replaced/old run both need a
+                                // fresh queue snapshot.
                                 this.refresh_async(cx);
+                                cx.notify();
+                                false
                             }
-                            cx.notify();
-                            running
-                        }
+                        },
                         Ok(None) | Err(_) => false,
                     })
                     .unwrap_or(false);
-                if !still_running {
+                if !keep_polling {
                     break;
                 }
             }
@@ -1251,7 +1267,7 @@ impl Shell {
         let error = self.controller.error().map(str::to_owned);
         let notice = self.controller.notice().map(str::to_owned);
         let inbox_label = format!("Inbox ({})", self.controller.inbox().len());
-        let review_label = format!("Review ({})", self.controller.review_pending_count());
+        let review_label = format!("Review ({})", self.controller.review_total_pending_count());
         let moment = self.controller.moment();
         let section = moment
             .section

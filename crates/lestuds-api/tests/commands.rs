@@ -138,6 +138,9 @@ elif mode == "wait":
 elif mode == "sleep":
     time.sleep(float(sys.argv[2]))
     print("slept", flush=True)
+elif mode == "echo-token":
+    print("stdout-token=" + token, flush=True)
+    print("stderr-token=" + token, file=sys.stderr, flush=True)
 elif mode == "fail":
     print("boom", flush=True)
     sys.exit(7)
@@ -385,6 +388,41 @@ fn refresh_command_posts_suggestions_with_the_documented_environment() {
     let suggestions = suggestions.as_array().expect("suggestions");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0]["title"], "Fixture suggestion");
+}
+
+#[test]
+fn command_output_redacts_the_live_token_before_storage() {
+    let (home, handle, token) = start_api(COMMAND_TIMEOUT);
+    let section = create_section(&handle, &token, "Reading");
+    let script = fixture(home.path());
+    configure(
+        &handle,
+        section,
+        &[
+            python3(),
+            script.to_string_lossy().into_owned(),
+            string("echo-token"),
+        ],
+        &[],
+    );
+
+    let (status, run) = post_json(
+        &handle,
+        &token,
+        "/api/v1/runs",
+        &run_body("refresh", section),
+    );
+    assert_eq!(status, 202, "{run}");
+    let run_id = run["id"].as_str().expect("run id");
+    let finished = wait_terminal(&handle, &token, run_id);
+    assert_eq!(finished["status"], "finished", "{finished}");
+    let log = finished["log_excerpt"].as_str().expect("log excerpt");
+    assert!(
+        !log.contains(&token),
+        "the live bearer token must never be stored in a run log: {log}"
+    );
+    assert!(log.contains("stdout-token=[redacted]"), "{log}");
+    assert!(log.contains("stderr-token=[redacted]"), "{log}");
 }
 
 #[test]

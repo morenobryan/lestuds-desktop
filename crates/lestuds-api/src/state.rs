@@ -129,6 +129,8 @@ pub struct ApiHandle {
     home: PathBuf,
     /// The process-wide extraction gate shared with manual Extract.
     pub extraction_gate: ExtractionGate,
+    /// The configured maximum wall-clock time for one section command.
+    pub command_timeout: Duration,
     /// The in-memory pairing service; `None` in headless mode.
     pub pairing: Option<PairingManager>,
     extraction_trigger: Arc<Notify>,
@@ -276,6 +278,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         config_lock,
         events,
         extraction_gate,
+        command_timeout,
         extraction_trigger,
         pairing,
         ..
@@ -312,6 +315,7 @@ pub fn start(config: ApiConfig) -> Result<ApiHandle, StartError> {
         events,
         home,
         extraction_gate,
+        command_timeout,
         pairing,
         extraction_trigger,
         shutdown: Some(shutdown_sender),
@@ -350,10 +354,15 @@ mod tests {
         };
 
         let state = AppState::from_config(&api, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let configured_timeout = api.command_timeout;
         let handle = start(api).expect("start");
 
         assert!(state.events.same_channel(&events));
         assert!(handle.events.same_channel(&state.events));
+        assert_eq!(
+            handle.command_timeout, configured_timeout,
+            "the handle carries the configured command timeout"
+        );
         handle.shutdown();
     }
 }

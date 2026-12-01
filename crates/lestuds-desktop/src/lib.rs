@@ -11,7 +11,8 @@ pub mod settings;
 
 pub use controller::{
     ActionTicket, Controller, ExtractionTicket, KeyAction, KeyModifiers, ProgressWrite, Refresh,
-    ReviewState, ReviewTab, RunNotice, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate, View, MAX_EXTRACTION_JOBS,
+    SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
