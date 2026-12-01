@@ -14,8 +14,8 @@ and exports to JSON and Markdown. Instapaper/Pocket import is explicitly out of 
 
 ## 2. Goals
 
-1. **Daily backups.** On app start, whenever Settings opens, and on a once-a-minute due probe
-   while the app runs, write a consistent SQLite backup to
+1. **Daily backups.** On app start and on a once-a-minute due probe while the app runs, write
+   a consistent SQLite backup to
    `backups/lestuds-YYYY-MM-DD.db` using `VACUUM INTO` through a temp file and rename; keep
    the newest 14. A manual “Back up now” in Settings.
 2. **Backup visibility.** Settings shows the last backup time and destination, retention and
@@ -67,8 +67,9 @@ adds `-HHMMSS` to avoid clobbering. `Store::list_backups(dir)` returns sorted en
 `Store::prune_backups(dir, keep)` deletes only matching files beyond the newest N.
 
 Daily check compares the newest backup's date (local date) with today; the app calls it on
-start, whenever Settings opens, and on a cheap once-a-minute due probe while it runs, all on
-the background executor. Failures are surfaced in Settings and never block the study loop.
+start and on a cheap once-a-minute due probe while it runs, all on the background executor.
+Opening Settings only reloads the listing, so the timer is the single daily path. Failures
+are surfaced in Settings and never block the study loop.
 
 ## 8. Export
 

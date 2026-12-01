@@ -94,7 +94,9 @@ pub struct BackupInfo {
     /// The numeric collision suffix (`-N`) for a later copy in the same second.
     ///
     /// Zero means the date-only or plain `-HHMMSS` name. This orders copies
-    /// taken in one second without inventing a sub-second timestamp.
+    /// taken in one second without inventing a sub-second timestamp. Parsing
+    /// accepts only the same bounded range the writer creates,
+    /// `1..=MAX_BACKUP_COLLISION_SUFFIX`; a larger suffix is not a backup name.
     pub sequence: u32,
 }
 
@@ -106,7 +108,8 @@ pub struct BackupRun {
     /// How many old matching files pruning removed.
     ///
     /// A prune that fails partway still reports the files it removed before the
-    /// first error, alongside the warning.
+    /// first error, alongside the warning. Only the CLI prints this partial
+    /// count; Settings shows the warning without it.
     pub pruned: usize,
     /// A prune failure after the backup itself succeeded.
     ///
@@ -131,9 +134,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidBackupPath`] for an empty or traversing
-    /// directory, [`StoreError::Io`] if the directory cannot be created or the
-    /// copy cannot be published, [`StoreError::Sqlite`] if `VACUUM INTO` fails, or
+    /// Returns [`StoreError::InvalidBackupPath`] for an empty directory or when
+    /// every same-second destination is occupied, [`StoreError::Io`] if the
+    /// directory cannot be created or the copy cannot be published,
+    /// [`StoreError::HardLinksUnsupported`] when the destination filesystem
+    /// reports `ENOTSUP`/`EOPNOTSUPP` for the publication link,
+    /// [`StoreError::Sqlite`] if `VACUUM INTO` fails, or
     /// [`StoreError::BackupVerification`] if the copy's schema differs. A failed
     /// backup leaves no partial destination file.
     pub fn backup_now(&self, dir: &Path, now: OffsetDateTime) -> Result<BackupInfo, StoreError> {
@@ -540,21 +546,22 @@ fn link_if_absent(existing: &Path, destination: &Path) -> Result<bool, StoreErro
     match fs::hard_link(existing, destination) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) if is_hard_link_unsupported(&error) => Err(StoreError::HardLinksUnsupported),
+        Err(error) if is_hard_link_unsupported(&error) => {
+            Err(StoreError::HardLinksUnsupported(error))
+        }
         Err(error) => Err(error.into()),
     }
 }
 
 /// Whether a hard-link failure means the destination filesystem cannot link.
 ///
-/// exFAT, FAT and some network shares report `ENOTSUP`/`EOPNOTSUPP`; others
-/// report `EPERM` for an unsupported link. Testing the raw codes as well as the
-/// portable [`std::io::ErrorKind`] keeps the guidance stable across platforms.
+/// Only a genuine "operation not supported" counts: `ENOTSUP` (macOS 45) and
+/// `EOPNOTSUPP` (Linux 95), or the portable [`std::io::ErrorKind::Unsupported`].
+/// A plain `EPERM`/`EACCES` is an ordinary permission problem and is reported as
+/// [`StoreError::Io`] instead of the hard-link guidance.
 fn is_hard_link_unsupported(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
-    ) || matches!(error.raw_os_error(), Some(1 | 45 | 95))
+    matches!(error.kind(), std::io::ErrorKind::Unsupported)
+        || matches!(error.raw_os_error(), Some(45 | 95))
 }
 
 pub(crate) fn sync_directory(dir: &Path) -> Result<(), StoreError> {
@@ -615,7 +622,9 @@ fn parse_backup_name(name: &str) -> Option<(OffsetDateTime, bool, u32)> {
     } else {
         let sequence_text = remainder.strip_prefix(TIME_SEPARATOR)?;
         let sequence: u32 = sequence_text.parse().ok()?;
-        if sequence == 0 {
+        // Match the writer's bound: names with a larger (or zero) suffix are not
+        // backups this store can have produced, so they are not listed either.
+        if sequence == 0 || sequence > MAX_BACKUP_COLLISION_SUFFIX {
             return None;
         }
         sequence
@@ -676,25 +685,41 @@ mod tests {
 
     use super::{
         is_hard_link_unsupported, link_if_absent, parse_backup_name, publish_backup_with,
-        remove_file_if_present, validate_backup_dir,
+        remove_file_if_present, validate_backup_dir, MAX_BACKUP_COLLISION_SUFFIX,
     };
     use crate::{Store, StoreError};
 
     #[test]
-    fn hard_link_unsupported_errors_are_actionable() {
+    fn hard_link_unsupported_errors_are_actionable_and_include_the_os_error() {
         for error in [
             io::Error::from_raw_os_error(45), // ENOTSUP on macOS
             io::Error::from_raw_os_error(95), // EOPNOTSUPP on Linux
-            io::Error::from_raw_os_error(1),  // EPERM, used by some shares
             io::Error::new(io::ErrorKind::Unsupported, "no links here"),
         ] {
             assert!(is_hard_link_unsupported(&error));
         }
-        assert!(!is_hard_link_unsupported(&io::Error::from_raw_os_error(2)));
-        assert_eq!(
-            StoreError::HardLinksUnsupported.to_string(),
-            "filesystem does not support hard links; choose a local APFS/ext4 data directory"
+        // EPERM (1), EACCES (13) and ENOENT (2) are ordinary I/O failures, not
+        // evidence that the filesystem omits hard links.
+        for error in [
+            io::Error::from_raw_os_error(1),
+            io::Error::from_raw_os_error(13),
+            io::Error::from_raw_os_error(2),
+            io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+        ] {
+            assert!(!is_hard_link_unsupported(&error));
+        }
+
+        let message =
+            StoreError::HardLinksUnsupported(io::Error::from_raw_os_error(45)).to_string();
+        assert!(
+            message.starts_with("filesystem does not support hard links ("),
+            "{message}"
         );
+        assert!(
+            message.contains("45"),
+            "the OS error is included: {message}"
+        );
+        assert!(message.contains("choose a local APFS/ext4 data directory"));
     }
 
     #[test]
@@ -710,7 +735,14 @@ mod tests {
             ("lestuds-2026-12-01.db", Some((false, 0))),
             ("lestuds-2026-12-01-120000.db", Some((true, 0))),
             ("lestuds-2026-12-01-120000-1.db", Some((true, 1))),
-            ("lestuds-2026-12-01-120000-126000.db", Some((true, 126_000))),
+            (
+                "lestuds-2026-12-01-120000-99.db",
+                Some((true, MAX_BACKUP_COLLISION_SUFFIX)),
+            ),
+            // The writer never exceeds the bounded suffix range; a larger
+            // sequence is not a backup name.
+            ("lestuds-2026-12-01-120000-100.db", None),
+            ("lestuds-2026-12-01-120000-126000.db", None),
             // Invalid dates.
             ("lestuds-2026-02-30.db", None),
             ("lestuds-2026-13-01.db", None),

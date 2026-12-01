@@ -2,11 +2,13 @@
 //!
 //! [`BackupService`] is the only UI-side entry point to the store's backup
 //! module. It reads the newest backup and retention for Settings, runs the daily
-//! check on app start, whenever Settings opens, and once a minute while the app
-//! is running, and takes manual backups. Every method is synchronous and must
-//! run on the background executor; the render thread only applies the resulting
+//! check on app start and once a minute while the app is running, and takes
+//! manual backups. Opening Settings only reloads the listing; the timer remains
+//! the single daily path. Every IO method is synchronous and must run on the
+//! background executor; the render thread only applies the resulting
 //! [`BackupState`]. The `running` flag guards every automatic check so a probe
-//! cannot overlap a manual backup.
+//! cannot overlap a manual backup, and a listing refresh never replaces state a
+//! run already owns.
 //!
 //! The clock is injected through [`BackupClock`]. Production uses
 //! [`SystemBackupClock`], which supplies the local UTC offset so a backup at
@@ -119,6 +121,55 @@ impl BackupState {
         self.error = Some(message.into());
         self.warning = None;
     }
+
+    /// Merge a refreshed listing, never disturbing an in-flight run.
+    ///
+    /// A refresh only owns `last_backup` and `retention`. While `running` is
+    /// set, that entry belongs to the run that is about to finish, so a listing
+    /// taken before it completes must not replace it. Returns whether the
+    /// snapshot was applied.
+    pub fn apply_refresh(&mut self, snapshot: &Self) -> bool {
+        if self.running {
+            return false;
+        }
+        self.last_backup.clone_from(&snapshot.last_backup);
+        self.retention = snapshot.retention;
+        true
+    }
+
+    /// Record a refresh read failure without disturbing an in-flight run.
+    pub fn apply_refresh_failure(&mut self, message: impl Into<String>) {
+        if self.running {
+            return;
+        }
+        self.error = Some(message.into());
+    }
+
+    /// Claim the daily slot when `due` is true and no run is active.
+    ///
+    /// The due read itself belongs on the background executor; this applies its
+    /// decision on the render thread and marks the card running before the
+    /// blocking backup starts. Returns `false` when a run already owns the card
+    /// or the day needs no backup.
+    pub fn claim_due(&mut self, due: bool) -> bool {
+        if !due || self.running {
+            return false;
+        }
+        self.apply_started();
+        true
+    }
+
+    /// Apply the result of a run claimed by [`BackupState::claim_due`].
+    ///
+    /// Only the fields the run owns change; a refresh that landed meanwhile is
+    /// ignored by [`BackupState::apply_refresh`] while `running` is set.
+    pub fn finish_due(&mut self, result: &Result<Option<BackupRun>, StoreError>) {
+        match result {
+            Ok(Some(run)) => self.apply_run(run),
+            Ok(None) => self.running = false,
+            Err(error) => self.apply_failure(error.to_string()),
+        }
+    }
 }
 
 /// Reads backup state and performs backups for one lestuds home.
@@ -167,21 +218,21 @@ impl BackupService {
     ///
     /// Settings calls this when it opens so a backup taken by the CLI (or a day
     /// that rolled over while the window was elsewhere) appears immediately.
-    /// While `state.running` is true a backup owns `last_backup`; the stale
-    /// listing is skipped rather than racing the result that is about to land.
+    /// The `running` check happens before the directory read: while a run owns
+    /// the card there is nothing to reload, and skipping the IO avoids racing
+    /// the result that is about to land.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Io`] if the backup directory cannot be read.
     pub fn refresh_state(&self, state: &mut BackupState) -> Result<(), StoreError> {
-        let snapshot = self.snapshot()?;
         if state.running {
-            // Field-scoped guard: the running backup is authoritative for the
-            // newest entry; only a finished run may replace it.
             return Ok(());
         }
-        state.last_backup = snapshot.last_backup;
-        state.retention = snapshot.retention;
+        let snapshot = self.snapshot()?;
+        // The render thread may have started a run between the background read
+        // and this apply; `apply_refresh` re-checks and refuses to clobber it.
+        state.apply_refresh(&snapshot);
         Ok(())
     }
 
@@ -194,51 +245,29 @@ impl BackupService {
         self.store.backup_due(&self.backup_dir(), self.clock.now())
     }
 
-    /// Run the daily check only when due and no backup is already running.
+    /// Run one complete due→backup→apply cycle for the daily timer.
     ///
-    /// This is the cheap once-a-minute probe: when `state.running` is set, or
-    /// the current local day already has a backup, it returns `Ok(None)` after
-    /// one directory read. A due check marks the card running and applies the
-    /// same success or failure state as the startup check.
+    /// This is the synchronous composition used by tests and any caller already
+    /// on a background thread. It checks the running guard and the local day,
+    /// marks the card running through [`BackupState::claim_due`], takes the
+    /// backup, then merges the result with [`BackupState::finish_due`]. The
+    /// desktop timer splits the same two state transitions around the blocking
+    /// backup so the running flag is visible on the render thread first.
+    ///
+    /// Returns `Ok(None)` when a run already owns the card or today already has
+    /// a backup.
     ///
     /// # Errors
     ///
     /// Returns and records the store error when the backup or verification
     /// fails.
-    pub fn probe_daily(&self, state: &mut BackupState) -> Result<Option<BackupRun>, StoreError> {
-        if state.running || !self.backup_due()? {
+    pub fn run_due(&self, state: &mut BackupState) -> Result<Option<BackupRun>, StoreError> {
+        if !state.claim_due(self.backup_due()?) {
             return Ok(None);
         }
-        state.apply_started();
-        match self.daily_check() {
-            Ok(Some(run)) => {
-                state.apply_run(&run);
-                Ok(Some(run))
-            }
-            Ok(None) => {
-                state.running = false;
-                Ok(None)
-            }
-            Err(error) => {
-                state.apply_failure(error.to_string());
-                Err(error)
-            }
-        }
-    }
-
-    /// Run a due daily check and reload the card for a background probe.
-    ///
-    /// Settings uses this when it opens, and the shell repeats it once a minute
-    /// while the app runs. The `running` flag is the guard for both halves, so
-    /// a manual backup and a probe cannot overlap.
-    ///
-    /// # Errors
-    ///
-    /// Returns the same error as [`BackupService::probe_daily`] or
-    /// [`BackupService::refresh_state`].
-    pub fn check_and_refresh(&self, state: &mut BackupState) -> Result<(), StoreError> {
-        self.probe_daily(state)?;
-        self.refresh_state(state)
+        let result = self.daily_check();
+        state.finish_due(&result);
+        result
     }
 
     /// Take one backup when this local day has none, then prune.

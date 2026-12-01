@@ -28,8 +28,13 @@ pub enum StoreError {
 
     /// The backup destination filesystem cannot create the hard link used for
     /// atomic, non-overwriting publication.
-    #[error("filesystem does not support hard links; choose a local APFS/ext4 data directory")]
-    HardLinksUnsupported,
+    ///
+    /// Carries the underlying `ENOTSUP`/`EOPNOTSUPP` I/O error so the message
+    /// names what the filesystem actually reported.
+    #[error(
+        "filesystem does not support hard links ({0}); choose a local APFS/ext4 data directory"
+    )]
+    HardLinksUnsupported(std::io::Error),
 
     /// An export destination already exists and is never overwritten.
     #[error("export destination already exists: {0}")]

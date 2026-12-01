@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context};
-use lestuds_store::{local_now, paths, ExportOptions, ExportSummary, Store};
+use lestuds_store::{local_now, paths, ExportOptions, ExportSummary};
 
 /// Arguments for `lestuds export`.
 #[derive(Debug, clap::Args)]
@@ -49,9 +49,7 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<ExitCode> {
     };
 
     let home = paths::resolve_home().context("resolve the lestuds data directory")?;
-    let database = super::existing_database(&home)?;
-    let mut store = Store::open(&database).context("open the database")?;
-    store.migrate().context("migrate the database")?;
+    let store = super::open_existing_database(&home)?;
 
     let options = ExportOptions {
         include_text: args.include_text,

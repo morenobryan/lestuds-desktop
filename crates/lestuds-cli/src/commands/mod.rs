@@ -10,30 +10,38 @@ pub mod serve;
 pub mod suggest;
 pub mod triage;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::bail;
+use anyhow::Context;
 use lestuds_core::{ItemId, Section, SectionId};
+use lestuds_store::Store;
 
-/// The data-directory path to use for a command that reads an existing store.
+/// Open an existing store for a command that must never create one.
 ///
 /// `Store::open` creates a missing database, which is right for `add` and
 /// `serve` but wrong for `backup` and `export`: a mistyped `LESTUDS_HOME` must
 /// fail loudly instead of silently producing an empty database and an empty
-/// backup or export.
+/// backup or export. [`Store::open_existing`] closes the old
+/// check-then-create window because the open itself refuses a missing file.
 ///
 /// # Errors
 ///
-/// Returns an actionable error naming the missing path when it is not a file.
-pub fn existing_database(home: &Path) -> anyhow::Result<PathBuf> {
+/// Returns an actionable error naming the missing path, or the underlying
+/// error when an existing database cannot be opened or migrated.
+pub fn open_existing_database(home: &Path) -> anyhow::Result<Store> {
     let path = lestuds_store::paths::database_path(home);
-    if !path.is_file() {
-        bail!(
-            "no lestuds database at {} (set LESTUDS_HOME?)",
-            path.display()
-        );
-    }
-    Ok(path)
+    let mut store = match Store::open_existing(&path) {
+        Ok(store) => store,
+        Err(error) if !path.exists() => {
+            return Err(error).context(format!(
+                "no lestuds database at {} (set LESTUDS_HOME?)",
+                path.display()
+            ));
+        }
+        Err(error) => return Err(error).context("open the database"),
+    };
+    store.migrate().context("migrate the database")?;
+    Ok(store)
 }
 
 /// The eight-character id prefix shown in `list` and `search` output, truncated

@@ -17,7 +17,7 @@
 - Retention keeps the 14 newest matching files; unrelated files are untouched.
 - Exports never include the token or config. JSON text is opt-in via `--include-text`.
 - Markdown filenames are sanitized, unique, ≤80 chars, and written atomically.
-- Daily backup runs on app start, whenever Settings opens, and once a day while running, off the render thread; failures are shown, never block.
+- Daily backup runs on app start and once a day while running, off the render thread; Settings open only reloads the list, and failures are shown, never block.
 - `lestuds backup` and `lestuds export` refuse a missing database instead of creating an empty one.
 - Strict lints, tests-first, `just gate`; AGENTS.md applies (auto-merge, no approval pauses).
 

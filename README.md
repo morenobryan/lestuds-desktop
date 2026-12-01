@@ -84,14 +84,15 @@ verdict, with an **Open** button that hands the link to the system browser; the
 desktop never fetches it on the render thread.
 
 **Settings → Backup** shows the newest verified backup, the retention limit (14)
-and **Back up now**. It reloads the backup list whenever Settings opens, so a
-`lestuds backup` taken while the app was elsewhere appears immediately. The
-daily check runs once per local day in the background on app start, again
-whenever Settings opens, and on a cheap once-a-minute probe while the app keeps
-running, so an app that never quits still backs up after midnight. None of this
-blocks the window; a failed backup is shown in the card and the rest of the app
-keeps working. A date-only name shows only its date; a same-day manual backup
-shows the real `HH:MM:SS`.
+and **Back up now**. Opening Settings only reloads the backup list, so a
+`lestuds backup` taken while the app was elsewhere appears immediately; it never
+starts a backup itself. The daily check runs once per local day in the background
+on app start and on a cheap once-a-minute timer while the app keeps running, so
+an app that never quits still backs up after midnight. The timer is the only
+daily path, and its `running` guard means it cannot overlap a manual backup or a
+Settings reload. None of this blocks the window; a failed backup is shown in the
+card and the rest of the app keeps working. A date-only name shows only its date;
+a same-day manual backup shows the real `HH:MM:SS`.
 
 The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
@@ -370,20 +371,25 @@ overwriting the date-only backup, and further copies in the same second use a
 bounded `-HHMMSS-N` suffix so two simultaneous manual backups both succeed.
 
 Publishing relies on hard links. Local APFS/ext4-style filesystems support them;
-some exFAT volumes and network shares do not. On those filesystems the backup
-fails with `filesystem does not support hard links; choose a local APFS/ext4
-data directory` rather than falling back to an overwriting rename. If the
-directory sync fails after publishing, the just-published file is unlinked
-before the error is returned, so a reported success always has a synced
+some exFAT volumes and network shares do not. A genuine `ENOTSUP`/`EOPNOTSUPP`
+failure surfaces as `StoreError::HardLinksUnsupported`, whose message includes
+the OS error and says `filesystem does not support hard links (<os error>);
+choose a local APFS/ext4 data directory`, rather than falling back to an
+overwriting rename. A plain `EPERM`/`EACCES` is reported as an ordinary I/O
+error. If the directory sync fails after publishing, the just-published file is
+unlinked before the error is returned, so a reported success always has a synced
 directory entry. If pruning fails after a successful backup, the backup is kept,
 the path is still printed, and the prune problem is a warning (exit 0) that also
 reports how many old backups were removed before the failure; only the backup
-itself can make `lestuds backup` fail.
+itself can make `lestuds backup` fail. The partial prune count is printed by the
+CLI only; the desktop Backup card shows the warning without a count.
 
 `lestuds backup` refuses to run when the data directory has no database: it
 exits 1 with `no lestuds database at <path> (set LESTUDS_HOME?)` instead of
 creating an empty database and backing that up. `lestuds export` applies the same
-check.
+check. Both open the file with a no-create flag (`Store::open_existing`), so a
+database that disappears between any earlier check and the open is refused
+rather than recreated as an empty library.
 
 ```console
 $ lestuds backup
@@ -393,7 +399,8 @@ $ lestuds backup
 Backups live in `<data directory>/backups/`. Names are
 `lestuds-YYYY-MM-DD.db`, `lestuds-YYYY-MM-DD-HHMMSS.db` for a second backup on
 the same local day, or `lestuds-YYYY-MM-DD-HHMMSS-N.db` for further copies in the
-same second. Retention keeps the newest 14 matching files and ignores
+same second. `N` is bounded to `1..=99`, matching the writer; a larger suffix is
+not a recognised backup name. Retention keeps the newest 14 matching files and ignores
 unrelated files, symlinks and subdirectories. The date is the local calendar date, so a
 backup taken at 23:30 in UTC-05:00 belongs to that day rather than the next UTC
 day. `BackupInfo::created_at` is not that instant: it is the UTC-shaped calendar

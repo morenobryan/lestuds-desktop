@@ -297,7 +297,7 @@ fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
     let mut state = service.snapshot().expect("snapshot");
 
     let first = service
-        .probe_daily(&mut state)
+        .run_due(&mut state)
         .expect("probe")
         .expect("a backup is due on the first probe");
     assert_eq!(file_name(&first.backup.path), "lestuds-2026-12-01.db");
@@ -306,7 +306,7 @@ fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
 
     assert!(
         service
-            .probe_daily(&mut state)
+            .run_due(&mut state)
             .expect("same-day probe")
             .is_none(),
         "later probes the same day are cheap no-ops"
@@ -316,7 +316,7 @@ fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
     clock.set(local_instant(2026, Month::December, 2, 9, 0));
     state.apply_started();
     assert!(service
-        .probe_daily(&mut state)
+        .run_due(&mut state)
         .expect("probe while running")
         .is_none());
     assert!(state.running, "the probe leaves the running flag alone");
@@ -326,12 +326,12 @@ fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
     // Once the run finishes the next local day is backed up exactly once.
     state.running = false;
     let second = service
-        .probe_daily(&mut state)
+        .run_due(&mut state)
         .expect("probe")
         .expect("the new local day is due");
     assert_eq!(file_name(&second.backup.path), "lestuds-2026-12-02.db");
     assert!(service
-        .probe_daily(&mut state)
+        .run_due(&mut state)
         .expect("same-day probe")
         .is_none());
 }
@@ -393,4 +393,110 @@ fn a_prune_warning_is_shown_without_losing_the_backup() {
         .as_deref()
         .is_some_and(|warning| warning.contains("prune failed")));
     assert_eq!(state.last_backup_label(), "2026-12-01");
+}
+
+#[test]
+fn a_due_run_marks_running_before_the_backup_and_finish_merges_it() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 9, 0);
+    let (service, _clock) = service(home.path(), now);
+    let mut state = service.snapshot().expect("snapshot");
+
+    assert!(state.claim_due(true));
+    assert!(
+        state.running,
+        "the card is visibly running before the blocking backup starts"
+    );
+    assert!(
+        !state.claim_due(true),
+        "a second due claim must not start an overlapping run"
+    );
+
+    let result = service.daily_check();
+    assert!(matches!(result, Ok(Some(_))), "the claimed day backs up");
+    state.finish_due(&result);
+
+    assert!(!state.running);
+    assert_eq!(state.last_backup_label(), "2026-12-01");
+    assert!(state.error.is_none());
+    assert!(state.warning.is_none());
+}
+
+#[test]
+fn run_due_is_a_no_op_while_a_run_owns_the_card() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 9, 0);
+    let (service, _clock) = service(home.path(), now);
+    let mut state = service.snapshot().expect("snapshot");
+    state.apply_started();
+
+    assert!(
+        service.run_due(&mut state).expect("guarded run").is_none(),
+        "the running guard must refuse the whole due sequence"
+    );
+    assert!(state.running, "the owner's flag is left alone");
+    assert!(
+        !service.backup_dir().exists(),
+        "no directory IO or backup may happen under the guard"
+    );
+}
+
+#[test]
+fn a_stale_refresh_cannot_clobber_a_running_backup() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 10, 0);
+    let (app, _clock) = service(home.path(), now);
+    let mut state = app.snapshot().expect("snapshot");
+
+    // Load a first external backup, then let a run own the card.
+    let (external, _external_clock) = service(home.path(), now);
+    external.backup_now().expect("first external backup");
+    app.refresh_state(&mut state).expect("initial refresh");
+    let owned = state.last_backup.clone().expect("owned backup");
+    state.apply_started();
+
+    // A second backup lands while the card is running. Taking that listing is
+    // fine, but applying it must not replace the entry the run owns.
+    let later = now + time::Duration::minutes(1);
+    let (other, _other_clock) = service(home.path(), later);
+    other.backup_now().expect("concurrent backup");
+    let during_run = app.snapshot().expect("snapshot taken during the run");
+
+    assert!(
+        !state.apply_refresh(&during_run),
+        "a refresh while running is refused"
+    );
+    assert!(state.running, "the running flag is preserved");
+    assert_eq!(
+        state.last_backup,
+        Some(owned),
+        "the running backup remains authoritative"
+    );
+}
+
+#[test]
+fn refresh_state_checks_running_before_touching_the_directory() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = local_instant(2026, Month::December, 1, 10, 0);
+    let (service, _clock) = service(home.path(), now);
+
+    // Replace the backup directory with a file so any directory read fails.
+    let backups = service.backup_dir();
+    std::fs::create_dir_all(&backups).expect("backups dir");
+    std::fs::remove_dir(&backups).expect("remove backups dir");
+    std::fs::write(&backups, b"not a directory").expect("blocking file");
+
+    let mut running = BackupState::default();
+    running.apply_started();
+    assert!(
+        service.refresh_state(&mut running).is_ok(),
+        "a running card must skip the directory read entirely"
+    );
+    assert!(running.running);
+
+    let mut idle = BackupState::default();
+    assert!(
+        service.refresh_state(&mut idle).is_err(),
+        "the blocking path proves an idle refresh would have done IO"
+    );
 }

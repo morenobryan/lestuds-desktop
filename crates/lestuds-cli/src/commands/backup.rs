@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use lestuds_store::{local_now, paths, BackupRun, Store, DEFAULT_BACKUP_RETENTION};
+use lestuds_store::{local_now, paths, BackupRun, DEFAULT_BACKUP_RETENTION};
 
 /// Arguments for `lestuds backup`.
 #[derive(Debug, clap::Args)]
@@ -21,9 +21,7 @@ pub struct BackupArgs {}
 /// up or pruning.
 pub fn run(_args: &BackupArgs) -> anyhow::Result<ExitCode> {
     let home = paths::resolve_home().context("resolve the lestuds data directory")?;
-    let database = super::existing_database(&home)?;
-    let mut store = Store::open(&database).context("open the database")?;
-    store.migrate().context("migrate the database")?;
+    let store = super::open_existing_database(&home)?;
 
     let backups = paths::backups_dir(&home);
     let run = store

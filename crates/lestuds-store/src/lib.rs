@@ -86,6 +86,22 @@ impl Store {
         Self::new_with(|| open_file_connection(path))
     }
 
+    /// Open an existing database without creating one.
+    ///
+    /// This is the read/write counterpart to [`Store::open`] for commands that
+    /// must not turn a mistyped data directory into an empty library. A missing
+    /// database, or any path that cannot be opened read/write, is an error; no
+    /// parent directory, database file or sidecar is created by the open itself.
+    /// Once open, normal WAL sidecars behave as for [`Store::open`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the file does not exist or cannot be
+    /// opened read/write, or when a connection cannot be configured.
+    pub fn open_existing(path: &Path) -> Result<Self, StoreError> {
+        Self::new_with(|| open_existing_file_connection(path))
+    }
+
     /// Open an in-memory database shared across all of the store's connections.
     ///
     /// No files are created: the database lives while at least one connection is
@@ -209,6 +225,13 @@ impl Store {
 
 fn open_file_connection(path: &Path) -> Result<Connection, StoreError> {
     let conn = Connection::open(path)?;
+    configure(&conn)?;
+    Ok(conn)
+}
+
+/// `SQLITE_OPEN_CREATE` is deliberately absent: a missing file is an error.
+fn open_existing_file_connection(path: &Path) -> Result<Connection, StoreError> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     configure(&conn)?;
     Ok(conn)
 }

@@ -199,7 +199,7 @@ impl ApiError {
             | StoreError::ExtractionJobCancelled
             | StoreError::InvalidBackupPath(_)
             | StoreError::BackupVerification(_)
-            | StoreError::HardLinksUnsupported
+            | StoreError::HardLinksUnsupported(_)
             | StoreError::ExportExists(_)
             | StoreError::ExportDirectoryNotEmpty(_)
             | StoreError::ExportNotDirectory(_)
