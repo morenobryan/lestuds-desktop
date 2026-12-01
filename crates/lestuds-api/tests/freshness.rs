@@ -1589,6 +1589,44 @@ fn finish_run_missing_body_fields_default() {
 }
 
 #[test]
+fn audit_batch_rejects_an_item_from_another_section() {
+    let (_home, handle, token) = start_api();
+    let audited = create_section(&handle, &token, "Audited");
+    let elsewhere = create_section(&handle, &token, "Elsewhere");
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(elsewhere),
+        "https://example.com/wrong-section",
+        "Wrong section",
+    );
+    let audit = create_run(&handle, &token, "audit", audited);
+    let audit_id = audit["id"].as_str().expect("audit id");
+
+    let (status, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![verdict(item_id, "dated", "archive", "Stale")],
+    );
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "verdict_section_mismatch");
+
+    for section in [audited, elsewhere] {
+        let (_, listed) = get(
+            &handle,
+            &token,
+            &format!("/api/v1/verdicts?section={section}"),
+        );
+        assert_eq!(
+            listed.as_array().expect("verdicts").len(),
+            0,
+            "no verdict was written for {section}"
+        );
+    }
+}
+
+#[test]
 fn proposals_and_run_changes_emit_review_events() {
     let (_home, handle, token) = start_api();
     let section = create_section(&handle, &token, "Reading");
@@ -1630,9 +1668,17 @@ fn proposals_and_run_changes_emit_review_events() {
         "https://example.com/audit-event-target",
         "Audit event target",
     );
+    // Subscribe after the capture so its `Captured` event cannot be mistaken
+    // for either audit event below. Draining the create event first makes the
+    // submit assertion depend only on `POST /audits`.
+    let mut audit_events = handle.events.subscribe();
     let audit = create_run(&handle, &token, "audit", section);
     let audit_id = audit["id"].as_str().expect("audit id");
-    let _ = events.try_recv().expect("audit create emits an event");
+    let event = audit_events
+        .try_recv()
+        .expect("audit create emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.section_id, Some(section));
     let (status, _) = submit_audit(
         &handle,
         &token,
@@ -1640,8 +1686,9 @@ fn proposals_and_run_changes_emit_review_events() {
         vec![verdict(item_id, "dated", "archive", "Stale")],
     );
     assert_eq!(status, 201);
-    let event = events.try_recv().expect("audit batch emits an event");
+    let event = audit_events.try_recv().expect("audit batch emits an event");
     assert_eq!(event.kind, ChangeKind::ReviewProposed);
+    assert_eq!(event.item_id, None);
     assert_eq!(event.section_id, Some(section));
 }
 

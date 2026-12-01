@@ -1254,6 +1254,55 @@ fn accepting_a_suggestion_whose_duplicate_is_archived_keeps_it_pending() {
 }
 
 #[test]
+fn accepting_a_suggestion_similar_to_an_archived_unrelated_title_creates_an_item() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let inserted = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://a.test/new-proposal",
+                "Rust ownership borrowing lifetimes traits generics async",
+            )],
+            ts(101),
+        )
+        .expect("suggestion");
+
+    // A different URL with a near-identical title is archived after the
+    // proposal. Only a canonical-URL match should block acceptance; a title
+    // match against an unrelated archived item must not.
+    let mut archived = queued_item(
+        &store,
+        section,
+        "https://a.test/old-article",
+        "Rust ownership borrowing lifetimes traits generics async concurrency",
+    );
+    archived.state = ItemState::Archived;
+    store.update_item(&archived).expect("archive item");
+
+    let created_id = store
+        .accept_suggestion(inserted[0].id, ts(200))
+        .expect("a fuzzy archived title does not block a new item");
+    assert_ne!(created_id, archived.id);
+    let created = store
+        .get_item(created_id)
+        .expect("get item")
+        .expect("created item");
+    assert_eq!(created.state, ItemState::Queued);
+    assert_eq!(created.url.as_deref(), Some("https://a.test/new-proposal"));
+    assert_eq!(
+        store
+            .get_suggestion(inserted[0].id)
+            .expect("get suggestion")
+            .expect("suggestion")
+            .status,
+        SuggestionStatus::Accepted
+    );
+}
+
+#[test]
 fn rejecting_only_pending_suggestions_is_allowed() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");
@@ -1614,6 +1663,58 @@ fn duplicate_pending_verdicts_are_rejected_before_writing() {
             ts(302),
         )
         .expect("a different action is not a duplicate");
+}
+
+#[test]
+fn audit_verdicts_must_target_the_run_section() {
+    let (_dir, store) = migrated_store();
+    let first = add_section(&store, "First");
+    let second = add_section(&store, "Second");
+    let own = queued_item(&store, first, "https://a.test/own", "Own item");
+    let elsewhere = queued_item(&store, second, "https://a.test/elsewhere", "Elsewhere");
+    let run = audit_run(&store, first, ts(100));
+
+    // A batch mixing a valid verdict with one for another section is rejected
+    // whole, so the per-section pending cap and pair dedup cannot be bypassed.
+    assert!(matches!(
+        store
+            .insert_verdicts(
+                run.id,
+                &[
+                    verdict(own.id, VerdictAction::None, None),
+                    verdict(elsewhere.id, VerdictAction::None, None),
+                ],
+                ts(101)
+            )
+            .expect_err("cross-section verdict"),
+        StoreError::VerdictSectionMismatch
+    ));
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(first))
+            .expect("first section verdicts")
+            .len(),
+        0,
+        "the valid row in the rejected batch was not written"
+    );
+    assert_eq!(
+        store
+            .list_verdicts(None, Some(second))
+            .expect("second section verdicts")
+            .len(),
+        0
+    );
+
+    // The same section still works.
+    let recorded = store
+        .insert_verdicts(
+            run.id,
+            &[verdict(own.id, VerdictAction::None, None)],
+            ts(102),
+        )
+        .expect("same-section verdict");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].item_id, own.id);
 }
 
 #[test]

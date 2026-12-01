@@ -220,9 +220,10 @@ impl Store {
     /// The status transition, lane-tail allocation, item insert, search seed and
     /// extraction job share one immediate transaction. If an item with the same
     /// canonical URL or a similar title appeared after the proposal, that item is
-    /// linked instead of creating a second one. An archived duplicate is not
-    /// linked; the proposal stays pending and the call fails, because accepting
-    /// it would add nothing to the visible queue.
+    /// linked instead of creating a second one. A canonical-URL match on an
+    /// archived row keeps the proposal pending and fails, because accepting it
+    /// would add nothing to the visible queue; a title similarity to an
+    /// unrelated archived row does not block creating the proposal's item.
     ///
     /// # Errors
     ///
@@ -250,18 +251,23 @@ impl Store {
         let canonical = canonicalize(&suggestion.url)
             .map_err(|e| StoreError::InvalidSuggestion(e.to_string()))?;
         if let Some(existing) = find_duplicate_item_on(&tx, &canonical.key, &suggestion.title)? {
-            let item = get_item_on(&tx, existing)?.ok_or(StoreError::NotFound)?;
+            let item = get_item_on(&tx, existing.id)?.ok_or(StoreError::NotFound)?;
             if item.state == ItemState::Archived {
-                // Linking an archived row would mark the proposal accepted while
-                // adding nothing the user can see. Keep it pending so the user
-                // can restore the item or reject the proposal deliberately.
-                return Err(StoreError::InvalidSuggestion(
-                    "the duplicate item is archived".to_string(),
-                ));
+                // A canonical-URL match on an archived row would silently
+                // accept nothing, so keep the proposal pending so the user can
+                // restore the item or reject the proposal deliberately. A mere
+                // title similarity to an unrelated archived item must not block
+                // a genuinely new proposal.
+                if existing.via_url {
+                    return Err(StoreError::InvalidSuggestion(
+                        "the duplicate item is archived".to_string(),
+                    ));
+                }
+            } else {
+                accept_suggestion_row(&tx, id, existing.id)?;
+                tx.commit()?;
+                return Ok(existing.id);
             }
-            accept_suggestion_row(&tx, id, existing)?;
-            tx.commit()?;
-            return Ok(existing);
         }
 
         let mut item = Item::new(
@@ -452,7 +458,7 @@ fn duplicate_on(
     batch_pending: &[(String, String)],
 ) -> Result<Option<Duplicate>, StoreError> {
     if let Some(item) = find_duplicate_item_on(conn, url_key, title)? {
-        return Ok(Some(Duplicate::Item(item)));
+        return Ok(Some(Duplicate::Item(item.id)));
     }
 
     let mut stmt =
@@ -476,13 +482,19 @@ fn duplicate_on(
 }
 
 /// Find a stored item matching the canonical URL or a similar title.
+struct ItemMatch {
+    id: ItemId,
+    /// Whether the match came from the canonical URL rather than a title.
+    via_url: bool,
+}
+
 fn find_duplicate_item_on(
     conn: &rusqlite::Connection,
     url_key: &str,
     title: &str,
-) -> Result<Option<ItemId>, StoreError> {
+) -> Result<Option<ItemMatch>, StoreError> {
     if let Some(id) = find_id_by_url_key(conn, url_key)? {
-        return Ok(Some(id));
+        return Ok(Some(ItemMatch { id, via_url: true }));
     }
 
     let mut stmt = conn.prepare("SELECT id, title FROM items")?;
@@ -492,7 +504,10 @@ fn find_duplicate_item_on(
     for row in rows {
         let (id, existing_title) = row?;
         if titles_similar(title, &existing_title) {
-            return Ok(Some(ItemId::from_str(&id).map_err(id_error)?));
+            return Ok(Some(ItemMatch {
+                id: ItemId::from_str(&id).map_err(id_error)?,
+                via_url: false,
+            }));
         }
     }
     Ok(None)

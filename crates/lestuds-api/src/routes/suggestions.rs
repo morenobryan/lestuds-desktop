@@ -52,6 +52,9 @@ pub async fn list(
 /// command can submit one batch without a separate lifecycle call. That run is
 /// running only for the duration of this request, but a concurrent trigger for
 /// the same section and kind can observe `already_running` during that window.
+/// If the final lifecycle update fails after the proposals were committed, the
+/// error's `details` report `proposals_committed`: the proposals are stored and
+/// remain pending in review; only the ad-hoc run could not be marked finished.
 #[allow(clippy::unused_async)]
 pub async fn submit(
     State(state): State<AppState>,
@@ -124,7 +127,9 @@ pub async fn submit(
 /// The caller validates first, so ordinary payload, cap and section failures
 /// never reach this point. A failure here can only come from a concurrent change
 /// between validation and insert; the run is then finished as `failed` rather
-/// than left `running`.
+/// than left `running`. If the insert succeeds but the terminal update fails,
+/// the proposals are already committed and stay pending in review; the error
+/// returned from [`finish_ad_hoc_run`] makes that distinction explicit.
 fn insert_ad_hoc(
     state: &AppState,
     section: lestuds_core::SectionId,
@@ -158,11 +163,19 @@ fn insert_ad_hoc(
 ///
 /// A failed terminal update must never leave the row `running` for the next
 /// trigger to collide with; the second best-effort update records the failure.
+/// The caller has already committed the proposals, so the returned error carries
+/// `proposals_committed` in its details: the review queue keeps them even though
+/// the run could not be marked finished.
 fn finish_ad_hoc_run(store: &Store, run_id: RunId, count: u32) -> Result<(), ApiError> {
     let now = SystemClock.now();
     if let Err(error) = store.finish_run(run_id, RunStatus::Finished, None, count, now) {
         let _ = store.finish_run(run_id, RunStatus::Failed, Some(&error.to_string()), 0, now);
-        return Err(ApiError::from_store(error));
+        return Err(ApiError::from_store(error).with_details(serde_json::json!({
+            "run_id": run_id.to_string(),
+            "proposals_committed": count,
+            "detail": "the proposals were stored and remain pending in review; \
+                       only the ad-hoc run could not be marked finished",
+        })));
     }
     Ok(())
 }

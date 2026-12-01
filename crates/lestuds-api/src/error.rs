@@ -187,6 +187,10 @@ impl ApiError {
             StoreError::VerdictNotPending => {
                 Self::conflict("verdict_not_pending", "verdict is not pending")
             }
+            StoreError::VerdictSectionMismatch => Self::conflict(
+                "verdict_section_mismatch",
+                "verdict item does not belong to the run's section",
+            ),
             StoreError::DeleteConfirmationRequired => Self::conflict(
                 "confirmation_required",
                 "deleting an item requires explicit confirmation",

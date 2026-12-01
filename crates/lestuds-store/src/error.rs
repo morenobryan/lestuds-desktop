@@ -134,6 +134,10 @@ pub enum StoreError {
     #[error("verdict is not pending")]
     VerdictNotPending,
 
+    /// An audit verdict names an item outside the run's section.
+    #[error("verdict item does not belong to the run's section")]
+    VerdictSectionMismatch,
+
     /// Deleting an item requires an explicit confirmation.
     #[error("deleting an item requires explicit confirmation")]
     DeleteConfirmationRequired,

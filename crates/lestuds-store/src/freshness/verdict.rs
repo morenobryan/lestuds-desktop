@@ -131,6 +131,7 @@ fn pending_pairs_in_section(
 fn prepare_verdict(
     conn: &rusqlite::Connection,
     input: &NewVerdict,
+    section_id: SectionId,
     pending_pairs: &mut HashSet<(ItemId, VerdictAction)>,
 ) -> Result<PreparedVerdict, StoreError> {
     let reason = input.reason.trim();
@@ -162,14 +163,18 @@ fn prepare_verdict(
         ));
     }
 
-    let old_url_key: Option<String> = conn
+    let (old_url_key, item_section): (Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT url_key FROM items WHERE id = ?1",
+            "SELECT url_key, section_id FROM items WHERE id = ?1",
             [input.item_id.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
         .ok_or_else(|| StoreError::InvalidVerdict("item does not exist".to_string()))?;
+    let expected_section = section_id.to_string();
+    if item_section.as_deref() != Some(expected_section.as_str()) {
+        return Err(StoreError::VerdictSectionMismatch);
+    }
 
     if let Some(replacement) = &replacement {
         if old_url_key.as_deref() == Some(replacement.key.as_str()) {
@@ -209,7 +214,8 @@ impl Store {
     /// earlier batches) and at most [`VERDICTS_PER_SECTION`] rows may be pending
     /// for the section across runs. A pending verdict is unique per item and
     /// proposed action, so a repeated finding is rejected before anything is
-    /// written. Every verdict must name an existing item, reasons are bounded by
+    /// written. Every verdict must name an existing item in the run's section,
+    /// reasons are bounded by
     /// [`VERDICT_REASON_LIMIT`] bytes, and `replace` requires a distinct canonical
     /// replacement URL.
     ///
@@ -219,6 +225,8 @@ impl Store {
     /// [`StoreError::WrongRunKind`] if it is not an audit run,
     /// [`StoreError::RunNotRunning`] if it has finished,
     /// [`StoreError::InvalidSection`] if the run's section is gone,
+    /// [`StoreError::VerdictSectionMismatch`] if a verdict names an item outside
+    /// the run's section,
     /// [`StoreError::AuditCap`] when the batch would exceed a cap,
     /// [`StoreError::InvalidVerdict`] for any invalid or duplicate payload, or
     /// [`StoreError::Sqlite`] if the transaction fails.
@@ -275,7 +283,12 @@ impl Store {
 
         let mut prepared = Vec::with_capacity(verdicts.len());
         for input in verdicts {
-            prepared.push(prepare_verdict(&tx, input, &mut pending_pairs)?);
+            prepared.push(prepare_verdict(
+                &tx,
+                input,
+                run.section_id,
+                &mut pending_pairs,
+            )?);
         }
 
         let mut recorded = Vec::with_capacity(prepared.len());

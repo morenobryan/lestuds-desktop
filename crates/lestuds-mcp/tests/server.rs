@@ -926,7 +926,7 @@ fn submit_audit_schema_declares_type_required_fields_and_enums() {
     assert_eq!(schema["properties"]["run_id"]["format"], "uuid");
     let verdicts = &schema["properties"]["verdicts"];
     assert_eq!(verdicts["type"], "array");
-    assert_eq!(verdicts["maxItems"], 50);
+    assert_eq!(verdicts["maxItems"], json!(lestuds_store::VERDICTS_PER_RUN));
     let verdict = &verdicts["items"];
     assert_eq!(verdict["properties"]["item_id"]["format"], "uuid");
     assert_eq!(
@@ -954,7 +954,10 @@ fn proposal_and_review_schemas_declare_caps_and_uuid_formats() {
         &[request(1, "tools/list", json!({}))],
     );
     let schema = &tool_definition(&responses[0], "submit_suggestions")["inputSchema"];
-    assert_eq!(schema["properties"]["items"]["maxItems"], 10);
+    assert_eq!(
+        schema["properties"]["items"]["maxItems"],
+        json!(lestuds_store::SUGGESTIONS_PER_RUN)
+    );
     assert_eq!(schema["properties"]["run_id"]["format"], "uuid");
     assert_eq!(schema["properties"]["section_id"]["format"], "uuid");
 

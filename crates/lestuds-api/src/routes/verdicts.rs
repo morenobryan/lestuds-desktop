@@ -63,6 +63,9 @@ pub async fn submit(
         .store
         .insert_verdicts(run_id, &verdicts, SystemClock.now())
         .map_err(ApiError::from_store)?;
+    // Target the review event with the run's section, never a request value:
+    // the payload has no section and the store has already checked every item
+    // belongs to this run's section.
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(run.section_id));

@@ -368,7 +368,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     "items": {
                         "type": "array",
                         "minItems": 1,
-                        "maxItems": 10,
+                        "maxItems": MAX_SUGGESTION_ITEMS,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -403,7 +403,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     "verdicts": {
                         "type": "array",
                         "minItems": 1,
-                        "maxItems": 50,
+                        "maxItems": MAX_VERDICT_ITEMS,
                         "items": {
                             "type": "object",
                             "properties": {
