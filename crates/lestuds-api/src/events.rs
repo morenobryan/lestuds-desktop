@@ -1,9 +1,10 @@
 //! In-process change notifications for the desktop app.
 //!
 //! The API broadcasts an event after a successful mutation: capture, triage, complete,
-//! snooze, progress, item metadata update (`MetadataUpdated`) or section creation. The
-//! extraction loop also emits `Extracted` after a pass that processed work. The app
-//! subscribes and refreshes the current view without polling.
+//! snooze, progress, item metadata update (`MetadataUpdated`), section creation or a
+//! freshness review decision (`ReviewDecided`). The extraction loop also emits
+//! `Extracted` after a pass that processed work. The app subscribes and refreshes the
+//! current view without polling.
 
 use lestuds_core::{ItemId, SectionId};
 
@@ -26,6 +27,9 @@ pub enum ChangeKind {
     MetadataUpdated,
     /// The extraction worker completed a pass that processed work.
     Extracted,
+    /// A freshness suggestion or audit verdict was decided: accepted, rejected or
+    /// dismissed. The app refreshes the review queue and any affected lanes.
+    ReviewDecided,
 }
 
 /// A successful mutation worth refreshing for.

@@ -1,0 +1,145 @@
+//! Freshness run routes: create, list, read and finish.
+//!
+//! Task 3 wires command execution into `POST /runs`. Until then creating a run
+//! records the attempt and leaves it `running`; the command completion path and
+//! tests can finish it through `POST /runs/{id}/finish`.
+
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use lestuds_core::{Clock, SystemClock};
+use lestuds_store::{RunKind, RunStatus};
+use serde::Deserialize;
+
+use crate::{
+    dto::{CreateRunRequest, FinishRunRequest, RunDto},
+    error::ApiError,
+    extract::{ApiJson, ApiQuery},
+    routes::{parse_run_id, parse_section_id},
+    state::AppState,
+};
+
+/// Query parameters accepted by `GET /api/v1/runs`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RunQuery {
+    kind: Option<String>,
+    section: Option<String>,
+}
+
+/// Query parameters accepted by `GET /api/v1/audits`.
+#[derive(Debug, Default, Deserialize)]
+pub struct AuditQuery {
+    section: Option<String>,
+}
+
+/// `GET /api/v1/runs` — runs newest first, optionally filtered by kind and section.
+#[allow(clippy::unused_async)]
+pub async fn list(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<RunQuery>,
+) -> Result<Json<Vec<RunDto>>, ApiError> {
+    let kind = query.kind.as_deref().map(parse_kind).transpose()?;
+    let section = query.section.as_deref().map(parse_section_id).transpose()?;
+    Ok(Json(list_runs(&state, kind, section)?))
+}
+
+/// `GET /api/v1/audits` — the audit-run alias of `GET /runs?kind=audit`.
+#[allow(clippy::unused_async)]
+pub async fn list_audits(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<AuditQuery>,
+) -> Result<Json<Vec<RunDto>>, ApiError> {
+    let section = query.section.as_deref().map(parse_section_id).transpose()?;
+    Ok(Json(list_runs(&state, Some(RunKind::Audit), section)?))
+}
+
+/// `POST /api/v1/runs` — start a run for a section.
+#[allow(clippy::unused_async)]
+pub async fn create(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<CreateRunRequest>,
+) -> Result<(StatusCode, Json<RunDto>), ApiError> {
+    let kind = parse_kind(&request.kind)?;
+    let section = parse_section_id(&request.section_id)?;
+    let run = state
+        .store
+        .create_run(kind, section, SystemClock.now())
+        .map_err(ApiError::from_store)?;
+    Ok((StatusCode::CREATED, Json(RunDto::from(run))))
+}
+
+/// `GET /api/v1/runs/{id}` — one run.
+#[allow(clippy::unused_async)]
+pub async fn get(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<RunDto>, ApiError> {
+    let id = parse_run_id(&id)?;
+    let run = state
+        .store
+        .get_run(id)
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("not_found", "run not found"))?;
+    Ok(Json(RunDto::from(run)))
+}
+
+/// `POST /api/v1/runs/{id}/finish` — record the terminal status of a running run.
+#[allow(clippy::unused_async)]
+pub async fn finish(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<FinishRunRequest>,
+) -> Result<Json<RunDto>, ApiError> {
+    let id = parse_run_id(&id)?;
+    let status = parse_finish_status(&request.status)?;
+    let run = state
+        .store
+        .finish_run(
+            id,
+            status,
+            request.log_excerpt.as_deref(),
+            request.proposal_count,
+            SystemClock.now(),
+        )
+        .map_err(ApiError::from_store)?;
+    Ok(Json(RunDto::from(run)))
+}
+
+/// Read and convert runs with an already-validated filter.
+fn list_runs(
+    state: &AppState,
+    kind: Option<RunKind>,
+    section: Option<lestuds_core::SectionId>,
+) -> Result<Vec<RunDto>, ApiError> {
+    state
+        .store
+        .list_runs(kind, section)
+        .map_err(ApiError::from_store)
+        .map(|runs| runs.into_iter().map(RunDto::from).collect())
+}
+
+/// Parse the `kind` query value or the create body's kind.
+fn parse_kind(input: &str) -> Result<RunKind, ApiError> {
+    match input {
+        "refresh" => Ok(RunKind::Refresh),
+        "audit" => Ok(RunKind::Audit),
+        _ => Err(ApiError::bad_request(
+            "invalid_run_kind",
+            format!("unknown run kind {input:?}"),
+        )),
+    }
+}
+
+/// Parse a terminal status; `running` is rejected by the contract and the store.
+fn parse_finish_status(input: &str) -> Result<RunStatus, ApiError> {
+    match input {
+        "finished" => Ok(RunStatus::Finished),
+        "failed" => Ok(RunStatus::Failed),
+        _ => Err(ApiError::bad_request(
+            "invalid_run_status",
+            format!("a run cannot finish as {input:?}"),
+        )),
+    }
+}
