@@ -433,6 +433,24 @@ fails mid-export, the files this run already wrote are removed and a directory
 it created is removed too; ancestors created implicitly for that directory may
 remain.
 
+### M5 limits (accepted)
+
+- There is no import or restore UI. A backup is a complete SQLite database: to
+  restore, quit the app, replace `lestuds.db` with the chosen
+  `backups/lestuds-*.db`, and delete any stale `lestuds.db-wal` and
+  `lestuds.db-shm` files first. Exports are for portability, not a restorable
+  database.
+- Backups and exports are unencrypted plain files under the user's home. They
+  never contain the API token or `config.json`, but they do contain the library's
+  text and metadata, so protect them like the database itself. M5 has no
+  encryption at rest, cloud sync, incremental backup or point-in-time recovery.
+- Retention is filename-based and runs after a successful backup (and when
+  called directly). It only deletes names matching the backup pattern beyond the
+  newest 14; unrelated files, directories and malformed names are left alone.
+- Export is CLI-only in M5. The desktop Settings panel shows backups and can
+  take one, but it has no export button. JSON text is opt-in via
+  `--include-text`; Markdown always contains the stored body or its fallback.
+
 ## Command surface
 
 | Command | What it does |
