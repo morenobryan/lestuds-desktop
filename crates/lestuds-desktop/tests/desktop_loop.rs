@@ -3659,6 +3659,175 @@ fn cmd_k_during_palette_triage_keeps_the_original_previous_view() {
     assert_eq!(controller.view(), View::Bench);
 }
 
+#[test]
+fn a_concurrent_batch_commit_does_not_abort_a_palette_triage() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    for item in [&first, &second] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    let w0_ticket = controller.begin_action();
+
+    controller.open_search();
+    assert!(controller.set_search_query("second"));
+    controller.search(now).unwrap();
+    controller.search_select(second.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    let w1_ticket = controller.begin_action();
+    controller.note_palette_triage_ticket(w1_ticket);
+    let picker_generation = controller.lane_picker_generation();
+    let refresh = Refresh {
+        bench: controller.bench().clone(),
+        inbox: controller.inbox().to_vec(),
+        sections: controller.sections().to_vec(),
+        inbox_extraction: std::collections::HashMap::new(),
+        reviews: controller.review().queue.clone(),
+    };
+
+    // W0 resolves stale and then current without touching W1.
+    assert!(!controller.apply_triage_many_commit(
+        w0_ticket,
+        refresh.clone(),
+        &[first.id],
+        Some(first.id),
+        Some(0),
+        picker_generation,
+    ));
+    assert!(controller.lane_picker_open());
+    assert!(controller.palette_triage_submitting());
+    assert!(controller.item_action_in_flight(second.id));
+
+    let w0_current = controller.begin_action();
+    assert!(controller.apply_triage_many_commit(
+        w0_current,
+        refresh.clone(),
+        &[first.id],
+        Some(first.id),
+        Some(0),
+        picker_generation,
+    ));
+    assert!(controller.lane_picker_open());
+    assert!(controller.palette_triage_submitting());
+    assert!(controller.item_action_in_flight(second.id));
+
+    // W1 now resolves stale and cleans up only its own picker and guard.
+    assert!(!controller.apply_triage_many_commit(
+        w1_ticket,
+        refresh,
+        &[second.id],
+        Some(second.id),
+        Some(0),
+        picker_generation,
+    ));
+    assert!(!controller.lane_picker_open());
+    assert!(!controller.palette_triage_submitting());
+    assert!(!controller.item_action_in_flight(second.id));
+}
+
+#[test]
+fn a_concurrent_batch_failure_does_not_release_the_palette_guard() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    for item in [&first, &second] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    let w0_ticket = controller.begin_action();
+    controller.open_search();
+    assert!(controller.set_search_query("second"));
+    controller.search(now).unwrap();
+    controller.search_select(second.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    let w1_ticket = controller.begin_action();
+    controller.note_palette_triage_ticket(w1_ticket);
+
+    // W0's failure does not match the palette item, so it changes nothing.
+    controller.fail_palette_triage(Some(w0_ticket), &[first.id]);
+    assert!(controller.palette_triage_submitting());
+    assert!(controller.item_action_in_flight(second.id));
+    assert!(!controller.item_action_in_flight(first.id));
+
+    // W1's own failure releases only its guard.
+    controller.fail_palette_triage(Some(w1_ticket), &[second.id]);
+    assert!(!controller.palette_triage_submitting());
+    assert!(!controller.item_action_in_flight(second.id));
+    assert!(controller.lane_picker_open());
+}
+
+#[test]
+fn a_second_palette_triage_cannot_orphan_the_first_guard() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let second = inbox_item("Second Inbox", "https://example.test/second", now);
+    for item in [&first, &second] {
+        store.insert_capture(item, false).unwrap();
+    }
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.open_search();
+    assert!(controller.set_search_query("first"));
+    controller.search(now).unwrap();
+    controller.search_select(first.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert_eq!(
+        press(&mut controller, "enter", false),
+        KeyAction::TriageBatch(section.id)
+    );
+    let w1_ticket = controller.begin_action();
+    controller.note_palette_triage_ticket(w1_ticket);
+
+    // Cmd+K cancels the picker but keeps the in-flight guard; a second triage
+    // must refuse rather than overwrite it.
+    assert_eq!(press_cmd(&mut controller, "k"), KeyAction::None);
+    assert!(controller.search_palette_open());
+    assert!(controller.set_search_query("second"));
+    controller.search(now).unwrap();
+    controller.search_select(second.id);
+    assert!(!controller.search_triage_selected());
+    assert_eq!(
+        controller.search_palette().notice.as_deref(),
+        Some("Another triage is still being resolved.")
+    );
+    assert!(controller.item_action_in_flight(first.id));
+    assert!(!controller.item_action_in_flight(second.id));
+
+    // Resolving the first write releases exactly its guard.
+    controller.fail_palette_triage(Some(w1_ticket), &[first.id]);
+    assert!(!controller.item_action_in_flight(first.id));
+}
+
 fn settings_service(home: &std::path::Path) -> (SettingsService, Arc<RwLock<Config>>) {
     let (config, token) = init(home).unwrap();
     let config = Arc::new(RwLock::new(config));

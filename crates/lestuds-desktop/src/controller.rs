@@ -427,6 +427,7 @@ struct PaletteTriage {
     selection: Option<ItemId>,
     palette: SearchPaletteState,
     submitting: bool,
+    ticket: Option<ActionTicket>,
 }
 
 /// A focus value requested by a toggle.
@@ -510,6 +511,7 @@ pub struct Controller {
     detail_item: Option<ItemId>,
     palette_triage: Option<PaletteTriage>,
     palette_triage_guard: Option<ItemId>,
+    palette_triage_ticket: Option<ActionTicket>,
 }
 
 impl Controller {
@@ -570,6 +572,7 @@ impl Controller {
             detail_item: None,
             palette_triage: None,
             palette_triage_guard: None,
+            palette_triage_ticket: None,
         };
         controller.refresh(now)?;
         Ok(controller)
@@ -1609,7 +1612,7 @@ impl Controller {
         };
         self.restore_palette_batch(&pending);
         if !pending.submitting {
-            self.release_palette_triage_guard();
+            self.release_palette_triage_guard_for(pending.id);
         }
     }
 
@@ -1661,7 +1664,7 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Result<usize, DesktopError> {
         if !self.require_inbox_batch() {
-            self.fail_palette_triage();
+            self.fail_palette_triage(None, &[]);
             return Ok(0);
         }
         let ids = self.inbox_batch_ids();
@@ -1671,12 +1674,13 @@ impl Controller {
             .find(|candidate| candidate.id == section)
             .map(|candidate| candidate.name.clone())
         else {
-            self.fail_palette_triage();
+            self.fail_palette_triage(None, &ids);
             let error = DesktopError::NoSection;
             self.report_error(&error);
             return Err(error);
         };
         let ticket = self.begin_action();
+        self.note_palette_triage_ticket(ticket);
         let requested_selection = self.inbox_selection;
         let request_picker_generation = self.lane_picker_generation;
         let old_index = requested_selection.and_then(|id| self.inbox_index(id));
@@ -1701,7 +1705,7 @@ impl Controller {
                 Ok(count)
             }
             Err(error) => {
-                self.fail_palette_triage();
+                self.fail_palette_triage(Some(ticket), &ids);
                 self.report_error(&error);
                 Err(error)
             }
@@ -1726,19 +1730,28 @@ impl Controller {
     ) -> bool {
         let selection_at_commit = self.inbox_selection;
         if !self.apply_action_refresh(ticket, refresh) {
-            if self.palette_triage.is_some() {
+            if let Some(id) = self.owns_palette_triage(Some(ticket), committed) {
                 self.abort_palette_triage(Some(
                     "The triage write was superseded. Search restored.".to_owned(),
                 ));
+                self.release_palette_triage_guard_for(id);
             }
-            self.release_palette_triage_guard();
             return false;
         }
+        let owned = self.owns_palette_triage(Some(ticket), committed);
         self.inbox_batch.retain(|id| !committed.contains(id));
-        if self.lane_picker_generation == request_picker_generation {
+        if let Some(id) = owned {
+            if self.lane_picker_generation == request_picker_generation {
+                self.close_lane_picker();
+            } else {
+                self.abort_palette_triage(None);
+            }
+            self.release_palette_triage_guard_for(id);
+        } else if self.palette_triage.is_none()
+            && self.lane_picker_generation == request_picker_generation
+        {
             self.close_lane_picker();
         }
-        self.release_palette_triage_guard();
         if selection_at_commit == requested_selection
             && requested_selection.is_some_and(|id| self.inbox_index(id).is_none())
         {
@@ -2493,6 +2506,10 @@ impl Controller {
             self.palette.notice = Some("Only inbox items can be triaged from search.".to_owned());
             return false;
         }
+        if self.palette_triage_guard.is_some() {
+            self.palette.notice = Some("Another triage is still being resolved.".to_owned());
+            return false;
+        }
         if !self.begin_item_action(id) {
             self.palette.notice = Some("That item is already being changed.".to_owned());
             return false;
@@ -2503,6 +2520,7 @@ impl Controller {
             selection: self.inbox_selection,
             palette: self.palette.clone(),
             submitting: false,
+            ticket: None,
         };
         self.palette_triage_guard = Some(id);
         self.dismiss_search();
@@ -2533,20 +2551,71 @@ impl Controller {
         !self.palette_triage_submitting()
     }
 
-    /// Release a submitted palette triage after a failed write.
-    ///
-    /// The picker stays open with the one-item batch, so the user can retry or
-    /// cancel without losing the original multi-select. The guard is released
-    /// on failure and reacquired by the next Enter.
-    pub fn fail_palette_triage(&mut self) {
-        if let Some(pending) = self.palette_triage.as_mut() {
-            pending.submitting = false;
+    /// Record the action ticket of the palette triage write that is in flight.
+    pub fn note_palette_triage_ticket(&mut self, ticket: ActionTicket) {
+        if self
+            .palette_triage
+            .as_ref()
+            .is_some_and(|pending| pending.submitting)
+        {
+            if let Some(pending) = self.palette_triage.as_mut() {
+                pending.ticket = Some(ticket);
+            }
+            self.palette_triage_ticket = Some(ticket);
         }
-        self.release_palette_triage_guard();
     }
 
-    fn release_palette_triage_guard(&mut self) {
-        if let Some(id) = self.palette_triage_guard.take() {
+    /// Release a palette triage after a failed write, but only for its own item.
+    ///
+    /// A concurrent batch failure must not release the palette row's guard. The
+    /// picker stays open with the one-item batch, so the user can retry or cancel
+    /// without losing the original multi-select. The guard is released on failure
+    /// and reacquired by the next Enter.
+    pub fn fail_palette_triage(&mut self, ticket: Option<ActionTicket>, committed: &[ItemId]) {
+        let Some(id) = self.owns_palette_triage(ticket, committed) else {
+            return;
+        };
+        if let Some(pending) = self.palette_triage.as_mut() {
+            if pending.id == id {
+                pending.submitting = false;
+            }
+        }
+        self.release_palette_triage_guard_for(id);
+    }
+
+    /// The palette item this resolving commit/failure is allowed to touch.
+    fn owns_palette_triage(
+        &self,
+        ticket: Option<ActionTicket>,
+        committed: &[ItemId],
+    ) -> Option<ItemId> {
+        if let Some(pending) = &self.palette_triage {
+            if !pending.submitting || !committed.contains(&pending.id) {
+                return None;
+            }
+            if let (Some(stored), Some(given)) = (pending.ticket, ticket) {
+                if stored != given {
+                    return None;
+                }
+            }
+            return Some(pending.id);
+        }
+        let id = self.palette_triage_guard?;
+        if !committed.contains(&id) {
+            return None;
+        }
+        if let (Some(stored), Some(given)) = (self.palette_triage_ticket, ticket) {
+            if stored != given {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
+    fn release_palette_triage_guard_for(&mut self, id: ItemId) {
+        if self.palette_triage_guard == Some(id) {
+            self.palette_triage_guard = None;
+            self.palette_triage_ticket = None;
             self.finish_item_action(id);
         }
     }
@@ -2560,7 +2629,7 @@ impl Controller {
         self.lane_picker = None;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
         if !pending.submitting {
-            self.release_palette_triage_guard();
+            self.release_palette_triage_guard_for(pending.id);
         }
         let view = pending.palette.previous_view.unwrap_or(self.view);
         self.view = view;

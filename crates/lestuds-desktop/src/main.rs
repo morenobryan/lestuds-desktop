@@ -1131,7 +1131,7 @@ impl Shell {
 
     pub(crate) fn triage_batch_async(&mut self, section: SectionId, cx: &mut Context<Self>) {
         if !self.controller.require_inbox_batch() {
-            self.controller.fail_palette_triage();
+            self.controller.fail_palette_triage(None, &[]);
             cx.notify();
             return;
         }
@@ -1143,7 +1143,7 @@ impl Shell {
             .find(|candidate| candidate.id == section)
             .map(|candidate| candidate.name.clone())
         else {
-            self.controller.fail_palette_triage();
+            self.controller.fail_palette_triage(None, &ids);
             cx.notify();
             return;
         };
@@ -1157,6 +1157,7 @@ impl Shell {
                 .position(|item| item.id == id)
         });
         let generation = self.controller.begin_action();
+        self.controller.note_palette_triage_ticket(generation);
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
         let now = OffsetDateTime::now_utc();
@@ -1182,7 +1183,8 @@ impl Shell {
                         );
                     }
                     Err(error) => {
-                        this.controller.fail_palette_triage();
+                        this.controller
+                            .fail_palette_triage(Some(generation), &committed);
                         this.controller.report_error_generation(generation, &error);
                     }
                 }
