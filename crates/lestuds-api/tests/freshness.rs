@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeEvent, ChangeKind};
+use lestuds_api::{start, ApiConfig, ApiHandle, ApiMode, ChangeKind};
 use lestuds_core::{ItemId, SectionId};
 use lestuds_store::config::{Config, Token};
 use lestuds_store::Store;
@@ -125,6 +125,21 @@ fn post_empty(handle: &ApiHandle, token: &str, path: &str) -> (u16, Value) {
         .header("Authorization", bearer(token))
         .send_empty()
         .expect("authorized empty post");
+    let status = response.status().as_u16();
+    if status == 204 {
+        (status, Value::Null)
+    } else {
+        (status, read_json(response))
+    }
+}
+
+fn post_empty_json(handle: &ApiHandle, token: &str, path: &str) -> (u16, Value) {
+    let response = agent()
+        .post(format!("{}{path}", base(handle)))
+        .header("Authorization", bearer(token))
+        .header("Content-Type", "application/json")
+        .send_empty()
+        .expect("authorized empty json post");
     let status = response.status().as_u16();
     if status == 204 {
         (status, Value::Null)
@@ -484,7 +499,7 @@ fn suggestion_batch_validates_run_section_and_payload() {
     assert_eq!(status, 400);
     assert_eq!(error_code(&body), "invalid_suggestion");
 
-    let (status, _body) = submit_suggestions(
+    let (status, body) = submit_suggestions(
         &handle,
         &token,
         &serde_json::json!({
@@ -499,6 +514,7 @@ fn suggestion_batch_validates_run_section_and_payload() {
         }),
     );
     assert_eq!(status, 400);
+    assert_eq!(error_code(&body), "invalid_suggestion");
 
     let (status, body) = submit_suggestions(
         &handle,
@@ -668,7 +684,7 @@ fn ad_hoc_suggestion_run_is_created_and_finished() {
 }
 
 #[test]
-fn ad_hoc_run_failure_is_recorded_as_failed() {
+fn ad_hoc_validation_failure_leaves_no_run() {
     let (_home, handle, token) = start_api();
     let section = create_section(&handle, &token, "Reading");
 
@@ -688,15 +704,82 @@ fn ad_hoc_run_failure_is_recorded_as_failed() {
     assert_eq!(status, 400);
     assert_eq!(error_code(&body), "invalid_suggestion");
 
+    // Validation runs before the ad-hoc run is created, so a bad batch leaves
+    // neither a failed run nor a suggestion behind.
     let (_, runs) = get(
         &handle,
         &token,
         &format!("/api/v1/runs?kind=refresh&section={section}"),
     );
-    let runs = runs.as_array().expect("runs");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["status"], "failed");
-    assert_eq!(runs[0]["proposal_count"], 0);
+    assert_eq!(runs.as_array().expect("runs").len(), 0);
+    let (_, suggestions) = get(&handle, &token, "/api/v1/suggestions");
+    assert_eq!(suggestions.as_array().expect("suggestions").len(), 0);
+}
+
+#[test]
+fn pending_suggestions_are_capped_per_section_over_http() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+
+    for batch in 0..3 {
+        let items: Vec<Value> = (0..10)
+            .map(|index| {
+                suggestion(
+                    &format!("https://example.com/pending-{batch}-{index}"),
+                    &format!("pending{batch}x{index}"),
+                )
+            })
+            .collect();
+        let (status, _) = submit_suggestions(
+            &handle,
+            &token,
+            &serde_json::json!({
+                "section_id": section.to_string(),
+                "items": items,
+            }),
+        );
+        assert_eq!(status, 201);
+    }
+
+    let (_, runs) = get(
+        &handle,
+        &token,
+        &format!("/api/v1/runs?kind=refresh&section={section}"),
+    );
+    assert_eq!(runs.as_array().expect("runs").len(), 3);
+
+    let (status, body) = submit_suggestions(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "section_id": section.to_string(),
+            "items": [suggestion("https://example.com/one-too-many", "One too many")],
+        }),
+    );
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "suggestion_cap");
+    let (_, runs) = get(
+        &handle,
+        &token,
+        &format!("/api/v1/runs?kind=refresh&section={section}"),
+    );
+    assert_eq!(
+        runs.as_array().expect("runs").len(),
+        3,
+        "a rejected ad-hoc batch must not create a run"
+    );
+
+    // Duplicates add no review load, so they are still accepted at the cap.
+    let (status, body) = submit_suggestions(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "section_id": section.to_string(),
+            "items": [suggestion("https://example.com/pending-0-0", "A duplicate headline")],
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(body["items"][0]["status"], "duplicate");
 }
 
 #[test]
@@ -739,6 +822,7 @@ fn accepting_a_suggestion_queues_at_the_lane_tail() {
     let event = events.try_recv().expect("accept emits an event");
     assert_eq!(event.kind, ChangeKind::ReviewDecided);
     assert_eq!(event.item_id, Some(item_id));
+    assert_eq!(event.section_id, Some(section));
 
     let (status, created) = item(&handle, &token, item_id);
     assert_eq!(status, 200);
@@ -752,7 +836,9 @@ fn accepting_a_suggestion_queues_at_the_lane_tail() {
 
     let (status, listed) = get(&handle, &token, "/api/v1/suggestions?status=accepted");
     assert_eq!(status, 200);
-    assert_eq!(listed.as_array().expect("suggestions").len(), 1);
+    let accepted_rows = listed.as_array().expect("suggestions");
+    assert_eq!(accepted_rows.len(), 1);
+    assert_eq!(accepted_rows[0]["existing_item_id"], item_id.to_string());
 
     let (status, body) = post_empty(
         &handle,
@@ -876,22 +962,21 @@ fn verdicts_list_filters_and_archive_accept() {
 
     // Decisions work after the audit run finished.
     assert_eq!(finish_run(&handle, &token, audit_id, "finished", 1).0, 200);
-    let (status, accepted) = post_json(
+    // An absent accept body defaults confirm=false, which is fine for archive.
+    let (status, accepted) = post_empty(
         &handle,
         &token,
         &format!("/api/v1/verdicts/{verdict_id}/accept"),
-        &serde_json::json!({}),
     );
     assert_eq!(status, 200);
     assert_eq!(accepted["item_id"], Value::Null);
     let (_, archived) = item(&handle, &token, item_id);
     assert_eq!(archived["state"], "archived");
 
-    let (status, body) = post_json(
+    let (status, body) = post_empty(
         &handle,
         &token,
         &format!("/api/v1/verdicts/{verdict_id}/accept"),
-        &serde_json::json!({}),
     );
     assert_eq!(status, 409);
     assert_eq!(error_code(&body), "verdict_not_pending");
@@ -918,11 +1003,12 @@ fn delete_verdict_requires_confirmation_and_dismiss_leaves_item() {
     );
     let verdict_id = body["items"][0]["id"].as_str().expect("verdict id");
 
-    let (status, body) = post_json(
+    // An empty body means confirm=false, even with a JSON content type, so a
+    // delete verdict stays put.
+    let (status, body) = post_empty_json(
         &handle,
         &token,
         &format!("/api/v1/verdicts/{verdict_id}/accept"),
-        &serde_json::json!({}),
     );
     assert_eq!(status, 409);
     assert_eq!(error_code(&body), "confirmation_required");
@@ -1397,13 +1483,135 @@ fn finish_run_missing_body_fields_default() {
 }
 
 #[test]
-fn change_event_carries_review_decision_kind() {
-    let (_home, handle, _token) = start_api();
-    let mut receiver = handle.events.subscribe();
-    handle
-        .events
-        .send(ChangeEvent::new(ChangeKind::ReviewDecided))
-        .expect("send review event");
-    let event = receiver.try_recv().expect("review event");
+fn review_decisions_emit_targeted_events() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let judged = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/event-target",
+        "Event target",
+    );
+
+    // A rejected suggestion refreshes the section even though no item changed.
+    let (status, body) = submit_suggestions(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "section_id": section.to_string(),
+            "items": [suggestion("https://example.com/reject-event", "Reject event")],
+        }),
+    );
+    assert_eq!(status, 201);
+    let suggestion_id = body["items"][0]["id"].as_str().expect("suggestion id");
+
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("run id");
+    let (status, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![
+            verdict(judged, "dated", "archive", "Stale"),
+            verdict(judged, "fresh", "none", "Fine"),
+        ],
+    );
+    assert_eq!(status, 201);
+    let archive_id = body["items"][0]["id"].as_str().expect("verdict id");
+    let dismiss_id = body["items"][1]["id"].as_str().expect("verdict id");
+
+    let mut events = handle.events.subscribe();
+    assert_eq!(
+        post_empty(
+            &handle,
+            &token,
+            &format!("/api/v1/suggestions/{suggestion_id}/reject")
+        )
+        .0,
+        204
+    );
+    let event = events.try_recv().expect("reject emits an event");
     assert_eq!(event.kind, ChangeKind::ReviewDecided);
+    assert_eq!(event.item_id, None);
+    assert_eq!(event.section_id, Some(section));
+
+    assert_eq!(
+        post_empty(
+            &handle,
+            &token,
+            &format!("/api/v1/verdicts/{archive_id}/accept")
+        )
+        .0,
+        200
+    );
+    let event = events.try_recv().expect("verdict accept emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewDecided);
+    assert_eq!(event.item_id, Some(judged));
+    assert_eq!(event.section_id, Some(section));
+
+    assert_eq!(
+        post_empty(
+            &handle,
+            &token,
+            &format!("/api/v1/verdicts/{dismiss_id}/dismiss")
+        )
+        .0,
+        204
+    );
+    let event = events.try_recv().expect("verdict dismiss emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewDecided);
+    assert_eq!(event.item_id, Some(judged));
+    assert_eq!(event.section_id, Some(section));
+}
+
+#[test]
+fn accepting_a_verdict_tolerates_a_missing_item_when_enriching_the_event() {
+    let (_home, handle, token) = start_api();
+    let section = create_section(&handle, &token, "Reading");
+    let item_id = capture(
+        &handle,
+        &token,
+        Some(section),
+        "https://example.com/about-to-go",
+        "About to go",
+    );
+    let audit = create_run(&handle, &token, "audit", section);
+    let audit_id = audit["id"].as_str().expect("run id");
+    let (status, body) = submit_audit(
+        &handle,
+        &token,
+        audit_id,
+        vec![
+            verdict(item_id, "broken", "delete", "Link rot"),
+            verdict(item_id, "fresh", "none", "Still cited elsewhere"),
+        ],
+    );
+    assert_eq!(status, 201);
+    let delete_id = body["items"][0]["id"].as_str().expect("verdict id");
+    let none_id = body["items"][1]["id"].as_str().expect("verdict id");
+
+    let (status, _) = post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts/{delete_id}/accept"),
+        &serde_json::json!({ "confirm": true }),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(item(&handle, &token, item_id).0, 404);
+
+    // The orphaned verdict can still be accepted; event enrichment must not fail
+    // because the item (and therefore its section) is gone.
+    let mut events = handle.events.subscribe();
+    let (status, accepted) = post_empty(
+        &handle,
+        &token,
+        &format!("/api/v1/verdicts/{none_id}/accept"),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(accepted["item_id"], Value::Null);
+    let event = events.try_recv().expect("accept emits an event");
+    assert_eq!(event.kind, ChangeKind::ReviewDecided);
+    assert_eq!(event.item_id, Some(item_id));
+    assert_eq!(event.section_id, None);
 }

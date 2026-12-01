@@ -68,7 +68,7 @@ docs/superpowers/plans/...                     # this plan
 
 - [ ] Write failing contract tests: run create/list/finish with 409s; suggestion batch validation (section exists, rationale, medium, URL, cap, duplicates) and status codes; accept creates a queued lane-tail item and rejects non-pending; verdict batch + accept archive/delete/replace (confirm required), dismiss; reviews shape; all endpoints inherit auth/CORS and error envelope.
 - [ ] Run `cargo test -p lestuds-api --test freshness`; expect 404s.
-- [ ] Implement handlers over Task 1, emitting change events on accept/verdict apply; map errors to 400/404/409/413/500 with stable codes. Do not duplicate validation in the store.
+- [ ] Implement handlers over Task 1, emitting change events on accept/verdict apply; map errors to 400/404/409/500 with stable codes. Do not duplicate validation in the store. Ad-hoc batches are validated before their run is created, and the store's per-section pending cap (30) bounds review load.
 - [ ] Run focused tests and `just check`; commit `feat(api): expose freshness review endpoints`.
 
 ### Task 3: Command hooks and triggers
@@ -77,7 +77,9 @@ docs/superpowers/plans/...                     # this plan
 
 **Interfaces:** `Config.section_commands: BTreeMap<String, CommandSpec { refresh: Vec<String>, audit: Vec<String> }>`; `POST /sections/{id}/refresh|audit` → `202 Run`; executor `run_command(run, spec, env, timeout) -> Outcome { status, log_excerpt }`; 409 `no_command`/`already_running`.
 
-- [ ] Write failing tests with a fixture command: trigger creates a running run, env vars include run/section/kind and API URL/token, success finishes with log excerpt/proposal count; timeout marks failed; missing command 409; concurrent trigger 409; direct argv (no shell metacharacter expansion).
+**Ownership:** Task 3 owns command execution *and* finishing runs. `POST /runs` remains the run-creation control path; the executor must tolerate a run that is already terminal (for example a client finished it through `POST /runs/{id}/finish` while the process was unwinding) and must not report that as a crash or overwrite the terminal state.
+
+- [ ] Write failing tests with a fixture command: trigger creates a running run, env vars include run/section/kind and API URL/token, success finishes with log excerpt/proposal count; timeout marks failed; missing command 409; concurrent trigger 409; direct argv (no shell metacharacter expansion); an already-finished run is left terminal.
 - [ ] Run; expect missing executor.
 - [ ] Implement a tokio process with piped, bounded output, 120 s timeout, and completion update. Resolve the live token under the config lock. Add `section_commands` to config with defaults and validation.
 - [ ] Run focused tests and `just check`; commit `feat(api): run configured section commands`.

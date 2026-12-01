@@ -179,8 +179,10 @@ pub struct SuggestionInput {
     pub url: String,
     /// A non-empty display title.
     pub title: String,
-    /// The proposed medium.
-    pub medium: Medium,
+    /// The proposed medium; parsed into the domain enum by the handler so an
+    /// unknown value uses the same `invalid_suggestion` code as other domain
+    /// validation.
+    pub medium: String,
     /// Optional reading estimate greater than zero.
     #[serde(default)]
     pub est_minutes: Option<u32>,

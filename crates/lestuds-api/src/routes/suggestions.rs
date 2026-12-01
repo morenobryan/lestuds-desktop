@@ -9,7 +9,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use lestuds_core::{Clock, SystemClock};
+use lestuds_core::{Clock, Medium, SystemClock};
 use lestuds_store::{NewSuggestion, RunKind, RunStatus, SuggestionStatus};
 use serde::Deserialize;
 
@@ -82,26 +82,27 @@ pub async fn submit(
             })?,
     };
 
-    let items: Vec<NewSuggestion> = request
+    let items = request
         .items
         .into_iter()
-        .map(|input| NewSuggestion {
-            section_id: section,
-            url: input.url,
-            title: input.title,
-            medium: input.medium,
-            est_minutes: input.est_minutes,
-            rationale: input.rationale,
-            source: input.source,
-        })
-        .collect();
+        .map(|input| build_suggestion(section, input))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let recorded = match explicit_run {
-        Some(run) => state
+    let recorded = if let Some(run) = explicit_run {
+        state
             .store
             .insert_suggestions(run.id, &items, now)
-            .map_err(ApiError::from_store)?,
-        None => insert_ad_hoc(&state, section, &items, now)?,
+            .map_err(ApiError::from_store)?
+    } else {
+        // Validate before opening the ad-hoc run so a bad batch leaves no
+        // phantom failed run behind. Ad-hoc clients are trusted local tooling,
+        // but the store's per-section pending cap still bounds how much review
+        // load they can create.
+        state
+            .store
+            .validate_suggestions(section, &items)
+            .map_err(ApiError::from_store)?;
+        insert_ad_hoc(&state, section, &items, now)?
     };
 
     Ok((
@@ -114,8 +115,10 @@ pub async fn submit(
 
 /// Create a refresh run, insert the batch and immediately finish it.
 ///
-/// A failed insert still finishes the run as `failed`; leaving an abandoned
-/// `running` row would hide the error from `GET /runs`.
+/// The caller validates first, so ordinary payload, cap and section failures
+/// never reach this point. A failure here can only come from a concurrent change
+/// between validation and insert; the run is then finished as `failed` rather
+/// than left `running`.
 fn insert_ad_hoc(
     state: &AppState,
     section: lestuds_core::SectionId,
@@ -177,14 +180,51 @@ pub async fn reject(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_suggestion_id(&id)?;
+    let suggestion = state
+        .store
+        .get_suggestion(id)
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("not_found", "suggestion not found"))?;
     state
         .store
         .reject_suggestion(id)
         .map_err(ApiError::from_store)?;
     let _ = state
         .events
-        .send(ChangeEvent::new(ChangeKind::ReviewDecided));
+        .send(ChangeEvent::new(ChangeKind::ReviewDecided).for_section(suggestion.section_id));
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Build one store input, parsing the medium with the same domain error code as
+/// the rest of suggestion validation.
+fn build_suggestion(
+    section: lestuds_core::SectionId,
+    input: crate::dto::SuggestionInput,
+) -> Result<NewSuggestion, ApiError> {
+    Ok(NewSuggestion {
+        section_id: section,
+        url: input.url,
+        title: input.title,
+        medium: parse_medium(&input.medium)?,
+        est_minutes: input.est_minutes,
+        rationale: input.rationale,
+        source: input.source,
+    })
+}
+
+/// Parse a suggestion medium; unknown values are `400 invalid_suggestion`.
+fn parse_medium(input: &str) -> Result<Medium, ApiError> {
+    match input {
+        "article" => Ok(Medium::Article),
+        "paper" => Ok(Medium::Paper),
+        "video" => Ok(Medium::Video),
+        "book" => Ok(Medium::Book),
+        "project" => Ok(Medium::Project),
+        _ => Err(ApiError::bad_request(
+            "invalid_suggestion",
+            format!("unknown medium {input:?}"),
+        )),
+    }
 }
 
 /// Parse a suggestion status filter.

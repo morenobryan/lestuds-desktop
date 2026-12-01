@@ -164,7 +164,7 @@ impl ApiError {
             ),
             StoreError::SuggestionCap(cap) => Self::conflict(
                 "suggestion_cap",
-                format!("this run has reached the suggestion cap of {cap}"),
+                format!("the suggestion cap of {cap} has been reached"),
             ),
             StoreError::AuditCap(cap) => Self::conflict(
                 "audit_cap",

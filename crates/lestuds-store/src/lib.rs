@@ -28,8 +28,9 @@ pub use error::StoreError;
 pub use freshness::{
     NewSuggestion, NewVerdict, ReviewFilter, ReviewQueue, Run, RunId, RunKind, RunStatus,
     Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade, VerdictId,
-    VerdictStatus, LOG_EXCERPT_LIMIT, SUGGESTIONS_PER_RUN, SUGGESTION_RATIONALE_LIMIT,
-    SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT, VERDICTS_PER_RUN, VERDICT_REASON_LIMIT,
+    VerdictStatus, LOG_EXCERPT_LIMIT, SUGGESTIONS_PER_RUN, SUGGESTIONS_PER_SECTION,
+    SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT, VERDICTS_PER_RUN,
+    VERDICT_REASON_LIMIT,
 };
 pub use items::{Cursor, InsertOutcome, ItemFilter, MetadataPatch, Page};
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};

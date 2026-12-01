@@ -11,8 +11,8 @@ use lestuds_core::{Item, ItemId, ItemState, Medium, NewItem, SectionId, SectionK
 use lestuds_store::{
     ItemFilter, NewSuggestion, NewVerdict, ReviewFilter, RunKind, RunStatus, Store, StoreError,
     SuggestionStatus, VerdictAction, VerdictGrade, VerdictStatus, LOG_EXCERPT_LIMIT,
-    SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT,
-    VERDICT_REASON_LIMIT,
+    SUGGESTIONS_PER_SECTION, SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT,
+    SUGGESTION_TITLE_LIMIT, VERDICT_REASON_LIMIT,
 };
 use rusqlite::Connection;
 use time::OffsetDateTime;
@@ -595,6 +595,131 @@ fn suggestion_batches_are_capped_at_ten_per_run() {
             .len(),
         10
     );
+}
+
+#[test]
+fn pending_suggestions_are_capped_per_section() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+
+    for batch in 0..3 {
+        let run = refresh_run(&store, section, ts(100 + batch));
+        let items: Vec<NewSuggestion> = (0..10)
+            .map(|index| {
+                suggestion(
+                    section,
+                    &format!("https://a.test/section-{batch}-{index}"),
+                    &format!("topic{batch}x{index}"),
+                )
+            })
+            .collect();
+        let recorded = store
+            .insert_suggestions(run.id, &items, ts(200 + batch))
+            .expect("ten per batch");
+        assert_eq!(recorded.len(), 10);
+    }
+
+    assert_eq!(
+        store
+            .list_suggestions(Some(SuggestionStatus::Pending), None)
+            .expect("pending")
+            .len(),
+        30
+    );
+
+    // The 31st pending row is rejected before anything is written.
+    let run = refresh_run(&store, section, ts(300));
+    assert!(matches!(
+        store
+            .insert_suggestions(
+                run.id,
+                &[suggestion(section, "https://a.test/over", "Over the cap")],
+                ts(301),
+            )
+            .expect_err("pending cap"),
+        StoreError::SuggestionCap(cap) if cap == SUGGESTIONS_PER_SECTION
+    ));
+    assert_eq!(
+        store
+            .list_suggestions(None, None)
+            .expect("suggestions")
+            .len(),
+        30
+    );
+
+    // Duplicates add no review load, so they are still recorded at the cap.
+    let recorded = store
+        .insert_suggestions(
+            run.id,
+            &[suggestion(
+                section,
+                "https://a.test/section-0-0",
+                "A different duplicate headline",
+            )],
+            ts(302),
+        )
+        .expect("duplicate at the cap");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].status, SuggestionStatus::Duplicate);
+    assert_eq!(
+        store
+            .list_suggestions(None, None)
+            .expect("suggestions")
+            .len(),
+        31
+    );
+}
+
+#[test]
+fn validate_suggestions_checks_without_writing() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+
+    let valid = suggestion(section, "https://a.test/validated", "Validated");
+    store
+        .validate_suggestions(section, &[valid])
+        .expect("valid batch");
+    assert_eq!(
+        store
+            .list_suggestions(None, None)
+            .expect("suggestions")
+            .len(),
+        0
+    );
+    assert_eq!(store.list_runs(None, None).expect("runs").len(), 0);
+
+    let mut invalid = suggestion(section, "https://a.test/invalid", "Invalid");
+    invalid.rationale = "  ".to_string();
+    assert!(matches!(
+        store
+            .validate_suggestions(section, &[invalid])
+            .expect_err("invalid rationale"),
+        StoreError::InvalidSuggestion(_)
+    ));
+
+    let over_batch: Vec<NewSuggestion> = (0..11)
+        .map(|index| {
+            suggestion(
+                section,
+                &format!("https://a.test/over-{index}"),
+                &format!("Over {index}"),
+            )
+        })
+        .collect();
+    assert!(matches!(
+        store
+            .validate_suggestions(section, &over_batch)
+            .expect_err("per-run cap"),
+        StoreError::SuggestionCap(cap) if cap == lestuds_store::SUGGESTIONS_PER_RUN
+    ));
+
+    let missing = SectionId::new();
+    assert!(matches!(
+        store
+            .validate_suggestions(missing, &[suggestion(missing, "https://a.test/x", "X")])
+            .expect_err("missing section"),
+        StoreError::InvalidSection
+    ));
 }
 
 #[test]

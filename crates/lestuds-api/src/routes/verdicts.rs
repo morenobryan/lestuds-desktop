@@ -68,28 +68,33 @@ pub async fn submit(
 
 /// `POST /api/v1/verdicts/{id}/accept` — apply the proposed action.
 ///
-/// Delete verdicts require `{"confirm": true}`; the store enforces that rule.
+/// The body is optional: an absent body means `confirm = false`. Delete verdicts
+/// still require `{"confirm": true}`; the store enforces that rule.
 #[allow(clippy::unused_async)]
 pub async fn accept(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    ApiJson(request): ApiJson<AcceptVerdictRequest>,
+    body: Option<ApiJson<AcceptVerdictRequest>>,
 ) -> Result<Json<AcceptedVerdict>, ApiError> {
     let id = parse_verdict_id(&id)?;
+    let confirm = body.is_some_and(|ApiJson(request)| request.confirm);
     let verdict = state
         .store
         .get_verdict(id)
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
+    // Best effort: a missing item or section must not turn an otherwise valid
+    // decision into a 500 just because the refresh event cannot be targeted.
     let section = state
         .store
         .get_item(verdict.item_id)
-        .map_err(ApiError::from_store)?
+        .ok()
+        .flatten()
         .and_then(|item| item.section_id);
 
     let replacement = state
         .store
-        .accept_verdict(id, request.confirm, SystemClock.now())
+        .accept_verdict(id, confirm, SystemClock.now())
         .map_err(ApiError::from_store)?;
 
     let mut event = ChangeEvent::new(ChangeKind::ReviewDecided).for_item(verdict.item_id);
@@ -109,13 +114,28 @@ pub async fn dismiss(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_verdict_id(&id)?;
+    let verdict = state
+        .store
+        .get_verdict(id)
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
+    let section = state
+        .store
+        .get_item(verdict.item_id)
+        .ok()
+        .flatten()
+        .and_then(|item| item.section_id);
+
     state
         .store
         .dismiss_verdict(id)
         .map_err(ApiError::from_store)?;
-    let _ = state
-        .events
-        .send(ChangeEvent::new(ChangeKind::ReviewDecided));
+
+    let mut event = ChangeEvent::new(ChangeKind::ReviewDecided).for_item(verdict.item_id);
+    if let Some(section) = section {
+        event = event.for_section(section);
+    }
+    let _ = state.events.send(event);
     Ok(StatusCode::NO_CONTENT)
 }
 

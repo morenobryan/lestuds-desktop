@@ -28,6 +28,14 @@ use lestuds_core::SectionId;
 /// record.
 pub const SUGGESTIONS_PER_RUN: u32 = 10;
 
+/// The maximum number of *pending* suggestions one section may accumulate across
+/// runs.
+///
+/// Ad-hoc submission is trusted local tooling, but a client that never opens its
+/// own run must still not be able to flood the review queue. Duplicates add no
+/// review load and are excluded from this bound.
+pub const SUGGESTIONS_PER_SECTION: u32 = 30;
+
 /// The maximum number of verdicts one audit run may record.
 pub const VERDICTS_PER_RUN: u32 = 50;
 

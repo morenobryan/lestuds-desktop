@@ -11,8 +11,8 @@ use crate::error::StoreError;
 use crate::freshness::run::{run_on, RunKind, RunStatus};
 use crate::freshness::{
     constraint_error, id_error, section_available, unknown_enum, RunId, SuggestionId,
-    SUGGESTIONS_PER_RUN, SUGGESTION_RATIONALE_LIMIT, SUGGESTION_SOURCE_LIMIT,
-    SUGGESTION_TITLE_LIMIT,
+    SUGGESTIONS_PER_RUN, SUGGESTIONS_PER_SECTION, SUGGESTION_RATIONALE_LIMIT,
+    SUGGESTION_SOURCE_LIMIT, SUGGESTION_TITLE_LIMIT,
 };
 use crate::items::{
     append_priority, find_id_by_url_key, insert_item_row_on, parse_medium, ts_from_text, ts_to_text,
@@ -88,12 +88,13 @@ impl Store {
     ///
     /// The whole batch is validated and written in one immediate transaction.
     /// At most [`SUGGESTIONS_PER_RUN`] rows may exist per run, counting earlier
-    /// batches and duplicate rows; exceeding the cap inserts nothing. A proposal
-    /// that matches an existing item (canonical URL or title similarity ≥ 0.9)
-    /// or another pending suggestion is stored with [`SuggestionStatus::Duplicate`]
-    /// and `existing_item_id` when an item is known, never as a new item.
-    /// Titles, rationales and sources are bounded by
-    /// [`SUGGESTION_TITLE_LIMIT`], [`SUGGESTION_RATIONALE_LIMIT`] and
+    /// batches and duplicate rows, and at most [`SUGGESTIONS_PER_SECTION`]
+    /// pending rows may exist for the section across all runs. Exceeding either
+    /// cap inserts nothing. A proposal that matches an existing item (canonical
+    /// URL or title similarity ≥ 0.9) or another pending suggestion is stored
+    /// with [`SuggestionStatus::Duplicate`] and `existing_item_id` when an item
+    /// is known, never as a new item. Titles, rationales and sources are bounded
+    /// by [`SUGGESTION_TITLE_LIMIT`], [`SUGGESTION_RATIONALE_LIMIT`] and
     /// [`SUGGESTION_SOURCE_LIMIT`] bytes respectively.
     ///
     /// # Errors
@@ -102,7 +103,7 @@ impl Store {
     /// [`StoreError::WrongRunKind`] if it is not a refresh run,
     /// [`StoreError::RunNotRunning`] if it has finished,
     /// [`StoreError::InvalidSection`] if the run's section is gone,
-    /// [`StoreError::SuggestionCap`] when the batch would exceed the cap,
+    /// [`StoreError::SuggestionCap`] when the batch would exceed a cap,
     /// [`StoreError::InvalidSuggestion`] for any invalid payload, or
     /// [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
@@ -122,90 +123,29 @@ impl Store {
         if run.status != RunStatus::Running {
             return Err(StoreError::RunNotRunning);
         }
-        if !section_available(&tx, run.section_id)? {
-            return Err(StoreError::InvalidSection);
-        }
 
         let existing: u32 = tx.query_row(
             "SELECT count(*) FROM suggestions WHERE run_id = ?1",
             [run.id.to_string()],
             |row| row.get(0),
         )?;
-        let batch = u32::try_from(suggestions.len())
-            .map_err(|_| StoreError::SuggestionCap(SUGGESTIONS_PER_RUN))?;
-        let total = existing
-            .checked_add(batch)
-            .ok_or(StoreError::SuggestionCap(SUGGESTIONS_PER_RUN))?;
-        if total > SUGGESTIONS_PER_RUN {
-            return Err(StoreError::SuggestionCap(SUGGESTIONS_PER_RUN));
-        }
+        let prepared = prepare_suggestions(&tx, run.section_id, suggestions, existing)?;
 
-        let mut recorded = Vec::with_capacity(suggestions.len());
-        for input in suggestions {
-            if input.section_id != run.section_id {
-                return Err(StoreError::InvalidSuggestion(
-                    "suggestion section does not match the run".to_string(),
-                ));
-            }
-            let canonical = canonicalize(input.url.trim())
-                .map_err(|e| StoreError::InvalidSuggestion(e.to_string()))?;
-            let title = input.title.trim();
-            if title.is_empty() {
-                return Err(StoreError::InvalidSuggestion(
-                    "title cannot be empty".to_string(),
-                ));
-            }
-            if title.len() > SUGGESTION_TITLE_LIMIT {
-                return Err(StoreError::InvalidSuggestion(format!(
-                    "title exceeds {SUGGESTION_TITLE_LIMIT} bytes"
-                )));
-            }
-            let rationale = input.rationale.trim();
-            if rationale.is_empty() {
-                return Err(StoreError::InvalidSuggestion(
-                    "rationale cannot be empty".to_string(),
-                ));
-            }
-            if rationale.len() > SUGGESTION_RATIONALE_LIMIT {
-                return Err(StoreError::InvalidSuggestion(format!(
-                    "rationale exceeds {SUGGESTION_RATIONALE_LIMIT} bytes"
-                )));
-            }
-            let source = input
-                .source
-                .as_deref()
-                .map(str::trim)
-                .filter(|source| !source.is_empty());
-            if source.is_some_and(|source| source.len() > SUGGESTION_SOURCE_LIMIT) {
-                return Err(StoreError::InvalidSuggestion(format!(
-                    "source exceeds {SUGGESTION_SOURCE_LIMIT} bytes"
-                )));
-            }
-            if input.est_minutes == Some(0) {
-                return Err(StoreError::InvalidSuggestion(
-                    "estimate must be greater than zero".to_string(),
-                ));
-            }
-
-            let (status, existing_item_id) = match duplicate_on(&tx, &canonical.key, title)? {
-                Some(Duplicate::Item(id)) => (SuggestionStatus::Duplicate, Some(id)),
-                Some(Duplicate::Proposal) => (SuggestionStatus::Duplicate, None),
-                None => (SuggestionStatus::Pending, None),
-            };
-
+        let mut recorded = Vec::with_capacity(prepared.len());
+        for input in prepared {
             let suggestion = Suggestion {
                 id: SuggestionId::new(),
                 run_id: run.id,
                 section_id: run.section_id,
-                url: canonical.url,
-                url_key: canonical.key,
-                title: title.to_string(),
+                url: input.url,
+                url_key: input.url_key,
+                title: input.title,
                 medium: input.medium,
                 est_minutes: input.est_minutes,
-                rationale: rationale.to_string(),
-                source: source.map(str::to_string),
-                status,
-                existing_item_id,
+                rationale: input.rationale,
+                source: input.source,
+                status: input.status,
+                existing_item_id: input.existing_item_id,
                 created_at: now,
             };
             insert_suggestion_row(&tx, &suggestion)?;
@@ -214,6 +154,28 @@ impl Store {
 
         tx.commit()?;
         Ok(recorded)
+    }
+
+    /// Validate a suggestion batch for `section_id` without writing anything.
+    ///
+    /// This applies the same section, cap, URL, title, rationale, source,
+    /// estimate and duplicate checks as [`Store::insert_suggestions`], treating
+    /// the batch as a fresh run. Ad-hoc API submissions use it before opening a
+    /// run so an invalid batch never leaves a phantom failed run. It does not
+    /// reserve capacity; the eventual insert re-checks inside its transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSection`], [`StoreError::SuggestionCap`] or
+    /// [`StoreError::InvalidSuggestion`] under the same conditions as
+    /// [`Store::insert_suggestions`], or [`StoreError::Sqlite`] if a read fails.
+    pub fn validate_suggestions(
+        &self,
+        section_id: SectionId,
+        suggestions: &[NewSuggestion],
+    ) -> Result<(), StoreError> {
+        let conn = lock(&self.writer);
+        prepare_suggestions(&conn, section_id, suggestions, 0).map(|_| ())
     }
 
     /// Return a suggestion by id, if it exists.
@@ -332,6 +294,132 @@ impl Store {
     }
 }
 
+/// A validated suggestion waiting to be written with its run metadata.
+struct PreparedSuggestion {
+    url: String,
+    url_key: String,
+    title: String,
+    medium: Medium,
+    est_minutes: Option<u32>,
+    rationale: String,
+    source: Option<String>,
+    status: SuggestionStatus,
+    existing_item_id: Option<ItemId>,
+}
+
+/// Validate and classify a suggestion batch without writing rows.
+///
+/// `existing_run_rows` is the number of rows already stored for the run; pass
+/// zero when validating a batch for a run that does not exist yet.
+fn prepare_suggestions(
+    conn: &rusqlite::Connection,
+    section_id: SectionId,
+    inputs: &[NewSuggestion],
+    existing_run_rows: u32,
+) -> Result<Vec<PreparedSuggestion>, StoreError> {
+    if !section_available(conn, section_id)? {
+        return Err(StoreError::InvalidSection);
+    }
+
+    let batch =
+        u32::try_from(inputs.len()).map_err(|_| StoreError::SuggestionCap(SUGGESTIONS_PER_RUN))?;
+    let total = existing_run_rows
+        .checked_add(batch)
+        .ok_or(StoreError::SuggestionCap(SUGGESTIONS_PER_RUN))?;
+    if total > SUGGESTIONS_PER_RUN {
+        return Err(StoreError::SuggestionCap(SUGGESTIONS_PER_RUN));
+    }
+
+    let mut prepared = Vec::with_capacity(inputs.len());
+    let mut batch_pending: Vec<(String, String)> = Vec::new();
+    for input in inputs {
+        if input.section_id != section_id {
+            return Err(StoreError::InvalidSuggestion(
+                "suggestion section does not match the run".to_string(),
+            ));
+        }
+        let canonical = canonicalize(input.url.trim())
+            .map_err(|e| StoreError::InvalidSuggestion(e.to_string()))?;
+        let title = input.title.trim();
+        if title.is_empty() {
+            return Err(StoreError::InvalidSuggestion(
+                "title cannot be empty".to_string(),
+            ));
+        }
+        if title.len() > SUGGESTION_TITLE_LIMIT {
+            return Err(StoreError::InvalidSuggestion(format!(
+                "title exceeds {SUGGESTION_TITLE_LIMIT} bytes"
+            )));
+        }
+        let rationale = input.rationale.trim();
+        if rationale.is_empty() {
+            return Err(StoreError::InvalidSuggestion(
+                "rationale cannot be empty".to_string(),
+            ));
+        }
+        if rationale.len() > SUGGESTION_RATIONALE_LIMIT {
+            return Err(StoreError::InvalidSuggestion(format!(
+                "rationale exceeds {SUGGESTION_RATIONALE_LIMIT} bytes"
+            )));
+        }
+        let source = input
+            .source
+            .as_deref()
+            .map(str::trim)
+            .filter(|source| !source.is_empty());
+        if source.is_some_and(|source| source.len() > SUGGESTION_SOURCE_LIMIT) {
+            return Err(StoreError::InvalidSuggestion(format!(
+                "source exceeds {SUGGESTION_SOURCE_LIMIT} bytes"
+            )));
+        }
+        if input.est_minutes == Some(0) {
+            return Err(StoreError::InvalidSuggestion(
+                "estimate must be greater than zero".to_string(),
+            ));
+        }
+
+        let (status, existing_item_id) =
+            match duplicate_on(conn, &canonical.key, title, &batch_pending)? {
+                Some(Duplicate::Item(id)) => (SuggestionStatus::Duplicate, Some(id)),
+                Some(Duplicate::Proposal) => (SuggestionStatus::Duplicate, None),
+                None => (SuggestionStatus::Pending, None),
+            };
+        if status == SuggestionStatus::Pending {
+            batch_pending.push((canonical.key.clone(), title.to_string()));
+        }
+
+        prepared.push(PreparedSuggestion {
+            url: canonical.url,
+            url_key: canonical.key,
+            title: title.to_string(),
+            medium: input.medium,
+            est_minutes: input.est_minutes,
+            rationale: rationale.to_string(),
+            source: source.map(str::to_string),
+            status,
+            existing_item_id,
+        });
+    }
+
+    let new_pending = u32::try_from(batch_pending.len())
+        .map_err(|_| StoreError::SuggestionCap(SUGGESTIONS_PER_SECTION))?;
+    if new_pending > 0 {
+        let existing_pending: u32 = conn.query_row(
+            "SELECT count(*) FROM suggestions WHERE section_id = ?1 AND status = 'pending'",
+            [section_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let total = existing_pending
+            .checked_add(new_pending)
+            .ok_or(StoreError::SuggestionCap(SUGGESTIONS_PER_SECTION))?;
+        if total > SUGGESTIONS_PER_SECTION {
+            return Err(StoreError::SuggestionCap(SUGGESTIONS_PER_SECTION));
+        }
+    }
+
+    Ok(prepared)
+}
+
 /// A duplicate target: a stored item, or another pending proposal. A pending
 /// proposal can never have an item id yet (the schema allows `existing_item_id`
 /// only on accepted and duplicate rows).
@@ -340,11 +428,13 @@ enum Duplicate {
     Proposal,
 }
 
-/// Find a duplicate of `url_key`/`title` among items and pending suggestions.
+/// Find a duplicate of `url_key`/`title` among items, stored pending
+/// suggestions and earlier rows in the same batch.
 fn duplicate_on(
     conn: &rusqlite::Connection,
     url_key: &str,
     title: &str,
+    batch_pending: &[(String, String)],
 ) -> Result<Option<Duplicate>, StoreError> {
     if let Some(item) = find_duplicate_item_on(conn, url_key, title)? {
         return Ok(Some(Duplicate::Item(item)));
@@ -358,6 +448,12 @@ fn duplicate_on(
     for row in rows {
         let (pending_key, pending_title) = row?;
         if pending_key == url_key || titles_similar(title, &pending_title) {
+            return Ok(Some(Duplicate::Proposal));
+        }
+    }
+
+    for (pending_key, pending_title) in batch_pending {
+        if pending_key == url_key || titles_similar(title, pending_title) {
             return Ok(Some(Duplicate::Proposal));
         }
     }
