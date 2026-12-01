@@ -563,7 +563,13 @@ fn command_editor_row(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.settings_begin_command_edit(field, window, cx);
                 })),
-        );
+        )
+        .when(row.is_lossy(kind), |editor| {
+            editor.child(div().text_sm().text_color(rgb(0xf0_d080)).child(
+                "Stored argv contains whitespace or an empty value. \
+                         Save without editing keeps it unchanged; editing replaces it.",
+            ))
+        });
     editor.into_any_element()
 }
 

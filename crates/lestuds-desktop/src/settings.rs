@@ -121,12 +121,38 @@ pub struct SettingsUi {
 impl SettingsUi {
     /// Start editing the configured port.
     pub fn begin_port_edit(&mut self) {
+        self.section_commands.cancel_edit();
         self.port_input = self
             .state
             .as_ref()
             .map_or_else(String::new, |state| state.port.to_string());
         self.port_editing = true;
         self.error = None;
+    }
+
+    /// Focus one section command field, ending any port edit.
+    pub fn begin_command_edit(&mut self, field: CommandField) {
+        self.port_editing = false;
+        self.section_commands.begin_edit(field);
+        self.error = None;
+    }
+
+    /// Clear both editors; used when Escape leaves the settings fields.
+    pub fn cancel_edits(&mut self) {
+        self.cancel_port_edit();
+        self.section_commands.cancel_edit();
+    }
+
+    /// Apply the production save path: replace one field's argv and notice.
+    ///
+    /// Other sections' unsaved text and the other command kind are untouched.
+    pub fn apply_saved_command(
+        &mut self,
+        field: CommandField,
+        argv: Vec<String>,
+        notice: impl Into<String>,
+    ) {
+        self.section_commands.apply_saved(field, argv, notice);
     }
 
     /// Discard the edit and restore the configured port.
@@ -387,6 +413,47 @@ pub enum CommandKeyAction {
     Cancel,
 }
 
+/// How a key event should be routed to the focused command field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandKeyRoute {
+    /// A plain character key belongs to the field.
+    Edit,
+    /// Cmd+V should append the clipboard.
+    Paste,
+    /// Any other modified key is inert.
+    Ignore,
+}
+
+/// Classify a key event before it reaches the command field.
+///
+/// Modified keys never edit the text. Cmd+V is the only supported shortcut;
+/// other Command, Control or Alt combinations are ignored so they cannot insert
+/// letters accidentally.
+#[must_use]
+pub const fn command_key_route(
+    platform: bool,
+    control: bool,
+    alt: bool,
+    key: &str,
+) -> CommandKeyRoute {
+    if platform && key.eq_ignore_ascii_case("v") {
+        CommandKeyRoute::Paste
+    } else if platform || control || alt {
+        CommandKeyRoute::Ignore
+    } else {
+        CommandKeyRoute::Edit
+    }
+}
+
+/// What a Save action should do for one field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandSave {
+    /// The text is unchanged; preserve the stored argv without reparsing.
+    NoChange,
+    /// The text was edited; parse and persist this input.
+    Apply(String),
+}
+
 /// One section row in the command editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionCommandRow {
@@ -398,7 +465,11 @@ pub struct SectionCommandRow {
     pub refresh_input: String,
     /// The audit argv while editing, joined by single spaces.
     pub audit_input: String,
+    original_refresh: Vec<String>,
+    original_audit: Vec<String>,
+    /// The original display text of `original_refresh`, used for dirty checks.
     saved_refresh: String,
+    /// The original display text of `original_audit`, used for dirty checks.
     saved_audit: String,
     /// The last error for this row.
     pub error: Option<String>,
@@ -408,8 +479,10 @@ pub struct SectionCommandRow {
 
 impl SectionCommandRow {
     fn from_spec(section: &Section, spec: Option<&CommandSpec>) -> Self {
-        let refresh_input = spec.map_or_else(String::new, |spec| spec.refresh.join(" "));
-        let audit_input = spec.map_or_else(String::new, |spec| spec.audit.join(" "));
+        let original_refresh = spec.map_or_else(Vec::new, |spec| spec.refresh.clone());
+        let original_audit = spec.map_or_else(Vec::new, |spec| spec.audit.clone());
+        let refresh_input = original_refresh.join(" ");
+        let audit_input = original_audit.join(" ");
         Self {
             section: section.id,
             name: section.name.clone(),
@@ -417,6 +490,8 @@ impl SectionCommandRow {
             saved_audit: audit_input.clone(),
             refresh_input,
             audit_input,
+            original_refresh,
+            original_audit,
             error: None,
             notice: None,
         }
@@ -438,13 +513,6 @@ impl SectionCommandRow {
         }
     }
 
-    const fn saved_mut(&mut self, kind: RunKind) -> &mut String {
-        match kind {
-            RunKind::Refresh => &mut self.saved_refresh,
-            RunKind::Audit => &mut self.saved_audit,
-        }
-    }
-
     /// Whether the focused command differs from the saved configuration.
     #[must_use]
     pub fn is_dirty(&self, kind: RunKind) -> bool {
@@ -456,6 +524,44 @@ impl SectionCommandRow {
             RunKind::Refresh => &self.saved_refresh,
             RunKind::Audit => &self.saved_audit,
         }
+    }
+
+    /// The exact stored argv for one command kind.
+    #[must_use]
+    pub fn argv(&self, kind: RunKind) -> &[String] {
+        match kind {
+            RunKind::Refresh => &self.original_refresh,
+            RunKind::Audit => &self.original_audit,
+        }
+    }
+
+    /// Whether the stored argv cannot be shown losslessly in a whitespace field.
+    ///
+    /// An element containing whitespace or an empty element is ambiguous when
+    /// joined by spaces. Such a field is preserved verbatim unless the user edits
+    /// the text, so a plain Save cannot corrupt it.
+    #[must_use]
+    pub fn is_lossy(&self, kind: RunKind) -> bool {
+        let argv = self.argv(kind);
+        !argv.is_empty()
+            && argv
+                .iter()
+                .any(|argument| argument.is_empty() || argument.chars().any(char::is_whitespace))
+    }
+
+    fn apply_argv(&mut self, kind: RunKind, argv: Vec<String>) {
+        let display = argv.join(" ");
+        match kind {
+            RunKind::Refresh => {
+                self.original_refresh = argv;
+                self.saved_refresh.clone_from(&display);
+            }
+            RunKind::Audit => {
+                self.original_audit = argv;
+                self.saved_audit.clone_from(&display);
+            }
+        }
+        *self.input_mut(kind) = display;
     }
 
     /// Whether either command differs from the saved configuration.
@@ -581,16 +687,61 @@ impl SectionCommandsState {
         self.rows.iter().any(SectionCommandRow::has_unsaved)
     }
 
-    /// Record a successful save and end editing.
-    pub fn mark_saved(&mut self, field: CommandField, notice: impl Into<String>) {
+    /// Decide whether a Save should reparse the text.
+    ///
+    /// An unchanged field is preserved verbatim, even when its stored argv cannot
+    /// be represented losslessly (whitespace inside an element or empty
+    /// arguments). That avoids silently rewriting valid configuration.
+    #[must_use]
+    pub fn save_request(&self, field: CommandField) -> CommandSave {
+        self.row(field.section)
+            .map_or(CommandSave::NoChange, |row| {
+                if row.is_dirty(field.kind) {
+                    CommandSave::Apply(row.input(field.kind).to_owned())
+                } else {
+                    CommandSave::NoChange
+                }
+            })
+    }
+
+    /// Append pasted text to the focused field, dropping control characters.
+    pub fn append_text(&mut self, text: &str) {
+        let Some(field) = self.active else {
+            return;
+        };
         if let Some(row) = self.row_mut(field.section) {
-            let input = row.input(field.kind).to_owned();
-            *row.saved_mut(field.kind) = input;
+            let input = row.input_mut(field.kind);
+            for character in text.chars() {
+                if !character.is_control() {
+                    input.push(character);
+                }
+            }
+            row.error = None;
+        }
+    }
+
+    /// Record a successful save and end editing for that field.
+    pub fn apply_saved(
+        &mut self,
+        field: CommandField,
+        argv: Vec<String>,
+        notice: impl Into<String>,
+    ) {
+        if let Some(row) = self.row_mut(field.section) {
+            row.apply_argv(field.kind, argv);
             row.error = None;
             row.notice = Some(notice.into());
         }
         if self.active == Some(field) {
             self.active = None;
+        }
+    }
+
+    /// Record that a Save was a no-op because the text was unchanged.
+    pub fn set_row_notice(&mut self, field: CommandField, message: impl Into<String>) {
+        if let Some(row) = self.row_mut(field.section) {
+            row.error = None;
+            row.notice = Some(message.into());
         }
     }
 
@@ -605,7 +756,7 @@ impl SectionCommandsState {
 
 /// Parse a command field into direct argv.
 ///
-/// Splitting uses ASCII whitespace only. No shell, quoting or escaping is
+/// Splitting uses Unicode whitespace only. No shell, quoting or escaping is
 /// involved. An empty field returns an empty vector, which clears the command.
 /// A bare executable name is allowed and resolved through `PATH`; an executable
 /// containing a path separator must be absolute.
@@ -705,25 +856,6 @@ impl SettingsService {
         Ok(self.snapshot().await)
     }
 
-    /// Read the current configuration and build the per-section command editor.
-    ///
-    /// This re-reads `config.json` under the mutation lock, so an external edit is
-    /// visible when Settings opens.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SettingsError::Load`] when the file cannot be read or parsed.
-    pub async fn section_commands(
-        &self,
-        sections: &[Section],
-    ) -> Result<SectionCommandsState, SettingsError> {
-        let state = self.refresh().await?;
-        Ok(SectionCommandsState::from_commands(
-            sections,
-            &state.section_commands,
-        ))
-    }
-
     /// Save one section's refresh or audit argv under the shared config lock.
     ///
     /// The input is split on whitespace and validated before any write. Empty
@@ -742,9 +874,36 @@ impl SettingsService {
         field: CommandField,
         input: &str,
     ) -> Result<SectionCommandsState, SettingsError> {
-        let mut argv = parse_command_argv(input)?;
         let key = field.section.to_string();
+        let config = self.config.read().await;
+        let unchanged = config.section_commands.get(&key).map_or_else(
+            || input.trim().is_empty(),
+            |spec| match field.kind {
+                RunKind::Refresh => spec.refresh.join(" ") == input,
+                RunKind::Audit => spec.audit.join(" ") == input,
+            },
+        );
+        if unchanged {
+            return Ok(SectionCommandsState::from_commands(
+                sections,
+                &config.section_commands,
+            ));
+        }
+        drop(config);
+
+        let mut argv = parse_command_argv(input)?;
+        let unchanged_in_config = |spec: &CommandSpec| match field.kind {
+            RunKind::Refresh => spec.refresh.join(" ") == input,
+            RunKind::Audit => spec.audit.join(" ") == input,
+        };
         update_config(&self.home, &self.config, &self.config_lock, |config| {
+            if let Some(spec) = config.section_commands.get(&key) {
+                if unchanged_in_config(spec) {
+                    return;
+                }
+            } else if input.trim().is_empty() {
+                return;
+            }
             let spec = config.section_commands.entry(key.clone()).or_default();
             match field.kind {
                 RunKind::Refresh => spec.refresh = std::mem::take(&mut argv),

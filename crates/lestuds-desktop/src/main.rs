@@ -90,11 +90,11 @@ use lestuds_core::{ItemId, Place};
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
-    background, command_kind_label, ChangeInbox, CommandField, CommandKeyAction, Controller,
-    DesktopError, DesktopService, ExtractionTicket, HostedApi, KeyAction, KeyModifiers,
-    PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
-    SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi, View,
-    MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
+    background, command_key_route, command_kind_label, ChangeInbox, CommandField, CommandKeyAction,
+    CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService, ExtractionTicket,
+    HostedApi, KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh,
+    ReviewTicket, RunNotice, RunUpdate, SectionCommandsState, SettingsAction, SettingsError,
+    SettingsState, SettingsUi, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -566,7 +566,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_ui.section_commands.begin_edit(field);
+        self.settings_ui.begin_command_edit(field);
         window.focus(&self.settings_command_focus);
         cx.notify();
     }
@@ -587,12 +587,23 @@ impl Shell {
         field: CommandField,
         cx: &mut Context<Self>,
     ) {
-        let input = self
-            .settings_ui
-            .section_commands
-            .input_for(field)
-            .map_or_else(String::new, str::to_owned);
-        self.settings_save_command(field, input, cx);
+        match self.settings_ui.section_commands.save_request(field) {
+            CommandSave::Apply(input) => self.settings_save_command(field, input, cx),
+            CommandSave::NoChange => {
+                self.settings_ui.section_commands.set_row_notice(
+                    field,
+                    "No changes to save; the stored command is unchanged.",
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn settings_paste_command(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.settings_ui.section_commands.append_text(&text);
+        }
+        cx.notify();
     }
 
     pub(crate) fn settings_clear_command_async(
@@ -630,21 +641,19 @@ impl Shell {
                         let name = state
                             .row(field.section)
                             .map_or_else(|| "section".to_owned(), |row| row.name.clone());
-                        if let Some(saved_input) = state
+                        let argv = state
                             .row(field.section)
-                            .map(|row| row.input(field.kind).to_owned())
-                        {
-                            this.settings_ui
-                                .section_commands
-                                .set_input(field, &saved_input);
+                            .map(|row| row.argv(field.kind).to_vec());
+                        if let Some(argv) = argv {
+                            this.settings_ui.apply_saved_command(
+                                field,
+                                argv,
+                                format!(
+                                    "{} command saved for {name}.",
+                                    command_kind_label(field.kind)
+                                ),
+                            );
                         }
-                        this.settings_ui.section_commands.mark_saved(
-                            field,
-                            format!(
-                                "{} command saved for {name}.",
-                                command_kind_label(field.kind)
-                            ),
-                        );
                     }
                     Err(error) => this
                         .settings_ui
@@ -1222,8 +1231,24 @@ impl Shell {
             return;
         }
         if self.controller.view() == View::Settings {
-            if self.settings_ui.section_commands.active().is_some() {
-                self.settings_command_key(&key, window, cx);
+            let command_active = self.settings_ui.section_commands.active().is_some();
+            if (command_active || self.settings_ui.port_editing)
+                && key.eq_ignore_ascii_case("escape")
+            {
+                self.settings_ui.cancel_edits();
+                window.focus(&self.root_focus);
+                cx.notify();
+            } else if command_active {
+                match command_key_route(
+                    event.keystroke.modifiers.platform,
+                    event.keystroke.modifiers.control,
+                    event.keystroke.modifiers.alt,
+                    &key,
+                ) {
+                    CommandKeyRoute::Edit => self.settings_command_key(&key, window, cx),
+                    CommandKeyRoute::Paste => self.settings_paste_command(cx),
+                    CommandKeyRoute::Ignore => {}
+                }
             } else if self.settings_ui.port_editing {
                 self.settings_port_key(&key, cx);
             } else if key.eq_ignore_ascii_case("escape") {
