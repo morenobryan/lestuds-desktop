@@ -18,7 +18,7 @@ use std::process::Output;
 
 use assert_cmd::Command;
 use lestuds_core::{Item, ItemId, Medium, NewItem, SectionId, SectionKind, UuidGen};
-use lestuds_store::{config, paths, Content, Store};
+use lestuds_store::{config, paths, Content, Store, DEFAULT_BACKUP_RETENTION};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
@@ -252,7 +252,6 @@ fn backup_creates_a_verified_copy_and_a_second_same_day_backup_is_distinct() {
         store.schema_version().expect("store schema version"),
         "the backup must carry the live schema version"
     );
-    assert_eq!(version, 2);
     assert_eq!(count(&conn, "items"), 3);
     assert_eq!(count(&conn, "item_content"), 1);
     let text: String = conn
@@ -442,6 +441,12 @@ fn json_export_include_text_adds_stored_content_only() {
 fn markdown_export_writes_safe_files_with_front_matter_and_fallbacks() {
     let home = tempfile::tempdir().expect("tempdir");
     let seeded = seed_home(home.path());
+    let (mut settings, token) = config::init(home.path()).expect("config and token");
+    settings
+        .paired_origins
+        .push("https://markdown-secret.example".to_string());
+    settings.save(home.path()).expect("save config");
+    let token = token.expose().to_string();
     let exports = home.path().join("exports");
     fs::create_dir(&exports).expect("exports directory");
     let dir = exports.join("markdown");
@@ -483,6 +488,16 @@ fn markdown_export_writes_safe_files_with_front_matter_and_fallbacks() {
     );
 
     let documents: Vec<String> = names.iter().map(|name| read(&dir.join(name))).collect();
+    for document in &documents {
+        assert!(
+            !document.contains(&token),
+            "the bearer token must never appear in a Markdown export"
+        );
+        assert!(
+            !document.contains("markdown-secret.example"),
+            "paired origins must never appear in a Markdown export"
+        );
+    }
 
     let first = document_for(&documents, seeded.first);
     assert!(first.starts_with("---\n"));
@@ -562,6 +577,39 @@ fn retention_keeps_the_newest_fourteen_and_leaves_unrelated_files() {
         malformed.exists(),
         "a file that only looks like a backup is untouched"
     );
+}
+
+#[test]
+fn fifteen_cli_backups_keep_the_newest_fourteen() {
+    let home = tempfile::tempdir().expect("tempdir");
+    seed_home(home.path());
+    let backups = paths::backups_dir(home.path());
+
+    let mut created = Vec::with_capacity(15);
+    for _ in 0..15 {
+        created.push(run_backup(home.path()));
+    }
+
+    let store = Store::open(&paths::database_path(home.path())).expect("open store");
+    let listed = store.list_backups(&backups).expect("list backups");
+    assert_eq!(
+        listed.len(),
+        DEFAULT_BACKUP_RETENTION,
+        "the CLI must prune each run to the newest 14"
+    );
+    let remaining: std::collections::BTreeSet<PathBuf> =
+        listed.iter().map(|backup| backup.path.clone()).collect();
+    assert!(
+        !remaining.contains(&created[0]),
+        "the oldest of fifteen CLI backups must be pruned"
+    );
+    for path in &created[1..] {
+        assert!(
+            remaining.contains(path),
+            "a newer backup was pruned: {}",
+            path.display()
+        );
+    }
 }
 
 #[test]

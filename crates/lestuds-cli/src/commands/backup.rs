@@ -21,7 +21,8 @@ pub struct BackupArgs {}
 /// up or pruning.
 pub fn run(_args: &BackupArgs) -> anyhow::Result<ExitCode> {
     let home = paths::resolve_home().context("resolve the lestuds data directory")?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    let database = super::existing_database(&home)?;
+    let mut store = Store::open(&database).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let backups = paths::backups_dir(&home);
@@ -42,9 +43,17 @@ pub fn run(_args: &BackupArgs) -> anyhow::Result<ExitCode> {
 fn report(run: &BackupRun) -> (String, Option<String>) {
     (
         run.backup.path.display().to_string(),
-        run.warning
-            .as_ref()
-            .map(|warning| format!("prune failed: {warning}")),
+        run.warning.as_ref().map(|warning| {
+            if run.pruned == 0 {
+                format!("prune failed: {warning}")
+            } else {
+                format!(
+                    "prune failed after removing {} old {}: {warning}",
+                    run.pruned,
+                    if run.pruned == 1 { "backup" } else { "backups" },
+                )
+            }
+        }),
     )
 }
 
@@ -68,12 +77,17 @@ mod tests {
                 has_time: false,
                 sequence: 0,
             },
-            pruned: 0,
+            pruned: 2,
             warning: Some(StoreError::Io(io::Error::other("prune failed"))),
         };
 
         let (path, warning) = report(&run);
         assert_eq!(path, "/tmp/backups/lestuds-2026-12-01.db");
-        assert!(warning.is_some_and(|warning| warning.contains("prune failed")));
+        let warning = warning.unwrap_or_default();
+        assert!(warning.contains("prune failed"), "{warning}");
+        assert!(
+            warning.contains("after removing 2 old backups"),
+            "a partial prune count must be reported: {warning}"
+        );
     }
 }

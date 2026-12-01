@@ -54,6 +54,34 @@ fn old_backup_name(date: Date) -> String {
 }
 
 #[test]
+fn backup_refuses_a_missing_database_without_creating_one() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let database = paths::database_path(home.path());
+
+    let output = lestuds()
+        .arg("backup")
+        .env("LESTUDS_HOME", home.path())
+        .output()
+        .expect("run backup");
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "no lestuds database at {} (set LESTUDS_HOME?)",
+            database.display()
+        )),
+        "stderr: {stderr}"
+    );
+    assert!(output.stdout.is_empty(), "a refused backup prints nothing");
+    assert!(!database.exists(), "no empty database may be created");
+    assert!(
+        !paths::backups_dir(home.path()).exists(),
+        "no backup directory may be created"
+    );
+}
+
+#[test]
 fn backup_prints_a_verified_path_and_prunes_to_the_default_retention() {
     let home = tempfile::tempdir().expect("tempdir");
     seed_store(home.path());
@@ -102,7 +130,8 @@ fn backup_prints_a_verified_path_and_prunes_to_the_default_retention() {
     let version: i64 = copy
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 2);
+    let live = Store::open(&paths::database_path(home.path())).expect("open live store");
+    assert_eq!(version, live.schema_version().expect("schema version"));
 
     let names = backup_names(&backups);
     assert_eq!(names.len(), DEFAULT_BACKUP_RETENTION);
@@ -195,17 +224,20 @@ fn a_prune_failure_prints_a_warning_but_still_succeeds() {
         fs::write(backups.join(&name), b"placeholder").expect("old backup");
         old_names.push(name);
     }
+    // The second-oldest is the first one pruning cannot delete, so the oldest is
+    // removed (a partial count of 1) before the failure.
     let oldest = backups.join(&old_names[0]);
+    let blocked = backups.join(&old_names[1]);
     let status = std::process::Command::new("/usr/bin/chflags")
         .arg("uchg")
-        .arg(&oldest)
+        .arg(&blocked)
         .status()
         .expect("run chflags");
     assert!(
         status.success(),
-        "chflags could not make the oldest backup immutable"
+        "chflags could not make the second-oldest backup immutable"
     );
-    let _restore = ImmutableFile(oldest.clone());
+    let _restore = ImmutableFile(blocked.clone());
 
     let output = lestuds()
         .arg("backup")
@@ -226,11 +258,15 @@ fn a_prune_failure_prints_a_warning_but_still_succeeds() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("warning: prune failed:"),
-        "stderr: {stderr}"
+        stderr.contains("warning: prune failed after removing 1 old backup:"),
+        "the partial prune count must be reported: {stderr}"
     );
     assert!(
-        oldest.is_file(),
+        !oldest.exists(),
+        "the removable oldest backup should have been pruned"
+    );
+    assert!(
+        blocked.is_file(),
         "the undeletable old backup should still be present"
     );
 }

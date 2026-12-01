@@ -49,7 +49,8 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<ExitCode> {
     };
 
     let home = paths::resolve_home().context("resolve the lestuds data directory")?;
-    let mut store = Store::open(&paths::database_path(&home)).context("open the database")?;
+    let database = super::existing_database(&home)?;
+    let mut store = Store::open(&database).context("open the database")?;
     store.migrate().context("migrate the database")?;
 
     let options = ExportOptions {

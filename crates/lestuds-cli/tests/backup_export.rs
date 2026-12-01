@@ -198,6 +198,47 @@ fn markdown_export_creates_one_file_per_item() {
 }
 
 #[test]
+fn export_refuses_a_missing_database_without_creating_one() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let database = paths::database_path(home.path());
+    let json = home.path().join("export.json");
+    let markdown = home.path().join("markdown");
+
+    for arguments in [
+        vec!["export", "--json", json.to_str().expect("utf-8 path")],
+        vec![
+            "export",
+            "--markdown",
+            markdown.to_str().expect("utf-8 path"),
+        ],
+    ] {
+        let result = lestuds()
+            .args(&arguments)
+            .env("LESTUDS_HOME", home.path())
+            .output()
+            .expect("run export");
+
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "arguments {arguments:?} must fail"
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "no lestuds database at {} (set LESTUDS_HOME?)",
+                database.display()
+            )),
+            "stderr: {stderr}"
+        );
+        assert_eq!(result.stdout, b"", "a refused export prints nothing");
+        assert!(!json.exists(), "no export may be written");
+        assert!(!markdown.exists(), "no export directory may be created");
+        assert!(!database.exists(), "no empty database may be created");
+    }
+}
+
+#[test]
 fn export_requires_exactly_one_destination() {
     let home = tempfile::tempdir().expect("tempdir");
     seed_store(home.path());
