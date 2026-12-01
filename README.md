@@ -242,6 +242,54 @@ secondary. Use a concrete configured port when the desktop must be canonical.
 A relative executable path such as `./script` is rejected; bare names and
 absolute paths are allowed.
 
+### MCP server (M4)
+
+`lestuds-mcp` exposes the same freshness contract to MCP clients over
+line-delimited JSON-RPC 2.0 on stdio. It is a thin proxy to the loopback API:
+start `lestuds` or `lestuds serve` first. The server reads `config.json` and the
+bearer token from the lestuds data directory, so the client only needs
+`LESTUDS_HOME` when it is not the platform default. Stdout carries protocol
+responses only; diagnostics go to stderr.
+
+```console
+$ cargo build --release --locked -p lestuds-mcp
+```
+
+A Claude Desktop-style client configuration:
+
+```json
+{
+  "mcpServers": {
+    "lestuds": {
+      "command": "/Users/you/.cargo/bin/lestuds-mcp",
+      "env": {
+        "LESTUDS_HOME": "/Users/you/Library/Application Support/lestuds"
+      }
+    }
+  }
+}
+```
+
+The default tools are read/propose only:
+
+| Tool | API call |
+|---|---|
+| `list_sections` | `GET /api/v1/sections` |
+| `search_items` | `GET /api/v1/items?q=…` |
+| `get_item_content` | `GET /api/v1/items/{id}/content` |
+| `add_item` | `POST /api/v1/items` |
+| `submit_suggestions` | `POST /api/v1/suggestions` |
+| `submit_audit` | `POST /api/v1/audits` |
+| `list_review_queue` | `GET /api/v1/reviews` |
+
+Accepting or dismissing review decisions is opt-in. Set
+`"allow_review_actions": true` in `config.json` and restart the MCP server to add
+`accept_suggestion`, `accept_verdict` (with `confirm` for a delete) and
+`dismiss_verdict`. The flag defaults to `false`, so an agent cannot apply a
+review decision unless the owner enables it. Tool arguments are validated before
+the request; API failures come back as MCP tool errors with the HTTP status and
+stable API code.
+
 ### Single-process configuration
 
 M3 has **one writer** for `config.json` and the token file: no OS lockfile is

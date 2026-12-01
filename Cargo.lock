@@ -3026,6 +3026,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lestuds-mcp"
+version = "0.1.0"
+dependencies = [
+ "lestuds-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tiny_http",
+ "ureq",
+]
+
+[[package]]
 name = "lestuds-store"
 version = "0.1.0"
 dependencies = [

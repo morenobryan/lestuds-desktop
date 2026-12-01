@@ -29,6 +29,7 @@ fn first_init_creates_defaults_and_a_private_token() {
     assert_eq!(config.default_section_id, None);
     assert_eq!(config.paired_origins.len(), 0);
     assert!(config.section_commands.is_empty());
+    assert!(!config.allow_review_actions);
 
     let raw = fs::read_to_string(Config::path(&home)).expect("read config");
     let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
@@ -37,6 +38,7 @@ fn first_init_creates_defaults_and_a_private_token() {
     assert!(document["default_section_id"].is_null());
     assert_eq!(document["paired_origins"], serde_json::json!([]));
     assert_eq!(document["section_commands"], serde_json::json!({}));
+    assert_eq!(document["allow_review_actions"], false);
 
     let exposed = token.expose();
     assert_eq!(exposed.len(), 43, "32 bytes base64url without padding");
@@ -96,15 +98,41 @@ fn config_round_trips_through_disk() {
                 audit: vec!["/usr/bin/audit".to_string()],
             },
         )]),
+        allow_review_actions: true,
     };
     config.save(home).expect("save");
 
     let loaded = Config::load(home).expect("load");
     assert_eq!(loaded, config);
+    assert!(loaded.allow_review_actions);
     assert_eq!(
         loaded.section_commands[&section.to_string()].refresh,
         vec!["/usr/bin/research", "--section"]
     );
+}
+
+#[test]
+fn allow_review_actions_defaults_false_and_round_trips_true() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+
+    // An older config without the field still opens with the safe default.
+    fs::create_dir_all(home).expect("create home");
+    fs::write(Config::path(home), r#"{"port":7000}"#).expect("write old config");
+    let loaded = Config::load(home).expect("load old config");
+    assert!(!loaded.allow_review_actions);
+
+    let enabled = Config {
+        allow_review_actions: true,
+        ..loaded
+    };
+    enabled.save(home).expect("save enabled config");
+    let reloaded = Config::load(home).expect("reload");
+    assert!(reloaded.allow_review_actions);
+
+    let raw = fs::read_to_string(Config::path(home)).expect("read config");
+    let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
+    assert_eq!(document["allow_review_actions"], true);
 }
 
 #[test]

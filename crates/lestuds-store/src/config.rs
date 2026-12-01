@@ -178,6 +178,11 @@ pub struct Config {
     pub paired_origins: Vec<String>,
     /// Direct argv commands keyed by section id.
     pub section_commands: BTreeMap<String, CommandSpec>,
+    /// Let MCP clients accept or dismiss review decisions.
+    ///
+    /// The default MCP surface only reads and proposes. Setting this to `true`
+    /// adds `accept_suggestion`, `accept_verdict` and `dismiss_verdict`.
+    pub allow_review_actions: bool,
 }
 
 impl Default for Config {
@@ -188,6 +193,7 @@ impl Default for Config {
             default_section_id: None,
             paired_origins: Vec::new(),
             section_commands: BTreeMap::new(),
+            allow_review_actions: false,
         }
     }
 }
