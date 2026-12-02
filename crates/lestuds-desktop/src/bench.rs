@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Context, IntoElement, SharedString};
 use lestuds_core::ExtractionStatus;
+use lestuds_desktop::bench_layout::{hero_fit, moment_sentence, other_lanes_divider, row_coverage};
 use lestuds_desktop::{medium_label, BenchRow};
 use lestuds_store::MoveDirection;
 
@@ -31,8 +32,18 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .collect();
     let excluded = shell.controller.bench().bench.excluded_by_place;
     let snoozed = shell.controller.bench().bench.snoozed;
+    let moment = shell.controller.moment();
+    let sentence = moment_sentence(moment.minutes, moment.place);
+    let focused = shell.controller.focus_section().map(|section| section.id);
+    let divider = other_lanes_divider(
+        &rows
+            .iter()
+            .map(|(_, row)| focused.is_some() && row.section_id == focused)
+            .collect::<Vec<_>>(),
+    );
 
     let mut list = ui::panel(p).flex().flex_col().gap_1().p_2();
+    let mut hero = None;
     if rows.is_empty() {
         list = list.child(
             div()
@@ -41,7 +52,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child("Nothing matches this moment. Try a longer break or another place."),
         );
     }
-    for (id, row) in rows {
+    for (index, (id, row)) in rows.into_iter().enumerate() {
         let is_selected = Some(id) == selected;
         let can_reorder = shell.controller.can_reorder(id);
         let progress = format!("{:.0}%", row.progress * 100.0);
@@ -80,12 +91,99 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             this.controller.select_bench(id);
             this.move_selected_async(MoveDirection::Down, cx);
         });
-        let mut controls = div().flex().gap_2();
+        let mut controls = div().flex().flex_wrap().gap_2();
         if can_reorder {
             controls = controls.child(up).child(down);
         }
         let controls = controls.child(open).child(done).child(snooze);
 
+        if index == 0 {
+            let fit = hero_fit(moment.minutes, row.est_minutes);
+            let mut card = ui::hero(p)
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(ui::caps("UP NEXT", ui::col(p.text)))
+                        .child(ui::caps(medium_label(row.medium), ui::col(p.accent)))
+                        .child(
+                            div()
+                                .ty(lestuds_desktop::theme::ty::META)
+                                .text_color(ui::col(p.muted))
+                                .child(meta),
+                        ),
+                )
+                .child(
+                    div()
+                        .ty(lestuds_desktop::theme::ty::DISPLAY)
+                        .child(row.title),
+                )
+                .child(controls);
+            if is_selected {
+                card = card.child(ui::caps("SELECTED", ui::col(p.accent)));
+            }
+            if let Some(fit) = fit {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .ty(lestuds_desktop::theme::ty::META)
+                                .text_color(ui::col(p.muted))
+                                .child(fit.label()),
+                        )
+                        .child(ui::bar(p, Some(120.0), 6.0, fit.fraction, p.inset1)),
+                );
+                if let Some(spare) = fit.spare_label() {
+                    card = card.child(
+                        div()
+                            .ty(lestuds_desktop::theme::ty::META)
+                            .text_color(ui::col(p.muted))
+                            .child(spare),
+                    );
+                }
+            }
+            hero = Some(
+                card.id(SharedString::from(format!("bench-row-{id}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.controller.select_bench(id);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            continue;
+        }
+        if divider == Some(index) {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .child(ui::caps("OTHER LANES", ui::col(p.muted))),
+            );
+        }
+        let coverage = row_coverage(moment.minutes, row.est_minutes);
+        let mut info = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().ty(lestuds_desktop::theme::ty::TITLE).child(row.title))
+            .child(
+                div()
+                    .ty(lestuds_desktop::theme::ty::META)
+                    .text_color(ui::col(p.muted))
+                    .child(meta),
+            );
+        if let Some(coverage) = coverage {
+            info = info.child(ui::bar(p, Some(72.0), 4.0, coverage, p.inset1));
+        }
         list = list.child(
             ui::list_row(
                 p,
@@ -94,6 +192,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             )
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
@@ -103,19 +202,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 this.controller.select_bench(id);
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().ty(lestuds_desktop::theme::ty::TITLE).child(row.title))
-                    .child(
-                        div()
-                            .ty(lestuds_desktop::theme::ty::META)
-                            .text_color(ui::col(p.muted))
-                            .child(meta),
-                    ),
-            )
+            .child(info)
             .child(controls),
         );
     }
@@ -136,19 +223,49 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         },
     );
 
+    let mut lanes = div().flex().flex_wrap().items_center().gap_2();
+    for section in shell.controller.sections() {
+        let id = section.id;
+        let name = if section.is_focus {
+            format!("★ {}", section.name)
+        } else {
+            section.name.clone()
+        };
+        lanes = lanes.child(
+            ui::segment(
+                p,
+                SharedString::from(format!("lane-{id}")),
+                name,
+                moment.section == Some(id),
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.controller.set_section(Some(id));
+                this.refresh_async(cx);
+                cx.notify();
+            })),
+        );
+    }
+
     div()
+        .id("bench-scroll")
+        .overflow_y_scroll()
         .flex()
+        .items_center()
         .flex_col()
         .gap_4()
         .p(px(24.0))
         .flex_1()
+        .child(div().w_full().max_w(px(880.0)).flex().flex_col().gap_4()
         .child(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_4()
+                .child(div().ty(lestuds_desktop::theme::ty::HEADING).child(format!("{}{}", sentence.lead, sentence.place)))
                 .child(
                     div()
                         .flex()
@@ -185,6 +302,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         })),
                 ),
         )
+        .child(lanes)
+        .children(hero)
+        .child(ui::caps("THEN", ui::col(p.text)))
         .child(list)
         .child(
             div()
@@ -193,7 +313,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(format!(
                     "j/k move · Shift+J/K reorder · Enter open · x done · s snooze · f focus · / lanes · i inbox · ⌘K search · {excluded} excluded by place · {snoozed} snoozed"
                 )),
-        )
+        ))
         .into_any_element()
 }
 

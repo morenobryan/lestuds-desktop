@@ -1,5 +1,26 @@
 # M8 Task 2 — native shell slice, incomplete
 
+## Bench checkpoint after 271ba23
+
+- The first ranked row is now a Harbor hero, followed by a Then panel in
+  unchanged rank order. Moment text, fit bars, the focus-run divider and
+  selectable lane controls use the existing controller snapshot and layout
+  helpers. Existing item actions and the cycle/focus controls remain present.
+- This is **not an R3 fidelity acceptance**: lane counts and focus tint, the
+  board's compact columns and primary hero button styling, calendar attribution,
+  and the exact footer/spacing remain unfinished. The new lane pointer path
+  uses the existing section filter and refresh, but has no native interaction
+  test. No new test-first cycle was performed; existing layout and controller
+  tests exercise the underlying derivations and filtering.
+- Native screenshots and narrow/regular, light/dark interaction checks were not
+  possible: computer-use tooling is unavailable in this session. In particular,
+  scrolling, wrapping and nested pointer event behavior require live testing.
+- `cargo test --workspace` passed before the final presentation-only selection
+  marker; `cargo test -p lestuds-desktop` and
+  `cargo clippy -p lestuds-desktop --all-targets -- -D warnings` passed after it.
+  The existing `block` and `proc-macro-error2` future-incompatibility warnings
+  remain. No icon files, install, push, or merge were touched.
+
 ## Native slice after checkpoint
 
 - The binary now compiles the Harbor GPUI kit and registers all nine bundled font
