@@ -1,5 +1,25 @@
 # M8 Task 2 — native shell slice, incomplete
 
+## Reader and Detail source checkpoint
+
+- Reader now uses the Harbor appearance, a raised reader sheet, live title,
+  metadata and progress bar, and Newsreader body typography. Detail now uses
+  Harbor panels, medium-colored metadata, progress bar, notices and focused
+  field styling. The existing controls, field handlers, scroll tracking and
+  keyboard/controller paths remain in place; no Bench primitives were changed.
+- This is a **partial R3 restyle**, not board fidelity: Reader lacks the board's
+  sidebars and segmented controls; Detail lacks the cover/sidebar and two-column
+  arrangement. The existing supported medium-specific fields remain rather than
+  introducing illustrative board data or unsupported notes/actions. No new
+  test-first cycle or GPUI interaction test was performed.
+- `cargo test -p lestuds-desktop` and
+  `cargo clippy -p lestuds-desktop --all-targets -- -D warnings` passed.
+  Existing `block` and `proc-macro-error2` future-incompatibility warnings remain.
+- Native screenshots, narrow layout, appearance switching, pointer interactions,
+  and scroll/focus restoration were not verified in a live window; computer-use
+  tooling is unavailable. These remain gaps, as do the other Task 2 screens,
+  full board comparison and `just gate`.
+
 ## Bench checkpoint after 271ba23
 
 - The first ranked row is now a Harbor hero, followed by a Then panel in

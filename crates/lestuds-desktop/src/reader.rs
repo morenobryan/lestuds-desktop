@@ -1,15 +1,19 @@
 //! Native reader presentation over the inert reader document.
 
+use crate::ui::{self, col, TypeExt};
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, AnyElement, Context, IntoElement};
+use lestuds_desktop::theme;
 use lestuds_desktop::{Block, Inline};
 
 use crate::{action_button, Shell};
 
+#[allow(clippy::cast_possible_truncation)] // Progress is only used for a pixel-width bar.
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let Some(snapshot) = shell.controller.reader() else {
         return div().p_6().child("No article is open.").into_any_element();
     };
+    let p = ui::palette(cx);
     let title = snapshot.item.title.clone();
     let medium = format!("{:?}", snapshot.item.medium);
     let estimate = snapshot
@@ -31,48 +35,72 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let mut content = div()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_5()
+        .w_full()
         .max_w(px(width.points()))
-        .text_size(px(font.points()));
+        .font_family(theme::font::SERIF)
+        .text_color(col(p.text))
+        .text_size(px(font.points()))
+        .line_height(px(font.points() * 1.62));
     if blocks.is_empty() {
-        content = content.child(
-            div()
-                .p_6()
-                .text_color(rgb(0x9a_9a9a))
-                .child(if has_content {
-                    "This article has no readable blocks."
-                } else {
-                    "Extraction is still pending. The text will appear when it finishes."
-                }),
-        );
+        content = content.child(div().p_6().text_color(col(p.muted)).child(if has_content {
+            "This article has no readable blocks."
+        } else {
+            "Extraction is still pending. The text will appear when it finishes."
+        }));
     }
     for block in blocks {
-        content = content.child(block_element(block));
+        content = content.child(block_element(block, p));
     }
 
     div()
         .flex()
         .flex_col()
         .flex_1()
-        .child(header(cx, title, meta, settings))
+        .child(header(cx, settings))
+        .child(ui::bar(p, None, 3.0, progress as f32, p.inset0))
         .child(
             div()
                 .id("reader-scroll")
                 .track_scroll(&shell.scroll)
                 .overflow_y_scroll()
                 .flex_1()
-                .p_6()
-                .gap_4()
+                .px(px(40.0))
+                .py(px(24.0))
                 .on_scroll_wheel(cx.listener(|this, _, _, cx| {
                     this.schedule_scroll_flush(cx);
                 }))
-                .child(div().w_full().flex().justify_center().child(content)),
+                .child(
+                    div().w_full().flex().justify_center().child(
+                        ui::hero(p)
+                            .w_full()
+                            .max_w(px(width.points() + 136.0))
+                            .px(px(68.0))
+                            .py(px(48.0))
+                            .flex()
+                            .flex_col()
+                            .gap_5()
+                            .child(ui::caps(meta.to_uppercase(), col(p.article)))
+                            .child(
+                                div()
+                                    .ty(theme::TypeStyle {
+                                        size: 46.0,
+                                        line: 50.0,
+                                        weight: 600,
+                                        ..theme::ty::HEADING
+                                    })
+                                    .child(title),
+                            )
+                            .child(content),
+                    ),
+                ),
         )
         .into_any_element()
 }
 
 /// The reader's top bar: back, title and meta line, typography controls and Done.
-fn header(cx: &Context<Shell>, title: String, meta: String, settings: String) -> AnyElement {
+fn header(cx: &Context<Shell>, settings: String) -> AnyElement {
+    let p = ui::palette(cx);
     div()
         .flex()
         .flex_row()
@@ -81,9 +109,7 @@ fn header(cx: &Context<Shell>, title: String, meta: String, settings: String) ->
         .gap_4()
         .px_4()
         .py_2()
-        .bg(rgb(0x18_1818))
-        .border_b_1()
-        .border_color(rgb(0x2a_2a2a))
+        .bg(col(p.ground))
         .child(
             div()
                 .flex()
@@ -97,14 +123,7 @@ fn header(cx: &Context<Shell>, title: String, meta: String, settings: String) ->
                     |this, cx| {
                         this.close_reader_async(cx);
                     },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_lg().child(title))
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta)),
-                ),
+                )),
         )
         .child(
             div()
@@ -113,7 +132,7 @@ fn header(cx: &Context<Shell>, title: String, meta: String, settings: String) ->
                 .items_center()
                 .gap_1()
                 .child(font_button("A−", "reader-font-smaller", cx, false))
-                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(settings))
+                .child(div().text_sm().text_color(col(p.muted)).child(settings))
                 .child(font_button("A+", "reader-font-larger", cx, true))
                 .child(width_button("‹›", "reader-width-narrower", cx, false))
                 .child(width_button("›‹", "reader-width-wider", cx, true)),
@@ -148,7 +167,7 @@ fn width_button(
     })
 }
 
-fn block_element(block: Block) -> AnyElement {
+fn block_element(block: Block, p: &theme::Palette) -> AnyElement {
     match block {
         Block::Paragraph(inlines) => div().child(inline_text(&inlines)).into_any_element(),
         Block::Heading { level, children } => {
@@ -172,16 +191,14 @@ fn block_element(block: Block) -> AnyElement {
             list.into_any_element()
         }
         Block::Blockquote(blocks) => div()
-            .border_l_2()
-            .border_color(rgb(0x6e_a8fe))
             .pl_3()
-            .text_color(rgb(0xb8_b8b8))
+            .text_color(col(p.muted))
             .child(blocks_text(&blocks))
             .into_any_element(),
         Block::CodeBlock { text, language } => {
             let label = language.map_or_else(String::new, |language| format!("{language}\n"));
             div()
-                .bg(rgb(0x22_2222))
+                .bg(col(p.inset1))
                 .rounded_md()
                 .px_3()
                 .py_2()
@@ -191,10 +208,10 @@ fn block_element(block: Block) -> AnyElement {
         }
         Block::Image { alt, .. } => div()
             .italic()
-            .text_color(rgb(0x9a_9a9a))
+            .text_color(col(p.muted))
             .child(format!("[image: {alt}]"))
             .into_any_element(),
-        Block::Rule => div().h_1().w_full().bg(rgb(0x33_3333)).into_any_element(),
+        Block::Rule => div().h_1().w_full().bg(col(p.inset1)).into_any_element(),
     }
 }
 

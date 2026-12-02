@@ -5,14 +5,17 @@
 //! store method on the background executor; this module only lays out fields
 //! and routes button clicks.
 
+use crate::ui::{self, col, TypeExt};
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, AnyElement, Context, IntoElement};
 use lestuds_core::{ItemState, Medium};
+use lestuds_desktop::theme::{self, Level, MediumColour};
 use lestuds_desktop::{medium_label, DetailField};
 
 use crate::{action_button, Shell};
 
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let Some(detail) = shell.controller.detail() else {
         return div()
             .flex()
@@ -24,7 +27,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
+                    .text_color(col(p.muted))
                     .child("No item is open. Esc returns to the bench."),
             )
             .into_any_element();
@@ -38,7 +41,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_4()
-        .p_6()
+        .px(px(40.0))
+        .py(px(24.0))
+        .w_full()
+        .max_w(px(1000.0))
+        .mx_auto()
         .flex_1()
         .overflow_y_scroll()
         .child(title_row(cx, detail))
@@ -49,44 +56,17 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     }
 
     if let Some(error) = &detail.error {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error.clone()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Error, error.clone()));
     }
     if let Some(notice) = shell.controller.notice() {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_321a))
-                .text_sm()
-                .text_color(rgb(0xf0_d080))
-                .child(notice.to_owned()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Info, notice.to_owned()));
     }
     if let Some(error) = shell.controller.error() {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error.to_owned()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Error, error.to_owned()));
     }
 
     column
-        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+        .child(div().text_sm().text_color(col(p.muted)).child(
             "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
         ))
         .into_any_element()
@@ -94,6 +74,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
 
 /// Back button, title and the one-line summary of the open item.
 fn title_row(cx: &Context<Shell>, detail: &lestuds_desktop::DetailState) -> impl IntoElement {
+    let p = ui::palette(cx);
     let item = &detail.item;
     let section = detail
         .section_name
@@ -118,8 +99,18 @@ fn title_row(cx: &Context<Shell>, detail: &lestuds_desktop::DetailState) -> impl
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_xl().child(item.title.clone()))
-                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(format!(
+                .child(ui::caps(
+                    format!("{} · {}", medium.to_uppercase(), section.to_uppercase()),
+                    col(p.medium(match item.medium {
+                        Medium::Article => MediumColour::Article,
+                        Medium::Video => MediumColour::Video,
+                        Medium::Paper => MediumColour::Paper,
+                        Medium::Book => MediumColour::Book,
+                        Medium::Project => MediumColour::Project,
+                    })),
+                ))
+                .child(div().ty(theme::ty::HEADING).child(item.title.clone()))
+                .child(div().text_sm().text_color(col(p.muted)).child(format!(
                     "{medium} · {section} · {estimate} · {state} · priority {:.2} · {progress}",
                     item.priority
                 ))),
@@ -156,11 +147,13 @@ fn actions_row(cx: &Context<Shell>, item: &lestuds_core::Item) -> impl IntoEleme
 }
 
 /// The medium-specific editor card, if the medium has one.
+#[allow(clippy::cast_possible_truncation)] // Progress is only used for a pixel-width bar.
 fn medium_card(
     shell: &Shell,
     cx: &Context<Shell>,
     detail: &lestuds_desktop::DetailState,
 ) -> Option<AnyElement> {
+    let p = ui::palette(cx);
     let item = &detail.item;
     match item.medium {
         Medium::Video | Medium::Paper => Some(
@@ -180,7 +173,8 @@ fn medium_card(
                 .total_pages
                 .map_or_else(|| "—".to_owned(), |total| total.to_string());
             Some(
-                card("Book progress")
+                card(p, "Book progress")
+                    .child(ui::bar(p, None, 8.0, item.progress as f32, p.inset1))
                     .child(
                         div()
                             .flex()
@@ -189,7 +183,7 @@ fn medium_card(
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(0x9a_9a9a))
+                                    .text_color(col(p.muted))
                                     .child(format!("{progress} read · total {total} pages")),
                             )
                             .child(editor_row(
@@ -236,11 +230,12 @@ fn field_card(
     input: &str,
     help: &str,
 ) -> AnyElement {
-    card(title)
+    let p = ui::palette(cx);
+    card(p, title)
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .text_color(col(p.muted))
                 .child(help.to_owned()),
         )
         .child(editor_row(shell, cx, title, field, input, "—"))
@@ -256,6 +251,7 @@ fn editor_row(
     input: &str,
     placeholder: &str,
 ) -> AnyElement {
+    let p = ui::palette(cx);
     let active = shell.controller.detail_active() == Some(field);
     let display = if active {
         format!("{input}▌")
@@ -265,11 +261,11 @@ fn editor_row(
         input.to_owned()
     };
     let color = if active {
-        rgb(0xee_eeee)
+        col(p.text)
     } else if input.is_empty() {
-        rgb(0x8a_8a8a)
+        col(p.muted)
     } else {
-        rgb(0xcf_cfcf)
+        col(p.text)
     };
     div()
         .flex()
@@ -278,16 +274,12 @@ fn editor_row(
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(col(p.muted))
                 .child(label.to_owned()),
         )
         .child(
-            div()
+            ui::field_box(p, Level::L1, active)
                 .id(gpui::SharedString::from(format!("detail-field-{field:?}")))
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(rgb(0x24_2424))
                 .text_sm()
                 .text_color(color)
                 .child(display)
@@ -319,20 +311,11 @@ const fn state_label(state: ItemState) -> &'static str {
     }
 }
 
-fn card(title: &str) -> gpui::Div {
-    div()
+fn card(p: &theme::Palette, title: &str) -> gpui::Div {
+    ui::panel(p)
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(0x2a_2a2a))
-        .bg(rgb(0x1a_1a1a))
-        .child(
-            div()
-                .text_base()
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(title.to_owned()),
-        )
+        .child(div().ty(theme::ty::SECTION).child(title.to_owned()))
 }
