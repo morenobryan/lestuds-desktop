@@ -2584,7 +2584,7 @@ impl Render for Shell {
         let body = match view {
             View::Bench => bench::render(self, cx),
             View::Inbox => inbox::render(self, cx),
-            View::Reader => reader::render(self, cx),
+            View::Reader => reader::render(self, window, cx),
             View::Review => review_view::render(self, cx),
             View::Detail => detail_view::render(self, cx),
             View::Settings => settings_view::render(self, cx),
