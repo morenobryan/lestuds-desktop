@@ -52,6 +52,29 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
+# Native macOS 26+ icon: compile the Icon Composer package into Assets.car so the system
+# shapes it (no legacy plate) and supplies the Dark/Tinted appearances. The .icns above
+# stays as the fallback for older macOS and for builds without Xcode.
+icon_pkg="$root/crates/lestuds-desktop/assets/icon/Lestuds.icon"
+[[ "$channel" == dev ]] && icon_pkg="$root/crates/lestuds-desktop/assets/icon/LestudsDev.icon"
+icon_name=""
+if xcrun --find actool >/dev/null 2>&1 && [[ -d "$icon_pkg" ]]; then
+    actool_out="$stage/actool"
+    mkdir -p "$actool_out"
+    if xcrun actool "$icon_pkg" --compile "$actool_out" --app-icon "$(basename "$icon_pkg" .icon)" --platform macosx \
+        --minimum-deployment-target 14.0 --output-partial-info-plist "$actool_out/partial.plist" \
+        --include-all-app-icons >"$actool_out/log.txt" 2>&1 && [[ -f "$actool_out/Assets.car" ]]; then
+        cp "$actool_out/Assets.car" "$app/Contents/Resources/Assets.car"
+        icon_name="$(basename "$icon_pkg" .icon)"
+    else
+        echo "warning: actool failed (see $actool_out/log.txt); shipping AppIcon.icns only" >&2
+    fi
+else
+    echo "warning: Xcode's actool not found; shipping AppIcon.icns only (legacy icon plate on macOS 26+)" >&2
+fi
+
+icon_name_key=""
+[[ -z "$icon_name" ]] || icon_name_key="    <key>CFBundleIconName</key><string>$icon_name</string>"
 usage="$name reads only when you are busy, never event details, to suggest how much time you have."
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,6 +90,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+$icon_name_key
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
     <key>NSHighResolutionCapable</key><true/>
@@ -88,6 +112,7 @@ expect() {
 expect CFBundleIdentifier "$bundle_id"
 expect CFBundleShortVersionString "$version"
 expect CFBundleIconFile AppIcon
+[[ -z "$icon_name" ]] || expect CFBundleIconName "$icon_name"
 expect LSMinimumSystemVersion 14.0
 expect LSApplicationCategoryType public.app-category.education
 expect NSHighResolutionCapable true
