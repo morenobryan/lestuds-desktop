@@ -67,8 +67,8 @@ Bryan's choices (2026-12-02) are recorded on the design canvas https://claude.ai
 
 ### Task 3: Final icon (after Bryan picks)
 
-- [ ] Export the chosen icon's stable and dev 1024 PNGs from the canvas SVG, replace the placeholder, rebuild and reinstall both apps, and take a screenshot of the Dock or Finder.
+- [x] Export the chosen icon (Icon 13, Three-Quarter Desk; Quick Look render; commit c3d8716)'s stable and dev 1024 PNGs from the canvas SVG, replace the placeholder, rebuild and reinstall both apps, and take a screenshot of the Dock or Finder.
 
 ### Task 4: Acceptance and gate
 
-- [ ] Run `just gate` and the strict `cargo check`, and update the README. Then open the pull request and merge it.
+- [x] Run `just gate` and the strict `cargo check`, and update the README. Then open the pull request and merge it.

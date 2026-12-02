@@ -187,6 +187,26 @@ fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
 
 The desktop app bundles Newsreader (titles and the reader) and Instrument Sans (interface), both under the SIL Open Font License 1.1. The files live in `crates/lestuds-desktop/assets/fonts/` with each family's licence text (`OFL-Newsreader.txt`, `OFL-InstrumentSans.txt`) and are compiled in with `include_bytes!`. They were taken from the variable fonts in the official Google Fonts repository (`github.com/google/fonts`, `ofl/newsreader` and `ofl/instrumentsans`) and cut into static instances (Newsreader 400/500/600 plus italic 400/500 at optical size 16; Instrument Sans 400/500/600/700 at width 100) with fontTools `instancer`, because GPUI 0.2.2 does not select weights from variable fonts. Neither licence declares a Reserved Font Name. `cargo deny` covers Cargo crates only; these files are not Cargo dependencies.
 
+### The Reading Room (M8)
+
+The desktop interface is the Reading Room: a calm, reader-first layout set in the
+Harbor theme (pale harbor blues with a deep-water ink, amber accents and quiet
+status colours). Appearance follows the system: Harbor has a light and a dark
+palette and switches live when macOS changes between them, with no setting to
+manage. Titles and the reader use Newsreader and the interface uses Instrument Sans
+(see Bundled fonts above for the files and their SIL OFL 1.1 licences).
+
+### App icon
+
+The icon is the Three-Quarter Desk: a green banker's lamp over a stack of books on
+a pale Harbor tint. The stable app uses that icon; the dev app shares it on a
+graphite ground with a striped tape band so the two are easy to tell apart in the
+Dock. Dark and tinted variants are included. Sources live in
+`crates/lestuds-desktop/assets/icon/` as 1024 SVGs (`lestuds-stable.svg`,
+`lestuds-dev.svg`, `-dark`, `-tinted`) with committed 1024 PNG renders.
+`scripts/render-icons.sh` re-renders the PNGs with macOS Quick Look, and
+`scripts/bundle.sh` builds `AppIcon.icns` from the stable or dev PNG.
+
 ### Packaged apps and channels (M8)
 
 Two separate apps, each with its own bundle ID, data and API port, so they run side
@@ -212,8 +232,7 @@ just install-dev   # build and install Lestuds Dev.app into ~/Applications
 To update, quit the app and run the same `just install` again; it replaces the bundle.
 Bundles use only the Rust toolchain and macOS tools (`swift`, `sips`, `iconutil`,
 `plutil`, `codesign`). They are ad-hoc signed, not notarized, so the first launch of a
-copy that was downloaded needs right-click > Open. The icons are placeholders drawn
-by `scripts/placeholder-icon.swift`. Each bundle ships the calendar helper in
+copy that was downloaded needs right-click > Open. Each bundle ships the calendar helper in
 `Contents/MacOS`, and `bundle.sh` validates `Info.plist` with `plutil -lint`.
 
 ## Chrome extension (M3)
