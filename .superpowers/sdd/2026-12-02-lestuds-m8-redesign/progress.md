@@ -4,5 +4,5 @@ Branch `m8-redesign`, cut from `main` at `9f4b52f` (M7 merged). Opus writes plan
 
 - [x] 1 Title bar + packaging
 - [x] 2 Harbor theme + Interface D
-- [ ] 3 Final icon
-- [ ] 4 Acceptance + gate
+- [x] 3 Final icon (Icon 13 Three-Quarter Desk, c3d8716)
+- [x] 4 Acceptance + gate (just gate green: 1052 tests in 72 suites, core line coverage 93.32%; strict cargo check green; PR left to the controller)
