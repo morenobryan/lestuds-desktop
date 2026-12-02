@@ -12,10 +12,62 @@ use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
 
+use crate::calendar::{
+    prefill_minutes, CalendarAccess, CalendarError, CalendarOutcome, CalendarProvider,
+    HORIZON_MINUTES,
+};
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
 use crate::service::{DesktopError, DesktopService, DetailSnapshot, ReaderSnapshot, SearchRow};
 use crate::settings::SettingsService;
+
+/// Ask for calendar access, then compute a prefill if it was granted.
+///
+/// This is the only flow that may show the system permission prompt, so the
+/// shell runs it only after an explicit opt-in, and always off the UI thread.
+#[must_use]
+pub fn calendar_opt_in(provider: &dyn CalendarProvider, now: OffsetDateTime) -> CalendarOutcome {
+    let access = provider.request_access();
+    calendar_outcome(provider, access, now)
+}
+
+/// Check calendar access without prompting, then compute a prefill if granted.
+///
+/// Every failure collapses into an outcome with no prefill; nothing here
+/// returns an error, logs, or keeps anything but start/end times in memory.
+#[must_use]
+pub fn calendar_prefill(provider: &dyn CalendarProvider, now: OffsetDateTime) -> CalendarOutcome {
+    let access = provider.access();
+    calendar_outcome(provider, access, now)
+}
+
+fn calendar_outcome(
+    provider: &dyn CalendarProvider,
+    access: CalendarAccess,
+    now: OffsetDateTime,
+) -> CalendarOutcome {
+    if access != CalendarAccess::Granted {
+        return CalendarOutcome {
+            access,
+            prefill: None,
+        };
+    }
+    let horizon = now + time::Duration::minutes(i64::from(HORIZON_MINUTES));
+    match provider.busy(now, horizon) {
+        Ok(busy) => CalendarOutcome {
+            access,
+            prefill: Some(prefill_minutes(now, &busy)),
+        },
+        Err(CalendarError::NotGranted(access)) => CalendarOutcome {
+            access,
+            prefill: None,
+        },
+        Err(_) => CalendarOutcome {
+            access,
+            prefill: None,
+        },
+    }
+}
 
 /// Read the bench, inbox and sections used by a session.
 ///

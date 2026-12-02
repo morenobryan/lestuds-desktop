@@ -76,6 +76,8 @@ pub enum SettingsAction {
     AutoFile,
     /// Saving reader typography; the controller owns the live values.
     ReaderTypography,
+    /// Toggling calendar awareness.
+    Calendar,
     /// Copying the token; the clipboard write itself stays native.
     Copy,
 }
@@ -271,6 +273,7 @@ impl SettingsUi {
             | SettingsAction::RemoveOrigin
             | SettingsAction::AutoFile
             | SettingsAction::ReaderTypography
+            | SettingsAction::Calendar
             | SettingsAction::Copy => {}
         }
     }
@@ -1030,6 +1033,23 @@ impl SettingsService {
     ) -> Result<SettingsState, SettingsError> {
         update_config(&self.home, &self.config, &self.config_lock, |config| {
             config.reader_line_width = width;
+        })
+        .await
+        .map_err(SettingsError::Save)?;
+        Ok(self.snapshot().await)
+    }
+
+    /// Persist the calendar-awareness opt-in under the shared config lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub async fn set_calendar_awareness(
+        &self,
+        enabled: bool,
+    ) -> Result<SettingsState, SettingsError> {
+        update_config(&self.home, &self.config, &self.config_lock, |config| {
+            config.calendar_awareness = enabled;
         })
         .await
         .map_err(SettingsError::Save)?;

@@ -151,6 +151,38 @@ The native app is macOS-only. The controller, service and tests build on other
 platforms, but the GPUI window does not.
 
 
+### Calendar awareness (M7)
+
+Off by default. Open **Settings → Calendar** and turn on "Use calendar free/busy to
+suggest the moment". The first time, macOS asks whether lestuds may read your
+calendars. When allowed, the bench's time ("how many minutes do I have?") starts at
+the time until your next busy block, rounded down to the largest bench option that
+fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
+
+- **What is read:** only whether you are busy, as start and end times for the next two
+  hours. All-day events, events marked free, and events you declined are ignored.
+  Titles, locations and notes are never read, shown, logged or stored. Attendee status
+  is checked in memory only to skip events you declined; nothing from attendees is ever
+  output, logged or stored. Nothing leaves your Mac. EventKit already merges any Google or Outlook calendars you
+  have added to macOS, so no account access is needed.
+- **When it runs:** at startup, when the window becomes active (at most once a
+  minute), and on **Refresh**. If you pick a time yourself (`1`-`4` or the time
+  buttons) your choice wins for the rest of the session; turning the setting off and
+  on again clears that.
+- **If you are busy right now, there is less than five minutes free, access is denied,
+  or the helper is slow or missing,** the moment is left alone and nothing is shown
+  except the status line in Settings.
+- **How it works:** EventKit lives in a small Swift helper, `lestuds-calendar-helper`,
+  that `cargo build` compiles with `swiftc` into the build output. The Rust side runs
+  it with a two-second timeout. Without `swiftc` the build still succeeds and the
+  setting reports the helper as unavailable. Set `LESTUDS_CALENDAR_HELPER` to use a
+  different helper executable (tests do).
+- **Permission prompt:** macOS attributes it to the app that launched lestuds. Under
+  `cargo run` that is your terminal, so grant (or later revoke) access to the
+  terminal in System Settings › Privacy & Security › Calendars. A packaged `.app`
+  will own the permission and must ship the helper in `Contents/MacOS` with the
+  `NSCalendarsFullAccessUsageDescription` key.
+
 ## Chrome extension (M3)
 
 The extension saves the page you are looking at into the same local library. It

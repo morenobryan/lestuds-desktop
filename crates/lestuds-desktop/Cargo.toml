@@ -9,6 +9,7 @@ lestuds-api = { path = "../lestuds-api", version = "0.1.0" }
 lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
 lestuds-extract = { path = "../lestuds-extract", version = "0.1.0" }
 lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde_json = "1"
 thiserror = "1"
 time = "0.3"
 tokio = { version = "1", features = ["sync"] }

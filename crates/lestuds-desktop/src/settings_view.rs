@@ -352,6 +352,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child("Auto-file sends captures to the last used lane; with it off they land in the inbox."),
                 ),
         )
+        .child(calendar_card(shell, cx))
         .child(reader_card(shell, cx))
         .child(section_focus_card(shell, cx))
         .child(backup_card(shell, cx));
@@ -804,6 +805,50 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         },
     ))
     .into_any_element()
+}
+
+fn calendar_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let enabled = shell.controller.calendar_enabled();
+    let status = shell.controller.calendar_status();
+    let target = !enabled;
+    card("Calendar")
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x9a_9a9a))
+                        .child("Use calendar free/busy to suggest the moment"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if enabled {
+                            rgb(0x9f_c97a)
+                        } else {
+                            rgb(0x9a_9a9a)
+                        })
+                        .child(status),
+                )
+                .child(action_button(
+                    if enabled { "Turn off" } else { "Turn on" },
+                    "toggle-calendar",
+                    cx,
+                    move |this, cx| {
+                        this.settings_toggle_calendar(target, cx);
+                    },
+                )),
+        )
+        .child(
+            div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+                "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.",
+            ),
+        )
+        .into_any_element()
 }
 
 fn card(title: &str) -> gpui::Div {

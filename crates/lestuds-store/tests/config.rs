@@ -103,6 +103,7 @@ fn config_round_trips_through_disk() {
         allow_review_actions: true,
         reader_font_size: ReaderFontSize::Large,
         reader_line_width: ReaderLineWidth::Wide,
+        calendar_awareness: true,
     };
     config.save(home).expect("save");
 
@@ -523,4 +524,29 @@ fn reader_settings_step_without_leaving_their_bounds() {
     assert_eq!(ReaderLineWidth::Narrow.next(), ReaderLineWidth::Medium);
     assert_eq!(ReaderLineWidth::Wide.next(), ReaderLineWidth::Wide);
     assert_eq!(ReaderLineWidth::Wide.label(), "Wide");
+}
+
+#[test]
+fn calendar_awareness_defaults_off_and_round_trips() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+
+    assert!(!Config::default().calendar_awareness);
+
+    // A config written before M7 has no key and loads as off.
+    fs::create_dir_all(home).expect("create home");
+    fs::write(Config::path(home), r#"{"port":7000}"#).expect("write old config");
+    let loaded = Config::load(home).expect("load old config");
+    assert!(!loaded.calendar_awareness);
+
+    let enabled = Config {
+        calendar_awareness: true,
+        ..loaded
+    };
+    enabled.save(home).expect("save");
+    assert!(Config::load(home).expect("reload").calendar_awareness);
+
+    let raw = fs::read_to_string(Config::path(home)).expect("read config");
+    let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
+    assert_eq!(document["calendar_awareness"], true);
 }

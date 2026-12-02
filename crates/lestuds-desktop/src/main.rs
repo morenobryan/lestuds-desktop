@@ -91,16 +91,19 @@ use gpui::{
 #[cfg(target_os = "macos")]
 use lestuds_core::{ItemId, Place, SectionId};
 #[cfg(target_os = "macos")]
+use lestuds_desktop::calendar::{CalendarOutcome, CalendarProvider, HelperCalendar};
+#[cfg(target_os = "macos")]
 use lestuds_desktop::pairing_ui::PairingUi;
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, command_key_route, command_kind_label, ActionTicket, BackupService, BackupState,
-    ChangeInbox, CommandField, CommandKeyAction, CommandKeyRoute, CommandSave, Controller,
-    DesktopError, DesktopService, DetailSnapshot, DetailWrite, ExtractionTicket, HostedApi,
-    KeyAction, KeyModifiers, PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket,
-    RunNotice, RunUpdate, SearchActivation, SectionCommandsState, SettingsAction, SettingsError,
-    SettingsState, SettingsUi, SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE,
-    SEARCH_DEBOUNCE, SEARCH_LIMIT, SNOOZE_WINDOW,
+    CalendarApplied, CalendarSave, CalendarTicket, CalendarTrigger, ChangeInbox, CommandField,
+    CommandKeyAction, CommandKeyRoute, CommandSave, Controller, DesktopError, DesktopService,
+    DetailSnapshot, DetailWrite, ExtractionTicket, HostedApi, KeyAction, KeyModifiers,
+    PairingInbox, PortKeyAction, ProgressWrite, Refresh, ReviewTicket, RunNotice, RunUpdate,
+    SearchActivation, SectionCommandsState, SettingsAction, SettingsError, SettingsState,
+    SettingsUi, SystemBackupClock, View, MAX_EXTRACTION_JOBS, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE,
+    SEARCH_LIMIT, SNOOZE_WINDOW,
 };
 #[cfg(target_os = "macos")]
 use lestuds_store::RunKind;
@@ -159,6 +162,8 @@ pub(crate) struct Shell {
     pub(crate) backup_ui: BackupState,
     pub(crate) settings_port_focus: FocusHandle,
     pub(crate) settings_command_focus: FocusHandle,
+    calendar: SharedArc<dyn CalendarProvider>,
+    calendar_saving: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -213,11 +218,21 @@ impl Shell {
             backup_ui: BackupState::default(),
             settings_port_focus,
             settings_command_focus,
+            calendar: SharedArc::new(HelperCalendar::discover()),
+            calendar_saving: false,
         };
         Self::start_change_poll(cx);
         Self::refresh_settings_async(&mut shell, cx);
         Self::start_daily_backup(cx);
         Self::start_backup_probe(cx);
+        shell.calendar_prefill_async(CalendarTrigger::Startup, cx);
+        // GPUI reports focus changes here, so no polling timer is needed.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.calendar_prefill_async(CalendarTrigger::Activation, cx);
+            }
+        })
+        .detach();
         shell
     }
 
@@ -1965,8 +1980,106 @@ impl Shell {
         }
     }
 
+    /// Run a calendar prefill off the UI thread, if one is allowed right now.
+    ///
+    /// The provider spawns the helper process, so it only ever runs on the
+    /// background executor; the shell applies the finished outcome here.
+    pub(crate) fn calendar_prefill_async(&mut self, trigger: CalendarTrigger, cx: &Context<Self>) {
+        let now = OffsetDateTime::now_utc();
+        let Some(ticket) = self.controller.begin_calendar_prefill(trigger, now) else {
+            return;
+        };
+        let provider = SharedArc::clone(&self.calendar);
+        let task = cx
+            .background_executor()
+            .spawn(async move { background::calendar_prefill(&*provider, now) });
+        Self::apply_calendar_task(cx, ticket, task);
+    }
+
+    fn apply_calendar_task(
+        cx: &Context<Self>,
+        ticket: CalendarTicket,
+        task: Task<CalendarOutcome>,
+    ) {
+        cx.spawn(async move |weak, cx| {
+            let outcome = task.await;
+            weak.update(cx, |this, cx| {
+                match this.controller.apply_calendar_outcome(ticket, &outcome) {
+                    CalendarApplied::MomentChanged => this.refresh_async(cx),
+                    CalendarApplied::Recorded | CalendarApplied::Dropped => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Toggle the calendar opt-in from Settings.
+    ///
+    /// The controller flips at once so the card and in-flight results react
+    /// immediately; the flag is then saved under the config lock, and a failed
+    /// save restores the exact earlier state. Turning it on asks for access only after
+    /// the save succeeds, the
+    /// only call that may show the system prompt.
+    pub(crate) fn settings_toggle_calendar(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.calendar_saving || enabled == self.controller.calendar_enabled() {
+            return;
+        }
+        let Some(settings) = self.hosted.settings().cloned() else {
+            self.settings_ui.apply_failure("settings are unavailable");
+            cx.notify();
+            return;
+        };
+        let toggle = self
+            .controller
+            .toggle_calendar(enabled, OffsetDateTime::now_utc());
+        self.calendar_saving = true;
+        let save = cx
+            .background_executor()
+            .spawn(async move { settings.set_calendar_awareness(enabled).await });
+        cx.spawn(async move |weak, cx| {
+            let result = save.await;
+            weak.update(cx, |this, cx| {
+                this.calendar_saving = false;
+                let now = OffsetDateTime::now_utc();
+                let saved = result.is_ok();
+                match result {
+                    Ok(state) => {
+                        this.settings_ui
+                            .apply_success(SettingsAction::Calendar, state, None);
+                    }
+                    Err(error) => this.settings_ui.apply_failure(error.to_string()),
+                }
+                // The access request (the only call that may prompt) starts
+                // here, after the save, and only for a still-current opt-in.
+                match this.controller.finish_calendar_save(&toggle, saved, now) {
+                    CalendarSave::Request(ticket) => {
+                        let provider = SharedArc::clone(&this.calendar);
+                        let task = cx
+                            .background_executor()
+                            .spawn(async move { background::calendar_opt_in(&*provider, now) });
+                        Self::apply_calendar_task(cx, ticket, task);
+                    }
+                    CalendarSave::Recheck(ticket) => {
+                        let provider = SharedArc::clone(&this.calendar);
+                        let task = cx
+                            .background_executor()
+                            .spawn(async move { background::calendar_prefill(&*provider, now) });
+                        Self::apply_calendar_task(cx, ticket, task);
+                    }
+                    CalendarSave::Nothing => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(crate) fn set_minutes_filter(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) {
-        self.controller.set_minutes(minutes);
+        self.controller.set_minutes_manual(minutes);
         self.refresh_async(cx);
         cx.notify();
     }
@@ -2369,6 +2482,7 @@ impl Shell {
             }))
             .child(action_button("Refresh", "refresh", cx, |this, cx| {
                 this.refresh_async(cx);
+                this.calendar_prefill_async(CalendarTrigger::Refresh, cx);
             }))
             .child(
                 div()
@@ -2376,10 +2490,8 @@ impl Shell {
                     .text_sm()
                     .text_color(rgb(0x9a_9a9a))
                     .child(format!(
-                        "{} min · {:?} · {}",
-                        moment
-                            .minutes
-                            .map_or_else(|| "60+".to_owned(), |minutes| minutes.to_string()),
+                        "{} · {:?} · {}",
+                        self.controller.moment_label(),
                         moment.place,
                         section
                     )),

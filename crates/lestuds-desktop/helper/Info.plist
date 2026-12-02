@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.lestuds.calendar-helper</string>
+    <key>CFBundleName</key>
+    <string>lestuds-calendar-helper</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>lestuds reads only when you are busy, never event details, to suggest how much time you have.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>lestuds reads only when you are busy, never event details, to suggest how much time you have.</string>
+</dict>
+</plist>
