@@ -68,8 +68,9 @@ pub fn shadows(p: &Palette, elevation: Elevation) -> Vec<BoxShadow> {
         .collect()
 }
 
-/// The focus ring around a control that sits on `parent`: a parent-coloured gap,
-/// then an accent ring, both drawn as zero-blur shadows.
+/// The focus ring around a control that sits on `parent`: a 4 px accent shadow painted
+/// first, then a 2 px parent-coloured shadow on top, so the result is a 2 px gap plus a
+/// 2 px ring. Both are zero-blur shadows; GPUI paints later shadows over earlier ones.
 #[must_use]
 pub fn ring(p: &Palette, parent: Level) -> Vec<BoxShadow> {
     p.focus_ring(parent)
@@ -568,7 +569,8 @@ mod tests {
             .iter()
             .all(|layer| f32::from(layer.blur_radius).abs() < f32::EPSILON));
         let spreads: Vec<f32> = layers.iter().map(|l| f32::from(l.spread_radius)).collect();
-        assert_eq!(spreads, vec![2.0, 4.0]);
+        // Paint order: the 4 px accent first, the 2 px parent gap over it.
+        assert_eq!(spreads, vec![4.0, 2.0]);
         assert_eq!(ring_or(&theme::DARK, Level::L1, false, Vec::new()).len(), 0);
         assert_eq!(ring_or(&theme::DARK, Level::L1, true, Vec::new()).len(), 2);
     }

@@ -1,7 +1,7 @@
-#!/usr/bin/env python3 -I
+#!/usr/bin/env python3
 """Cut the Icon Composer layers and icon.json out of the carved icon SVGs.
 
-Run: python3 -I scripts/make-icon-layers.py
+Run: python3 scripts/make-icon-layers.py
 Writes assets/icon/Lestuds.icon and LestudsDev.icon (inputs for `actool`; see bundle.sh).
 The system applies the squircle mask, shadow and glass, so the layers carry no
 squircle, no background and no baked drop shadows; the desk art is scaled so the old
@@ -16,14 +16,23 @@ HEAD = '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewB
 FIT = f'<g transform="scale({SCALE:.5f}) translate(-100 -100)">'
 
 
+def search(pattern, text, src):
+    m = re.search(pattern, text, re.S)
+    if m is None:
+        raise SystemExit(f"make-icon-layers: pattern {pattern!r} not found in {src}; "
+                         "has the source icon SVG changed?")
+    return m
+
+
 def desk_layer(src):
-    s = open(os.path.join(root, src)).read()
-    m = re.search(r'<g transform="translate\(15 -48\.5\) scale\(0\.9803\)">(.*?)</g>', s, re.S)
+    with open(os.path.join(root, src)) as f:
+        s = f.read()
+    m = search(r'<g transform="translate\(15 -48\.5\) scale\(0\.9803\)">(.*?)</g>', s, src)
     body = m.group(1)
     # drop baked shadows (black paths with a filter)
     body = re.sub(r'<path [^>]*filter="[^"]*"[^>]*></path>', "", body)
-    lt = re.search(r'<linearGradient id="[^"]*-lt".*?</linearGradient>', s, re.S).group(0)
-    lt_id = re.search(r'id="([^"]*-lt)"', lt).group(1)
+    lt = search(r'<linearGradient id="[^"]*-lt".*?</linearGradient>', s, src).group(0)
+    lt_id = search(r'id="([^"]*-lt)"', lt, src).group(1)
     body = body.replace(lt_id, "lt")
     lt = lt.replace(lt_id, "lt")
     return f'{HEAD}<defs>{lt}</defs>{FIT}<g transform="translate(15 -48.5) scale(0.9803)">{body}</g></g></svg>\n'
@@ -32,9 +41,6 @@ def desk_layer(src):
 def tape_layer():
     ox, oy = 520, 1020
     def poly(a, b, fill):
-        pts = []
-        for t, u in ((a, 0), (b, 0), (b, 1), (a, 1)):
-            pass
         # stripe between offsets a..b across the band, along the (1,-1)*500 direction
         def p(off, along):
             return (ox + 70 * off + 500 * along, oy + 70 * off - 500 * along)
@@ -51,7 +57,8 @@ def write_icon(name, fill, dark_fill, layers):
     os.makedirs(os.path.join(d, "Assets"), exist_ok=True)
     glayers = []
     for fname, svg in layers:
-        open(os.path.join(d, "Assets", fname), "w").write(svg)
+        with open(os.path.join(d, "Assets", fname), "w") as f:
+            f.write(svg)
         glayers.append({"image-name": fname, "name": fname.rsplit(".", 1)[0], "glass": False,
                         "position": {"scale": 1, "translation-in-points": [0, 0]}})
     icon = {
@@ -61,8 +68,9 @@ def write_icon(name, fill, dark_fill, layers):
                     "translucency": {"enabled": False, "value": 0.5}}],
         "supported-platforms": {"squares": ["macOS"]},
     }
-    json.dump(icon, open(os.path.join(d, "icon.json"), "w"), indent=2)
-    open(os.path.join(d, "icon.json"), "a").write("\n")
+    with open(os.path.join(d, "icon.json"), "w") as f:
+        json.dump(icon, f, indent=2)
+        f.write("\n")
 
 
 def grad(a, b):

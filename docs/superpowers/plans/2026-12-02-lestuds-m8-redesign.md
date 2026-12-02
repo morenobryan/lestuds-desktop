@@ -35,6 +35,9 @@ Bryan's choices (2026-12-02) are recorded on the design canvas https://claude.ai
   - `Info.plist`, with `NSCalendarsFullAccessUsageDescription`, `NSCalendarsUsageDescription`, `LSMinimumSystemVersion`, `CFBundleShortVersionString` from the workspace version, and `NSHighResolutionCapable`
   Bundles are ad-hoc signed (`codesign -s -`). They are not notarized.
 - **R3, install location.** The apps install to `~/Applications` (`Lestuds.app` and `Lestuds Dev.app`) through `just install` and `just install-dev`, which replace the bundle atomically.
+- **R4, drag region.** On this GPUI rev macOS only drags the window from the native ~28 pt title strip, and `WindowControlArea::Drag` is a no-op there; the 52 px app-drawn bar therefore drags only through that strip. Accepted until a GPUI upgrade, since the fix needs `unsafe`, which is forbidden.
+- **R5, pointer additions.** The pointer-only additions made in Task 2 are accepted: search pill click, lane tab click, reader S/M/L and width segments, `stop_propagation`, and the moment label moved off Inbox and Review.
+- **R6, tooling.** Tooling added beyond std and shell, per the "no new build tool" rule: Xcode's `actool` (optional, compiles the Icon Composer `.icon` into `Assets.car` and `CFBundleIconName`), `fontTools` (one-off, to cut the static font instances), and `scripts/make-icon-layers.py` (Python 3, regenerates the `.icon` layers).
 
 ## Tasks
 

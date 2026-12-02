@@ -120,7 +120,7 @@ Every text pair is at least 4.5:1.
 Rules that follow from the contrast checks:
 
 - In light, the ★ glyph colour #B25E00 is only 4.31:1 on L0. Use it for glyphs only; amber text uses #9A5200.
-- In dark, muted and accent text on a selected tint over L2 fail (4.44 and 4.23). Keep selected rows on L1, or use the text colour inside them.
+- In dark, the opaque selected tint #263654 gives muted text 5.00:1 and accent text 4.76:1, both passing. The earlier 4.44 and 4.23 figures were for a translucent tint over L2; the tokens are opaque, so selected rows keep their own fill and stay on L1.
 
 ## Appearance
 

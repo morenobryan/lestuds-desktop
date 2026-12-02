@@ -29,7 +29,7 @@ Newsreader and Instrument Sans from github.com/google/fonts (`ofl/newsreader`, `
 
 ## Drag region
 
-The 52 px bar is `WindowControlArea::Drag`; the nav, search pill and gear stay clickable and the flexible gap between them is empty, draggable space that also zooms on double-click (`titlebar_double_click`). Native check: real mouse clicks at y=26 pt (inside the ~28 px native strip) hit the Review tab, so controls in the strip work. Controls cannot be moved fully out of the strip without making the bar taller than the board's, so they were left vertically centred.
+The 52 px bar is marked `WindowControlArea::Drag`, but on this GPUI rev that is a no-op on macOS, which only drags from the native ~28 pt strip (ruling R4, accepted until a GPUI upgrade; the fix would need `unsafe`). The nav, search pill and gear stay clickable and the flexible gap between them zooms on double-click (`titlebar_double_click`). Native check: real mouse clicks at y=26 pt (inside the ~28 px native strip) hit the Review tab, so controls in the strip work. Controls cannot be moved fully out of the strip without making the bar taller than the board's, so they were left vertically centred.
 
 ## Smoke (native, temp LESTUDS_HOME in the session scratchpad, never Bryan's)
 

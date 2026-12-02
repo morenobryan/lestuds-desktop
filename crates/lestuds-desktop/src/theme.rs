@@ -376,11 +376,12 @@ impl Palette {
         }
     }
 
-    /// The two focus-ring layers around a control sitting on `parent`:
-    /// a 2 px gap in the parent surface, then a 2 px accent ring.
+    /// The two focus-ring layers around a control sitting on `parent`, in paint order
+    /// (GPUI paints later shadows on top): the 4 px accent first, then the 2 px gap in
+    /// the parent surface over it, leaving a 2 px gap plus a 2 px ring.
     #[must_use]
     pub const fn focus_ring(&self, parent: Level) -> [(Rgb, f32); 2] {
-        [(self.surface(parent), 2.0), (self.accent, 4.0)]
+        [(self.accent, 4.0), (self.surface(parent), 2.0)]
     }
 
     /// The colour of a medium's caps tag.
@@ -629,13 +630,12 @@ mod tests {
     }
 
     #[test]
-    fn dark_selected_rows_stay_on_l1_where_muted_and_accent_pass() {
-        // The board's rule: muted and accent text on the selected tint over L2 fail in
-        // dark, so selected rows are drawn on L1. On L1 the tint itself passes.
+    fn dark_muted_and_accent_pass_on_the_opaque_selected_tint() {
+        // The selected tint is an opaque token (#263654), so these ratios do not depend
+        // on the surface under it. Selected rows are still drawn on L1 by convention.
         assert!(ratio(DARK.muted, DARK.raised) >= 4.5);
-        let on_tint = ratio(DARK.muted, DARK.selected);
-        assert!(on_tint >= 4.5, "{on_tint:.2}");
-        assert!(ratio(DARK.accent, DARK.selected) >= 4.5);
+        assert!((ratio(DARK.muted, DARK.selected) - 5.00).abs() < 0.01);
+        assert!((ratio(DARK.accent, DARK.selected) - 4.76).abs() < 0.01);
     }
 
     #[test]
@@ -712,13 +712,15 @@ mod tests {
     }
 
     #[test]
-    fn the_focus_ring_is_a_parent_gap_then_an_accent_ring() {
+    fn the_focus_ring_paints_the_accent_first_then_the_parent_gap() {
         let ring = LIGHT.focus_ring(Level::L1);
-        assert_eq!(ring[0], (LIGHT.card, 2.0));
-        assert_eq!(ring[1], (LIGHT.accent, 4.0));
+        assert_eq!(ring[0], (LIGHT.accent, 4.0));
+        assert_eq!(ring[1], (LIGHT.card, 2.0));
         let ring = DARK.focus_ring(Level::L0);
-        assert_eq!(ring[0], (DARK.ground, 2.0));
-        assert_eq!(ring[1], (DARK.accent, 4.0));
+        assert_eq!(ring[0], (DARK.accent, 4.0));
+        assert_eq!(ring[1], (DARK.ground, 2.0));
+        // Paint order: the wider accent is painted first so the narrower gap covers it.
+        assert!(ring[0].1 > ring[1].1);
     }
 
     #[test]

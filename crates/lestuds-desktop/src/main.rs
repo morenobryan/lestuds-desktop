@@ -16,12 +16,18 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     use lestuds_store::paths;
 
     let app = Application::new();
-    app.text_system().add_fonts(
+    // A font failure must not stop the app: log it and fall back to system fonts.
+    if let Err(error) = app.text_system().add_fonts(
         lestuds_desktop::theme::FONT_FILES
             .into_iter()
             .map(std::borrow::Cow::Borrowed)
             .collect(),
-    )?;
+    ) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "lestuds: could not register the bundled fonts ({error}); using system fonts"
+        );
+    }
     // Open and migrate before showing a window, with SQLite work on the background executor.
     let executor = app.background_executor();
     let (mut controller, home) = executor.block(executor.spawn(async {
@@ -2486,11 +2492,11 @@ impl Shell {
 
     /// The app-drawn top bar and the banners under it.
     ///
-    /// Drag region: macOS drags the window only from the native title strip (about
-    /// 28 px), so the bar is marked `WindowControlArea::Drag` and the flexible gap
-    /// between the nav and the right-hand controls is a double-click zoom target.
-    /// The controls are vertically centred in the 44 px bar, so they sit mostly in
-    /// the strip; the bar's empty space stays draggable.
+    /// Drag region (ruling R4, accepted limitation): the bar is 52 px tall, but on this
+    /// GPUI rev macOS only drags from the native ~28 pt title strip and
+    /// `WindowControlArea::Drag` is a no-op there (fixing it needs `unsafe`, which is
+    /// forbidden). The flexible gap between the nav and the right-hand controls is a
+    /// double-click zoom target. Revisit on a GPUI upgrade.
     fn header(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = palette(cx);
         let view = self.controller.view();

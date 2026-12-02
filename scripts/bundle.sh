@@ -130,11 +130,23 @@ if [[ $install -eq 1 ]]; then
     # Same-volume staging next to the destination, then swap by rename.
     incoming="$dest_dir/.$name.app.incoming"
     outgoing="$dest_dir/.$name.app.outgoing"
+    # A previous run may have died between the two renames: put its old copy back first.
+    if [[ ! -e "$dest" && -e "$outgoing" ]]; then
+        mv "$outgoing" "$dest"
+    fi
     rm -rf "$incoming" "$outgoing"
+    # If anything fails after the old copy is moved aside, restore it.
+    restore_outgoing() {
+        if [[ ! -e "$dest" && -e "$outgoing" ]]; then
+            mv "$outgoing" "$dest"
+        fi
+    }
+    trap restore_outgoing EXIT
     ditto "$app" "$incoming"
     [[ -e "$dest" ]] && mv "$dest" "$outgoing"
     mv "$incoming" "$dest"
     rm -rf "$outgoing"
+    trap - EXIT
     echo "==> installed $dest"
 else
     echo "==> built $app"
