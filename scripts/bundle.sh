@@ -4,8 +4,8 @@
 #   scripts/bundle.sh <stable|dev> [--install]
 #
 # Uses only the Rust toolchain and macOS built-ins (swift, sips, iconutil, plutil,
-# codesign). The bundle is ad-hoc signed, not notarized. The placeholder icon is
-# drawn by scripts/placeholder-icon.swift (CoreGraphics via the swift interpreter).
+# codesign). The bundle is ad-hoc signed, not notarized. The icon is the committed
+# 1024 PNG from crates/lestuds-desktop/assets/icon (regenerate: scripts/render-icons.sh).
 set -euo pipefail
 
 channel="${1:-}"
@@ -41,8 +41,8 @@ cp "$binary" "$app/Contents/MacOS/lestuds-desktop"
 cp "$helper" "$app/Contents/MacOS/lestuds-calendar-helper"
 
 echo "==> icon"
-png="$stage/icon-1024.png"
-swift "$root/scripts/placeholder-icon.swift" "$channel" "$png"
+png="$root/crates/lestuds-desktop/assets/icon/lestuds-$channel.png"
+[[ -f "$png" ]] || { echo "missing $png (run scripts/render-icons.sh)" >&2; exit 1; }
 iconset="$stage/AppIcon.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do
