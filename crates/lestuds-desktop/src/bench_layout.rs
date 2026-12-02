@@ -113,9 +113,24 @@ pub fn other_lanes_divider(in_focus_lane: &[bool]) -> Option<usize> {
     in_focus_lane.iter().position(|focused| !focused)
 }
 
+/// Count entries in one lane of the current ranked snapshot.
+#[must_use]
+pub fn lane_count<T: PartialEq + Copy>(lanes: &[Option<T>], lane: T) -> usize {
+    lanes
+        .iter()
+        .filter(|value| value.as_ref() == Some(&lane))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_count_counts_only_matching_ranked_rows() {
+        assert_eq!(lane_count(&[Some(1), Some(2), Some(1), None], 1), 2);
+        assert_eq!(lane_count(&[Some(1), None], 2), 0);
+    }
 
     #[test]
     fn the_sentence_names_the_time_and_the_place() {

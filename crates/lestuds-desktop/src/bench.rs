@@ -2,8 +2,11 @@
 
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Context, IntoElement, SharedString};
-use lestuds_core::ExtractionStatus;
-use lestuds_desktop::bench_layout::{hero_fit, moment_sentence, other_lanes_divider, row_coverage};
+use lestuds_core::{ExtractionStatus, ItemState, Medium};
+use lestuds_desktop::bench_layout::{
+    hero_fit, lane_count, moment_sentence, other_lanes_divider, row_coverage,
+};
+use lestuds_desktop::calendar::MomentSource;
 use lestuds_desktop::{medium_label, BenchRow};
 use lestuds_store::MoveDirection;
 
@@ -35,6 +38,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let moment = shell.controller.moment();
     let sentence = moment_sentence(moment.minutes, moment.place);
     let focused = shell.controller.focus_section().map(|section| section.id);
+    let lane_ids: Vec<_> = rows.iter().map(|(_, row)| row.section_id).collect();
     let divider = other_lanes_divider(
         &rows
             .iter()
@@ -71,31 +75,64 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             medium_label(row.medium),
             settled = section,
         );
-        let open = action_button("Open", format!("open-{id}"), cx, move |this, cx| {
-            this.controller.select_bench(id);
-            this.open_async(cx);
-        });
-        let done = action_button("Done", format!("done-{id}"), cx, move |this, cx| {
+        let open = bench_button(
+            if index == 0 && row.medium == Medium::Article {
+                "Open in Reader"
+            } else {
+                "Open"
+            },
+            format!("open-{id}"),
+            index == 0,
+            cx,
+            move |this, cx| {
+                this.controller.select_bench(id);
+                this.open_async(cx);
+            },
+        );
+        let done = bench_button("Done", format!("done-{id}"), false, cx, move |this, cx| {
             this.controller.select_bench(id);
             this.complete_async(cx);
         });
-        let snooze = action_button("Snooze", format!("snooze-{id}"), cx, move |this, cx| {
-            this.controller.select_bench(id);
-            this.snooze_async(cx);
-        });
-        let up = action_button("↑", format!("move-up-{id}"), cx, move |this, cx| {
-            this.controller.select_bench(id);
-            this.move_selected_async(MoveDirection::Up, cx);
-        });
-        let down = action_button("↓", format!("move-down-{id}"), cx, move |this, cx| {
-            this.controller.select_bench(id);
-            this.move_selected_async(MoveDirection::Down, cx);
-        });
-        let mut controls = div().flex().flex_wrap().gap_2();
+        let snooze = bench_button(
+            "Snooze",
+            format!("snooze-{id}"),
+            false,
+            cx,
+            move |this, cx| {
+                this.controller.select_bench(id);
+                this.snooze_async(cx);
+            },
+        );
+        let up = bench_button(
+            "↑",
+            format!("move-up-{id}"),
+            false,
+            cx,
+            move |this, cx| {
+                this.controller.select_bench(id);
+                this.move_selected_async(MoveDirection::Up, cx);
+            },
+        );
+        let down = bench_button(
+            "↓",
+            format!("move-down-{id}"),
+            false,
+            cx,
+            move |this, cx| {
+                this.controller.select_bench(id);
+                this.move_selected_async(MoveDirection::Down, cx);
+            },
+        );
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(open)
+            .child(done)
+            .child(snooze);
         if can_reorder {
             controls = controls.child(up).child(down);
         }
-        let controls = controls.child(open).child(done).child(snooze);
 
         if index == 0 {
             let fit = hero_fit(moment.minutes, row.est_minutes);
@@ -103,7 +140,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .p_6()
+                .px(px(32.0))
+                .py(px(26.0))
                 .child(
                     div()
                         .flex()
@@ -170,17 +208,27 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             );
         }
         let coverage = row_coverage(moment.minutes, row.est_minutes);
+        let medium_color = match row.medium {
+            Medium::Article => p.article,
+            Medium::Paper => p.paper,
+            Medium::Video => p.video,
+            Medium::Book => p.book,
+            Medium::Project => p.project,
+        };
+        let reading = row.state == ItemState::Reading;
+        let status = match row.state {
+            ItemState::Inbox => "inbox",
+            ItemState::Queued => "queued",
+            ItemState::Reading => "reading",
+            ItemState::Done => "done",
+            ItemState::Archived => "archived",
+        };
         let mut info = div()
             .flex()
             .flex_col()
+            .items_end()
             .gap_1()
-            .child(div().ty(lestuds_desktop::theme::ty::TITLE).child(row.title))
-            .child(
-                div()
-                    .ty(lestuds_desktop::theme::ty::META)
-                    .text_color(ui::col(p.muted))
-                    .child(meta),
-            );
+            .child(div().ty(lestuds_desktop::theme::ty::META).child(estimate));
         if let Some(coverage) = coverage {
             info = info.child(ui::bar(p, Some(72.0), 4.0, coverage, p.inset1));
         }
@@ -196,14 +244,34 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .items_center()
             .justify_between()
             .gap_3()
-            .px_3()
-            .py_2()
+            .px(px(14.0))
+            .py(px(6.0))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.controller.select_bench(id);
                 cx.notify();
             }))
+            .child(
+                div()
+                    .w(px(76.0))
+                    .child(ui::caps(medium_label(row.medium), ui::col(medium_color))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .ty(lestuds_desktop::theme::ty::TITLE)
+                    .child(row.title),
+            )
+            .child(
+                div()
+                    .w(px(100.0))
+                    .ty(lestuds_desktop::theme::ty::META)
+                    .text_color(ui::col(p.muted))
+                    .child(section),
+            )
+            .child(ui::status_chip(p, status, reading, is_selected))
             .child(info)
-            .child(controls),
+            .when(is_selected, |row| row.child(controls)),
         );
     }
 
@@ -227,23 +295,40 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     for section in shell.controller.sections() {
         let id = section.id;
         let name = if section.is_focus {
-            format!("★ {}", section.name)
+            format!("★ {}  {}", section.name, lane_count(&lane_ids, id))
         } else {
-            section.name.clone()
+            format!("{}  {}", section.name, lane_count(&lane_ids, id))
         };
         lanes = lanes.child(
-            ui::segment(
-                p,
-                SharedString::from(format!("lane-{id}")),
-                name,
-                moment.section == Some(id),
-                true,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.controller.set_section(Some(id));
-                this.refresh_async(cx);
-                cx.notify();
-            })),
+            div()
+                .id(SharedString::from(format!("lane-{id}")))
+                .h(px(40.0))
+                .px(px(16.0))
+                .rounded(px(12.0))
+                .flex()
+                .items_center()
+                .text_color(ui::col(if section.is_focus {
+                    p.star_text
+                } else {
+                    p.muted
+                }))
+                .bg(ui::col(if section.is_focus {
+                    p.focus_tint
+                } else if moment.section == Some(id) {
+                    p.selected
+                } else {
+                    p.ground
+                }))
+                .when(moment.section == Some(id), |lane| {
+                    lane.border_1().border_color(ui::col(p.accent))
+                })
+                .cursor_pointer()
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.controller.set_section(Some(id));
+                    this.refresh_async(cx);
+                    cx.notify();
+                })),
         );
     }
 
@@ -265,7 +350,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .child(div().ty(lestuds_desktop::theme::ty::HEADING).child(format!("{}{}", sentence.lead, sentence.place)))
+                .child(div().flex().flex_col().gap_2()
+                    .child(div().ty(lestuds_desktop::theme::ty::HEADING).child(format!("{}{}", sentence.lead, sentence.place)))
+                    .when(shell.controller.moment_source() == MomentSource::Calendar, |heading| heading.child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.star_text)).child(shell.controller.moment_label()))))
                 .child(
                     div()
                         .flex()
@@ -303,8 +390,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 ),
         )
         .child(lanes)
+        .child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.muted)).child("Lane counts reflect the current Bench"))
         .children(hero)
-        .child(ui::caps("THEN", ui::col(p.text)))
+        .child(div().flex().flex_wrap().gap_2().px(px(14.0)).child(ui::caps("THEN", ui::col(p.text))).child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.muted)).child(moment.minutes.map_or_else(|| "bar = coverage for this moment".to_owned(), |minutes| format!("bar = what {minutes} min covers")))))
         .child(list)
         .child(
             div()
@@ -315,6 +403,36 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 )),
         ))
         .into_any_element()
+}
+
+fn bench_button<F>(
+    label: &'static str,
+    id: String,
+    primary: bool,
+    cx: &Context<Shell>,
+    handler: F,
+) -> AnyElement
+where
+    F: Fn(&mut Shell, &mut Context<Shell>) + 'static,
+{
+    ui::pill_button(
+        ui::palette(cx),
+        if primary {
+            ui::ButtonKind::Primary
+        } else {
+            ui::ButtonKind::Secondary
+        },
+        !primary,
+        SharedString::from(id),
+        label,
+        None,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        cx.stop_propagation();
+        handler(this, cx);
+        cx.notify();
+    }))
+    .into_any_element()
 }
 
 fn time_button(
