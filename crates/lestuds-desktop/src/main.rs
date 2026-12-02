@@ -2586,7 +2586,7 @@ impl Render for Shell {
             View::Inbox => inbox::render(self, cx),
             View::Reader => reader::render(self, window, cx),
             View::Review => review_view::render(self, cx),
-            View::Detail => detail_view::render(self, cx),
+            View::Detail => detail_view::render(self, window, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
