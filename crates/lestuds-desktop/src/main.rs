@@ -43,8 +43,16 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
         let options = gpui::WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some("lestuds".into()),
-                ..gpui::TitlebarOptions::default()
+                title: Some(
+                    lestuds_store::config::Channel::current()
+                        .display_name()
+                        .into(),
+                ),
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(
+                    px(lestuds_desktop::titlebar::TRAFFIC_LIGHT_X),
+                    px(lestuds_desktop::titlebar::TRAFFIC_LIGHT_Y),
+                )),
             }),
             ..gpui::WindowOptions::default()
         };
@@ -111,6 +119,14 @@ use lestuds_store::RunKind;
 use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
+
+/// Apply the system double-click-on-title-bar action (zoom or minimize).
+#[cfg(target_os = "macos")]
+fn titlebar_zoom(event: &gpui::ClickEvent, window: &mut Window, _cx: &mut gpui::App) {
+    if event.click_count() == 2 {
+        window.titlebar_double_click();
+    }
+}
 
 /// One extraction task result plus the snapshots it refreshed.
 type ExtractionTask = Task<
@@ -2379,7 +2395,7 @@ impl Shell {
     // The header is one declarative bar; splitting it would scatter the control
     // layout without creating a reusable abstraction.
     #[allow(clippy::too_many_lines)]
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
+    fn header(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let view = self.controller.view();
         let url = self.controller.url_input().to_owned();
         let editing = self.controller.url_editing();
@@ -2407,21 +2423,30 @@ impl Shell {
         };
         let cursor = if editing { "▌" } else { "" };
 
+        let inset = lestuds_desktop::titlebar::leading_inset(window.is_fullscreen());
         let mut bar = div()
+            // The window title bar is transparent; this bar sits under the traffic
+            // lights. The native title strip drags the window on macOS, and a
+            // double-click on the bar's own text applies the system zoom/minimize
+            // preference (see `titlebar_zoom`).
+            .window_control_area(gpui::WindowControlArea::Drag)
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
-            .px_4()
-            .py_2()
+            .h(px(lestuds_desktop::titlebar::BAR_HEIGHT))
+            .pl(px(inset))
+            .pr_4()
             .bg(rgb(0x11_1111))
             .border_b_1()
             .border_color(rgb(0x2a_2a2a))
             .child(
                 div()
+                    .id("app-title")
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("lestuds"),
+                    .on_click(titlebar_zoom)
+                    .child(lestuds_store::config::Channel::current().display_name()),
             )
             .child(nav_button("Bench", view == View::Bench, cx, |this, cx| {
                 this.exit_reader_async(View::Bench, cx);
@@ -2486,9 +2511,11 @@ impl Shell {
             }))
             .child(
                 div()
+                    .id("moment-label")
                     .flex_1()
                     .text_sm()
                     .text_color(rgb(0x9a_9a9a))
+                    .on_click(titlebar_zoom)
                     .child(format!(
                         "{} · {:?} · {}",
                         self.controller.moment_label(),
@@ -2586,7 +2613,7 @@ impl Render for Shell {
             .size_full()
             .bg(rgb(0x15_1515))
             .text_color(rgb(0xe6_e6e6))
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .child(body);
         if let Some(palette) = palette {
             root = root.child(palette);

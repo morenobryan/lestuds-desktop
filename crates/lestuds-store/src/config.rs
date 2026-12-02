@@ -36,8 +36,68 @@ const CREATE_RETRY_ATTEMPTS: usize = 20;
 /// Delay between attempts to read a token that another process is creating.
 const CREATE_RETRY_DELAY: Duration = Duration::from_millis(5);
 
-/// Default loopback port for the local API.
+/// Default loopback port for the stable channel's local API.
 pub const DEFAULT_PORT: u16 = 8765;
+
+/// Default loopback port for the dev channel's local API.
+pub const DEV_PORT: u16 = 8766;
+
+/// The release channel a binary was built for.
+///
+/// It is fixed at compile time from `LESTUDS_CHANNEL` (`dev` or `stable`, default
+/// `stable`), so the stable and dev apps keep separate data and ports and can
+/// run side by side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// The everyday app.
+    Stable,
+    /// The development app.
+    Dev,
+}
+
+impl Channel {
+    /// The channel baked into this build.
+    #[must_use]
+    pub fn current() -> Self {
+        Self::parse(option_env!("LESTUDS_CHANNEL"))
+    }
+
+    /// Parse a channel name; anything but `dev` is stable.
+    #[must_use]
+    pub fn parse(name: Option<&str>) -> Self {
+        match name.map(str::trim) {
+            Some("dev") => Self::Dev,
+            _ => Self::Stable,
+        }
+    }
+
+    /// The default API port for this channel.
+    #[must_use]
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Stable => DEFAULT_PORT,
+            Self::Dev => DEV_PORT,
+        }
+    }
+
+    /// The data directory name under `Application Support`.
+    #[must_use]
+    pub const fn home_dir_name(self) -> &'static str {
+        match self {
+            Self::Stable => "lestuds",
+            Self::Dev => "lestuds-dev",
+        }
+    }
+
+    /// The user-visible app name.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Stable => "Lestuds",
+            Self::Dev => "Lestuds Dev",
+        }
+    }
+}
 
 /// Errors that can occur while loading or saving configuration and tokens.
 #[derive(Debug, Error)]
@@ -320,7 +380,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            port: DEFAULT_PORT,
+            port: Channel::current().default_port(),
             auto_file_captures: false,
             default_section_id: None,
             paired_origins: Vec::new(),
@@ -709,4 +769,30 @@ fn verify_mode(path: &Path, expected: u32) -> Result<(), ConfigError> {
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    #[test]
+    fn ports_differ_per_channel() {
+        assert_eq!(Channel::Stable.default_port(), 8765);
+        assert_eq!(Channel::Dev.default_port(), 8766);
+    }
+
+    #[test]
+    fn parse_defaults_to_stable() {
+        assert_eq!(Channel::parse(None), Channel::Stable);
+        assert_eq!(Channel::parse(Some("stable")), Channel::Stable);
+        assert_eq!(Channel::parse(Some("bogus")), Channel::Stable);
+        assert_eq!(Channel::parse(Some("dev")), Channel::Dev);
+    }
+
+    #[test]
+    fn names_per_channel() {
+        assert_eq!(Channel::Stable.display_name(), "Lestuds");
+        assert_eq!(Channel::Dev.display_name(), "Lestuds Dev");
+        assert_eq!(Channel::Dev.home_dir_name(), "lestuds-dev");
+    }
 }

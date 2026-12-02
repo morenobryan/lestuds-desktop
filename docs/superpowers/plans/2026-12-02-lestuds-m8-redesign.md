@@ -40,19 +40,19 @@ Bryan's choices (2026-12-02) are recorded on the design canvas https://claude.ai
 
 ### Task 1: Blended title bar and packaging (does not depend on the art)
 
-- [ ] **Title bar:** a transparent GPUI title bar (`appears_transparent: true`, with the traffic-light position set) and an app-drawn top bar that:
+- [x] **Title bar:** a transparent GPUI title bar (`appears_transparent: true`, with the traffic-light position set) and an app-drawn top bar that:
   - reserves space for the traffic lights
   - acts as a drag region (`WindowControlArea::Drag`, or the GPUI 0.2.2 equivalent; double-click zooms as on macOS)
   - stays correct in full screen, where the traffic lights hide and the reserved inset collapses
   Write tests first for any pure layout helper, such as the inset for windowed vs full screen.
-- [ ] **Channel (R1).** Tests cover the default home and port per channel, and confirm `LESTUDS_HOME` still wins.
-- [ ] **Packaging (R2, R3):**
+- [x] **Channel (R1).** Tests cover the default home and port per channel, and confirm `LESTUDS_HOME` still wins.
+- [x] **Packaging (R2, R3):**
   - `scripts/bundle.sh <stable|dev>` builds a release with that channel, assembles the `.app`, generates `AppIcon.icns` from a 1024 PNG with `sips` and `iconutil`, and ad-hoc signs it.
   - `just bundle`, `just bundle-dev`, `just install` and `just install-dev`.
   - Until the icon is chosen, use a placeholder icon: Harbor blue with an amber dot for stable, graphite with a stripe for dev.
   - Add a test or `just` check that validates the `Info.plist` keys with `plutil -lint`.
-- [ ] **README:** how to build, install and update both apps, plus the calendar permission note (now attributed to Lestuds rather than Terminal).
-- [ ] **Verification:**
+- [x] **README:** how to build, install and update both apps, plus the calendar permission note (now attributed to Lestuds rather than Terminal).
+- [x] **Verification:**
   - Install both apps into `~/Applications`.
   - Launch each one and confirm it starts with its own home and port.
   - Take screenshots of the blended title bar in windowed and full-screen modes.

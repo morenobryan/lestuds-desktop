@@ -46,3 +46,19 @@ coverage:
 # the M3 capture loop, the M4 freshness loop, the M5 lifecycle loop, coverage,
 # machete.
 gate: check extension-test e2e capture-e2e freshness-e2e lifecycle-e2e coverage machete
+
+# Build the stable app bundle into target/bundle/stable.
+bundle:
+    scripts/bundle.sh stable
+
+# Build the dev app bundle (own bundle ID, home and port) into target/bundle/dev.
+bundle-dev:
+    scripts/bundle.sh dev
+
+# Build and install the stable app into ~/Applications, replacing any older copy.
+install:
+    scripts/bundle.sh stable --install
+
+# Build and install the dev app into ~/Applications, replacing any older copy.
+install-dev:
+    scripts/bundle.sh dev --install

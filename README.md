@@ -179,9 +179,38 @@ fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
   different helper executable (tests do).
 - **Permission prompt:** macOS attributes it to the app that launched lestuds. Under
   `cargo run` that is your terminal, so grant (or later revoke) access to the
-  terminal in System Settings › Privacy & Security › Calendars. A packaged `.app`
-  will own the permission and must ship the helper in `Contents/MacOS` with the
-  `NSCalendarsFullAccessUsageDescription` key.
+  terminal in System Settings › Privacy & Security › Calendars. The packaged apps
+  (below) own the permission themselves: macOS asks on behalf of **Lestuds** (or
+  **Lestuds Dev**), and the access shows under that name in Privacy & Security.
+
+### Packaged apps and channels (M8)
+
+Two separate apps, each with its own bundle ID, data and API port, so they run side
+by side:
+
+| | Stable | Dev |
+|---|---|---|
+| App | `Lestuds.app` | `Lestuds Dev.app` |
+| Bundle ID | `dev.lestuds.Lestuds` | `dev.lestuds.Lestuds.dev` |
+| Data | `~/Library/Application Support/lestuds` | `~/Library/Application Support/lestuds-dev` |
+| Default API port | 8765 | 8766 |
+
+The channel is fixed at build time by `LESTUDS_CHANNEL=dev|stable` (default `stable`);
+`LESTUDS_HOME` still overrides the data directory.
+
+```sh
+just bundle        # build target/bundle/stable/Lestuds.app
+just bundle-dev    # build target/bundle/dev/Lestuds Dev.app
+just install       # build and install Lestuds.app into ~/Applications
+just install-dev   # build and install Lestuds Dev.app into ~/Applications
+```
+
+To update, quit the app and run the same `just install` again; it replaces the bundle.
+Bundles use only the Rust toolchain and macOS tools (`swift`, `sips`, `iconutil`,
+`plutil`, `codesign`). They are ad-hoc signed, not notarized, so the first launch of a
+copy that was downloaded needs right-click > Open. The icons are placeholders drawn
+by `scripts/placeholder-icon.swift`. Each bundle ships the calendar helper in
+`Contents/MacOS`, and `bundle.sh` validates `Info.plist` with `plutil -lint`.
 
 ## Chrome extension (M3)
 
@@ -596,7 +625,8 @@ an inbox item into a lane.
 
 ## Data location
 
-The data directory is `~/Library/Application Support/lestuds/` by default and
+The data directory is `~/Library/Application Support/lestuds/` by default
+(`lestuds-dev` for the dev channel) and
 holds the SQLite database `lestuds.db` (with WAL sidecar files) and the
 `backups/` directory. Set the `LESTUDS_HOME` environment variable to point the
 CLI at a different directory.
