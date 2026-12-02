@@ -1,6 +1,43 @@
-# M8 Task 2 checkpoint — incomplete
+# M8 Task 2 — native shell slice, incomplete
 
-The inherited uncommitted work includes a Harbor token module with contrast and
+## Native slice after checkpoint
+
+- The binary now compiles the Harbor GPUI kit and registers all nine bundled font
+  files with GPUI before opening the window. Registration errors abort startup.
+- The window's initial appearance selects the Harbor palette; a window appearance
+  observer updates it and invalidates the shell on subsequent system changes.
+- The root, 52 px title bar, navigation, URL field and status banners use Harbor
+  tokens. Capture, extraction, refresh and existing navigation controls remain.
+- Bench uses Harbor list panels, selected-row tint, typography, action pills and
+  segmented time/place controls. Existing row actions, focus and filtering remain.
+  This is a partial restyle, not the board's hero/then/lane composition.
+- The kit's currently unused controls are retained for subsequent screen slices
+  with a temporary module-level dead-code allowance. GPUI 0.2.2 cannot apply the
+  board's letter spacing. Its dark card highlight is approximated by a clipped
+  one-pixel strip.
+
+Verification for this slice:
+
+- `cargo test --workspace`: passed; includes the newly compiled GPUI kit tests.
+- `cargo clippy -p lestuds-desktop --all-targets -- -D warnings`: passed.
+- `cargo fmt --all`: passed.
+- The 52 px titlebar test was observed failing before the layout change and
+  passing in the workspace suite. Kit tests were inherited, not written in this
+  slice. The observer and font registration have not been tested in a live window.
+- Dependency future-incompatibility warnings remain for `block` and
+  `proc-macro-error2`.
+
+No native screenshots or live appearance switching checks were performed. The
+other screens retain their old styling; their interaction with the new shell
+colors must be checked, especially in light appearance. Header controls are
+retained rather than matching the board's simplified header, and the Bench
+layout still requires the hero, lane and list composition. Font provenance and
+license audit, screenshots and `just gate` remain outstanding. Task 2 is not
+complete.
+
+## Earlier checkpoint
+
+The inherited uncommitted work included a Harbor token module with contrast and
 token tests, Bench layout helpers, an unconnected GPUI kit, and Newsreader and
 Instrument Sans font files with OFL texts. This checkpoint preserves that work.
 Clippy issues in the token and layout modules were corrected without changing
@@ -18,7 +55,7 @@ the requested application behavior.
 - Dependency future-incompatibility warnings were emitted for `block` and
   `proc-macro-error2`.
 
-## Remaining work
+## Remaining work at the earlier checkpoint
 
 - The GPUI kit in `src/ui.rs` is not declared by the binary and therefore is
   neither compiled nor used. Its own tests have not run. No existing screens

@@ -16,6 +16,12 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     use lestuds_store::paths;
 
     let app = Application::new();
+    app.text_system().add_fonts(
+        lestuds_desktop::theme::FONT_FILES
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
+    )?;
     // Open and migrate before showing a window, with SQLite work on the background executor.
     let executor = app.background_executor();
     let (mut controller, home) = executor.block(executor.spawn(async {
@@ -57,6 +63,7 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
             ..gpui::WindowOptions::default()
         };
         match cx.open_window(options, |window, cx| {
+            cx.set_global(ui::ThemeGlobal(ui::appearance_of(window.appearance())));
             cx.new(|cx| Shell::new(controller, hosted, window, cx))
         }) {
             Ok(_) => cx.activate(false),
@@ -88,6 +95,9 @@ mod review_view;
 mod search_palette;
 #[cfg(target_os = "macos")]
 mod settings_view;
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // The remaining kit controls are used by later screen slices.
+mod ui;
 
 #[cfg(target_os = "macos")]
 use gpui::prelude::*;
@@ -119,6 +129,8 @@ use lestuds_store::RunKind;
 use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
+#[cfg(target_os = "macos")]
+use ui::TypeExt as _;
 
 /// Apply the system double-click-on-title-bar action (zoom or minimize).
 #[cfg(target_os = "macos")]
@@ -195,6 +207,11 @@ impl Shell {
         let settings_port_focus = cx.focus_handle();
         let settings_command_focus = cx.focus_handle();
         window.focus(&root_focus);
+        cx.observe_window_appearance(window, |_, window, cx| {
+            cx.set_global(ui::ThemeGlobal(ui::appearance_of(window.appearance())));
+            cx.notify();
+        })
+        .detach();
         let mut hosted = hosted;
         // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
         // `server::tests::worker_and_change_inbox_failures_surface_in_the_banner`
@@ -2423,6 +2440,7 @@ impl Shell {
         };
         let cursor = if editing { "▌" } else { "" };
 
+        let p = ui::palette(cx);
         let inset = lestuds_desktop::titlebar::leading_inset(window.is_fullscreen());
         let mut bar = div()
             // The window title bar is transparent; this bar sits under the traffic
@@ -2437,14 +2455,12 @@ impl Shell {
             .h(px(lestuds_desktop::titlebar::BAR_HEIGHT))
             .pl(px(inset))
             .pr_4()
-            .bg(rgb(0x11_1111))
-            .border_b_1()
-            .border_color(rgb(0x2a_2a2a))
+            .bg(ui::col(p.ground))
             .child(
                 div()
                     .id("app-title")
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .ty(lestuds_desktop::theme::ty::LABEL)
+                    .text_color(ui::col(p.text))
                     .on_click(titlebar_zoom)
                     .child(lestuds_store::config::Channel::current().display_name()),
             )
@@ -2485,11 +2501,11 @@ impl Shell {
                     .px_3()
                     .py_1()
                     .rounded_md()
-                    .bg(rgb(0x24_2424))
+                    .bg(ui::col(p.inset0))
                     .text_color(if url.is_empty() {
-                        rgb(0x8a_8a8a)
+                        ui::col(p.muted)
                     } else {
-                        rgb(0xee_eeee)
+                        ui::col(p.text)
                     })
                     .child(field_text)
                     .child(cursor)
@@ -2499,13 +2515,13 @@ impl Shell {
                         cx.notify();
                     })),
             )
-            .child(action_button("Add", "add-url", cx, |this, cx| {
+            .child(ui::action_button("Add", "add-url", cx, |this, cx| {
                 this.capture_async(cx);
             }))
-            .child(action_button("Extract", "extract", cx, |this, cx| {
+            .child(ui::action_button("Extract", "extract", cx, |this, cx| {
                 this.extract_async(cx);
             }))
-            .child(action_button("Refresh", "refresh", cx, |this, cx| {
+            .child(ui::action_button("Refresh", "refresh", cx, |this, cx| {
                 this.refresh_async(cx);
                 this.calendar_prefill_async(CalendarTrigger::Refresh, cx);
             }))
@@ -2514,7 +2530,7 @@ impl Shell {
                     .id("moment-label")
                     .flex_1()
                     .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
+                    .text_color(ui::col(p.muted))
                     .on_click(titlebar_zoom)
                     .child(format!(
                         "{} · {:?} · {}",
@@ -2528,44 +2544,20 @@ impl Shell {
             bar = bar.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0xf0_c674))
+                    .text_color(ui::col(p.star_text))
                     .child("extracting…"),
             );
         }
 
         let mut column = div().flex().flex_col().child(bar);
         if let Some(status) = &self.api_unavailable {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_321a))
-                    .text_color(rgb(0xf0_d080))
-                    .text_sm()
-                    .child(status.clone()),
-            );
+            column = column.child(ui::banner(p, ui::Tone::Info, status.clone()));
         }
         if let Some(error) = error {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_1a1a))
-                    .text_color(rgb(0xf0_a0a0))
-                    .text_sm()
-                    .child(error),
-            );
+            column = column.child(ui::banner(p, ui::Tone::Error, error));
         }
         if let Some(notice) = notice {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_321a))
-                    .text_color(rgb(0xf0_d080))
-                    .text_sm()
-                    .child(notice),
-            );
+            column = column.child(ui::banner(p, ui::Tone::Info, notice));
         }
         column.into_any_element()
     }
@@ -2598,6 +2590,7 @@ impl Render for Shell {
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
+        let theme = ui::palette(cx);
         let palette = if self.controller.search_palette_open() {
             Some(search_palette::render(self, cx))
         } else {
@@ -2611,8 +2604,9 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(0x15_1515))
-            .text_color(rgb(0xe6_e6e6))
+            .bg(ui::col(theme.ground))
+            .text_color(ui::col(theme.text))
+            .ty(lestuds_desktop::theme::ty::BODY)
             .child(self.header(window, cx))
             .child(body);
         if let Some(palette) = palette {
@@ -2662,14 +2656,7 @@ where
     F: Fn(&mut Shell, &mut Context<Shell>) + 'static,
 {
     let label = label.into();
-    div()
-        .id(label.clone())
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label)
+    ui::nav_tab(ui::palette(cx), label.clone(), label, None, active)
         .on_click(cx.listener(move |this, _, _, cx| {
             handler(this, cx);
             cx.notify();

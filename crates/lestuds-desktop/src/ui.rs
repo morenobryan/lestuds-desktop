@@ -407,10 +407,7 @@ pub fn nav_tab(
 /// A selectable list row. Selection is a tint on L1; hover is a fill only.
 #[must_use]
 pub fn list_row(p: &Palette, id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
-    let row = div()
-        .id(id)
-        .rounded(px(theme::radius::MD))
-        .cursor_pointer();
+    let row = div().id(id).rounded(px(theme::radius::MD)).cursor_pointer();
     if selected {
         row.bg(col(p.selected))
     } else {
@@ -421,7 +418,12 @@ pub fn list_row(p: &Palette, id: impl Into<ElementId>, selected: bool) -> Statef
 
 /// A status chip such as "queued" or "reading".
 #[must_use]
-pub fn status_chip(p: &Palette, label: impl Into<SharedString>, reading: bool, on_selected: bool) -> Div {
+pub fn status_chip(
+    p: &Palette,
+    label: impl Into<SharedString>,
+    reading: bool,
+    on_selected: bool,
+) -> Div {
     let (fill, text) = if reading {
         (if on_selected { p.card } else { p.selected }, p.accent)
     } else {
@@ -559,9 +561,14 @@ mod tests {
     fn shadows_carry_every_layer_in_paint_order() {
         let layers = shadows(&theme::LIGHT, Elevation::E2);
         assert_eq!(layers.len(), 3);
-        let last = layers.last().expect("layer");
-        assert!((f32::from(last.offset.y) - 16.0).abs() < f32::EPSILON);
-        assert!((f32::from(last.spread_radius) + 12.0).abs() < f32::EPSILON);
+        assert_eq!(
+            layers.last().map(|last| f32::from(last.offset.y)),
+            Some(16.0)
+        );
+        assert_eq!(
+            layers.last().map(|last| f32::from(last.spread_radius)),
+            Some(-12.0)
+        );
     }
 
     #[test]
@@ -573,7 +580,7 @@ mod tests {
             .all(|layer| f32::from(layer.blur_radius).abs() < f32::EPSILON));
         let spreads: Vec<f32> = layers.iter().map(|l| f32::from(l.spread_radius)).collect();
         assert_eq!(spreads, vec![2.0, 4.0]);
-        assert!(ring_or(&theme::DARK, Level::L1, false, Vec::new()).is_empty());
+        assert_eq!(ring_or(&theme::DARK, Level::L1, false, Vec::new()).len(), 0);
         assert_eq!(ring_or(&theme::DARK, Level::L1, true, Vec::new()).len(), 2);
     }
 }

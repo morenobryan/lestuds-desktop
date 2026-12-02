@@ -1,17 +1,19 @@
 //! Bench presentation: the ranked list, moment controls and row actions.
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
+use gpui::{div, px, AnyElement, Context, IntoElement, SharedString};
 use lestuds_core::ExtractionStatus;
 use lestuds_desktop::{medium_label, BenchRow};
 use lestuds_store::MoveDirection;
 
-use crate::{action_button, Shell};
+use crate::ui::{self, action_button, TypeExt as _};
+use crate::Shell;
 
 // Rendering the bench is a single declarative view; splitting it would scatter
 // the row/toolbar layout without adding a reusable abstraction.
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let selected = shell.controller.selected_bench_id();
     let rows: Vec<(lestuds_core::ItemId, BenchRow)> = shell
         .controller
@@ -30,12 +32,12 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let excluded = shell.controller.bench().bench.excluded_by_place;
     let snoozed = shell.controller.bench().bench.snoozed;
 
-    let mut list = div().flex().flex_col().gap_1();
+    let mut list = ui::panel(p).flex().flex_col().gap_1().p_2();
     if rows.is_empty() {
         list = list.child(
             div()
                 .p_6()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(ui::col(p.muted))
                 .child("Nothing matches this moment. Try a longer break or another place."),
         );
     }
@@ -85,37 +87,36 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         let controls = controls.child(open).child(done).child(snooze);
 
         list = list.child(
-            div()
-                .id(SharedString::from(format!("bench-row-{id}")))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(if is_selected {
-                    rgb(0x22_304a)
-                } else {
-                    rgb(0x1d_1d1d)
-                })
-                .when(is_selected, |element| {
-                    element.border_l_2().border_color(rgb(0x6e_a8fe))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.controller.select_bench(id);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_lg().child(row.title))
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta)),
-                )
-                .child(controls),
+            ui::list_row(
+                p,
+                SharedString::from(format!("bench-row-{id}")),
+                is_selected,
+            )
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.controller.select_bench(id);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().ty(lestuds_desktop::theme::ty::TITLE).child(row.title))
+                    .child(
+                        div()
+                            .ty(lestuds_desktop::theme::ty::META)
+                            .text_color(ui::col(p.muted))
+                            .child(meta),
+                    ),
+            )
+            .child(controls),
         );
     }
 
@@ -139,7 +140,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_4()
-        .p_4()
+        .p(px(24.0))
         .flex_1()
         .child(
             div()
@@ -154,11 +155,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Time"))
-                        .child(time_button(shell, cx, "5", Some(5)))
+                        .child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.muted)).child("Time"))
+                        .child(ui::seg_track(p, false, false).child(time_button(shell, cx, "5", Some(5)))
                         .child(time_button(shell, cx, "15", Some(15)))
                         .child(time_button(shell, cx, "30", Some(30)))
-                        .child(time_button(shell, cx, "60+", None)),
+                        .child(time_button(shell, cx, "60+", None))),
                 )
                 .child(
                     div()
@@ -166,7 +167,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(focus_label))
+                        .child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.muted)).child(focus_label))
                         .child(focus_action),
                 )
                 .child(
@@ -175,10 +176,10 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Place"))
-                        .child(place_button(shell, cx, "Desk", lestuds_core::Place::Desk))
+                        .child(div().ty(lestuds_desktop::theme::ty::META).text_color(ui::col(p.muted)).child("Place"))
+                        .child(ui::seg_track(p, false, false).child(place_button(shell, cx, "Desk", lestuds_core::Place::Desk))
                         .child(place_button(shell, cx, "Phone", lestuds_core::Place::Phone))
-                        .child(place_button(shell, cx, "Bed", lestuds_core::Place::Bed))
+                        .child(place_button(shell, cx, "Bed", lestuds_core::Place::Bed)))
                         .child(action_button("All lanes / next", "cycle-section", cx, |this, cx| {
                             this.cycle_section_filter(cx);
                         })),
@@ -188,7 +189,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .text_color(ui::col(p.muted))
                 .child(format!(
                     "j/k move · Shift+J/K reorder · Enter open · x done · s snooze · f focus · / lanes · i inbox · ⌘K search · {excluded} excluded by place · {snoozed} snoozed"
                 )),
@@ -203,14 +204,7 @@ fn time_button(
     minutes: Option<u32>,
 ) -> AnyElement {
     let active = shell.controller.moment().minutes == minutes;
-    div()
-        .id(label)
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label)
+    ui::segment(ui::palette(cx), label, label, active, false)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.set_minutes_filter(minutes, cx);
         }))
@@ -224,14 +218,7 @@ fn place_button(
     place: lestuds_core::Place,
 ) -> AnyElement {
     let active = shell.controller.moment().place == place;
-    div()
-        .id(label)
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label)
+    ui::segment(ui::palette(cx), label, label, active, false)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.set_place_filter(place, cx);
         }))
