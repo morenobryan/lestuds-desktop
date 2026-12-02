@@ -5,7 +5,7 @@
 //! background executor and apply the new redacted snapshot on the render thread.
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, AnyElement, Context, IntoElement};
 
 use lestuds_desktop::settings::{
     command_kind_label, offline_settings_warning, port_note, remove_origin_help,
@@ -14,15 +14,18 @@ use lestuds_desktop::settings::{
 use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 use lestuds_store::RunKind;
 
+use crate::ui::{self, col, TypeExt as _};
 use crate::{action_button, Shell};
+use lestuds_desktop::theme::{self, Palette};
 
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let ui = &shell.settings_ui;
     let Some(state) = ui.state.clone() else {
         return div()
             .p_6()
-            .text_color(rgb(0x9a_9a9a))
+            .text_color(col(p.muted))
             .child(
                 ui.error
                     .clone()
@@ -32,11 +35,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     };
 
     let (connection, connection_color) = shell.hosted.addr().map_or_else(
-        || ("Unavailable".to_owned(), rgb(0xf0_a0a0)),
+        || ("Unavailable".to_owned(), col(p.danger)),
         |addr| {
             (
                 format!("Running on 127.0.0.1:{}", addr.port()),
-                rgb(0x9f_c97a),
+                col(p.success),
             )
         },
     );
@@ -72,18 +75,14 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     } else {
         state.port.to_string()
     };
-    let port_color = if ui.port_editing {
-        rgb(0xee_eeee)
-    } else {
-        rgb(0xcf_cfcf)
-    };
+    let port_color = col(p.text);
 
     let mut origins = div().flex().flex_col().gap_2();
     if state.paired_origins.is_empty() {
         origins = origins.child(
             div()
                 .text_sm()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(col(p.muted))
                 .child("No browser extensions are paired."),
         );
     }
@@ -101,8 +100,8 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0x1d_1d1d))
-                .child(div().text_sm().text_color(rgb(0xf0_d080)).child(origin))
+                .bg(col(p.inset1))
+                .child(div().text_sm().text_color(col(p.star_text)).child(origin))
                 .child(action_button(
                     "Remove",
                     format!("remove-origin-{target}"),
@@ -121,11 +120,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .gap_2()
             .p_3()
             .rounded_md()
-            .bg(rgb(0x3a_1a1a))
+            .bg(col(p.inset1))
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0xf0_c0c0))
+                    .text_color(col(p.danger))
                     .child(rotate_confirmation(serving)),
             )
             .child(
@@ -164,8 +163,12 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .id("settings-scroll")
         .flex()
         .flex_col()
-        .gap_4()
-        .p_4()
+        .gap(px(20.0))
+        .px(px(40.0))
+        .py(px(12.0))
+        .w_full()
+        .max_w(px(1040.0))
+        .mx_auto()
         .flex_1()
         .overflow_y_scroll()
         .child(
@@ -174,11 +177,11 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(div().text_lg().child("Settings"))
+                .child(div().ty(theme::ty::HEADING).child("Settings"))
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x8a_8a8a))
+                        .text_color(col(p.muted))
                         .child("Connection and capture · Esc returns to the bench"),
                 ),
         );
@@ -189,23 +192,23 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0x3a_321a))
+                .bg(col(p.focus_tint))
                 .text_sm()
-                .text_color(rgb(0xf0_d080))
+                .text_color(col(p.star_text))
                 .child(warning),
         );
     }
 
     column = column
         .child(
-            card("Connection")
+            card(p, "Connection")
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("API"))
+                        .child(div().text_sm().text_color(col(p.muted)).child("API"))
                         .child(
                             div()
                                 .text_sm()
@@ -219,7 +222,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Port"))
+                        .child(div().text_sm().text_color(col(p.muted)).child("Port"))
                         .child(
                             div()
                                 .id("settings-port")
@@ -227,7 +230,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x24_2424))
+                                .bg(col(p.inset1))
                                 .text_sm()
                                 .text_color(port_color)
                                 .child(port_display)
@@ -253,24 +256,24 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x8a_8a8a))
+                        .text_color(col(p.muted))
                         .child("Loopback only (127.0.0.1)."),
                 )
-                .child(div().text_sm().text_color(rgb(0xf0_d080)).child(note)),
+                .child(div().text_sm().text_color(col(p.star_text)).child(note)),
         )
         .child(
-            card("Browser token")
+            card(p, "Browser token")
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Token"))
+                        .child(div().text_sm().text_color(col(p.muted)).child("Token"))
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0xcf_cfcf))
+                                .text_color(col(p.text))
                                 .child(format!("•••• {}", state.token_tail)),
                         )
                         .child(action_button("Copy", "copy-token", cx, |this, cx| {
@@ -280,7 +283,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x8a_8a8a))
+                        .text_color(col(p.muted))
                         .child(
                             "Copy only for a trusted paired extension or CLI client. \
                              The full token never appears here.",
@@ -289,17 +292,17 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(rotation),
         )
         .child(
-            card("Paired browsers")
+            card(p, "Paired browsers")
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x8a_8a8a))
+                        .text_color(col(p.muted))
                         .child(remove_origin_help(serving)),
                 )
                 .child(origins),
         )
         .child(
-            card("Capture")
+            card(p, "Capture")
                 .child(
                     div()
                         .flex()
@@ -309,16 +312,16 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0x9a_9a9a))
+                                .text_color(col(p.muted))
                                 .child("Auto-file captures"),
                         )
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(if state.auto_file {
-                                    rgb(0x9f_c97a)
+                                    col(p.success)
                                 } else {
-                                    rgb(0x9a_9a9a)
+                                    col(p.muted)
                                 })
                                 .child(auto_label),
                         )
@@ -340,15 +343,15 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0x9a_9a9a))
+                                .text_color(col(p.muted))
                                 .child("Default section"),
                         )
-                        .child(div().text_sm().text_color(rgb(0xcf_cfcf)).child(default_section)),
+                        .child(div().text_sm().text_color(col(p.text)).child(default_section)),
                 )
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x8a_8a8a))
+                        .text_color(col(p.muted))
                         .child("Auto-file sends captures to the last used lane; with it off they land in the inbox."),
                 ),
         )
@@ -358,7 +361,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .child(backup_card(shell, cx));
 
     let commands = &ui.section_commands;
-    let mut commands_card = card("Section commands")
+    let mut commands_card = card(p, "Section commands")
         .track_focus(&shell.settings_command_focus)
         .child(
             div()
@@ -366,7 +369,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .flex_col()
                 .gap_1()
                 .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .text_color(col(p.muted))
                 .child(
                     "Commands run directly as argv, with no shell. Each field splits on whitespace \
                      only: quotes are literal and there is no quoting or escaping.",
@@ -390,7 +393,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         commands_card = commands_card.child(
             div()
                 .text_sm()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(col(p.muted))
                 .child("No sections yet."),
         );
     }
@@ -401,7 +404,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .gap_2()
             .p_3()
             .rounded_md()
-            .bg(rgb(0x1d_1d1d))
+            .bg(col(p.inset1))
             .child(
                 div()
                     .flex()
@@ -411,13 +414,13 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0xee_eeee))
+                            .text_color(col(p.text))
                             .child(row.name.clone()),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0x7a_7a7a))
+                            .text_color(col(p.muted))
                             .child(row.section.to_string()),
                     ),
             )
@@ -427,7 +430,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             row_box = row_box.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0xf0_a0a0))
+                    .text_color(col(p.danger))
                     .child(error.clone()),
             );
         }
@@ -435,7 +438,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             row_box = row_box.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x9f_c97a))
+                    .text_color(col(p.success))
                     .child(notice.clone()),
             );
         }
@@ -449,9 +452,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0x3a_1a1a))
+                .bg(col(p.inset1))
                 .text_sm()
-                .text_color(rgb(0xf0_a0a0))
+                .text_color(col(p.danger))
                 .child(error.clone()),
         );
     }
@@ -461,9 +464,9 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0x3a_321a))
+                .bg(col(p.focus_tint))
                 .text_sm()
-                .text_color(rgb(0xf0_d080))
+                .text_color(col(p.star_text))
                 .child(notice.clone()),
         );
     }
@@ -478,6 +481,7 @@ fn command_editor_row(
     row: &SectionCommandRow,
     kind: RunKind,
 ) -> AnyElement {
+    let p = ui::palette(cx);
     let field = CommandField {
         section: row.section,
         kind,
@@ -492,11 +496,11 @@ fn command_editor_row(
         input.to_owned()
     };
     let color = if active {
-        rgb(0xee_eeee)
+        col(p.text)
     } else if input.is_empty() {
-        rgb(0x8a_8a8a)
+        col(p.muted)
     } else {
-        rgb(0xcf_cfcf)
+        col(p.text)
     };
     let kind_slug = match kind {
         RunKind::Refresh => "refresh",
@@ -522,11 +526,16 @@ fn command_editor_row(
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0x9a_9a9a))
+                                .text_color(col(p.muted))
                                 .child(command_kind_label(kind)),
                         )
                         .when(row.is_dirty(kind), |label| {
-                            label.child(div().text_sm().text_color(rgb(0xf0_d080)).child("unsaved"))
+                            label.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(col(p.star_text))
+                                    .child("unsaved"),
+                            )
                         }),
                 )
                 .child(
@@ -561,7 +570,7 @@ fn command_editor_row(
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(rgb(0x24_2424))
+                .bg(col(p.inset1))
                 .text_sm()
                 .text_color(color)
                 .child(display)
@@ -570,7 +579,7 @@ fn command_editor_row(
                 })),
         )
         .when(row.is_lossy(kind), |editor| {
-            editor.child(div().text_sm().text_color(rgb(0xf0_d080)).child(
+            editor.child(div().text_sm().text_color(col(p.star_text)).child(
                 "Stored argv contains whitespace or an empty value. \
                          Save without editing keeps it unchanged; editing replaces it.",
             ))
@@ -579,111 +588,72 @@ fn command_editor_row(
 }
 
 fn reader_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
-    let mut sizes = div().flex().flex_row().items_center().gap_2();
+    let p = ui::palette(cx);
+    let mut sizes = ui::seg_track(p, true, true);
     for size in ReaderFontSize::ALL {
         let selected = shell.controller.reader_font_size() == size;
         sizes = sizes.child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .child(action_button(
-                    size.label(),
-                    format!("reader-font-{}", size.label()),
-                    cx,
-                    move |this, cx| {
-                        this.settings_set_reader_font(size, cx);
-                    },
-                ))
-                // Always reserve the marker row so selected and unselected cells align.
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(if selected {
-                            rgb(0x9f_c97a)
-                        } else {
-                            rgb(0x20_2020)
-                        })
-                        .child("●"),
-                ),
+            ui::segment(
+                p,
+                gpui::SharedString::from(format!("reader-font-{}", size.label())),
+                size.label(),
+                selected,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_set_reader_font(size, cx);
+                cx.notify();
+            })),
         );
     }
-    let mut widths = div().flex().flex_row().items_center().gap_2();
+    let mut widths = ui::seg_track(p, true, true);
     for width in ReaderLineWidth::ALL {
         let selected = shell.controller.reader_line_width() == width;
         widths = widths.child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .child(action_button(
-                    width.label(),
-                    format!("reader-width-{}", width.label()),
-                    cx,
-                    move |this, cx| {
-                        this.settings_set_reader_width(width, cx);
-                    },
-                ))
-                // Always reserve the marker row so selected and unselected cells align.
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(if selected {
-                            rgb(0x9f_c97a)
-                        } else {
-                            rgb(0x20_2020)
-                        })
-                        .child("●"),
-                ),
+            ui::segment(
+                p,
+                gpui::SharedString::from(format!("reader-width-{}", width.label())),
+                width.label(),
+                selected,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_set_reader_width(width, cx);
+                cx.notify();
+            })),
         );
     }
-    card("Reader")
+    let setting = |label: &'static str, control: gpui::Div| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_6()
+            .min_h(px(44.0))
+            .child(div().ty(theme::ty::LABEL).child(label))
+            .child(control)
+    };
+    card(p, "Reader")
         .child(
             div()
-                .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .ty(theme::ty::META)
+                .text_color(col(p.muted))
                 .child("Typography applies immediately and is kept across items and restarts."),
         )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
-                        .child("Text size"),
-                )
-                .child(sizes),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
-                        .child("Line width"),
-                )
-                .child(widths),
-        )
+        .child(setting("Text size", sizes))
+        .child(setting("Line width", widths))
         .into_any_element()
 }
 
 fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let mut rows = div().flex().flex_col().gap_2();
     if shell.controller.sections().is_empty() {
         rows = rows.child(
             div()
                 .text_sm()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(col(p.muted))
                 .child("No sections yet."),
         );
     }
@@ -700,7 +670,7 @@ fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0x1d_1d1d))
+                .bg(col(p.inset1))
                 .child(
                     div()
                         .flex()
@@ -710,11 +680,11 @@ fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(0xee_eeee))
+                                .text_color(col(p.text))
                                 .child(section.name.clone()),
                         )
                         .when(focused, |label| {
-                            label.child(div().text_sm().text_color(rgb(0x9f_c97a)).child("★ focus"))
+                            label.child(div().text_sm().text_color(col(p.success)).child("★ focus"))
                         }),
                 )
                 .child(action_button(
@@ -727,11 +697,11 @@ fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 )),
         );
     }
-    card("Section focus")
+    card(p, "Section focus")
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .text_color(col(p.muted))
                 .child("Exactly one lane can be the focus; clicking the active star clears it."),
         )
         .child(rows)
@@ -739,9 +709,10 @@ fn section_focus_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
 }
 
 fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let backup = &shell.backup_ui;
     let running = backup.running;
-    let mut card = card("Backup")
+    let mut card = card(p, "Backup")
         .child(
             div()
                 .flex()
@@ -751,13 +722,13 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
+                        .text_color(col(p.muted))
                         .child("Last backup"),
                 )
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0xcf_cfcf))
+                        .text_color(col(p.text))
                         .child(backup.last_backup_label()),
                 ),
         )
@@ -767,30 +738,25 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap_2()
+                .child(div().text_sm().text_color(col(p.muted)).child("Retention"))
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
-                        .child("Retention"),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0xcf_cfcf))
+                        .text_color(col(p.text))
                         .child(format!("Newest {} backups", backup.retention)),
                 ),
         )
-        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+        .child(div().text_sm().text_color(col(p.muted)).child(
             "A verified copy is written to the data folder's backups directory. \
                      The app checks on start and once a day while running; opening \
                      Settings only reloads this list. Failures appear here and never \
                      block the rest of the app.",
         ));
     if let Some(warning) = backup.warning.clone() {
-        card = card.child(div().text_sm().text_color(rgb(0xf0_c674)).child(warning));
+        card = card.child(div().text_sm().text_color(col(p.star_text)).child(warning));
     }
     if let Some(error) = backup.error.clone() {
-        card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(error));
+        card = card.child(div().text_sm().text_color(col(p.danger)).child(error));
     }
     card.child(action_button(
         if running {
@@ -808,10 +774,11 @@ fn backup_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
 }
 
 fn calendar_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let enabled = shell.controller.calendar_enabled();
     let status = shell.controller.calendar_status();
     let target = !enabled;
-    card("Calendar")
+    card(p, "Calendar")
         .child(
             div()
                 .flex()
@@ -821,16 +788,16 @@ fn calendar_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
+                        .text_color(col(p.muted))
                         .child("Use calendar free/busy to suggest the moment"),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(if enabled {
-                            rgb(0x9f_c97a)
+                            col(p.success)
                         } else {
-                            rgb(0x9a_9a9a)
+                            col(p.muted)
                         })
                         .child(status),
                 )
@@ -844,27 +811,27 @@ fn calendar_card(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 )),
         )
         .child(
-            div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+            div().text_sm().text_color(col(p.muted)).child(
                 "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.",
             ),
         )
         .into_any_element()
 }
 
-fn card(title: &str) -> gpui::Div {
-    div()
+fn card(p: &Palette, title: &str) -> gpui::Div {
+    ui::panel(p)
         .flex()
         .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(0x2a_2a2a))
-        .bg(rgb(0x1a_1a1a))
+        .gap(px(14.0))
+        .px(px(24.0))
+        .py(px(22.0))
         .child(
             div()
-                .text_base()
-                .font_weight(gpui::FontWeight::BOLD)
+                .ty(theme::TypeStyle {
+                    size: 22.0,
+                    line: 28.0,
+                    ..theme::ty::SECTION
+                })
                 .child(title.to_owned()),
         )
 }

@@ -67,10 +67,15 @@ pub fn render(shell: &Shell, window: &Window, cx: &Context<Shell>) -> AnyElement
         .mx_auto()
         .flex_1()
         .overflow_y_scroll()
-        .child(action_button("← Bench", "detail-back", cx, |this, cx| {
-            this.controller.close_detail();
-            cx.notify();
-        }))
+        .child(div().flex().flex_row().child(action_button(
+            "← Bench",
+            "detail-back",
+            cx,
+            |this, cx| {
+                this.controller.close_detail();
+                cx.notify();
+            },
+        )))
         .child(layout);
 
     if let Some(error) = &detail.error {

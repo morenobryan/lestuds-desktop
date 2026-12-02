@@ -1,117 +1,43 @@
-# M8 Task 2 — native shell slice, incomplete
+# M8 Task 2 report: Harbor theme and the Reading Room interface
 
-## Reader and Detail source checkpoint
+## Result
 
-- Reader now uses the Harbor appearance, a raised reader sheet, live title,
-  metadata and progress bar, and Newsreader body typography. Detail now uses
-  Harbor panels, medium-colored metadata, progress bar, notices and focused
-  field styling. The existing controls, field handlers, scroll tracking and
-  keyboard/controller paths remain in place; no Bench primitives were changed.
-- This is a **partial R3 restyle**, not board fidelity: Reader lacks the board's
-  sidebars and segmented controls; Detail lacks the cover/sidebar and two-column
-  arrangement. The existing supported medium-specific fields remain rather than
-  introducing illustrative board data or unsupported notes/actions. No new
-  test-first cycle or GPUI interaction test was performed.
-- `cargo test -p lestuds-desktop` and
-  `cargo clippy -p lestuds-desktop --all-targets -- -D warnings` passed.
-  Existing `block` and `proc-macro-error2` future-incompatibility warnings remain.
-- Native screenshots, narrow layout, appearance switching, pointer interactions,
-  and scroll/focus restoration were not verified in a live window; computer-use
-  tooling is unavailable. These remain gaps, as do the other Task 2 screens,
-  full board comparison and `just gate`.
+Complete. Every screen renders from theme tokens in light and dark and follows the system appearance (read at window open, re-rendered on change). Gate green.
 
-## Bench checkpoint after 271ba23
+- `theme.rs` (pure, no I/O): both palettes, shadow layers e1/e2/e3/ep, focus ring, state fills, radii, spacing, type scale, appearance lookup, WCAG contrast. Tests: every listed text pair >= 4.5:1, the star glyph rule (light glyph 4.31:1, text colour 5.4:1), focus ring >= 3:1, shadow and state tables, bundled fonts are TrueType.
+- `bench_layout.rs` (pure, unit tested): moment sentence, hero fit ("12 of your 15 min", "3 min to spare"), row coverage bars, "Other lanes" divider index, lane counts.
+- `ui.rs`: the Harbor kit (panels, hero, overlay, pills, segments, nav tabs, key chips, banners, bars, fields, focus ring as shadow). No borders anywhere except the two permitted hairlines (palette input line; "Other lanes" caption row uses a caps label, no line).
+- Screens restyled: top bar, capture strip, Bench (hero, Then list, lane tabs, moment sentence, segments), Inbox (+ lane picker popover), Review, Reader, Detail, Settings (+ pairing modal), palette with scrim. Behaviour, keys and handlers unchanged.
 
-- The first ranked row is now a Harbor hero, followed by a Then panel in
-  unchanged rank order. Moment text, fit bars, the focus-run divider and
-  selectable lane controls use the existing controller snapshot and layout
-  helpers. Existing item actions and the cycle/focus controls remain present.
-- This is **not an R3 fidelity acceptance**: lane counts and focus tint, the
-  board's compact columns and primary hero button styling, calendar attribution,
-  and the exact footer/spacing remain unfinished. The new lane pointer path
-  uses the existing section filter and refresh, but has no native interaction
-  test. No new test-first cycle was performed; existing layout and controller
-  tests exercise the underlying derivations and filtering.
-- Native screenshots and narrow/regular, light/dark interaction checks were not
-  possible: computer-use tooling is unavailable in this session. In particular,
-  scrolling, wrapping and nested pointer event behavior require live testing.
-- `cargo test --workspace` passed before the final presentation-only selection
-  marker; `cargo test -p lestuds-desktop` and
-  `cargo clippy -p lestuds-desktop --all-targets -- -D warnings` passed after it.
-  The existing `block` and `proc-macro-error2` future-incompatibility warnings
-  remain. No icon files, install, push, or merge were touched.
+## Fonts
 
-## Native slice after checkpoint
+Newsreader and Instrument Sans from github.com/google/fonts (`ofl/newsreader`, `ofl/instrumentsans`), licence texts copied alongside (SIL OFL 1.1, no Reserved Font Name). Upstream ships only variable fonts, so static instances were cut with fontTools `instancer` (Newsreader 400/500/600 + italic 400/500 at opsz 16; Instrument Sans 400/500/600/700 at wdth 100) because GPUI 0.2.2 does not select variable-font weights. Verified in the running app that 400/500/600/700 and italic render distinct. `cargo deny` passed (it covers crates only). README has a "Bundled fonts" note.
 
-- The binary now compiles the Harbor GPUI kit and registers all nine bundled font
-  files with GPUI before opening the window. Registration errors abort startup.
-- The window's initial appearance selects the Harbor palette; a window appearance
-  observer updates it and invalidates the shell on subsequent system changes.
-- The root, 52 px title bar, navigation, URL field and status banners use Harbor
-  tokens. Capture, extraction, refresh and existing navigation controls remain.
-- Bench uses Harbor list panels, selected-row tint, typography, action pills and
-  segmented time/place controls. Existing row actions, focus and filtering remain.
-  This is a partial restyle, not the board's hero/then/lane composition.
-- The kit's currently unused controls are retained for subsequent screen slices
-  with a temporary module-level dead-code allowance. GPUI 0.2.2 cannot apply the
-  board's letter spacing. Its dark card highlight is approximated by a clipped
-  one-pixel strip.
+## Deviations from the boards
 
-Verification for this slice:
+- No letter spacing (GPUI 0.2.2 has none): caps tags and display tracking omitted.
+- Dark inner highlight is a clipped 1 px top strip, as the tokens doc allows.
+- Backdrop blur not available: scrim only.
+- Icons: no SVG assets; search/settings use text glyphs (gear glyph) and a key chip.
+- Bench: capture strip (URL field, Add, Extract, Refresh) sits under the bar instead of in it so existing actions stay; extra "All" and "Next lane" controls keep the `/` cycle reachable by pointer. Calendar line shows the moment label always (amber only when the calendar chose it) with a `1-4` key chip, because the board's `t` key is not bound on Bench. Footer lists the real keys.
+- Inbox: single list with per-row "Triage -> Lane" buttons and the batch picker popover, not the board's two-column triage card (controller has no Keep/Delete/Estimate/Where actions).
+- Settings: single scrolling stack of cards, no left section nav (no scroll-anchor behaviour exists). Reader typography shows S/M/L and Narrow/Medium/Wide segments; no XL, line-height or typeface rows (not configurable), no preview inset.
+- Reader: the app bar keeps its nav tabs above the reader's own control row, so two rows instead of the board's single bar; inline code renders with backticks (the inline model is flattened to text), no code chips; no Offline chip, no section rail contents beyond what the snapshot exposes.
+- Detail: board's notes textarea/cover author lines only where the item has data; page fields show placeholders when empty.
+- Review has no board; Harbor tokens applied to its existing layout.
+- Pairing modal could not be triggered natively (needs a live extension pairing request), so it is not in the smoke set.
 
-- `cargo test --workspace`: passed; includes the newly compiled GPUI kit tests.
-- `cargo clippy -p lestuds-desktop --all-targets -- -D warnings`: passed.
-- `cargo fmt --all`: passed.
-- The 52 px titlebar test was observed failing before the layout change and
-  passing in the workspace suite. Kit tests were inherited, not written in this
-  slice. The observer and font registration have not been tested in a live window.
-- Dependency future-incompatibility warnings remain for `block` and
-  `proc-macro-error2`.
+## Drag region
 
-No native screenshots or live appearance switching checks were performed. The
-other screens retain their old styling; their interaction with the new shell
-colors must be checked, especially in light appearance. Header controls are
-retained rather than matching the board's simplified header, and the Bench
-layout still requires the hero, lane and list composition. Font provenance and
-license audit, screenshots and `just gate` remain outstanding. Task 2 is not
-complete.
+The 52 px bar is `WindowControlArea::Drag`; the nav, search pill and gear stay clickable and the flexible gap between them is empty, draggable space that also zooms on double-click (`titlebar_double_click`). Native check: real mouse clicks at y=26 pt (inside the ~28 px native strip) hit the Review tab, so controls in the strip work. Controls cannot be moved fully out of the strip without making the bar taller than the board's, so they were left vertically centred.
 
-## Earlier checkpoint
+## Smoke (native, temp LESTUDS_HOME in the session scratchpad, never Bryan's)
 
-The inherited uncommitted work included a Harbor token module with contrast and
-token tests, Bench layout helpers, an unconnected GPUI kit, and Newsreader and
-Instrument Sans font files with OFL texts. This checkpoint preserves that work.
-Clippy issues in the token and layout modules were corrected without changing
-the requested application behavior.
+Seeded three lanes (Study, Read, Build) with one item of each medium (article extracted from a local page, paper, video, book, project) plus two inbox items. System appearance toggled light/dark through System Events with a frontmost check before every key/click, and restored to its original (light) afterwards. Screens, each in light and dark, in `smoke/`: bench, inbox, inbox-picker, review, settings, palette, detail, reader. Compared against the R3 boards and fixed: lost card content in Settings (flex shrink), uppercase medium tags, hero layout, lane tabs, stretched Detail back button, inbox row alignment.
+
+Not captured: pairing modal (see above), focus-lane tint with a focused lane, the Detail page-field focus ring (book had no pages entered), narrow-window layouts.
 
 ## Verification
 
-- `cargo check -p lestuds-desktop`: passed.
-- `cargo test --workspace`: passed, including desktop controller, desktop loop,
-  settings and token tests.
-- `cargo clippy -p lestuds-desktop --all-targets -- -D warnings`: passed after
-  correcting the inherited lint failures.
-- `cargo deny check licenses`: passed for Cargo dependencies; this does not
-  independently audit the bundled font files or their provenance.
-- Dependency future-incompatibility warnings were emitted for `block` and
-  `proc-macro-error2`.
-
-## Remaining work at the earlier checkpoint
-
-- The GPUI kit in `src/ui.rs` is not declared by the binary and therefore is
-  neither compiled nor used. Its own tests have not run. No existing screens
-  have been restyled, and system appearance changes are not wired up.
-- Register and load the bundled fonts, verify their upstream provenance and
-  licensing, and integrate the exact board designs across Bench, Reader,
-  Detail, Settings, Inbox, palette and Review without changing bindings or
-  behavior. Review has no reference board; use Harbor tokens on its existing
-  layout.
-- Verify visible contrast and the dark inner-highlight approximation in the
-  actual UI. Confirm the UI kit builds under strict checks once integrated.
-- No native screenshots or board comparisons were performed. Capture each
-  screen in both appearances and compare to the local R3 references.
-- `just gate` was not run. Task 2 is not complete and this checkpoint is not
-  acceptance or a final review. No icon selection, install, push, or merge was
-  performed.
-- Tests in the inherited foundation were already present when this session
-  began; their original red phase was not observed here.
+- `just gate`: green (fmt, clippy `-D warnings`, `cargo test --workspace --all-features`: 943 passed, 0 failed; desktop lib 31 incl. 16 theme + 7 layout, bin 8, desktop_loop 149 unmodified; deny: advisories/bans/licenses/sources ok; machete clean).
+- `RUSTFLAGS='-D warnings' cargo check --workspace --all-targets --all-features`: clean.

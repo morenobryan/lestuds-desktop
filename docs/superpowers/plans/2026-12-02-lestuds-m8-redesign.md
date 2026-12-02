@@ -60,10 +60,10 @@ Bryan's choices (2026-12-02) are recorded on the design canvas https://claude.ai
 
 ### Task 2: Harbor theme and the Interface D redesign
 
-- [ ] Add a `theme.rs` token module, light and dark, holding the exact values from the "Depth & tokens" board: surfaces, shadows, radii, spacing, type and states. Follow the system appearance by default. Unit-test the token lookups and the contrast ratios.
-- [ ] Bundle the Newsreader and Instrument Sans fonts (OFL), and check that their licences pass `cargo deny`.
-- [ ] Restyle every screen to match the R3 boards: Bench, Reader, Detail, Settings, Inbox, palette and Review. Rendering changes only; no behaviour changes.
-- [ ] Take screenshots of every board in light and dark, and compare them against the canvas. Commit: `feat(desktop): Harbor theme and the Reading Room interface`.
+- [x] Add a `theme.rs` token module, light and dark, holding the exact values from the "Depth & tokens" board: surfaces, shadows, radii, spacing, type and states. Follow the system appearance by default. Unit-test the token lookups and the contrast ratios.
+- [x] Bundle the Newsreader and Instrument Sans fonts (OFL), and check that their licences pass `cargo deny`.
+- [x] Restyle every screen to match the R3 boards: Bench, Reader, Detail, Settings, Inbox, palette and Review. Rendering changes only; no behaviour changes.
+- [x] Take screenshots of every board in light and dark, and compare them against the canvas. Commit: `feat(desktop): Harbor theme and the Reading Room interface`.
 
 ### Task 3: Final icon (after Bryan picks)
 

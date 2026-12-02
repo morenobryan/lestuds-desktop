@@ -183,6 +183,10 @@ fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
   (below) own the permission themselves: macOS asks on behalf of **Lestuds** (or
   **Lestuds Dev**), and the access shows under that name in Privacy & Security.
 
+### Bundled fonts
+
+The desktop app bundles Newsreader (titles and the reader) and Instrument Sans (interface), both under the SIL Open Font License 1.1. The files live in `crates/lestuds-desktop/assets/fonts/` with each family's licence text (`OFL-Newsreader.txt`, `OFL-InstrumentSans.txt`) and are compiled in with `include_bytes!`. They were taken from the variable fonts in the official Google Fonts repository (`github.com/google/fonts`, `ofl/newsreader` and `ofl/instrumentsans`) and cut into static instances (Newsreader 400/500/600 plus italic 400/500 at optical size 16; Instrument Sans 400/500/600/700 at width 100) with fontTools `instancer`, because GPUI 0.2.2 does not select weights from variable fonts. Neither licence declares a Reserved Font Name. `cargo deny` covers Cargo crates only; these files are not Cargo dependencies.
+
 ### Packaged apps and channels (M8)
 
 Two separate apps, each with its own bundle ID, data and API port, so they run side

@@ -130,6 +130,7 @@ fn highlight(p: &Palette, level: Level) -> Option<Div> {
 fn surface(p: &Palette, level: Level, elevation: Elevation, corner: f32) -> Div {
     let mut element = div()
         .relative()
+        .flex_none()
         .overflow_hidden()
         .bg(col(p.surface(level)))
         .rounded(px(corner))
@@ -209,8 +210,6 @@ pub enum ButtonKind {
     Primary,
     /// The inset-filled secondary button.
     Secondary,
-    /// Text only, in the danger colour.
-    Danger,
 }
 
 /// A pill button with an optional key hint. The caller attaches `on_click`.
@@ -262,13 +261,6 @@ pub fn pill_button(
                 .hover(|style| style.bg(col(p.hover_fill(Level::L1))))
                 .active(|style| style.bg(col(p.pressed_fill(Level::L1))));
             ChipKind::Filled
-        }
-        ButtonKind::Danger => {
-            button = button
-                .text_color(col(p.danger))
-                .hover(|style| style.bg(col(p.hover_fill(Level::L1))))
-                .active(|style| style.bg(col(p.pressed_fill(Level::L1))));
-            ChipKind::Card
         }
     };
     button = button.child(label.into());
@@ -493,8 +485,6 @@ pub enum Tone {
     Info,
     /// Something went wrong.
     Error,
-    /// Something succeeded.
-    Success,
 }
 
 /// A rounded banner: a tint fill with text in the role colour, no border.
@@ -503,7 +493,6 @@ pub fn banner(p: &Palette, tone: Tone, message: impl Into<SharedString>) -> Div 
     let (fill, text) = match tone {
         Tone::Info => (p.focus_tint, p.star_text),
         Tone::Error => (p.inset1, p.danger),
-        Tone::Success => (p.success_tint, p.success),
     };
     div()
         .px(px(14.0))
