@@ -1,16 +1,19 @@
 //! Native freshness review: pending suggestions and audit verdicts.
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement, SharedString};
+use gpui::{div, px, AnyElement, Context, IntoElement, SharedString};
 use lestuds_desktop::{ReviewTab, RunNotice, SuggestionRow, VerdictRow};
 use lestuds_store::{RunKind, VerdictAction};
 
+use crate::ui::{self, col, TypeExt as _};
 use crate::{action_button, Shell};
+use lestuds_desktop::theme;
 
 // The review screen is one declarative two-tab layout; splitting the rows and
 // the run banner would scatter the action wiring without a reusable abstraction.
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let state = shell.controller.review().clone();
     let suggestions = shell.controller.review_suggestions();
     let verdicts = shell.controller.review_verdicts();
@@ -25,42 +28,39 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
-        .child(tab_button(
-            format!("Suggestions ({suggestions_count})"),
-            state.tab == ReviewTab::Suggestions,
-            "review-tab-suggestions",
-            cx,
-            |this| this.controller.set_review_tab(ReviewTab::Suggestions),
-        ))
-        .child(tab_button(
-            format!("Verdicts ({verdicts_count})"),
-            state.tab == ReviewTab::Verdicts,
-            "review-tab-verdicts",
-            cx,
-            |this| this.controller.set_review_tab(ReviewTab::Verdicts),
-        ))
+        .gap(px(16.0))
+        .child(
+            ui::seg_track(p, false, false)
+                .child(tab_button(
+                    format!("Suggestions ({suggestions_count})"),
+                    state.tab == ReviewTab::Suggestions,
+                    "review-tab-suggestions",
+                    cx,
+                    |this| this.controller.set_review_tab(ReviewTab::Suggestions),
+                ))
+                .child(tab_button(
+                    format!("Verdicts ({verdicts_count})"),
+                    state.tab == ReviewTab::Verdicts,
+                    "review-tab-verdicts",
+                    cx,
+                    |this| this.controller.set_review_tab(ReviewTab::Verdicts),
+                )),
+        )
         .child(
             div()
                 .flex_1()
-                .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .ty(theme::ty::META)
+                .text_color(col(p.muted))
                 .child(format!("{pending} pending in this lane view")),
         );
 
-    let mut filters = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child("Lane"))
-        .child(filter_button(
-            "All",
-            state.section_filter.is_none(),
-            "review-filter-all",
-            cx,
-            |this| this.controller.set_review_section(None),
-        ));
+    let mut filters = ui::seg_track(p, true, false).child(filter_button(
+        "All",
+        state.section_filter.is_none(),
+        "review-filter-all",
+        cx,
+        |this| this.controller.set_review_section(None),
+    ));
     for section in &sections {
         let id = section.id;
         filters = filters.child(filter_button(
@@ -77,7 +77,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             div().flex().flex_row().items_center().gap_2().child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
+                    .text_color(col(p.muted))
                     .child("Choose a lane to refresh or audit its command."),
             )
         },
@@ -90,7 +90,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(0x9a_9a9a))
+                        .text_color(col(p.muted))
                         .child(format!("Commands for {}", section.name)),
                 )
                 .child(action_button(
@@ -111,64 +111,58 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .id("review-scroll")
         .flex()
         .flex_col()
-        .gap_3()
-        .p_4()
+        .gap(px(16.0))
+        .px(px(40.0))
+        .py(px(12.0))
+        .w_full()
+        .max_w(px(1040.0))
+        .mx_auto()
         .flex_1()
         .overflow_y_scroll()
+        .child(div().ty(theme::ty::HEADING).child("Review"))
         .child(tabs)
-        .child(filters)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .child(ui::caps("LANE", col(p.muted)))
+                .child(filters),
+        )
         .child(trigger_row);
 
     if let Some(error) = error {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Error, error));
     }
 
     if let Some(notice) = &state.notice {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x2a_2a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_d080))
-                .child(notice.clone()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Info, notice.clone()));
     }
 
     if let Some(run) = &state.run {
         let color = match run {
-            RunNotice::Running { .. } => rgb(0xf0_d080),
-            RunNotice::Finished { .. } => rgb(0x9f_c97a),
-            RunNotice::Failed { .. } | RunNotice::Error { .. } => rgb(0xf0_a0a0),
+            RunNotice::Running { .. } => col(p.star_text),
+            RunNotice::Finished { .. } => col(p.success),
+            RunNotice::Failed { .. } | RunNotice::Error { .. } => col(p.danger),
         };
-        let mut banner = div()
+        let mut banner = ui::panel(p)
             .flex()
             .flex_col()
             .gap_2()
             .px_3()
             .py_2()
-            .rounded_md()
-            .bg(rgb(0x1d_1d1d))
             .child(div().text_sm().text_color(color).child(run.message()));
         if let Some(log) = run.log() {
             banner = banner.child(
                 div()
                     .max_h_32()
-                    .rounded_md()
-                    .bg(rgb(0x15_1515))
+                    .rounded(px(theme::radius::SM))
+                    .bg(col(p.inset1))
                     .p_2()
                     .text_sm()
-                    .text_color(rgb(0xb0_b0b0))
+                    .text_color(col(p.muted))
                     .child(log_tail(log)),
             );
         }
@@ -182,7 +176,7 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     column = column.child(list);
 
     column
-        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+        .child(div().text_sm().text_color(col(p.muted)).child(
             "j/k move · a accept · r reject/dismiss · d delete confirmation · \
                      Tab or 1/2 switch · Esc back",
         ))
@@ -231,6 +225,7 @@ fn verdict_links(row: &VerdictRow) -> Vec<LinkTarget> {
 /// A URL caption with an **Open** button that hands the URL to the system
 /// browser. Opening a URL does no database or network work on the UI thread.
 fn link_row(id: String, link: LinkTarget, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let url = link.url;
     let opened = url.clone();
     div()
@@ -241,7 +236,7 @@ fn link_row(id: String, link: LinkTarget, cx: &Context<Shell>) -> AnyElement {
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x6e_a8fe))
+                .text_color(col(p.accent))
                 .child(format!("{}: {url}", link.label)),
         )
         .child(action_button("Open", id, cx, move |_, cx| {
@@ -255,8 +250,10 @@ fn suggestion_list(
     rows: &[SuggestionRow],
     cx: &Context<Shell>,
 ) -> AnyElement {
+    let p = ui::palette(cx);
     if rows.is_empty() {
         return empty_state(
+            p,
             "No pending suggestions for this lane. Configure a refresh command for the \
              section in Settings, then press Refresh.",
         );
@@ -285,8 +282,8 @@ fn suggestion_list(
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_lg().child(title))
-            .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
+            .child(div().ty(theme::ty::TITLE).child(title))
+            .child(div().text_sm().text_color(col(p.muted)).child(meta))
             .child(div().text_sm().child(rationale));
         for (index, link) in suggestion_links(row).into_iter().enumerate() {
             details = details.child(link_row(
@@ -297,21 +294,17 @@ fn suggestion_list(
         }
 
         list = list.child(
-            div()
+            ui::panel(p)
                 .id(SharedString::from(format!("review-suggestion-{id}")))
                 .flex()
                 .flex_col()
                 .gap_2()
-                .px_3()
-                .py_2()
-                .rounded_md()
+                .px(px(18.0))
+                .py(px(14.0))
                 .bg(if selected {
-                    rgb(0x22_304a)
+                    col(p.selected)
                 } else {
-                    rgb(0x1d_1d1d)
-                })
-                .when(selected, |element| {
-                    element.border_l_2().border_color(rgb(0x6e_a8fe))
+                    col(p.card)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.controller.select_suggestion(id);
@@ -353,8 +346,10 @@ fn verdict_list(
     rows: &[VerdictRow],
     cx: &Context<Shell>,
 ) -> AnyElement {
+    let p = ui::palette(cx);
     if rows.is_empty() {
         return empty_state(
+            p,
             "No pending verdicts for this lane. Configure an audit command for the \
              section in Settings, then press Audit.",
         );
@@ -380,8 +375,8 @@ fn verdict_list(
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_lg().child(row.item_title.clone()))
-            .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
+            .child(div().ty(theme::ty::TITLE).child(row.item_title.clone()))
+            .child(div().text_sm().text_color(col(p.muted)).child(meta))
             .child(div().text_sm().child(row.verdict.reason.clone()));
         for (index, link) in verdict_links(row).into_iter().enumerate() {
             details = details.child(link_row(
@@ -394,27 +389,23 @@ fn verdict_list(
             details = details.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0xf0_a0a0))
+                    .text_color(col(p.danger))
                     .child("Delete needs confirmation: press d or click Confirm delete again."),
             );
         }
 
         list = list.child(
-            div()
+            ui::panel(p)
                 .id(SharedString::from(format!("review-verdict-{id}")))
                 .flex()
                 .flex_col()
                 .gap_2()
-                .px_3()
-                .py_2()
-                .rounded_md()
+                .px(px(18.0))
+                .py(px(14.0))
                 .bg(if selected {
-                    rgb(0x22_304a)
+                    col(p.selected)
                 } else {
-                    rgb(0x1d_1d1d)
-                })
-                .when(selected, |element| {
-                    element.border_l_2().border_color(rgb(0x6e_a8fe))
+                    col(p.card)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.controller.select_verdict(id);
@@ -451,12 +442,10 @@ fn verdict_list(
     list.into_any_element()
 }
 
-fn empty_state(message: &str) -> AnyElement {
-    div()
+fn empty_state(p: &lestuds_desktop::theme::Palette, message: &str) -> AnyElement {
+    ui::panel(p)
         .p_6()
-        .rounded_md()
-        .bg(rgb(0x1a_1a1a))
-        .text_color(rgb(0x9a_9a9a))
+        .text_color(col(p.muted))
         .child(message.to_owned())
         .into_any_element()
 }
@@ -471,14 +460,8 @@ fn tab_button<F>(
 where
     F: Fn(&mut Shell) + 'static,
 {
-    div()
-        .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label)
+    let p = ui::palette(cx);
+    ui::segment(p, id, label, active, false)
         .on_click(cx.listener(move |this, _, _, cx| {
             handler(this);
             cx.notify();
@@ -496,14 +479,8 @@ fn filter_button<F>(
 where
     F: Fn(&mut Shell) + 'static,
 {
-    div()
-        .id(id.into())
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label.into())
+    let p = ui::palette(cx);
+    ui::segment(p, id.into(), label, active, true)
         .on_click(cx.listener(move |this, _, _, cx| {
             handler(this);
             cx.notify();

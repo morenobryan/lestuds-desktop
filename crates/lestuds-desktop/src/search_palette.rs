@@ -5,16 +5,19 @@
 //! keyboard routing stays in the GPUI-free controller.
 
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, AnyElement, Context, IntoElement, SharedString};
+use gpui::{div, px, AnyElement, Context, IntoElement, SharedString};
+use lestuds_desktop::theme;
 use lestuds_desktop::{medium_label, SearchPalettePhase, SEARCH_PALETTE_HINTS};
 
+use crate::ui::{self, col, col_a, TypeExt as _};
 use crate::{action_button, Shell};
 
 /// Render the palette overlay for the current controller snapshot.
 // Rendering the palette is one declarative overlay; splitting the field, list and
 // footer would scatter the key-hint layout without a reusable abstraction.
-#[allow(clippy::if_not_else, clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let palette = shell.controller.search_palette();
     let phase = shell.controller.search_palette_phase();
     let query = palette.query.clone();
@@ -27,11 +30,23 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
 
     let field = if query.is_empty() {
         div()
-            .text_lg()
-            .text_color(rgb(0x8a_8a8a))
+            .ty(theme::TypeStyle {
+                weight: 500,
+                size: 18.0,
+                line: 26.0,
+                ..theme::ty::BODY
+            })
+            .text_color(col(p.muted))
             .child("Search titles and text…")
     } else {
-        div().text_lg().text_color(rgb(0xee_eeee)).child(query)
+        div()
+            .ty(theme::TypeStyle {
+                weight: 500,
+                size: 18.0,
+                line: 26.0,
+                ..theme::ty::BODY
+            })
+            .child(query)
     };
 
     let count_label = match phase {
@@ -49,28 +64,20 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .id("search-results")
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(px(2.0))
+        .px(px(8.0))
+        .pt(px(4.0))
+        .pb(px(10.0))
         .max_h(px(360.0))
         .overflow_y_scroll();
-    if phase != SearchPalettePhase::Results {
-        let message = match phase {
-            SearchPalettePhase::Blank => "Type to search your saved items.",
-            SearchPalettePhase::Searching => "Searching local titles and text…",
-            SearchPalettePhase::Error => "Search failed; edit the query or retry.",
-            SearchPalettePhase::NoMatches => "No matches for this query.",
-            SearchPalettePhase::NoMoreResults => {
-                "No remaining results. Completed items leave the palette."
-            }
-            SearchPalettePhase::Results => "",
-        };
+    if phase == SearchPalettePhase::Results {
         list = list.child(
             div()
-                .p_3()
-                .text_sm()
-                .text_color(rgb(0x9a_9a9a))
-                .child(message),
+                .px(px(12.0))
+                .pt(px(10.0))
+                .pb(px(4.0))
+                .child(ui::caps("RESULTS", col(p.muted))),
         );
-    } else {
         for row in rows {
             let is_selected = Some(row.item_id) == selected;
             let section = row.section.unwrap_or_else(|| "—".to_owned());
@@ -84,57 +91,61 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
                 row.snippet.clone()
             };
             list = list.child(
-                div()
-                    .id(SharedString::from(format!("search-row-{}", row.item_id)))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(if is_selected {
-                        rgb(0x22_304a)
-                    } else {
-                        rgb(0x1d_1d1d)
-                    })
-                    .when(is_selected, |element| {
-                        element.border_l_2().border_color(rgb(0x6e_a8fe))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.controller.search_select(row.item_id);
-                        cx.notify();
-                    }))
-                    .child(div().text_base().child(row.title))
-                    .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(meta))
-                    .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(snippet)),
+                ui::list_row(
+                    p,
+                    SharedString::from(format!("search-row-{}", row.item_id)),
+                    is_selected,
+                )
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.controller.search_select(row.item_id);
+                    cx.notify();
+                }))
+                .child(div().ty(theme::ty::TITLE).child(row.title))
+                .child(
+                    div()
+                        .ty(theme::ty::META)
+                        .text_color(col(p.muted))
+                        .child(meta),
+                )
+                .child(
+                    div()
+                        .ty(theme::ty::META)
+                        .text_color(col(p.muted))
+                        .child(snippet),
+                ),
             );
         }
+    } else {
+        let message = match phase {
+            SearchPalettePhase::Blank => "Type to search your saved items.",
+            SearchPalettePhase::Searching => "Searching local titles and text…",
+            SearchPalettePhase::Error => "Search failed; edit the query or retry.",
+            SearchPalettePhase::NoMatches => "No matches for this query.",
+            SearchPalettePhase::NoMoreResults => {
+                "No remaining results. Completed items leave the palette."
+            }
+            SearchPalettePhase::Results => "",
+        };
+        list = list.child(
+            div()
+                .p_3()
+                .ty(theme::ty::META)
+                .text_color(col(p.muted))
+                .child(message),
+        );
     }
 
-    let mut messages = div().flex().flex_col().gap_1();
+    let mut messages = div().flex().flex_col().gap_1().px(px(12.0)).pb(px(8.0));
     if let Some(error) = palette_error.or(global_error) {
-        messages = messages.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error),
-        );
+        messages = messages.child(ui::banner(p, ui::Tone::Error, error));
     }
     if let Some(notice) = notice {
-        messages = messages.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_321a))
-                .text_sm()
-                .text_color(rgb(0xf0_d080))
-                .child(notice),
-        );
+        messages = messages.child(ui::banner(p, ui::Tone::Info, notice));
     }
 
     let open = action_button("Open", "search-open", cx, |this, cx| {
@@ -148,73 +159,87 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         cx.notify();
     });
 
+    let input = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .h(px(60.0))
+        .px(px(20.0))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(field)
+                .child(
+                    div()
+                        .ty(theme::ty::BODY)
+                        .text_color(col(p.accent))
+                        .child("▌"),
+                ),
+        )
+        .child(
+            div()
+                .ty(theme::ty::META)
+                .text_color(col(p.muted))
+                .child(count_label),
+        )
+        .child(ui::key_chip(p, "esc", ui::ChipKind::Card));
+
+    let footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px(px(20.0))
+        .py(px(8.0))
+        .bg(col(p.inset1))
+        .child(
+            div()
+                .ty(theme::TypeStyle {
+                    weight: 400,
+                    size: 12.0,
+                    line: 18.0,
+                    ..theme::ty::META
+                })
+                .text_color(col(p.muted))
+                .child(SEARCH_PALETTE_HINTS),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(open)
+                .child(done)
+                .child(close),
+        );
+
     div()
         .absolute()
         .inset_0()
         .flex()
+        .flex_col()
         .items_center()
-        .justify_center()
-        .bg(rgba(0x0000_00b4))
+        .pt(px(96.0))
+        .bg(col_a(p.scrim.rgb, p.scrim.alpha))
         .occlude()
         .child(
-            div()
+            ui::overlay(p)
                 .flex()
                 .flex_col()
-                .gap_3()
                 .w(px(640.0))
-                .p_4()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(0x3a_4a5a))
-                .bg(rgb(0x1b_1b1b))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(field)
-                                .child(div().text_lg().text_color(rgb(0x6e_a8fe)).child("▌")),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x8a_8a8a))
-                                .child(count_label),
-                        ),
-                )
+                .max_w_full()
+                .child(input)
+                // The one same-hue hairline the depth rule allows: under the input.
+                .child(div().h(px(1.0)).mx(px(12.0)).bg(col(p.hairline)))
                 .child(list)
                 .child(messages)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x8a_8a8a))
-                                .child(SEARCH_PALETTE_HINTS),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap_2()
-                                .child(open)
-                                .child(done)
-                                .child(close),
-                        ),
-                ),
+                .child(footer),
         )
         .into_any_element()
 }

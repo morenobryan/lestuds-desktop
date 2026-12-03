@@ -2,6 +2,7 @@
 
 pub mod background;
 pub mod backup;
+pub mod bench_layout;
 pub mod calendar;
 pub mod controller;
 pub mod pairing_ui;
@@ -10,6 +11,8 @@ pub mod review;
 pub mod server;
 mod service;
 pub mod settings;
+pub mod theme;
+pub mod titlebar;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 pub use calendar::{

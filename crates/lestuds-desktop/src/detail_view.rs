@@ -5,14 +5,17 @@
 //! store method on the background executor; this module only lays out fields
 //! and routes button clicks.
 
+use crate::ui::{self, col, TypeExt};
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, Context, IntoElement};
+use gpui::{div, px, AnyElement, Context, IntoElement, Window};
 use lestuds_core::{ItemState, Medium};
+use lestuds_desktop::theme::{self, Level, MediumColour};
 use lestuds_desktop::{medium_label, DetailField};
 
 use crate::{action_button, Shell};
 
-pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
+pub fn render(shell: &Shell, window: &Window, cx: &Context<Shell>) -> AnyElement {
+    let p = ui::palette(cx);
     let Some(detail) = shell.controller.detail() else {
         return div()
             .flex()
@@ -24,111 +27,195 @@ pub fn render(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
+                    .text_color(col(p.muted))
                     .child("No item is open. Esc returns to the bench."),
             )
             .into_any_element();
     };
 
-    let item = &detail.item;
-    let actions = actions_row(cx, item);
+    let wide = detail_has_side_column(f32::from(window.viewport_size().width));
+    let mut main = div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .min_w(px(0.0))
+        .flex_1()
+        .child(title_row(cx, detail))
+        .child(actions_row(cx, &detail.item));
+
+    if let Some(card) = medium_card(shell, cx, detail) {
+        main = main.child(card);
+    }
+
+    let rail = metadata_rail(cx, detail, wide);
+    let mut layout = div().flex().gap(px(if wide { 48.0 } else { 20.0 }));
+    layout = if wide {
+        layout.flex_row().child(rail).child(main)
+    } else {
+        layout.flex_col().child(main).child(rail)
+    };
 
     let mut column = div()
         .id("detail-scroll")
         .flex()
         .flex_col()
         .gap_4()
-        .p_6()
+        .px(px(if wide { 40.0 } else { 20.0 }))
+        .py(px(24.0))
+        .w_full()
+        .max_w(px(1000.0))
+        .mx_auto()
         .flex_1()
         .overflow_y_scroll()
-        .child(title_row(cx, detail))
-        .child(actions);
-
-    if let Some(card) = medium_card(shell, cx, detail) {
-        column = column.child(card);
-    }
+        .child(div().flex().flex_row().child(action_button(
+            "← Bench",
+            "detail-back",
+            cx,
+            |this, cx| {
+                this.controller.close_detail();
+                cx.notify();
+            },
+        )))
+        .child(layout);
 
     if let Some(error) = &detail.error {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error.clone()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Error, error.clone()));
     }
     if let Some(notice) = shell.controller.notice() {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_321a))
-                .text_sm()
-                .text_color(rgb(0xf0_d080))
-                .child(notice.to_owned()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Info, notice.to_owned()));
     }
     if let Some(error) = shell.controller.error() {
-        column = column.child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(0x3a_1a1a))
-                .text_sm()
-                .text_color(rgb(0xf0_a0a0))
-                .child(error.to_owned()),
-        );
+        column = column.child(ui::banner(p, ui::Tone::Error, error.to_owned()));
     }
 
     column
-        .child(div().text_sm().text_color(rgb(0x8a_8a8a)).child(
+        .child(div().text_sm().text_color(col(p.muted)).child(
             "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
         ))
         .into_any_element()
 }
 
-/// Back button, title and the one-line summary of the open item.
+const fn detail_has_side_column(width: f32) -> bool {
+    width >= 900.0
+}
+
+const fn medium_colour(p: &theme::Palette, medium: Medium) -> theme::Rgb {
+    p.medium(match medium {
+        Medium::Article => MediumColour::Article,
+        Medium::Video => MediumColour::Video,
+        Medium::Paper => MediumColour::Paper,
+        Medium::Book => MediumColour::Book,
+        Medium::Project => MediumColour::Project,
+    })
+}
+
+fn metadata_rail(
+    cx: &Context<Shell>,
+    detail: &lestuds_desktop::DetailState,
+    wide: bool,
+) -> AnyElement {
+    let p = ui::palette(cx);
+    let item = &detail.item;
+    let medium = medium_label(item.medium);
+    let section = detail.section_name.as_deref().unwrap_or("—");
+    let estimate = item
+        .est_minutes
+        .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
+    let mut cover = ui::hero(p)
+        .flex()
+        .flex_col()
+        .justify_between()
+        .gap_5()
+        .p_6()
+        .child(ui::caps(
+            medium.to_uppercase(),
+            col(medium_colour(p, item.medium)),
+        ))
+        .child(div().ty(theme::ty::SECTION).child(item.title.clone()));
+    if let Some(byline) = &item.byline {
+        cover = cover.child(
+            div()
+                .text_sm()
+                .text_color(col(p.muted))
+                .child(byline.clone()),
+        );
+    }
+    if wide {
+        cover = cover.h(px(340.0));
+    }
+    let rail = div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(cover)
+        .child(metadata_line("Kind", medium.to_owned(), p))
+        .child(metadata_line("Lane", section.to_owned(), p))
+        .child(metadata_line(
+            "Status",
+            state_label(item.state).to_owned(),
+            p,
+        ))
+        .child(metadata_line("Estimate", estimate, p))
+        .child(metadata_line(
+            "Priority",
+            format!("{:.2}", item.priority),
+            p,
+        ))
+        .child(metadata_line(
+            "Progress",
+            format!("{:.0}%", item.progress * 100.0),
+            p,
+        ));
+    if wide {
+        rail.w(px(260.0)).flex_shrink_0().into_any_element()
+    } else {
+        rail.w_full().into_any_element()
+    }
+}
+
+fn metadata_line(label: &'static str, value: String, p: &theme::Palette) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .gap_4()
+        .text_sm()
+        .child(div().w(px(72.0)).text_color(col(p.muted)).child(label))
+        .child(div().flex_1().min_w(px(0.0)).child(value))
+        .into_any_element()
+}
+
+/// Title and live attribution of the open item.
 fn title_row(cx: &Context<Shell>, detail: &lestuds_desktop::DetailState) -> impl IntoElement {
+    let p = ui::palette(cx);
     let item = &detail.item;
     let section = detail
         .section_name
         .clone()
         .unwrap_or_else(|| "—".to_owned());
-    let estimate = item
-        .est_minutes
-        .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
-    let state = state_label(item.state);
-    let progress = format!("{:.0}%", item.progress * 100.0);
     let medium = medium_label(item.medium);
-    div()
+    let mut title = div()
         .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(action_button("← Bench", "detail-back", cx, |this, cx| {
-            this.controller.close_detail();
-            cx.notify();
-        }))
-        .child(
+        .flex_col()
+        .gap_2()
+        .child(ui::caps(
+            format!("{} · {}", medium.to_uppercase(), section.to_uppercase()),
+            col(medium_colour(p, item.medium)),
+        ))
+        .child(div().ty(theme::ty::HEADING).child(item.title.clone()));
+    if let Some(byline) = &item.byline {
+        title = title.child(
             div()
-                .flex()
-                .flex_col()
-                .child(div().text_xl().child(item.title.clone()))
-                .child(div().text_sm().text_color(rgb(0x9a_9a9a)).child(format!(
-                    "{medium} · {section} · {estimate} · {state} · priority {:.2} · {progress}",
-                    item.priority
-                ))),
-        )
+                .text_sm()
+                .text_color(col(p.muted))
+                .child(byline.clone()),
+        );
+    }
+    title
 }
 
 /// The open/mark/done button row.
 fn actions_row(cx: &Context<Shell>, item: &lestuds_core::Item) -> impl IntoElement {
-    let mut actions = div().flex().flex_row().items_center().gap_2();
+    let mut actions = div().flex().flex_row().flex_wrap().items_center().gap_2();
     if item.url.is_some() {
         actions = actions.child(action_button(
             "Open externally",
@@ -156,11 +243,13 @@ fn actions_row(cx: &Context<Shell>, item: &lestuds_core::Item) -> impl IntoEleme
 }
 
 /// The medium-specific editor card, if the medium has one.
+#[allow(clippy::cast_possible_truncation)] // Progress is only used for a pixel-width bar.
 fn medium_card(
     shell: &Shell,
     cx: &Context<Shell>,
     detail: &lestuds_desktop::DetailState,
 ) -> Option<AnyElement> {
+    let p = ui::palette(cx);
     let item = &detail.item;
     match item.medium {
         Medium::Video | Medium::Paper => Some(
@@ -180,7 +269,8 @@ fn medium_card(
                 .total_pages
                 .map_or_else(|| "—".to_owned(), |total| total.to_string());
             Some(
-                card("Book progress")
+                card(p, "Book progress")
+                    .child(ui::bar(p, None, 8.0, item.progress as f32, p.inset1))
                     .child(
                         div()
                             .flex()
@@ -189,7 +279,7 @@ fn medium_card(
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(0x9a_9a9a))
+                                    .text_color(col(p.muted))
                                     .child(format!("{progress} read · total {total} pages")),
                             )
                             .child(editor_row(
@@ -236,11 +326,12 @@ fn field_card(
     input: &str,
     help: &str,
 ) -> AnyElement {
-    card(title)
+    let p = ui::palette(cx);
+    card(p, title)
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x8a_8a8a))
+                .text_color(col(p.muted))
                 .child(help.to_owned()),
         )
         .child(editor_row(shell, cx, title, field, input, "—"))
@@ -256,6 +347,7 @@ fn editor_row(
     input: &str,
     placeholder: &str,
 ) -> AnyElement {
+    let p = ui::palette(cx);
     let active = shell.controller.detail_active() == Some(field);
     let display = if active {
         format!("{input}▌")
@@ -265,11 +357,11 @@ fn editor_row(
         input.to_owned()
     };
     let color = if active {
-        rgb(0xee_eeee)
+        col(p.text)
     } else if input.is_empty() {
-        rgb(0x8a_8a8a)
+        col(p.muted)
     } else {
-        rgb(0xcf_cfcf)
+        col(p.text)
     };
     div()
         .flex()
@@ -278,16 +370,12 @@ fn editor_row(
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(0x9a_9a9a))
+                .text_color(col(p.muted))
                 .child(label.to_owned()),
         )
         .child(
-            div()
+            ui::field_box(p, Level::L1, active)
                 .id(gpui::SharedString::from(format!("detail-field-{field:?}")))
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(rgb(0x24_2424))
                 .text_sm()
                 .text_color(color)
                 .child(display)
@@ -319,20 +407,22 @@ const fn state_label(state: ItemState) -> &'static str {
     }
 }
 
-fn card(title: &str) -> gpui::Div {
-    div()
+fn card(p: &theme::Palette, title: &str) -> gpui::Div {
+    ui::panel(p)
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(0x2a_2a2a))
-        .bg(rgb(0x1a_1a1a))
-        .child(
-            div()
-                .text_base()
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(title.to_owned()),
-        )
+        .child(div().ty(theme::ty::SECTION).child(title.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detail_has_side_column;
+
+    #[test]
+    fn detail_stacks_below_wide_breakpoint() {
+        assert!(!detail_has_side_column(899.0));
+        assert!(detail_has_side_column(900.0));
+    }
 }

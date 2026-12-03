@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>R3 Bench — light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.lt{--g0:#F3F6FA;--s1:#FFFFFF;--s2:#FFFFFF;--s3:#FFFFFF;--in0:#E8EDF4;--in1:#EEF2F7;--hl:#E3E8EF;--hlg:#E1E7EF;--tx:#14202E;--mu:#566475;--dis:#8792A0;--ac:#1D5FD1;--on:#FFFFFF;--star:#B25E00;--startx:#9A5200;--startint:#F6ECE0;--sel:#EBF1FB;--hov:#F6F8FB;--hovg:#EBEFF5;--pr:#EDF1F6;--prg:#E3E9F1;--kbdp:#1A51B1;--kbdptx:#FFFFFF;--ok:#1E7B3A;--oktint:#E8F2EB;--er:#B3261E;--art:#2563B8;--vid:#B4235A;--pap:#6A3FB5;--book:#9A5200;--proj:#0F7A5C;--e1:0 1px 2px rgba(20,32,46,.04), 0 2px 8px rgba(20,32,46,.04);--e2:0 1px 2px rgba(20,32,46,.04), 0 4px 12px -2px rgba(20,32,46,.05), 0 16px 40px -12px rgba(20,32,46,.10);--e3:0 2px 6px rgba(20,32,46,.05), 0 12px 32px -6px rgba(20,32,46,.12), 0 32px 72px -20px rgba(20,32,46,.18);--ep:0 1px 2px rgba(20,32,46,.08), 0 2px 6px -1px rgba(20,32,46,.06);--hi1:0 0 #0000;--hi2:0 0 #0000;--hi3:0 0 #0000;--scrim:rgba(20,32,46,.16)}
+.dk{--g0:#0F1722;--s1:#182233;--s2:#1F2B3F;--s3:#26344B;--in0:#0B121C;--in1:#121B29;--hl:#222E42;--hlg:#1A2433;--tx:#E8EEF6;--mu:#9AA8BA;--dis:#5B6778;--ac:#6EA2FF;--on:#0B1220;--star:#FFB84D;--startx:#FFB84D;--startint:#312E28;--sel:#263654;--hov:#1D283A;--hovg:#151E2B;--pr:#141D2B;--prg:#0C131D;--kbdp:#608EE0;--kbdptx:#0B1220;--ok:#6FD58A;--oktint:#243B3F;--er:#FF8A80;--art:#7FB0FF;--vid:#FF8FB8;--pap:#B9A0FF;--book:#FFB766;--proj:#5FD8B0;--e1:0 1px 2px rgba(0,0,0,.20), 0 2px 8px rgba(0,0,0,.14);--e2:0 1px 2px rgba(0,0,0,.22), 0 8px 24px -6px rgba(0,0,0,.30), 0 24px 56px -16px rgba(0,0,0,.36);--e3:0 2px 8px rgba(0,0,0,.28), 0 20px 48px -8px rgba(0,0,0,.44), 0 40px 96px -24px rgba(0,0,0,.50);--ep:0 1px 2px rgba(0,0,0,.30), 0 2px 6px -1px rgba(0,0,0,.20);--hi1:inset 0 1px 0 rgba(255,255,255,.04);--hi2:inset 0 1px 0 rgba(255,255,255,.05);--hi3:inset 0 1px 0 rgba(255,255,255,.06);--scrim:rgba(0,0,0,.45)}
+.w{font-family:'Instrument Sans',system-ui,sans-serif;color:var(--tx);background:var(--g0);border-radius:12px;overflow:hidden;position:relative;display:flex;flex-direction:column;width:1280px;height:800px}
+.nw{font-family:Newsreader,Georgia,serif}
+.tb{height:52px;flex:none;display:flex;align-items:center;padding:0 20px;gap:8px}
+.tl{width:12px;height:12px;border-radius:50%}
+.nav{height:30px;border:0;background:transparent;color:var(--mu);font:600 14px 'Instrument Sans',sans-serif;padding:0 12px;border-radius:8px;display:flex;align-items:center;gap:6px}
+.nav.on{color:var(--tx);background:var(--s2);box-shadow:var(--ep),var(--hi2)}
+.nav b{font-weight:600;font-size:11px;color:var(--mu);background:var(--in0);border-radius:9px;padding:0 6px;line-height:18px}
+.nav.on b{background:var(--in1)}
+.srch{height:32px;width:240px;border:0;border-radius:8px;background:var(--in0);color:var(--mu);font:500 13px 'Instrument Sans',sans-serif;padding:0 6px 0 12px;display:flex;align-items:center;gap:8px}
+.ib{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--mu);display:flex;align-items:center;justify-content:center}
+.k{font:600 11px 'Instrument Sans',sans-serif;line-height:18px;padding:0 6px;border-radius:5px;background:var(--in0);color:var(--mu);display:inline-block}
+.kc{background:var(--in1)}
+.kf{background:var(--s1)}
+.kp{background:var(--kbdp);color:var(--kbdptx)}
+.seg{display:flex;background:var(--in0);border-radius:22px;padding:3px;gap:2px}
+.sg{height:36px;min-width:50px;padding:0 15px;border:0;border-radius:18px;background:transparent;color:var(--mu);font:600 14px 'Instrument Sans',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px}
+.sg.on{background:var(--s2);color:var(--tx);box-shadow:var(--ep),var(--hi2)}
+.seg.sm .sg{height:30px;min-width:40px;padding:0 12px;font-size:13px;border-radius:15px}
+.seg.c{background:var(--in1)}
+.lane{height:40px;padding:0 16px;border-radius:12px;border:0;background:transparent;color:var(--mu);font:600 15px 'Instrument Sans',sans-serif;display:flex;align-items:center;gap:8px}
+.lane i{font-style:normal;font-size:12px;font-weight:500;color:var(--mu)}
+.lane.foc{background:var(--startint);color:var(--tx)}
+.lane.foc i{color:var(--startx)}
+.lane.foc.sel{box-shadow:var(--ep)}
+.card{background:var(--s1);border-radius:20px;box-shadow:var(--e2),var(--hi1)}
+.panel{background:var(--s1);border-radius:16px;box-shadow:var(--e1),var(--hi1)}
+.dk .card{background:var(--s2);box-shadow:var(--e2),var(--hi2)}
+.pop{background:var(--s3);border-radius:16px;box-shadow:var(--e3),var(--hi3)}
+.cap{font-size:12px;font-weight:700;letter-spacing:.08em}
+.mu{color:var(--mu)}
+.btn{height:46px;padding:0 22px;border-radius:23px;border:0;font:600 15px 'Instrument Sans',sans-serif;display:flex;gap:10px;align-items:center;background:var(--in1);color:var(--tx)}
+.btn.p{background:var(--ac);color:var(--on);font-weight:700;box-shadow:var(--ep)}
+.btn.sm{height:36px;padding:0 16px;border-radius:18px;font-size:14px}
+.btn.q{background:transparent;color:var(--er)}
+.row{display:grid;grid-template-columns:76px minmax(0,1fr) 120px 84px 96px;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:10px}
+.row.sel{background:var(--sel)}
+.row.hov{background:var(--hov)}
+.tg{font-size:11px;font-weight:700;letter-spacing:.08em}
+.tt{font-family:Newsreader,Georgia,serif;font-size:20px;line-height:26px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln{font-size:13px;color:var(--mu)}
+.st{font-size:12px;font-weight:600;justify-self:start;padding:0 9px;line-height:20px;border-radius:10px;background:var(--in1);color:var(--mu)}
+.st.rd{background:var(--sel);color:var(--ac)}
+.row.sel .st{background:var(--s1)}
+.es{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font-size:14px;font-weight:600}
+.bar{width:72px;height:4px;border-radius:2px;background:var(--in1);overflow:hidden}
+.row.sel .bar{background:var(--s1)}
+.bar span{display:block;height:4px;background:var(--ac)}
+.grp{display:flex;align-items:center;gap:10px;height:28px;padding:0 14px;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--mu)}
+.grp span{flex:1;height:1px;background:var(--hl)}
+.ft{height:36px;flex:none;display:flex;justify-content:center;align-items:center;gap:22px;font-size:12px;color:var(--mu)}
+.ring{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--ac)}
+.ringg{box-shadow:0 0 0 2px var(--g0),0 0 0 4px var(--ac)}
+.fld{height:40px;border:0;border-radius:8px;background:var(--in1);color:var(--tx);font:500 15px 'Instrument Sans',sans-serif;padding:0 12px;box-sizing:border-box}
+.lbl{font-size:13px;font-weight:600;color:var(--tx)}
+.hint{font-size:13px;color:var(--mu);line-height:18px}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--ac);position:relative;border:0;padding:0}
+.sw i{position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:10px;background:#FFFFFF;box-shadow:0 1px 2px rgba(20,32,46,.25)}
+code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:15px;background:var(--in1);color:var(--tx);padding:1px 6px;border-radius:5px}
+</style>
+</helmet>
+<div class="w lt">
+  <div class="tb"><div class="tl" style="background:#FF5F57"></div><div class="tl" style="background:#FEBC2E"></div><div class="tl" style="background:#28C840"></div>
+    <nav style="display:flex;gap:4px;margin-left:24px" aria-label="Sections"><button class="nav on">Bench</button><button class="nav">Inbox <b>3</b></button><button class="nav">Review <b>2</b></button></nav>
+    <div style="margin-left:auto;display:flex;gap:8px;align-items:center"><button class="srch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex:1;text-align:left">Search everything</span><span class="k kf">⌘K</span></button><button class="ib" aria-label="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg></button></div>
+  </div>
+  <main style="flex:1;min-height:0;display:flex;justify-content:center">
+    <div style="width:880px;display:flex;flex-direction:column;padding-top:12px">
+      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px">
+        <div>
+          <h1 class="nw" style="margin:0;font-size:40px;font-weight:500;line-height:44px;letter-spacing:-.01em">15 minutes at the <i>desk</i></h1>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;font-weight:600;color:var(--startx)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>15 min · from calendar <span class="k">t</span></div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <div class="seg" role="group" aria-label="Time"><button class="sg">5</button><button class="sg on">15</button><button class="sg">30</button><button class="sg">60+</button></div>
+          <div class="seg" role="group" aria-label="Place"><button class="sg on">Desk</button><button class="sg">Phone</button><button class="sg">Bed</button></div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:20px">
+        <button class="lane foc sel"><span style="color:var(--star)" aria-hidden="true">★</span>Study <i>3</i></button>
+        <button class="lane">Read <i>2</i></button>
+        <button class="lane">Build <i>1</i></button>
+        <span style="margin-left:auto;font-size:12px;color:var(--mu);display:flex;gap:6px;align-items:center">focus lane <span class="k">f</span></span>
+      </div>
+      <section class="card" style="margin-top:14px;padding:26px 32px 24px;display:flex;flex-direction:column" aria-label="Up next">
+        <div style="display:flex;align-items:center;gap:12px;font-size:12px;font-weight:700;letter-spacing:.08em">
+          <span>UP NEXT</span><span style="color:var(--art)">ARTICLE</span><span style="color:var(--startx)">★ STUDY</span><span class="mu" style="font-weight:500;letter-spacing:0;font-size:13px">queued · saved offline</span>
+          <span style="margin-left:auto;display:flex;align-items:center;gap:10px;letter-spacing:0;font-weight:600;font-size:13px" class="mu">12 of your 15 min<span style="width:120px;height:6px;border-radius:3px;background:var(--in1);overflow:hidden"><span style="display:block;width:80%;height:6px;background:var(--ac)"></span></span></span>
+        </div>
+        <h2 class="nw" style="margin:12px 0 0;font-size:52px;font-weight:600;line-height:56px;letter-spacing:-.02em">How SQLite FTS5 ranks results</h2>
+        <div style="display:flex;gap:10px;margin-top:22px;align-items:center">
+          <button class="btn p">Open in Reader <span class="k kp">↵</span></button>
+          <button class="btn">Done <span class="k kf">x</span></button>
+          <button class="btn">Snooze <span class="k kf">s</span></button>
+          <span class="mu" style="margin-left:auto;font-size:13px">3 min to spare</span>
+        </div>
+      </section>
+      <div style="display:flex;align-items:baseline;gap:10px;margin-top:22px;padding:0 14px">
+        <span class="cap">THEN</span><span class="mu" style="font-size:12px">bar = what 15 min covers</span>
+      </div>
+      <div class="panel" style="margin-top:8px;padding:6px;display:flex;flex-direction:column"><div class="row sel"><span class="tg" style="color:var(--pap)">PAPER</span><span class="tt">Attention Is All You Need</span><span class="ln"><span style="color:var(--star)" aria-hidden="true">★</span> Study</span><span class="st rd">reading</span><span class="es">45 min<span class="bar"><span style="width:33%"></span></span></span></div><div class="row"><span class="tg" style="color:var(--vid)">VIDEO</span><span class="tt">Rich Hickey — Simple Made Easy</span><span class="ln"><span style="color:var(--star)" aria-hidden="true">★</span> Study</span><span class="st">queued</span><span class="es">61 min<span class="bar"><span style="width:25%"></span></span></span></div><div class="grp">OTHER LANES<span></span></div><div class="row"><span class="tg" style="color:var(--book)">BOOK</span><span class="tt">Designing Data-Intensive Applications, ch. 5</span><span class="ln">Read</span><span class="st">queued</span><span class="es">40 min<span class="bar"><span style="width:38%"></span></span></span></div><div class="row"><span class="tg" style="color:var(--proj)">PROJECT</span><span class="tt">Build: Lestuds calendar helper</span><span class="ln">Build</span><span class="st">queued</span><span class="es">90 min<span class="bar"><span style="width:17%"></span></span></span></div><div class="row"><span class="tg" style="color:var(--book)">BOOK</span><span class="tt">The Rust Programming Language</span><span class="ln">Read</span><span class="st rd">reading</span><span class="es">450 min<span class="bar"><span style="width:3%"></span></span></span></div></div>
+    </div>
+  </main>
+  <div class="ft"><span>j/k move</span><span>↵ open</span><span>x done</span><span>s snooze</span><span>f focus lane</span><span>t time</span><span>⌘K search</span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

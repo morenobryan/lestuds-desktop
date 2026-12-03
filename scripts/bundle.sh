@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Build a Lestuds .app bundle for a channel and optionally install it.
+#
+#   scripts/bundle.sh <stable|dev> [--install]
+#
+# Uses only the Rust toolchain and macOS built-ins (swift, sips, iconutil, plutil,
+# codesign). The bundle is ad-hoc signed, not notarized. The icon is the committed
+# 1024 PNG from crates/lestuds-desktop/assets/icon (regenerate: scripts/render-icons.sh).
+set -euo pipefail
+
+channel="${1:-}"
+install=0
+[[ "${2:-}" == "--install" ]] && install=1
+case "$channel" in
+    stable) name="Lestuds"; bundle_id="dev.lestuds.Lestuds" ;;
+    dev) name="Lestuds Dev"; bundle_id="dev.lestuds.Lestuds.dev" ;;
+    *) echo "usage: $0 <stable|dev> [--install]" >&2; exit 2 ;;
+esac
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+target="${CARGO_TARGET_DIR:-$root/target}"
+version="$(awk '/^\[workspace.package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/"/,"",$3); print $3; exit}' "$root/Cargo.toml")"
+[[ -n "$version" ]] || { echo "workspace version not found" >&2; exit 1; }
+
+echo "==> building $name $version (channel $channel)"
+(cd "$root" && LESTUDS_CHANNEL="$channel" CARGO_TARGET_DIR="$target" \
+    cargo build --release -p lestuds-desktop)
+binary="$target/release/lestuds-desktop"
+# The build script's OUT_DIR is release/build/lestuds-desktop-<hash>/out (older cargo) or
+# release/build/lestuds-desktop/<hash>/out (newer cargo layout); take the newest helper.
+helper="$(ls -t "$target"/release/build/lestuds-desktop*/out/lestuds-calendar-helper \
+    "$target"/release/build/lestuds-desktop/*/out/lestuds-calendar-helper 2>/dev/null | head -n 1 || true)"
+[[ -x "$binary" ]] || { echo "missing $binary" >&2; exit 1; }
+[[ -n "$helper" && -x "$helper" ]] || { echo "calendar helper was not built (is swiftc installed?)" >&2; exit 1; }
+
+stage="$target/bundle/$channel"
+app="$stage/$name.app"
+rm -rf "$stage"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$binary" "$app/Contents/MacOS/lestuds-desktop"
+cp "$helper" "$app/Contents/MacOS/lestuds-calendar-helper"
+
+echo "==> icon"
+png="$root/crates/lestuds-desktop/assets/icon/lestuds-$channel.png"
+[[ -f "$png" ]] || { echo "missing $png (run scripts/render-icons.sh)" >&2; exit 1; }
+iconset="$stage/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    sips -z "$double" "$double" "$png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+
+# Native macOS 26+ icon: compile the Icon Composer package into Assets.car so the system
+# shapes it (no legacy plate) and supplies the Dark/Tinted appearances. The .icns above
+# stays as the fallback for older macOS and for builds without Xcode.
+icon_pkg="$root/crates/lestuds-desktop/assets/icon/Lestuds.icon"
+[[ "$channel" == dev ]] && icon_pkg="$root/crates/lestuds-desktop/assets/icon/LestudsDev.icon"
+icon_name=""
+if xcrun --find actool >/dev/null 2>&1 && [[ -d "$icon_pkg" ]]; then
+    actool_out="$stage/actool"
+    mkdir -p "$actool_out"
+    if xcrun actool "$icon_pkg" --compile "$actool_out" --app-icon "$(basename "$icon_pkg" .icon)" --platform macosx \
+        --minimum-deployment-target 14.0 --output-partial-info-plist "$actool_out/partial.plist" \
+        --include-all-app-icons >"$actool_out/log.txt" 2>&1 && [[ -f "$actool_out/Assets.car" ]]; then
+        cp "$actool_out/Assets.car" "$app/Contents/Resources/Assets.car"
+        icon_name="$(basename "$icon_pkg" .icon)"
+    else
+        echo "warning: actool failed (see $actool_out/log.txt); shipping AppIcon.icns only" >&2
+    fi
+else
+    echo "warning: Xcode's actool not found; shipping AppIcon.icns only (legacy icon plate on macOS 26+)" >&2
+fi
+
+icon_name_key=""
+[[ -z "$icon_name" ]] || icon_name_key="    <key>CFBundleIconName</key><string>$icon_name</string>"
+usage="$name reads only when you are busy, never event details, to suggest how much time you have."
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>lestuds-desktop</string>
+    <key>CFBundleIdentifier</key><string>$bundle_id</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+$icon_name_key
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>$usage</string>
+    <key>NSCalendarsUsageDescription</key><string>$usage</string>
+</dict>
+</plist>
+PLIST
+
+echo "==> validate Info.plist"
+plist="$app/Contents/Info.plist"
+plutil -lint "$plist"
+expect() {
+    local actual
+    actual="$(plutil -extract "$1" raw -o - "$plist")"
+    [[ "$actual" == "$2" ]] || { echo "Info.plist $1 is '$actual', expected '$2'" >&2; exit 1; }
+}
+expect CFBundleIdentifier "$bundle_id"
+expect CFBundleShortVersionString "$version"
+expect CFBundleIconFile AppIcon
+[[ -z "$icon_name" ]] || expect CFBundleIconName "$icon_name"
+expect LSMinimumSystemVersion 14.0
+expect LSApplicationCategoryType public.app-category.education
+expect NSHighResolutionCapable true
+plutil -extract NSCalendarsFullAccessUsageDescription raw -o - "$plist" >/dev/null
+plutil -extract NSCalendarsUsageDescription raw -o - "$plist" >/dev/null
+
+echo "==> ad-hoc sign"
+codesign --force --deep -s - "$app"
+codesign --verify --deep --strict "$app"
+
+if [[ $install -eq 1 ]]; then
+    dest_dir="$HOME/Applications"
+    mkdir -p "$dest_dir"
+    dest="$dest_dir/$name.app"
+    # Same-volume staging next to the destination, then swap by rename.
+    incoming="$dest_dir/.$name.app.incoming"
+    outgoing="$dest_dir/.$name.app.outgoing"
+    # A previous run may have died between the two renames: put its old copy back first.
+    if [[ ! -e "$dest" && -e "$outgoing" ]]; then
+        mv "$outgoing" "$dest"
+    fi
+    rm -rf "$incoming" "$outgoing"
+    # If anything fails after the old copy is moved aside, restore it.
+    restore_outgoing() {
+        if [[ ! -e "$dest" && -e "$outgoing" ]]; then
+            mv "$outgoing" "$dest"
+        fi
+    }
+    trap restore_outgoing EXIT
+    ditto "$app" "$incoming"
+    [[ -e "$dest" ]] && mv "$dest" "$outgoing"
+    mv "$incoming" "$dest"
+    rm -rf "$outgoing"
+    trap - EXIT
+    echo "==> installed $dest"
+else
+    echo "==> built $app"
+fi

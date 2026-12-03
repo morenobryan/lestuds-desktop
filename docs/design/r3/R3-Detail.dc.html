@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>R3 Book Detail — light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.lt{--g0:#F3F6FA;--s1:#FFFFFF;--s2:#FFFFFF;--s3:#FFFFFF;--in0:#E8EDF4;--in1:#EEF2F7;--hl:#E3E8EF;--hlg:#E1E7EF;--tx:#14202E;--mu:#566475;--dis:#8792A0;--ac:#1D5FD1;--on:#FFFFFF;--star:#B25E00;--startx:#9A5200;--startint:#F6ECE0;--sel:#EBF1FB;--hov:#F6F8FB;--hovg:#EBEFF5;--pr:#EDF1F6;--prg:#E3E9F1;--kbdp:#1A51B1;--kbdptx:#FFFFFF;--ok:#1E7B3A;--oktint:#E8F2EB;--er:#B3261E;--art:#2563B8;--vid:#B4235A;--pap:#6A3FB5;--book:#9A5200;--proj:#0F7A5C;--e1:0 1px 2px rgba(20,32,46,.04), 0 2px 8px rgba(20,32,46,.04);--e2:0 1px 2px rgba(20,32,46,.04), 0 4px 12px -2px rgba(20,32,46,.05), 0 16px 40px -12px rgba(20,32,46,.10);--e3:0 2px 6px rgba(20,32,46,.05), 0 12px 32px -6px rgba(20,32,46,.12), 0 32px 72px -20px rgba(20,32,46,.18);--ep:0 1px 2px rgba(20,32,46,.08), 0 2px 6px -1px rgba(20,32,46,.06);--hi1:0 0 #0000;--hi2:0 0 #0000;--hi3:0 0 #0000;--scrim:rgba(20,32,46,.16)}
+.dk{--g0:#0F1722;--s1:#182233;--s2:#1F2B3F;--s3:#26344B;--in0:#0B121C;--in1:#121B29;--hl:#222E42;--hlg:#1A2433;--tx:#E8EEF6;--mu:#9AA8BA;--dis:#5B6778;--ac:#6EA2FF;--on:#0B1220;--star:#FFB84D;--startx:#FFB84D;--startint:#312E28;--sel:#263654;--hov:#1D283A;--hovg:#151E2B;--pr:#141D2B;--prg:#0C131D;--kbdp:#608EE0;--kbdptx:#0B1220;--ok:#6FD58A;--oktint:#243B3F;--er:#FF8A80;--art:#7FB0FF;--vid:#FF8FB8;--pap:#B9A0FF;--book:#FFB766;--proj:#5FD8B0;--e1:0 1px 2px rgba(0,0,0,.20), 0 2px 8px rgba(0,0,0,.14);--e2:0 1px 2px rgba(0,0,0,.22), 0 8px 24px -6px rgba(0,0,0,.30), 0 24px 56px -16px rgba(0,0,0,.36);--e3:0 2px 8px rgba(0,0,0,.28), 0 20px 48px -8px rgba(0,0,0,.44), 0 40px 96px -24px rgba(0,0,0,.50);--ep:0 1px 2px rgba(0,0,0,.30), 0 2px 6px -1px rgba(0,0,0,.20);--hi1:inset 0 1px 0 rgba(255,255,255,.04);--hi2:inset 0 1px 0 rgba(255,255,255,.05);--hi3:inset 0 1px 0 rgba(255,255,255,.06);--scrim:rgba(0,0,0,.45)}
+.w{font-family:'Instrument Sans',system-ui,sans-serif;color:var(--tx);background:var(--g0);border-radius:12px;overflow:hidden;position:relative;display:flex;flex-direction:column;width:1280px;height:800px}
+.nw{font-family:Newsreader,Georgia,serif}
+.tb{height:52px;flex:none;display:flex;align-items:center;padding:0 20px;gap:8px}
+.tl{width:12px;height:12px;border-radius:50%}
+.nav{height:30px;border:0;background:transparent;color:var(--mu);font:600 14px 'Instrument Sans',sans-serif;padding:0 12px;border-radius:8px;display:flex;align-items:center;gap:6px}
+.nav.on{color:var(--tx);background:var(--s2);box-shadow:var(--ep),var(--hi2)}
+.nav b{font-weight:600;font-size:11px;color:var(--mu);background:var(--in0);border-radius:9px;padding:0 6px;line-height:18px}
+.nav.on b{background:var(--in1)}
+.srch{height:32px;width:240px;border:0;border-radius:8px;background:var(--in0);color:var(--mu);font:500 13px 'Instrument Sans',sans-serif;padding:0 6px 0 12px;display:flex;align-items:center;gap:8px}
+.ib{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--mu);display:flex;align-items:center;justify-content:center}
+.k{font:600 11px 'Instrument Sans',sans-serif;line-height:18px;padding:0 6px;border-radius:5px;background:var(--in0);color:var(--mu);display:inline-block}
+.kc{background:var(--in1)}
+.kf{background:var(--s1)}
+.kp{background:var(--kbdp);color:var(--kbdptx)}
+.seg{display:flex;background:var(--in0);border-radius:22px;padding:3px;gap:2px}
+.sg{height:36px;min-width:50px;padding:0 15px;border:0;border-radius:18px;background:transparent;color:var(--mu);font:600 14px 'Instrument Sans',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px}
+.sg.on{background:var(--s2);color:var(--tx);box-shadow:var(--ep),var(--hi2)}
+.seg.sm .sg{height:30px;min-width:40px;padding:0 12px;font-size:13px;border-radius:15px}
+.seg.c{background:var(--in1)}
+.lane{height:40px;padding:0 16px;border-radius:12px;border:0;background:transparent;color:var(--mu);font:600 15px 'Instrument Sans',sans-serif;display:flex;align-items:center;gap:8px}
+.lane i{font-style:normal;font-size:12px;font-weight:500;color:var(--mu)}
+.lane.foc{background:var(--startint);color:var(--tx)}
+.lane.foc i{color:var(--startx)}
+.lane.foc.sel{box-shadow:var(--ep)}
+.card{background:var(--s1);border-radius:20px;box-shadow:var(--e2),var(--hi1)}
+.panel{background:var(--s1);border-radius:16px;box-shadow:var(--e1),var(--hi1)}
+.dk .card{background:var(--s2);box-shadow:var(--e2),var(--hi2)}
+.pop{background:var(--s3);border-radius:16px;box-shadow:var(--e3),var(--hi3)}
+.cap{font-size:12px;font-weight:700;letter-spacing:.08em}
+.mu{color:var(--mu)}
+.btn{height:46px;padding:0 22px;border-radius:23px;border:0;font:600 15px 'Instrument Sans',sans-serif;display:flex;gap:10px;align-items:center;background:var(--in1);color:var(--tx)}
+.btn.p{background:var(--ac);color:var(--on);font-weight:700;box-shadow:var(--ep)}
+.btn.sm{height:36px;padding:0 16px;border-radius:18px;font-size:14px}
+.btn.q{background:transparent;color:var(--er)}
+.row{display:grid;grid-template-columns:76px minmax(0,1fr) 120px 84px 96px;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:10px}
+.row.sel{background:var(--sel)}
+.row.hov{background:var(--hov)}
+.tg{font-size:11px;font-weight:700;letter-spacing:.08em}
+.tt{font-family:Newsreader,Georgia,serif;font-size:20px;line-height:26px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln{font-size:13px;color:var(--mu)}
+.st{font-size:12px;font-weight:600;justify-self:start;padding:0 9px;line-height:20px;border-radius:10px;background:var(--in1);color:var(--mu)}
+.st.rd{background:var(--sel);color:var(--ac)}
+.row.sel .st{background:var(--s1)}
+.es{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font-size:14px;font-weight:600}
+.bar{width:72px;height:4px;border-radius:2px;background:var(--in1);overflow:hidden}
+.row.sel .bar{background:var(--s1)}
+.bar span{display:block;height:4px;background:var(--ac)}
+.grp{display:flex;align-items:center;gap:10px;height:28px;padding:0 14px;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--mu)}
+.grp span{flex:1;height:1px;background:var(--hl)}
+.ft{height:36px;flex:none;display:flex;justify-content:center;align-items:center;gap:22px;font-size:12px;color:var(--mu)}
+.ring{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--ac)}
+.ringg{box-shadow:0 0 0 2px var(--g0),0 0 0 4px var(--ac)}
+.fld{height:40px;border:0;border-radius:8px;background:var(--in1);color:var(--tx);font:500 15px 'Instrument Sans',sans-serif;padding:0 12px;box-sizing:border-box}
+.lbl{font-size:13px;font-weight:600;color:var(--tx)}
+.hint{font-size:13px;color:var(--mu);line-height:18px}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--ac);position:relative;border:0;padding:0}
+.sw i{position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:10px;background:#FFFFFF;box-shadow:0 1px 2px rgba(20,32,46,.25)}
+code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:15px;background:var(--in1);color:var(--tx);padding:1px 6px;border-radius:5px}
+</style>
+</helmet>
+<div class="w lt">
+  <div class="tb"><div class="tl" style="background:#FF5F57"></div><div class="tl" style="background:#FEBC2E"></div><div class="tl" style="background:#28C840"></div>
+    <button class="nav" style="margin-left:20px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>Bench <span class="k">esc</span></button>
+    <div style="margin-left:auto;display:flex;gap:8px;align-items:center"><button class="srch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex:1;text-align:left">Search everything</span><span class="k kf">⌘K</span></button><button class="ib" aria-label="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg></button></div>
+  </div>
+  <main style="flex:1;min-height:0;display:flex;justify-content:center;padding-top:20px">
+    <div style="width:1000px;display:grid;grid-template-columns:260px minmax(0,1fr);gap:48px">
+      <div style="display:flex;flex-direction:column;gap:20px">
+        <div class="card" style="height:340px;border-radius:14px;background:var(--book);color:#FFFFFF;padding:28px 24px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between" role="img" aria-label="Cover placeholder: The Rust Programming Language">
+          <span class="nw" style="font-size:30px;line-height:34px;font-weight:600">The Rust Programming Language</span>
+          <span style="font-size:13px;font-weight:600;opacity:.92">Klabnik &amp; Nichols</span>
+        </div>
+        <dl style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:10px 16px;font-size:13px">
+          <dt class="mu">Kind</dt><dd style="margin:0;font-weight:600;color:var(--book)">Book</dd>
+          <dt class="mu">Lane</dt><dd style="margin:0;font-weight:600">Read</dd>
+          <dt class="mu">Status</dt><dd style="margin:0"><span class="st rd" style="display:inline-block">reading</span></dd>
+          <dt class="mu">Left</dt><dd style="margin:0;font-weight:600">≈ 450 min</dd>
+        </dl>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:20px;min-width:0">
+        <div>
+          <div class="cap" style="color:var(--book)">BOOK · READ LANE</div>
+          <h1 class="nw" style="margin:8px 0 0;font-size:44px;line-height:48px;font-weight:600;letter-spacing:-.02em">The Rust Programming Language</h1>
+          <div class="mu" style="font-size:15px;margin-top:6px">Steve Klabnik and Carol Nichols</div>
+        </div>
+        <section class="panel" style="padding:22px 24px;display:flex;flex-direction:column;gap:16px" aria-label="Progress">
+          <div style="display:flex;align-items:baseline;gap:12px"><span class="nw" style="font-size:28px;font-weight:600">p. 120 of 480</span><span class="mu" style="font-size:15px;font-weight:600">25%</span><span class="mu" style="margin-left:auto;font-size:13px">updated yesterday</span></div>
+          <div style="height:8px;border-radius:4px;background:var(--in1);overflow:hidden" role="progressbar" aria-label="Book progress" aria-valuenow="25" aria-valuemin="0" aria-valuemax="100"><div style="width:25%;height:8px;background:var(--ac);border-radius:4px"></div></div>
+          <div style="display:flex;align-items:flex-end;gap:12px">
+            <label style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Page</span><input class="fld ring" style="width:110px" value="120" aria-label="Current page"></label>
+            <span class="mu" style="font-size:15px;padding-bottom:10px">of</span>
+            <label style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Total pages</span><input class="fld" style="width:110px" value="480" aria-label="Total pages"></label>
+            <div style="margin-left:auto;display:flex;gap:8px"><button class="btn sm p">Save progress <span class="k kp">↵</span></button><button class="btn sm">Done <span class="k kf">x</span></button><button class="btn sm">Snooze <span class="k kf">s</span></button></div>
+          </div>
+        </section>
+        <section class="panel" style="padding:22px 24px;display:flex;flex-direction:column;gap:10px" aria-label="Notes">
+          <div style="display:flex;align-items:center"><label for="notes" class="cap">NOTES</label><span class="mu" style="margin-left:auto;font-size:12px">saved · Markdown</span></div>
+          <textarea id="notes" class="fld" style="height:150px;padding:12px 14px;line-height:24px;resize:none;font-weight:400">Ch. 4 ownership: re-read the borrow rules before ch. 10.
+Ch. 6: match on Option instead of unwrap().
+Try the minigrep project in ch. 12 at the desk.</textarea>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

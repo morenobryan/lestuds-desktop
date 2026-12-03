@@ -16,6 +16,18 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
     use lestuds_store::paths;
 
     let app = Application::new();
+    // A font failure must not stop the app: log it and fall back to system fonts.
+    if let Err(error) = app.text_system().add_fonts(
+        lestuds_desktop::theme::FONT_FILES
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
+    ) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "lestuds: could not register the bundled fonts ({error}); using system fonts"
+        );
+    }
     // Open and migrate before showing a window, with SQLite work on the background executor.
     let executor = app.background_executor();
     let (mut controller, home) = executor.block(executor.spawn(async {
@@ -43,12 +55,21 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + S
         let options = gpui::WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some("lestuds".into()),
-                ..gpui::TitlebarOptions::default()
+                title: Some(
+                    lestuds_store::config::Channel::current()
+                        .display_name()
+                        .into(),
+                ),
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(
+                    px(lestuds_desktop::titlebar::TRAFFIC_LIGHT_X),
+                    px(lestuds_desktop::titlebar::TRAFFIC_LIGHT_Y),
+                )),
             }),
             ..gpui::WindowOptions::default()
         };
         match cx.open_window(options, |window, cx| {
+            cx.set_global(ui::ThemeGlobal(ui::appearance_of(window.appearance())));
             cx.new(|cx| Shell::new(controller, hosted, window, cx))
         }) {
             Ok(_) => cx.activate(false),
@@ -80,13 +101,15 @@ mod review_view;
 mod search_palette;
 #[cfg(target_os = "macos")]
 mod settings_view;
+#[cfg(target_os = "macos")]
+mod ui;
 
 #[cfg(target_os = "macos")]
 use gpui::prelude::*;
 #[cfg(target_os = "macos")]
 use gpui::{
-    div, point, px, rgb, rgba, AnyElement, ClipboardItem, Context, FocusHandle, IntoElement,
-    KeyDownEvent, Render, ScrollHandle, Task, Window,
+    div, point, px, AnyElement, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent,
+    Render, ScrollHandle, Task, Window,
 };
 #[cfg(target_os = "macos")]
 use lestuds_core::{ItemId, Place, SectionId};
@@ -94,6 +117,8 @@ use lestuds_core::{ItemId, Place, SectionId};
 use lestuds_desktop::calendar::{CalendarOutcome, CalendarProvider, HelperCalendar};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::pairing_ui::PairingUi;
+#[cfg(target_os = "macos")]
+use lestuds_desktop::theme::{self, Level};
 #[cfg(target_os = "macos")]
 use lestuds_desktop::{
     background, command_key_route, command_kind_label, ActionTicket, BackupService, BackupState,
@@ -111,6 +136,16 @@ use lestuds_store::RunKind;
 use std::sync::Arc as SharedArc;
 #[cfg(target_os = "macos")]
 use time::OffsetDateTime;
+#[cfg(target_os = "macos")]
+use ui::{col, col_a, palette, TypeExt as _};
+
+/// Apply the system double-click-on-title-bar action (zoom or minimize).
+#[cfg(target_os = "macos")]
+fn titlebar_zoom(event: &gpui::ClickEvent, window: &mut Window, _cx: &mut gpui::App) {
+    if event.click_count() == 2 {
+        window.titlebar_double_click();
+    }
+}
 
 /// One extraction task result plus the snapshots it refreshed.
 type ExtractionTask = Task<
@@ -179,6 +214,11 @@ impl Shell {
         let settings_port_focus = cx.focus_handle();
         let settings_command_focus = cx.focus_handle();
         window.focus(&root_focus);
+        cx.observe_window_appearance(window, |_, window, cx| {
+            cx.set_global(ui::ThemeGlobal(ui::appearance_of(window.appearance())));
+            cx.notify();
+        })
+        .detach();
         let mut hosted = hosted;
         // TEST SEAM: an OS thread-spawn failure cannot be forced portably.
         // `server::tests::worker_and_change_inbox_failures_surface_in_the_banner`
@@ -2285,6 +2325,7 @@ impl Shell {
     }
 
     fn pairing_modal(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let p = palette(cx);
         let prompt = self.pairing_ui.visible()?;
         let busy = self.pairing_ui.is_busy();
         let notice = self.pairing_ui.notice().map(str::to_owned);
@@ -2296,8 +2337,11 @@ impl Shell {
             .justify_between()
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .ty(theme::TypeStyle {
+                        size: 22.0,
+                        line: 28.0,
+                        ..theme::ty::SECTION
+                    })
                     .child("Connect browser extension"),
             )
             .when(!busy, |row| {
@@ -2306,59 +2350,66 @@ impl Shell {
                 }))
             });
 
-        let mut card = div()
+        let mut card = ui::overlay(p)
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(12.0))
             .w(px(540.0))
-            .p_6()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(0x3a_3a3a))
-            .bg(rgb(0x22_2222))
+            .p(px(24.0))
             .child(title_row)
-            .child(div().text_base().text_color(rgb(0xee_eeee)).child(format!(
-                "{} wants to connect to lestuds.",
+            .child(div().ty(theme::ty::BODY).child(format!(
+                "{} wants to connect to Lestuds.",
                 prompt.client_name
             )))
             .child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
+                    .ty(theme::ty::META)
+                    .text_color(col(p.muted))
                     .child("Only allow this if you started the pairing from that extension."),
             )
             .child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(0x15_1515))
-                    .text_sm()
-                    .text_color(rgb(0xf0_d080))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(theme::radius::SM))
+                    .bg(col(p.inset1))
+                    .ty(theme::ty::META)
+                    .text_color(col(p.star_text))
                     .child(prompt.origin.clone()),
             );
 
         if let Some(notice) = notice {
-            card = card.child(div().text_sm().text_color(rgb(0xf0_a0a0)).child(notice));
+            card = card.child(ui::banner(p, ui::Tone::Error, notice));
         }
 
         let actions = if busy {
             div()
-                .text_sm()
-                .text_color(rgb(0x9a_9a9a))
-                .child("Waiting for lestuds…")
+                .ty(theme::ty::META)
+                .text_color(col(p.muted))
+                .child("Waiting for Lestuds…")
         } else {
             div()
                 .flex()
                 .flex_row()
                 .justify_end()
-                .gap_2()
+                .gap(px(8.0))
                 .child(action_button("Deny", "pair-deny", cx, |this, cx| {
                     this.deny_pairing(cx);
                 }))
-                .child(action_button("Allow", "pair-allow", cx, |this, cx| {
-                    this.allow_pairing_async(cx);
-                }))
+                .child(
+                    ui::pill_button(
+                        p,
+                        ui::ButtonKind::Primary,
+                        true,
+                        "pair-allow",
+                        "Allow",
+                        None,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.allow_pairing_async(cx);
+                        cx.notify();
+                    })),
+                )
         };
         card = card.child(actions);
 
@@ -2369,178 +2420,239 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x0000_00cc))
+                .bg(col_a(p.scrim.rgb, p.scrim.alpha))
                 .occlude()
                 .child(card)
                 .into_any_element(),
         )
     }
 
-    // The header is one declarative bar; splitting it would scatter the control
-    // layout without creating a reusable abstraction.
-    #[allow(clippy::too_many_lines)]
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
+    /// The right-hand search pill and settings button shared by most bars.
+    fn search_and_settings(&self, cx: &Context<Self>) -> AnyElement {
+        let p = palette(cx);
         let view = self.controller.view();
-        let url = self.controller.url_input().to_owned();
-        let editing = self.controller.url_editing();
-        let running = self.controller.extraction_running();
-        let error = self.controller.error().map(str::to_owned);
-        let notice = self.controller.notice().map(str::to_owned);
-        let inbox_label = format!("Inbox ({})", self.controller.inbox().len());
-        let review_label = format!("Review ({})", self.controller.review_total_pending_count());
-        let moment = self.controller.moment();
-        let section = moment
-            .section
-            .and_then(|id| {
-                self.controller
-                    .sections()
-                    .iter()
-                    .find(|candidate| candidate.id == id)
-                    .map(|candidate| candidate.name.clone())
-            })
-            .unwrap_or_else(|| "All".to_owned());
-
-        let field_text = if url.is_empty() {
-            "Add URL".to_owned()
-        } else {
-            url.clone()
-        };
-        let cursor = if editing { "▌" } else { "" };
-
-        let mut bar = div()
+        div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .bg(rgb(0x11_1111))
-            .border_b_1()
-            .border_color(rgb(0x2a_2a2a))
+            .gap(px(8.0))
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("lestuds"),
-            )
-            .child(nav_button("Bench", view == View::Bench, cx, |this, cx| {
-                this.exit_reader_async(View::Bench, cx);
-            }))
-            .child(nav_button(
-                inbox_label,
-                view == View::Inbox,
-                cx,
-                |this, cx| {
-                    this.exit_reader_async(View::Inbox, cx);
-                },
-            ))
-            .child(nav_button(
-                review_label,
-                view == View::Review,
-                cx,
-                |this, cx| {
-                    this.open_review(cx);
-                },
-            ))
-            .child(nav_button(
-                "⚙ Settings",
-                view == View::Settings,
-                cx,
-                |this, cx| {
-                    this.open_settings(cx);
-                },
-            ))
-            .child(
-                div()
-                    .id("url-field")
-                    .track_focus(&self.url_focus)
+                    .id("search-pill")
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .gap_1()
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .bg(rgb(0x24_2424))
-                    .text_color(if url.is_empty() {
-                        rgb(0x8a_8a8a)
-                    } else {
-                        rgb(0xee_eeee)
-                    })
-                    .child(field_text)
-                    .child(cursor)
+                    .gap(px(8.0))
+                    .h(px(32.0))
+                    .w(px(220.0))
+                    .pl(px(12.0))
+                    .pr(px(6.0))
+                    .rounded(px(theme::radius::SM))
+                    .bg(col(p.inset0))
+                    .ty(theme::ty::META)
+                    .text_color(col(p.muted))
+                    .cursor_pointer()
+                    .child(div().flex_1().child("Search everything"))
+                    .child(ui::key_chip(p, "⌘K", ui::ChipKind::Filled))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.controller.begin_url_edit();
-                        window.focus(&this.url_focus);
+                        this.controller.toggle_search();
+                        window.focus(&this.root_focus);
                         cx.notify();
                     })),
             )
-            .child(action_button("Add", "add-url", cx, |this, cx| {
-                this.capture_async(cx);
-            }))
-            .child(action_button("Extract", "extract", cx, |this, cx| {
-                this.extract_async(cx);
-            }))
-            .child(action_button("Refresh", "refresh", cx, |this, cx| {
-                this.refresh_async(cx);
-                this.calendar_prefill_async(CalendarTrigger::Refresh, cx);
-            }))
             .child(
                 div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(rgb(0x9a_9a9a))
-                    .child(format!(
-                        "{} · {:?} · {}",
-                        self.controller.moment_label(),
-                        moment.place,
-                        section
-                    )),
-            );
+                    .id("open-settings")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(32.0))
+                    .rounded(px(theme::radius::SM))
+                    .ty(theme::ty::LABEL)
+                    .text_color(if view == View::Settings {
+                        col(p.text)
+                    } else {
+                        col(p.muted)
+                    })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(col(p.hover_fill(Level::L0))))
+                    .when(view == View::Settings, |element| {
+                        element
+                            .bg(col(p.raised))
+                            .shadow(ui::shadows(p, theme::Elevation::Ep))
+                    })
+                    .child("⚙")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_settings(cx);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
 
-        if running {
-            bar = bar.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0xf0_c674))
-                    .child("extracting…"),
-            );
-        }
+    /// The app-drawn top bar and the banners under it.
+    ///
+    /// Drag region (ruling R4, accepted limitation): the bar is 52 px tall, but on this
+    /// GPUI rev macOS only drags from the native ~28 pt title strip and
+    /// `WindowControlArea::Drag` is a no-op there (fixing it needs `unsafe`, which is
+    /// forbidden). The flexible gap between the nav and the right-hand controls is a
+    /// double-click zoom target. Revisit on a GPUI upgrade.
+    fn header(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let view = self.controller.view();
+        let error = self.controller.error().map(str::to_owned);
+        let notice = self.controller.notice().map(str::to_owned);
+        let inbox_count = self.controller.inbox().len();
+        let review_count = self.controller.review_total_pending_count();
 
-        let mut column = div().flex().flex_col().child(bar);
-        if let Some(status) = &self.api_unavailable {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_321a))
-                    .text_color(rgb(0xf0_d080))
-                    .text_sm()
-                    .child(status.clone()),
-            );
-        }
-        if let Some(error) = error {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_1a1a))
-                    .text_color(rgb(0xf0_a0a0))
-                    .text_sm()
-                    .child(error),
-            );
-        }
-        if let Some(notice) = notice {
-            column = column.child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(rgb(0x3a_321a))
-                    .text_color(rgb(0xf0_d080))
-                    .text_sm()
-                    .child(notice),
-            );
+        let inset = lestuds_desktop::titlebar::leading_inset(window.is_fullscreen());
+        let spacer = || {
+            div()
+                .id("titlebar-spacer")
+                .flex_1()
+                .h_full()
+                .on_click(titlebar_zoom)
+        };
+        let mut bar = div()
+            .window_control_area(gpui::WindowControlArea::Drag)
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(lestuds_desktop::titlebar::BAR_HEIGHT))
+            .pl(px(inset))
+            .pr(px(20.0))
+            .bg(col(p.ground));
+
+        let tab = |id: &'static str, label: &'static str, count, active, target: View| {
+            ui::nav_tab(p, id, label, count, active).on_click(cx.listener(move |this, _, _, cx| {
+                if target == View::Review {
+                    this.open_review(cx);
+                } else {
+                    this.exit_reader_async(target, cx);
+                }
+                cx.notify();
+            }))
+        };
+        bar = bar
+            .child(div().w(px(8.0)))
+            .child(tab(
+                "nav-bench",
+                "Bench",
+                None,
+                view == View::Bench,
+                View::Bench,
+            ))
+            .child(tab(
+                "nav-inbox",
+                "Inbox",
+                Some(inbox_count),
+                view == View::Inbox,
+                View::Inbox,
+            ))
+            .child(tab(
+                "nav-review",
+                "Review",
+                Some(review_count),
+                view == View::Review,
+                View::Review,
+            ))
+            .child(spacer())
+            .child(self.search_and_settings(cx));
+
+        let mut column = div().flex().flex_col().flex_none().child(bar);
+        let banners: Vec<(ui::Tone, String)> = self
+            .api_unavailable
+            .iter()
+            .map(|status| (ui::Tone::Info, status.clone()))
+            .chain(error.map(|text| (ui::Tone::Error, text)))
+            .chain(notice.map(|text| (ui::Tone::Info, text)))
+            .collect();
+        if !banners.is_empty() {
+            let mut notes = div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .px(px(20.0))
+                .pb(px(8.0));
+            for (tone, text) in banners {
+                notes = notes.child(ui::banner(p, tone, text));
+            }
+            column = column.child(notes);
         }
         column.into_any_element()
+    }
+
+    /// The capture strip under the bar on Bench and Inbox: the URL field and the
+    /// add, extract and refresh actions that used to live in the bar.
+    fn capture_strip(&self, cx: &Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let url = self.controller.url_input().to_owned();
+        let editing = self.controller.url_editing();
+        let running = self.controller.extraction_running();
+        let shown = if url.is_empty() && !editing {
+            "Add a URL".to_owned()
+        } else {
+            format!("{url}{}", if editing { "▌" } else { "" })
+        };
+        let field = ui::field_box(p, Level::L0, editing)
+            .id("url-field")
+            .track_focus(&self.url_focus)
+            .bg(col(p.inset0))
+            .w(px(300.0))
+            .min_h(px(32.0))
+            .py(px(4.0))
+            .ty(theme::ty::META)
+            .text_color(if url.is_empty() {
+                col(p.muted)
+            } else {
+                col(p.text)
+            })
+            .justify_between()
+            .child(div().child(shown))
+            .child(ui::key_chip(p, "u", ui::ChipKind::Ground))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.controller.begin_url_edit();
+                window.focus(&this.url_focus);
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .justify_center()
+            .px(px(20.0))
+            .pb(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .w(px(880.0))
+                    .max_w_full()
+                    .child(field)
+                    .child(action_button("Add", "add-url", cx, |this, cx| {
+                        this.capture_async(cx);
+                    }))
+                    .child(action_button("Extract", "extract", cx, |this, cx| {
+                        this.extract_async(cx);
+                    }))
+                    .child(action_button("Refresh", "refresh", cx, |this, cx| {
+                        this.refresh_async(cx);
+                        this.calendar_prefill_async(CalendarTrigger::Refresh, cx);
+                    }))
+                    .when(running, |row| {
+                        row.child(
+                            div()
+                                .ty(theme::ty::META)
+                                .text_color(col(p.star_text))
+                                .child("extracting…"),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 }
 
@@ -2565,12 +2677,13 @@ impl Render for Shell {
         let body = match view {
             View::Bench => bench::render(self, cx),
             View::Inbox => inbox::render(self, cx),
-            View::Reader => reader::render(self, cx),
+            View::Reader => reader::render(self, window, cx),
             View::Review => review_view::render(self, cx),
-            View::Detail => detail_view::render(self, cx),
+            View::Detail => detail_view::render(self, window, cx),
             View::Settings => settings_view::render(self, cx),
         };
         let modal = self.pairing_modal(cx);
+        let pal = palette(cx);
         let palette = if self.controller.search_palette_open() {
             Some(search_palette::render(self, cx))
         } else {
@@ -2584,9 +2697,13 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(0x15_1515))
-            .text_color(rgb(0xe6_e6e6))
-            .child(self.header(cx))
+            .bg(ui::col(pal.ground))
+            .text_color(ui::col(pal.text))
+            .ty(lestuds_desktop::theme::ty::BODY)
+            .child(self.header(window, cx))
+            .when(matches!(view, View::Bench | View::Inbox), |root| {
+                root.child(self.capture_strip(cx))
+            })
             .child(body);
         if let Some(palette) = palette {
             root = root.child(palette);
@@ -2599,53 +2716,4 @@ impl Render for Shell {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn action_button<F>(
-    label: impl Into<gpui::SharedString>,
-    id: impl Into<gpui::SharedString>,
-    cx: &Context<Shell>,
-    handler: F,
-) -> AnyElement
-where
-    F: Fn(&mut Shell, &mut Context<Shell>) + 'static,
-{
-    let label = label.into();
-    div()
-        .id(id.into())
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .bg(rgb(0x2a_2a2a))
-        .text_sm()
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            handler(this, cx);
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
-#[cfg(target_os = "macos")]
-fn nav_button<F>(
-    label: impl Into<gpui::SharedString>,
-    active: bool,
-    cx: &Context<Shell>,
-    handler: F,
-) -> AnyElement
-where
-    F: Fn(&mut Shell, &mut Context<Shell>) + 'static,
-{
-    let label = label.into();
-    div()
-        .id(label.clone())
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .when(active, |element| element.bg(rgb(0x2b_3a55)))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            handler(this, cx);
-            cx.notify();
-        }))
-        .into_any_element()
-}
+pub(crate) use ui::action_button;
