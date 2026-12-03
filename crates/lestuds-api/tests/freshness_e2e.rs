@@ -132,7 +132,7 @@ elif mode == "cap":
 elif mode == "timeout":
     print("token=" + token, flush=True)
     print("token=" + token, file=sys.stderr, flush=True)
-    time.sleep(5)
+    time.sleep(10)
 elif mode == "ok":
     print("second-run-ok", flush=True)
 else:
@@ -547,7 +547,7 @@ fn audit_verdicts_review_archive_replace_and_delete_confirmation() {
 
 #[test]
 fn timed_out_command_fails_with_a_redacted_tail_and_allows_a_retry() {
-    let api = start_api(Duration::from_millis(500));
+    let api = start_api(Duration::from_secs(2));
     configure(&api, command(&api, "timeout"), Vec::new());
 
     let run = trigger(&api, "refresh");
