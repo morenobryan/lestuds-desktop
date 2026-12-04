@@ -5,8 +5,8 @@ import Testing
 
 enum Fixture {
     static let names = [
-        "bench", "inbox", "reader", "detail", "review", "settings", "palette", "pairing",
-        "closed", "fatal",
+        "bench", "inbox", "reader", "detail", "review", "review-verdicts", "settings",
+        "settings-loading", "palette", "pairing", "closed", "fatal",
     ]
 
     static func load(_ name: String) throws -> Push {
@@ -30,25 +30,42 @@ enum FixtureError: Error { case notState(String) }
         _ = try Fixture.load(name)
     }
 
-    @Test func benchCarriesChromeAndCapture() throws {
+    @Test func benchCarriesChromeCaptureAndBenchData() throws {
         let (state, effects) = try Fixture.state("bench")
         #expect(state.view == .bench)
         #expect(state.windowTitle == "Lestuds")
-        #expect(state.nav.inboxCount == 3)
-        #expect(state.nav.reviewCount == 1)
-        #expect(state.banners.map(\.tone) == [.info, .error])
-        #expect(state.capture?.url.text == "https://example.com/a")
-        #expect(state.capture?.url.revision == 2)
-        #expect(state.capture?.editing == true)
-        #expect(state.bench != nil)
+        #expect(state.nav.inboxCount == 1)
+        #expect(state.nav.reviewCount == 2)
+        #expect(state.capture?.placeholder == "Add a URL")
+        #expect(state.capture?.url.revision == 0)
         #expect(state.settings == nil)
         #expect(effects.isEmpty)
+        let bench = try #require(state.bench)
+        #expect(bench.hero?.openLabel == "Open in Reader")
+        #expect(bench.hero?.medium == .article)
+        #expect(bench.hero?.fitFraction != nil)
+        #expect(bench.rows.first?.medium == .video)
+        #expect(bench.otherLanesBefore == nil)
+        #expect(bench.minutesOptions.map(\.value) == ["5", "15", "30", ""])
+        #expect(bench.minutesOptions.filter(\.active).map(\.label) == ["15"])
+        #expect(bench.placeOptions.map(\.value) == ["desk", "phone", "bed"])
+        #expect(bench.lanes.first?.name == "AI")
+        #expect(bench.allLanesChosen)
+    }
+
+    @Test func bannersDecode() throws {
+        let json = """
+            {"tone":"error","text":"Could not save"}
+            """
+        let banner = try JSONDecoder().decode(BannerState.self, from: Data(json.utf8))
+        #expect(banner == BannerState(tone: .error, text: "Could not save"))
     }
 
     @Test func eachScreenFixtureSelectsItsView() throws {
         let expected: [(String, Screen)] = [
             ("inbox", .inbox), ("reader", .reader), ("detail", .detail),
-            ("review", .review), ("settings", .settings),
+            ("review", .review), ("review-verdicts", .review), ("settings", .settings),
+            ("settings-loading", .settings),
         ]
         for (name, screen) in expected {
             let (state, _) = try Fixture.state(name)
@@ -56,18 +73,94 @@ enum FixtureError: Error { case notState(String) }
         }
     }
 
+    @Test func inboxReaderAndDetailShapes() throws {
+        let inbox = try #require(try Fixture.state("inbox").0.inbox)
+        #expect(inbox.heading == "Inbox")
+        #expect(inbox.picker == nil)
+        let reader = try #require(try Fixture.state("reader").0.reader)
+        #expect(reader.fontOptions.map(\.value) == ["s", "m", "l"])
+        #expect(reader.widthOptions.map(\.value) == ["narrow", "medium", "wide"])
+        #expect(reader.restore == nil)
+        #expect(
+            reader.blocks == [
+                .paragraph([
+                    .text("Hi "),
+                    .link(children: [.text("there")], href: "https://example.test"),
+                ])
+            ])
+        let detail = try #require(try Fixture.state("detail").0.detail)
+        #expect(detail.card?.saveLabel == "Save")
+        #expect(detail.card?.fields.first?.field == .detail(.positionHint))
+        #expect(detail.actions.openExternal)
+        // Reader and detail are null when closed.
+        #expect(try Fixture.state("bench").0.reader == nil)
+        #expect(try Fixture.state("bench").0.detail == nil)
+    }
+
+    @Test func reviewShapes() throws {
+        let review = try #require(try Fixture.state("review").0.review)
+        #expect(review.tab == .suggestions)
+        #expect(review.filters.map(\.value).first == "")
+        #expect(review.suggestions.count == 1)
+        #expect(review.trigger == nil)
+        let verdicts = try #require(try Fixture.state("review-verdicts").0.review)
+        #expect(verdicts.tab == .verdicts)
+        #expect(verdicts.verdicts.first?.acceptLabel == "Confirm delete")
+        #expect(verdicts.verdicts.first?.confirmLine != nil)
+    }
+
+    @Test func settingsFlattensItsBodyBesideLoading() throws {
+        let loaded = try #require(try Fixture.state("settings").0.settings)
+        #expect(loaded.loading == nil)
+        let body = try #require(loaded.body)
+        #expect(body.port.value.text == "0")
+        #expect(body.port.value.revision == 1)
+        #expect(body.tokenDisplay == "•••• abcd")
+        #expect(body.calendar.status == "Off")
+        #expect(body.commandRows.first?.refresh.field.isCommand == true)
+        let loading = try #require(try Fixture.state("settings-loading").0.settings)
+        #expect(loading.loading == "Loading settings…")
+        #expect(loading.body == nil)
+    }
+
+    @Test func settingsRoundTripsFlat() throws {
+        let loaded = try #require(try Fixture.state("settings").0.settings)
+        let data = try JSONEncoder().encode(loaded)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["connection"] != nil)
+        #expect(object["body"] == nil)
+        #expect(try JSONDecoder().decode(SettingsState.self, from: data) == loaded)
+    }
+
+    @Test func everyBlockAndInlineKindRoundTrips() throws {
+        let blocks: [BlockState] = [
+            .paragraph([.text("a"), .emphasis([.text("b")]), .strong([.code("c")])]),
+            .heading(level: 2, children: [.image(src: nil, alt: "x")]),
+            .list(ordered: true, items: [[.paragraph([.text("one")])], [.rule]]),
+            .blockquote([.codeBlock(language: "rust", text: "fn main() {}")]),
+            .image(src: "https://example.test/i.png", alt: "pic"),
+            .rule,
+        ]
+        let data = try JSONEncoder().encode(blocks)
+        #expect(try JSONDecoder().decode([BlockState].self, from: data) == blocks)
+    }
+
     @Test func effectsDecode() throws {
         #expect(try Fixture.state("settings").1 == [.copyText("token-123")])
-        #expect(try Fixture.state("inbox").1 == [.openUrl("https://example.com/a")])
+        #expect(try Fixture.state("inbox").1 == [.openUrl("https://example.test/Read-me")])
         #expect(try Fixture.state("closed").1 == [.closed])
     }
 
     @Test func overlaysAndFocusDecode() throws {
         let (palette, _) = try Fixture.state("palette")
-        #expect(palette.palette != nil)
+        let overlay = try #require(palette.palette)
         #expect(palette.focus == .search)
-        let (pairing, _) = try Fixture.state("pairing")
-        #expect(pairing.pairing != nil)
+        #expect(overlay.phase == .results)
+        #expect(overlay.query.text == "read")
+        #expect(overlay.rows.first?.selected == true)
+        let pairing = try #require(try Fixture.state("pairing").0.pairing)
+        #expect(pairing.clientLine == "Lestuds Chrome wants to connect to Lestuds.")
+        #expect(!pairing.busy)
     }
 
     @Test func fatalDecodes() throws {

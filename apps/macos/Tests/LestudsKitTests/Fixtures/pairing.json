@@ -1,31 +1,137 @@
 {
   "kind": "state",
   "state": {
-    "view": "settings",
+    "view": "bench",
     "windowTitle": "Lestuds",
     "nav": {
-      "inboxCount": 3,
-      "reviewCount": 1
+      "inboxCount": 1,
+      "reviewCount": 2
     },
-    "banners": [
-      {
-        "tone": "info",
-        "text": "Local API: port 8765 is in use"
+    "banners": [],
+    "capture": {
+      "url": {
+        "text": "",
+        "revision": 0
       },
-      {
-        "tone": "error",
-        "text": "Could not save"
-      }
-    ],
-    "capture": null,
-    "bench": null,
+      "editing": false,
+      "extracting": false,
+      "placeholder": "Add a URL"
+    },
+    "bench": {
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "momentLabel": "15 min",
+      "momentFromCalendar": false,
+      "minutesOptions": [
+        {
+          "label": "5",
+          "active": false,
+          "value": "5"
+        },
+        {
+          "label": "15",
+          "active": true,
+          "value": "15"
+        },
+        {
+          "label": "30",
+          "active": false,
+          "value": "30"
+        },
+        {
+          "label": "60+",
+          "active": false,
+          "value": ""
+        }
+      ],
+      "placeOptions": [
+        {
+          "label": "Desk",
+          "active": true,
+          "value": "desk"
+        },
+        {
+          "label": "Phone",
+          "active": false,
+          "value": "phone"
+        },
+        {
+          "label": "Bed",
+          "active": false,
+          "value": "bed"
+        }
+      ],
+      "lanes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "AI",
+          "isFocus": false,
+          "count": 2,
+          "chosen": false
+        }
+      ],
+      "allLanesChosen": true,
+      "focusButtonLabel": "Focus lane",
+      "hero": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "title": "Read me",
+        "medium": "article",
+        "mediumCaps": "ARTICLE",
+        "sectionTag": "AI",
+        "inFocus": false,
+        "statusLine": "reading · extracting · 0%",
+        "openLabel": "Open in Reader",
+        "fitLabel": "3 of your 15 min",
+        "fitFraction": 0.20000000298023224,
+        "spareLabel": "12 min to spare",
+        "canReorder": false
+      },
+      "rows": [
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "title": "Watch me",
+          "medium": "video",
+          "mediumCaps": "VIDEO",
+          "section": "AI",
+          "status": "queued",
+          "reading": false,
+          "estimate": "9 min",
+          "coverage": 1.0,
+          "selected": false,
+          "canReorder": true
+        }
+      ],
+      "otherLanesBefore": null,
+      "thenNote": "bar = what 15 min covers",
+      "footer": "0 excluded by place · 0 snoozed",
+      "hints": [
+        "j/k move",
+        "⇧J/K reorder",
+        "↵ open",
+        "x done",
+        "s snooze",
+        "f focus lane",
+        "/ lanes",
+        "1–4 time",
+        "d p b place",
+        "i inbox",
+        "u add URL",
+        "⌘K search"
+      ],
+      "emptyMessage": null
+    },
     "inbox": null,
     "reader": null,
     "detail": null,
     "review": null,
-    "settings": {},
+    "settings": null,
     "palette": null,
-    "pairing": {},
+    "pairing": {
+      "clientLine": "Lestuds Chrome wants to connect to Lestuds.",
+      "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+      "busy": false,
+      "notice": null
+    },
     "focus": null
   },
   "effects": []

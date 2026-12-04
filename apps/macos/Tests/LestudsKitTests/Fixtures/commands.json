@@ -1,0 +1,275 @@
+[
+  {
+    "type": "key",
+    "key": "j",
+    "modifiers": {
+      "command": true,
+      "control": false,
+      "alt": true,
+      "shift": false
+    },
+    "repeat": true
+  },
+  {
+    "type": "key",
+    "key": "escape",
+    "modifiers": {
+      "command": false,
+      "control": false,
+      "alt": false,
+      "shift": false
+    },
+    "repeat": false
+  },
+  {
+    "type": "paste",
+    "text": "pasted"
+  },
+  {
+    "type": "navigate",
+    "view": "settings"
+  },
+  {
+    "type": "toggleSearch"
+  },
+  {
+    "type": "beginEdit",
+    "field": {
+      "type": "url"
+    }
+  },
+  {
+    "type": "setText",
+    "field": {
+      "type": "search"
+    },
+    "text": "query"
+  },
+  {
+    "type": "submit",
+    "field": {
+      "type": "port"
+    }
+  },
+  {
+    "type": "cancelEdit",
+    "field": {
+      "type": "command",
+      "section": "11111111-1111-4111-8111-111111111111",
+      "kind": "audit"
+    }
+  },
+  {
+    "type": "selectBench",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "openItem",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "completeItem",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "snoozeItem",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "moveItem",
+    "id": "11111111-1111-4111-8111-111111111111",
+    "direction": "down"
+  },
+  {
+    "type": "setMinutes",
+    "minutes": 15
+  },
+  {
+    "type": "setMinutes",
+    "minutes": null
+  },
+  {
+    "type": "setPlace",
+    "place": "bed"
+  },
+  {
+    "type": "setLane",
+    "section": "22222222-2222-4222-8222-222222222222"
+  },
+  {
+    "type": "setLane",
+    "section": null
+  },
+  {
+    "type": "cycleLane"
+  },
+  {
+    "type": "toggleFocus"
+  },
+  {
+    "type": "capture"
+  },
+  {
+    "type": "extract"
+  },
+  {
+    "type": "refresh"
+  },
+  {
+    "type": "selectInbox",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "toggleBatch",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "triageItem",
+    "id": "11111111-1111-4111-8111-111111111111",
+    "section": "AI"
+  },
+  {
+    "type": "triageBatch",
+    "section": "AI"
+  },
+  {
+    "type": "closeLanePicker"
+  },
+  {
+    "type": "closeReader"
+  },
+  {
+    "type": "completeOpen"
+  },
+  {
+    "type": "setReaderFont",
+    "size": "l"
+  },
+  {
+    "type": "setReaderWidth",
+    "width": "narrow"
+  },
+  {
+    "type": "readerScrolled",
+    "fraction": 0.5
+  },
+  {
+    "type": "openLink",
+    "url": "https://example.test/a"
+  },
+  {
+    "type": "detailBack"
+  },
+  {
+    "type": "detailOpenExternal"
+  },
+  {
+    "type": "detailMarkConsumed"
+  },
+  {
+    "type": "detailSave"
+  },
+  {
+    "type": "reviewTab",
+    "tab": "verdicts"
+  },
+  {
+    "type": "reviewSection",
+    "section": "22222222-2222-4222-8222-222222222222"
+  },
+  {
+    "type": "reviewSection",
+    "section": null
+  },
+  {
+    "type": "reviewTrigger",
+    "kind": "refresh"
+  },
+  {
+    "type": "reviewAccept",
+    "target": {
+      "suggestion": "11111111-1111-4111-8111-111111111111"
+    }
+  },
+  {
+    "type": "reviewReject",
+    "target": {
+      "verdict": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "type": "selectReview",
+    "target": {
+      "suggestion": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "type": "searchSelect",
+    "id": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "type": "searchOpen"
+  },
+  {
+    "type": "searchDone"
+  },
+  {
+    "type": "searchClose"
+  },
+  {
+    "type": "requestRotate"
+  },
+  {
+    "type": "cancelRotate"
+  },
+  {
+    "type": "confirmRotate"
+  },
+  {
+    "type": "copyToken"
+  },
+  {
+    "type": "removeOrigin",
+    "origin": "chrome-extension://abc"
+  },
+  {
+    "type": "toggleAutoFile"
+  },
+  {
+    "type": "toggleCalendar"
+  },
+  {
+    "type": "toggleSectionFocus",
+    "section": "22222222-2222-4222-8222-222222222222"
+  },
+  {
+    "type": "saveCommand",
+    "field": {
+      "type": "detail",
+      "field": "totalPages"
+    }
+  },
+  {
+    "type": "clearCommand",
+    "field": {
+      "type": "command",
+      "section": "11111111-1111-4111-8111-111111111111",
+      "kind": "refresh"
+    }
+  },
+  {
+    "type": "backupNow"
+  },
+  {
+    "type": "pairingAllow"
+  },
+  {
+    "type": "pairingDeny"
+  },
+  {
+    "type": "windowActivated"
+  },
+  {
+    "type": "windowClosing"
+  }
+]

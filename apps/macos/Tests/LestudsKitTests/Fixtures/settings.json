@@ -4,26 +4,152 @@
     "view": "settings",
     "windowTitle": "Lestuds",
     "nav": {
-      "inboxCount": 3,
-      "reviewCount": 1
+      "inboxCount": 1,
+      "reviewCount": 2
     },
-    "banners": [
-      {
-        "tone": "info",
-        "text": "Local API: port 8765 is in use"
-      },
-      {
-        "tone": "error",
-        "text": "Could not save"
-      }
-    ],
+    "banners": [],
     "capture": null,
     "bench": null,
     "inbox": null,
     "reader": null,
     "detail": null,
     "review": null,
-    "settings": {},
+    "settings": {
+      "loading": null,
+      "warning": null,
+      "connection": {
+        "status": "Running on 127.0.0.1:8765",
+        "running": true
+      },
+      "port": {
+        "value": {
+          "text": "0",
+          "revision": 1
+        },
+        "editing": false,
+        "note": "Restart lestuds to apply the configured port; make sure it is free."
+      },
+      "tokenTail": "abcd",
+      "tokenDisplay": "•••• abcd",
+      "rotate": {
+        "confirming": false,
+        "confirmation": "Rotate the token? Extensions using the old token must pair again."
+      },
+      "originsHelp": "Remove an origin to revoke its access in this running app.",
+      "origins": [],
+      "autoFile": {
+        "on": false,
+        "label": "Off",
+        "buttonLabel": "Turn on"
+      },
+      "defaultSection": "Inbox (no lane remembered)",
+      "calendar": {
+        "status": "Off",
+        "enabled": false,
+        "buttonLabel": "Turn on"
+      },
+      "reader": {
+        "fontOptions": [
+          {
+            "label": "S",
+            "active": false,
+            "value": "s"
+          },
+          {
+            "label": "M",
+            "active": true,
+            "value": "m"
+          },
+          {
+            "label": "L",
+            "active": false,
+            "value": "l"
+          }
+        ],
+        "widthOptions": [
+          {
+            "label": "Narrow",
+            "active": false,
+            "value": "narrow"
+          },
+          {
+            "label": "Medium",
+            "active": true,
+            "value": "medium"
+          },
+          {
+            "label": "Wide",
+            "active": false,
+            "value": "wide"
+          }
+        ]
+      },
+      "focusRows": [
+        {
+          "section": "00000000-0000-4000-8000-000000000001",
+          "name": "AI",
+          "focused": false,
+          "buttonLabel": "Focus"
+        }
+      ],
+      "backup": {
+        "last": "2026-12-04",
+        "retention": "Newest 14 backups",
+        "warning": null,
+        "error": null,
+        "running": false,
+        "buttonLabel": "Back up now"
+      },
+      "commandsHelp": [
+        "Commands run directly as argv, with no shell. Each field splits on whitespace only: quotes are literal and there is no quoting or escaping.",
+        "A bare executable name is resolved through PATH; absolute paths are allowed, and a relative path containing a separator is rejected. Saving an empty field clears that command.",
+        "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
+        "Section commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts."
+      ],
+      "commandRows": [
+        {
+          "section": "00000000-0000-4000-8000-000000000001",
+          "name": "AI",
+          "idText": "00000000-0000-4000-8000-000000000001",
+          "refresh": {
+            "field": {
+              "type": "command",
+              "section": "00000000-0000-4000-8000-000000000001",
+              "kind": "refresh"
+            },
+            "label": "Refresh",
+            "value": {
+              "text": "",
+              "revision": 0
+            },
+            "placeholder": "No command",
+            "active": false,
+            "dirty": false,
+            "lossy": false
+          },
+          "audit": {
+            "field": {
+              "type": "command",
+              "section": "00000000-0000-4000-8000-000000000001",
+              "kind": "audit"
+            },
+            "label": "Audit",
+            "value": {
+              "text": "",
+              "revision": 0
+            },
+            "placeholder": "No command",
+            "active": false,
+            "dirty": false,
+            "lossy": false
+          },
+          "error": null,
+          "notice": null
+        }
+      ],
+      "error": null,
+      "notice": null
+    },
     "palette": null,
     "pairing": null,
     "focus": null

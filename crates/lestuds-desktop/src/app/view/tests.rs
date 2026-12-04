@@ -1380,8 +1380,14 @@ fn assert_no_underscore_keys(value: &Value, path: &str) {
     }
 }
 
-#[test]
-fn every_screen_serialises_without_snake_case_keys() {
+/// One library with every screen reachable, and the frame of each screen in turn.
+struct Scenario {
+    harness: Harness,
+    frames: Vec<(&'static str, Value)>,
+    token: String,
+}
+
+fn scenario() -> Scenario {
     let mut video = None;
     let mut article = None;
     let mut harness = harness_with(|home| {
@@ -1458,8 +1464,8 @@ fn every_screen_serialises_without_snake_case_keys() {
         .expose()
         .to_owned();
     let now = harness.now;
-    let mut frames: Vec<(&str, Value)> = Vec::new();
-    fn snap<'a>(frames: &mut Vec<(&'a str, Value)>, name: &'a str, harness: &mut Harness) {
+    let mut frames: Vec<(&'static str, Value)> = Vec::new();
+    fn snap(frames: &mut Vec<(&'static str, Value)>, name: &'static str, harness: &mut Harness) {
         frames.push((
             name,
             serde_json::to_value(harness.state.view_state()).unwrap(),
@@ -1531,6 +1537,16 @@ fn every_screen_serialises_without_snake_case_keys() {
     }]);
     snap(&mut frames, "pairing", &mut harness);
 
+    Scenario {
+        harness,
+        frames,
+        token,
+    }
+}
+
+#[test]
+fn every_screen_serialises_without_snake_case_keys() {
+    let Scenario { frames, token, .. } = scenario();
     for (name, json) in &frames {
         assert_no_underscore_keys(json, name);
         assert!(
@@ -1538,4 +1554,130 @@ fn every_screen_serialises_without_snake_case_keys() {
             "{name}: the token must never be in a frame"
         );
     }
+}
+
+/// The `ViewState` fixtures the Swift decoding tests read, written from the real
+/// builders. `LESTUDS_BLESS=1 cargo test -p lestuds-desktop --lib view_state_fixtures`
+/// rewrites them.
+#[test]
+fn view_state_fixtures_are_current() {
+    use crate::app::view_state::Effect;
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/macos/Tests/LestudsKitTests/Fixtures");
+    let Scenario {
+        mut harness,
+        frames,
+        token,
+    } = scenario();
+    let tail: String = token.chars().skip(token.chars().count() - 4).collect();
+    let envelope = |state: Value, effects: Vec<Effect>| json!({"kind": "state", "state": state, "effects": effects});
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for (name, state) in frames {
+        let (file, effects) = match name {
+            "inbox" => (
+                "inbox",
+                vec![Effect::OpenUrl {
+                    url: "https://example.test/Read-me".to_owned(),
+                }],
+            ),
+            "settings" => (
+                "settings",
+                vec![Effect::CopyText {
+                    text: "token-123".to_owned(),
+                }],
+            ),
+            "review suggestions" => ("review", vec![]),
+            "review verdicts" => ("review-verdicts", vec![]),
+            other => (other, vec![]),
+        };
+        out.push((file.to_owned(), envelope(state, effects)));
+    }
+    // Settings before its first load: only `loading` is present.
+    harness.state.controller.set_view(View::Bench);
+    let closed = serde_json::to_value(harness.state.view_state()).unwrap();
+    out.push(("closed".to_owned(), envelope(closed, vec![Effect::Closed])));
+    out.push((
+        "fatal".to_owned(),
+        json!({"kind": "fatal", "message": "Could not open the library"}),
+    ));
+    let loading = harness_with(|_| {});
+    let mut loading = loading;
+    loading.state.controller.set_view(View::Settings);
+    let state = serde_json::to_value(loading.state.view_state()).unwrap();
+    out.push(("settings-loading".to_owned(), envelope(state, vec![])));
+    let bless = std::env::var_os("LESTUDS_BLESS").is_some_and(|value| value == "1");
+    let mut ids = std::collections::HashMap::new();
+    for (name, value) in out {
+        let mut text = stable_ids(&serde_json::to_string_pretty(&value).unwrap(), &mut ids)
+            .replace(
+                &format!("\"tokenTail\": \"{tail}\""),
+                "\"tokenTail\": \"abcd\"",
+            )
+            .replace(&format!("•••• {tail}"), "•••• abcd");
+        // Priorities come from a counter shared by parallel tests; only their order matters.
+        let mut from = 0;
+        while let Some(at) = text[from..].find("\"label\": \"Priority\"") {
+            let label = from + at;
+            let Some(value) = text[label..].find("\"value\": \"") else {
+                break;
+            };
+            let start = label + value + "\"value\": \"".len();
+            let end = start + text[start..].find('"').unwrap();
+            text.replace_range(start..end, "0.00");
+            from = start;
+        }
+        if let Some(at) = text.find("Running on 127.0.0.1:") {
+            let start = at + "Running on 127.0.0.1:".len();
+            let end = start
+                + text[start..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .count();
+            text.replace_range(start..end, "8765");
+        }
+        text.push('\n');
+        let path = dir.join(format!("{name}.json"));
+        if bless {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &text).unwrap();
+        } else {
+            let committed = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+                panic!("{} is missing; run with LESTUDS_BLESS=1", path.display())
+            });
+            assert!(committed == text, "{} is stale; bless it", path.display());
+        }
+    }
+}
+
+/// Replaces every UUID in `text` with a counter-based one, in order of first
+/// appearance, so fixtures do not change between runs.
+fn stable_ids(text: &str, ids: &mut std::collections::HashMap<String, String>) -> String {
+    let bytes = text.as_bytes();
+    let is_uuid = |window: &[u8]| {
+        window.len() == 36
+            && window.iter().enumerate().all(|(i, byte)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
+    };
+    let mut out = String::new();
+    let mut at = 0;
+    while at < text.len() {
+        if at + 36 <= text.len() && is_uuid(&bytes[at..at + 36]) {
+            let next = ids.len() + 1;
+            let stable = ids
+                .entry(text[at..at + 36].to_owned())
+                .or_insert_with(|| format!("00000000-0000-4000-8000-{next:012}"));
+            out.push_str(stable);
+            at += 36;
+        } else {
+            let ch = text[at..].chars().next().unwrap();
+            out.push(ch);
+            at += ch.len_utf8();
+        }
+    }
+    out
 }

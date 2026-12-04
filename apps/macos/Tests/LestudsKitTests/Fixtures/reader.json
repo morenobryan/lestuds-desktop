@@ -4,23 +4,85 @@
     "view": "reader",
     "windowTitle": "Lestuds",
     "nav": {
-      "inboxCount": 3,
-      "reviewCount": 1
+      "inboxCount": 1,
+      "reviewCount": 2
     },
-    "banners": [
-      {
-        "tone": "info",
-        "text": "Local API: port 8765 is in use"
-      },
-      {
-        "tone": "error",
-        "text": "Could not save"
-      }
-    ],
+    "banners": [],
     "capture": null,
     "bench": null,
     "inbox": null,
-    "reader": {},
+    "reader": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "metaCaps": "ARTICLE · 3 MIN · 0% READ",
+      "sideMeta": "Article · 3 min · 0% read",
+      "title": "Read me",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "Hi "
+            },
+            {
+              "type": "link",
+              "children": [
+                {
+                  "type": "text",
+                  "value": "there"
+                }
+              ],
+              "href": "https://example.test"
+            }
+          ]
+        }
+      ],
+      "emptyMessage": null,
+      "progress": 0.0,
+      "fontPoints": 17.0,
+      "lineHeight": 27.540000915527344,
+      "columnWidth": 680.0,
+      "fontOptions": [
+        {
+          "label": "S",
+          "active": false,
+          "value": "s"
+        },
+        {
+          "label": "M",
+          "active": true,
+          "value": "m"
+        },
+        {
+          "label": "L",
+          "active": false,
+          "value": "l"
+        }
+      ],
+      "widthOptions": [
+        {
+          "label": "N",
+          "active": false,
+          "value": "narrow"
+        },
+        {
+          "label": "M",
+          "active": true,
+          "value": "medium"
+        },
+        {
+          "label": "W",
+          "active": false,
+          "value": "wide"
+        }
+      ],
+      "restore": null,
+      "keyLines": [
+        "− / +  text size",
+        "[ / ]  width",
+        "x  mark done"
+      ]
+    },
     "detail": null,
     "review": null,
     "settings": null,

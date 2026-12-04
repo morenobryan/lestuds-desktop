@@ -54,10 +54,8 @@ struct CaptureStripState: Codable, Hashable, Sendable {
     let url: TextValue
     let editing: Bool
     let extracting: Bool
+    let placeholder: String
 }
-
-/// A screen's data until its view builder lands (Task 5): an empty object on the wire.
-struct Pending: Codable, Hashable, Sendable {}
 
 enum CommandKind: String, Codable, Sendable {
     case refresh, audit
@@ -120,13 +118,20 @@ struct ViewState: Codable, Hashable, Sendable {
     let nav: Nav
     let banners: [BannerState]
     let capture: CaptureStripState?
-    let bench: Pending?
-    let inbox: Pending?
-    let reader: Pending?
-    let detail: Pending?
-    let review: Pending?
-    let settings: Pending?
-    let palette: Pending?
-    let pairing: Pending?
+    let bench: BenchState?
+    let inbox: InboxState?
+    let reader: ReaderState?
+    let detail: DetailState?
+    let review: ReviewState?
+    let settings: SettingsState?
+    let palette: PaletteState?
+    let pairing: PairingState?
     let focus: FieldId?
+}
+
+extension FieldId {
+    var isCommand: Bool {
+        if case .command = self { return true }
+        return false
+    }
 }

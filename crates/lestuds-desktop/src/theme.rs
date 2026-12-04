@@ -538,18 +538,6 @@ pub mod ty {
     pub const KEY: TypeStyle = style(font::SANS, 600, 11.0, 18.0);
 }
 
-/// Layout constants shared with the `SwiftUI` front end (ruling R13).
-///
-/// They are emitted into the generated `Theme.swift`, so Rust stays the one source.
-pub mod layout {
-    /// The reader shows its side columns from this window width.
-    pub const READER_SIDE_COLUMNS_MIN: f32 = 1000.0;
-    /// The detail screen shows its side column from this window width.
-    pub const DETAIL_SIDE_COLUMN_MIN: f32 = 900.0;
-    /// The reader's line height as a multiple of its font size.
-    pub const READER_LINE_HEIGHT_FACTOR: f32 = 1.62;
-}
-
 /// The font files bundled into the binary, registered at startup.
 pub const FONT_FILES: [&[u8]; 9] = [
     include_bytes!("../assets/fonts/Newsreader-400.ttf"),

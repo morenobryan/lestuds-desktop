@@ -1,0 +1,25 @@
+{
+  "kind": "state",
+  "state": {
+    "view": "settings",
+    "windowTitle": "Lestuds",
+    "nav": {
+      "inboxCount": 0,
+      "reviewCount": 0
+    },
+    "banners": [],
+    "capture": null,
+    "bench": null,
+    "inbox": null,
+    "reader": null,
+    "detail": null,
+    "review": null,
+    "settings": {
+      "loading": "Loading settings…"
+    },
+    "palette": null,
+    "pairing": null,
+    "focus": null
+  },
+  "effects": []
+}

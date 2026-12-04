@@ -1,0 +1,83 @@
+{
+  "kind": "state",
+  "state": {
+    "view": "review",
+    "windowTitle": "Lestuds",
+    "nav": {
+      "inboxCount": 1,
+      "reviewCount": 2
+    },
+    "banners": [],
+    "capture": null,
+    "bench": null,
+    "inbox": null,
+    "reader": null,
+    "detail": null,
+    "review": {
+      "suggestionsTabLabel": "Suggestions (1)",
+      "verdictsTabLabel": "Verdicts (1)",
+      "tab": "verdicts",
+      "pendingLine": "2 pending in this lane view",
+      "filters": [
+        {
+          "label": "All",
+          "active": true,
+          "value": ""
+        },
+        {
+          "label": "AI",
+          "active": false,
+          "value": "00000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "trigger": null,
+      "chooseLaneCaption": "Choose a lane to refresh or audit its command.",
+      "error": null,
+      "notice": "Press d or click Confirm delete again to confirm.",
+      "run": null,
+      "suggestions": [
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "title": "Proposal",
+          "meta": "AI · Article · 7 min · no source",
+          "body": "because",
+          "links": [
+            {
+              "label": "Proposal",
+              "url": "https://example.test/p"
+            }
+          ],
+          "selected": true,
+          "acceptLabel": "Accept",
+          "rejectLabel": "Reject",
+          "confirmLine": null
+        }
+      ],
+      "verdicts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000006",
+          "title": "Watch me",
+          "meta": "AI · Dated · proposed Delete",
+          "body": "stale",
+          "links": [
+            {
+              "label": "Audited item",
+              "url": "https://example.test/Watch-me"
+            }
+          ],
+          "selected": true,
+          "acceptLabel": "Confirm delete",
+          "rejectLabel": "Dismiss",
+          "confirmLine": "Delete needs confirmation: press d or click Confirm delete again."
+        }
+      ],
+      "emptyMessage": null,
+      "hint": "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back"
+    },
+    "settings": null,
+    "palette": null,
+    "pairing": null,
+    "focus": null
+  },
+  "effects": []
+}

@@ -1,4 +1,5 @@
-//! The generated Swift inputs: `Theme.swift` and the `ViewState` fixtures.
+//! The generated Swift input `Theme.swift`. (The `ViewState` fixtures are written by
+//! `view_state_fixtures_are_current` in `src/app/view/tests.rs`, which owns the harness.)
 //!
 //! Each test compares freshly generated text with the committed file and rewrites
 //! it when `LESTUDS_BLESS=1`:
@@ -13,12 +14,7 @@
 
 use std::path::PathBuf;
 
-use lestuds_desktop::app::text::TextValue;
-use lestuds_desktop::app::view_state::{
-    Banner, CaptureStrip, Effect, Nav, Pending, Push, Tone, ViewState,
-};
 use lestuds_desktop::theme_swift;
-use lestuds_desktop::View;
 
 fn macos_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/macos")
@@ -45,109 +41,281 @@ fn theme_swift_is_current() {
     check_or_bless(&path, &theme_swift::source());
 }
 
-fn state(view: View, title: &str) -> ViewState {
-    let capture = matches!(view, View::Bench | View::Inbox).then(|| CaptureStrip {
-        url: TextValue {
-            text: "https://example.com/a".to_owned(),
-            revision: 2,
-        },
-        editing: true,
-        extracting: false,
-    });
-    ViewState {
-        view,
-        window_title: title.to_owned(),
-        nav: Nav {
-            inbox_count: 3,
-            review_count: 1,
-        },
-        banners: vec![
-            Banner {
-                tone: Tone::Info,
-                text: "Local API: port 8765 is in use".to_owned(),
-            },
-            Banner {
-                tone: Tone::Error,
-                text: "Could not save".to_owned(),
-            },
-        ],
-        capture,
-        bench: (view == View::Bench).then(Pending::default),
-        inbox: (view == View::Inbox).then(Pending::default),
-        reader: (view == View::Reader).then(Pending::default),
-        detail: (view == View::Detail).then(Pending::default),
-        review: (view == View::Review).then(Pending::default),
-        settings: (view == View::Settings).then(Pending::default),
-        palette: None,
-        pairing: None,
-        focus: None,
-    }
-}
-
-fn fixtures() -> Vec<(&'static str, Push)> {
-    let screen = |view, effects| Push::State {
-        state: state(view, "Lestuds"),
-        effects,
+mod commands {
+    use super::{check_or_bless, macos_root};
+    use lestuds_desktop::app::command::{
+        CommandKind, DetailFieldId, Direction, FieldId, KeyInput, Modifiers, NavTarget,
+        PlaceChoice, ReviewTarget,
     };
-    let mut palette = state(View::Bench, "Lestuds");
-    palette.palette = Some(Pending::default());
-    palette.focus = Some(lestuds_desktop::app::FieldId::Search);
-    let mut pairing = state(View::Settings, "Lestuds");
-    pairing.settings = Some(Pending::default());
-    pairing.pairing = Some(Pending::default());
-    vec![
-        ("bench", screen(View::Bench, vec![])),
-        (
-            "inbox",
-            screen(
-                View::Inbox,
-                vec![Effect::OpenUrl {
-                    url: "https://example.com/a".to_owned(),
-                }],
-            ),
-        ),
-        ("reader", screen(View::Reader, vec![])),
-        ("detail", screen(View::Detail, vec![])),
-        ("review", screen(View::Review, vec![])),
-        (
-            "settings",
-            screen(
-                View::Settings,
-                vec![Effect::CopyText {
-                    text: "token-123".to_owned(),
-                }],
-            ),
-        ),
-        (
-            "palette",
-            Push::State {
-                state: palette,
-                effects: vec![],
-            },
-        ),
-        (
-            "pairing",
-            Push::State {
-                state: pairing,
-                effects: vec![],
-            },
-        ),
-        ("closed", screen(View::Bench, vec![Effect::Closed])),
-        (
-            "fatal",
-            Push::Fatal {
-                message: "Could not open the library".to_owned(),
-            },
-        ),
-    ]
-}
+    use lestuds_desktop::app::Command;
+    use lestuds_desktop::ReviewTab;
+    use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 
-#[test]
-fn view_state_fixtures_are_current() {
-    let dir = macos_root().join("Tests/LestudsKitTests/Fixtures");
-    for (name, push) in fixtures() {
-        let mut text = serde_json::to_string_pretty(&push).unwrap();
+    const A: &str = "11111111-1111-4111-8111-111111111111";
+    const B: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn id<T: std::str::FromStr>(text: &str) -> T {
+        text.parse().unwrap_or_else(|_| panic!("bad id"))
+    }
+
+    /// The wire tag of each variant. The match has no wildcard, so adding a variant
+    /// to `Command` fails to compile here until it is listed.
+    const fn tag(command: &Command) -> &'static str {
+        match command {
+            Command::Key(_) => "key",
+            Command::Paste { .. } => "paste",
+            Command::Navigate { .. } => "navigate",
+            Command::ToggleSearch => "toggleSearch",
+            Command::BeginEdit { .. } => "beginEdit",
+            Command::SetText { .. } => "setText",
+            Command::Submit { .. } => "submit",
+            Command::CancelEdit { .. } => "cancelEdit",
+            Command::SelectBench { .. } => "selectBench",
+            Command::OpenItem { .. } => "openItem",
+            Command::CompleteItem { .. } => "completeItem",
+            Command::SnoozeItem { .. } => "snoozeItem",
+            Command::MoveItem { .. } => "moveItem",
+            Command::SetMinutes { .. } => "setMinutes",
+            Command::SetPlace { .. } => "setPlace",
+            Command::SetLane { .. } => "setLane",
+            Command::CycleLane => "cycleLane",
+            Command::ToggleFocus => "toggleFocus",
+            Command::Capture => "capture",
+            Command::Extract => "extract",
+            Command::Refresh => "refresh",
+            Command::SelectInbox { .. } => "selectInbox",
+            Command::ToggleBatch { .. } => "toggleBatch",
+            Command::TriageItem { .. } => "triageItem",
+            Command::TriageBatch { .. } => "triageBatch",
+            Command::CloseLanePicker => "closeLanePicker",
+            Command::CloseReader => "closeReader",
+            Command::CompleteOpen => "completeOpen",
+            Command::SetReaderFont { .. } => "setReaderFont",
+            Command::SetReaderWidth { .. } => "setReaderWidth",
+            Command::ReaderScrolled { .. } => "readerScrolled",
+            Command::OpenLink { .. } => "openLink",
+            Command::DetailBack => "detailBack",
+            Command::DetailOpenExternal => "detailOpenExternal",
+            Command::DetailMarkConsumed => "detailMarkConsumed",
+            Command::DetailSave => "detailSave",
+            Command::ReviewTab { .. } => "reviewTab",
+            Command::ReviewSection { .. } => "reviewSection",
+            Command::ReviewTrigger { .. } => "reviewTrigger",
+            Command::ReviewAccept { .. } => "reviewAccept",
+            Command::ReviewReject { .. } => "reviewReject",
+            Command::SelectReview { .. } => "selectReview",
+            Command::SearchSelect { .. } => "searchSelect",
+            Command::SearchOpen => "searchOpen",
+            Command::SearchDone => "searchDone",
+            Command::SearchClose => "searchClose",
+            Command::RequestRotate => "requestRotate",
+            Command::CancelRotate => "cancelRotate",
+            Command::ConfirmRotate => "confirmRotate",
+            Command::CopyToken => "copyToken",
+            Command::RemoveOrigin { .. } => "removeOrigin",
+            Command::ToggleAutoFile => "toggleAutoFile",
+            Command::ToggleCalendar => "toggleCalendar",
+            Command::ToggleSectionFocus { .. } => "toggleSectionFocus",
+            Command::SaveCommand { .. } => "saveCommand",
+            Command::ClearCommand { .. } => "clearCommand",
+            Command::BackupNow => "backupNow",
+            Command::PairingAllow => "pairingAllow",
+            Command::PairingDeny => "pairingDeny",
+            Command::WindowActivated => "windowActivated",
+            Command::WindowClosing => "windowClosing",
+        }
+    }
+
+    /// Every variant at least once, with option variants in both forms. The Swift
+    /// test builds the same list in the same order.
+    #[allow(clippy::too_many_lines)]
+    fn all() -> Vec<Command> {
+        vec![
+            Command::Key(KeyInput {
+                key: "j".to_owned(),
+                modifiers: Modifiers {
+                    command: true,
+                    control: false,
+                    alt: true,
+                    shift: false,
+                },
+                repeat: true,
+            }),
+            Command::Key(KeyInput {
+                key: "escape".to_owned(),
+                modifiers: Modifiers::default(),
+                repeat: false,
+            }),
+            Command::Paste {
+                text: "pasted".to_owned(),
+            },
+            Command::Navigate {
+                view: NavTarget::Settings,
+            },
+            Command::ToggleSearch,
+            Command::BeginEdit {
+                field: FieldId::Url,
+            },
+            Command::SetText {
+                field: FieldId::Search,
+                text: "query".to_owned(),
+            },
+            Command::Submit {
+                field: FieldId::Port,
+            },
+            Command::CancelEdit {
+                field: FieldId::Command {
+                    section: id(A),
+                    kind: CommandKind::Audit,
+                },
+            },
+            Command::SelectBench { id: id(A) },
+            Command::OpenItem { id: id(A) },
+            Command::CompleteItem { id: id(A) },
+            Command::SnoozeItem { id: id(A) },
+            Command::MoveItem {
+                id: id(A),
+                direction: Direction::Down,
+            },
+            Command::SetMinutes { minutes: Some(15) },
+            Command::SetMinutes { minutes: None },
+            Command::SetPlace {
+                place: PlaceChoice::Bed,
+            },
+            Command::SetLane {
+                section: Some(id(B)),
+            },
+            Command::SetLane { section: None },
+            Command::CycleLane,
+            Command::ToggleFocus,
+            Command::Capture,
+            Command::Extract,
+            Command::Refresh,
+            Command::SelectInbox { id: id(A) },
+            Command::ToggleBatch { id: id(A) },
+            Command::TriageItem {
+                id: id(A),
+                section: "AI".to_owned(),
+            },
+            Command::TriageBatch {
+                section: "AI".to_owned(),
+            },
+            Command::CloseLanePicker,
+            Command::CloseReader,
+            Command::CompleteOpen,
+            Command::SetReaderFont {
+                size: ReaderFontSize::Large,
+            },
+            Command::SetReaderWidth {
+                width: ReaderLineWidth::Narrow,
+            },
+            Command::ReaderScrolled { fraction: 0.5 },
+            Command::OpenLink {
+                url: "https://example.test/a".to_owned(),
+            },
+            Command::DetailBack,
+            Command::DetailOpenExternal,
+            Command::DetailMarkConsumed,
+            Command::DetailSave,
+            Command::ReviewTab {
+                tab: ReviewTab::Verdicts,
+            },
+            Command::ReviewSection {
+                section: Some(id(B)),
+            },
+            Command::ReviewSection { section: None },
+            Command::ReviewTrigger {
+                kind: CommandKind::Refresh,
+            },
+            Command::ReviewAccept {
+                target: ReviewTarget::Suggestion(id(A)),
+            },
+            Command::ReviewReject {
+                target: ReviewTarget::Verdict(id(B)),
+            },
+            Command::SelectReview {
+                target: ReviewTarget::Suggestion(id(B)),
+            },
+            Command::SearchSelect { id: id(A) },
+            Command::SearchOpen,
+            Command::SearchDone,
+            Command::SearchClose,
+            Command::RequestRotate,
+            Command::CancelRotate,
+            Command::ConfirmRotate,
+            Command::CopyToken,
+            Command::RemoveOrigin {
+                origin: "chrome-extension://abc".to_owned(),
+            },
+            Command::ToggleAutoFile,
+            Command::ToggleCalendar,
+            Command::ToggleSectionFocus { section: id(B) },
+            Command::SaveCommand {
+                field: FieldId::Detail {
+                    field: DetailFieldId::TotalPages,
+                },
+            },
+            Command::ClearCommand {
+                field: FieldId::Command {
+                    section: id(A),
+                    kind: CommandKind::Refresh,
+                },
+            },
+            Command::BackupNow,
+            Command::PairingAllow,
+            Command::PairingDeny,
+            Command::WindowActivated,
+            Command::WindowClosing,
+        ]
+    }
+
+    /// The variant names written in `command.rs`, in declaration order.
+    fn declared_variants() -> Vec<String> {
+        let source = include_str!("../src/app/command.rs");
+        let start = source.find("pub enum Command {").expect("enum Command");
+        let body = &source[start..];
+        let end = body.find("\n}\n").expect("end of enum");
+        body[..end]
+            .lines()
+            .filter(|line| {
+                line.starts_with("    ") && line[4..].starts_with(|c: char| c.is_ascii_uppercase())
+            })
+            .map(|line| {
+                let name: String = line[4..]
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+                let mut chars = name.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_ascii_lowercase().to_string() + chars.as_str()
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_command_variant_has_a_sample_and_the_right_tag() {
+        let samples = all();
+        for command in &samples {
+            let json = serde_json::to_value(command).unwrap();
+            assert_eq!(json["type"], tag(command), "{command:?}");
+        }
+        let mut tags: Vec<String> = samples.iter().map(|c| tag(c).to_owned()).collect();
+        tags.sort();
+        tags.dedup();
+        let mut declared = declared_variants();
+        declared.sort();
+        assert_eq!(tags, declared, "a Command variant has no sample");
+    }
+
+    #[test]
+    fn command_fixture_is_current() {
+        let json = serde_json::to_value(all()).unwrap();
+        let mut text = serde_json::to_string_pretty(&json).unwrap();
         text.push('\n');
-        check_or_bless(&dir.join(format!("{name}.json")), &text);
+        check_or_bless(
+            &macos_root().join("Tests/LestudsKitTests/Fixtures/commands.json"),
+            &text,
+        );
     }
 }

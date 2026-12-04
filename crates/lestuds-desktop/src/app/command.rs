@@ -14,7 +14,7 @@ use crate::settings::CommandField;
 /// Modifier keys held with a key press.
 // Four independent flags is the wire shape and mirrors `KeyModifiers`.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modifiers {
     /// Command (⌘).
     #[serde(default)]
@@ -42,7 +42,7 @@ impl From<Modifiers> for KeyModifiers {
 }
 
 /// One key press, named the way GPUI named it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyInput {
     /// `key_char`, else the key name (`escape`, `enter`, `up`, ...).
     pub key: String,
@@ -161,7 +161,7 @@ impl FieldId {
 }
 
 /// A screen the nav tabs and ⌘, can open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NavTarget {
     /// The bench.
@@ -175,7 +175,7 @@ pub enum NavTarget {
 }
 
 /// Which way a bench row moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     /// Towards the lane head.
@@ -194,7 +194,7 @@ impl From<Direction> for MoveDirection {
 }
 
 /// Where the user is reading from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaceChoice {
     /// At a desk.
@@ -216,7 +216,7 @@ impl From<PlaceChoice> for Place {
 }
 
 /// A review row a decision applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewTarget {
     /// A pending refresh suggestion.
@@ -226,7 +226,7 @@ pub enum ReviewTarget {
 }
 
 /// Everything the front end can ask for.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",

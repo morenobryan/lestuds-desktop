@@ -4,29 +4,84 @@
     "view": "detail",
     "windowTitle": "Lestuds",
     "nav": {
-      "inboxCount": 3,
-      "reviewCount": 1
+      "inboxCount": 1,
+      "reviewCount": 2
     },
-    "banners": [
-      {
-        "tone": "info",
-        "text": "Local API: port 8765 is in use"
-      },
-      {
-        "tone": "error",
-        "text": "Could not save"
-      }
-    ],
+    "banners": [],
     "capture": null,
     "bench": null,
     "inbox": null,
     "reader": null,
-    "detail": {},
+    "detail": {
+      "title": "Watch me",
+      "medium": "video",
+      "capsLine": "VIDEO · AI",
+      "byline": null,
+      "actions": {
+        "openExternal": true,
+        "markConsumed": true
+      },
+      "metadata": [
+        {
+          "label": "Kind",
+          "value": "Video"
+        },
+        {
+          "label": "Lane",
+          "value": "AI"
+        },
+        {
+          "label": "Status",
+          "value": "Queued"
+        },
+        {
+          "label": "Estimate",
+          "value": "9 min"
+        },
+        {
+          "label": "Priority",
+          "value": "0.00"
+        },
+        {
+          "label": "Progress",
+          "value": "0%"
+        }
+      ],
+      "coverCaps": "VIDEO",
+      "card": {
+        "title": "Position",
+        "help": "Set a manual position hint (for example 12:30 or §3).",
+        "progress": null,
+        "fields": [
+          {
+            "field": {
+              "type": "detail",
+              "field": "positionHint"
+            },
+            "label": "Position",
+            "value": {
+              "text": "",
+              "revision": 0
+            },
+            "placeholder": "—",
+            "active": true
+          }
+        ],
+        "saveLabel": "Save"
+      },
+      "error": null,
+      "notice": null,
+      "globalError": null,
+      "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench"
+    },
     "review": null,
     "settings": null,
     "palette": null,
     "pairing": null,
-    "focus": null
+    "focus": {
+      "type": "detail",
+      "field": "positionHint"
+    }
   },
   "effects": []
 }

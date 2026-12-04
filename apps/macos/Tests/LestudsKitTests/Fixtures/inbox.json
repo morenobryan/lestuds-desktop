@@ -4,29 +4,48 @@
     "view": "inbox",
     "windowTitle": "Lestuds",
     "nav": {
-      "inboxCount": 3,
-      "reviewCount": 1
+      "inboxCount": 1,
+      "reviewCount": 2
     },
-    "banners": [
-      {
-        "tone": "info",
-        "text": "Local API: port 8765 is in use"
-      },
-      {
-        "tone": "error",
-        "text": "Could not save"
-      }
-    ],
+    "banners": [],
     "capture": {
       "url": {
-        "text": "https://example.com/a",
-        "revision": 2
+        "text": "",
+        "revision": 0
       },
-      "editing": true,
-      "extracting": false
+      "editing": false,
+      "extracting": false,
+      "placeholder": "Add a URL"
     },
     "bench": null,
-    "inbox": {},
+    "inbox": {
+      "heading": "Inbox",
+      "batchCount": 0,
+      "rows": [
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "title": "Inboxed",
+          "medium": "project",
+          "mediumCaps": "PROJECT",
+          "urlLine": "no URL",
+          "statusLine": "manual · no estimate",
+          "selected": true,
+          "inBatch": false
+        }
+      ],
+      "triageLanes": [
+        "AI"
+      ],
+      "picker": null,
+      "hints": [
+        "j/k move",
+        "space select",
+        "t lane picker",
+        "↵ assign",
+        "esc close"
+      ],
+      "emptyMessage": null
+    },
     "reader": null,
     "detail": null,
     "review": null,
@@ -38,7 +57,7 @@
   "effects": [
     {
       "type": "openUrl",
-      "url": "https://example.com/a"
+      "url": "https://example.test/Read-me"
     }
   ]
 }
