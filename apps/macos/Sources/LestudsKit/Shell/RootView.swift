@@ -21,7 +21,7 @@ struct RootView: View {
                     case .inbox:
                         if let inbox = state.inbox { InboxView(store: store, state: inbox) }
                     case .reader:
-                        ReaderView(store: store, reader: state.reader)
+                        ReaderView(store: store, reader: state.reader, emptyMessage: state.readerEmpty)
                     case .detail:
                         DetailScreen(store: store, detail: state.detail)
                     case .review:

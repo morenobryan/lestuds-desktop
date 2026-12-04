@@ -52,6 +52,8 @@ pub struct LanePicker {
     pub empty: bool,
     /// Shown when there are no lanes.
     pub empty_message: Option<String>,
+    /// `"Cancel"`, on the open lane picker.
+    pub cancel_label: String,
 }
 
 /// One per-row triage button: the lane to send to and the button's label.
@@ -91,6 +93,7 @@ fn build_picker(batch_count: usize, lanes: Vec<PickerLane>) -> LanePicker {
         lanes,
         empty,
         empty_message: empty.then(|| "No lanes yet.".to_owned()),
+        cancel_label: "Cancel".to_owned(),
     }
 }
 

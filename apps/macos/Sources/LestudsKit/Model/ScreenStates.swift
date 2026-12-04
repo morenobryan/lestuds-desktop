@@ -107,6 +107,7 @@ struct LanePickerState: Codable, Hashable, Sendable {
     let lanes: [PickerLaneState]
     let empty: Bool
     let emptyMessage: String?
+    let cancelLabel: String
 }
 
 struct TriageLaneState: Codable, Hashable, Sendable {
@@ -282,6 +283,14 @@ struct ReaderState: Codable, Hashable, Sendable {
     let widthOptions: [SegmentState]
     let restore: RestoreState?
     let keyLines: [String]
+    let backLabel: String
+    let doneLabel: String
+    let textCaps: String
+    let widthCaps: String
+    let sideCaps: String
+    let keysCaps: String
+    let imagePrefix: String
+    let imageSuffix: String
 }
 
 // MARK: Detail

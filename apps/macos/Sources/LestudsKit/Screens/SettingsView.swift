@@ -145,7 +145,7 @@ struct SettingsContent: View {
     }
 
     /// What the token row shows: the masked display only.
-    static func tokenText(_ s: SettingsBodyState) -> String { s.tokenDisplay }
+    nonisolated static func tokenText(_ s: SettingsBodyState) -> String { s.tokenDisplay }
 
     private func muted(_ text: String) -> some View { Text(text).copy(p.muted) }
 

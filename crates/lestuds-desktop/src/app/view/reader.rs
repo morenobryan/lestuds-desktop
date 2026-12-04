@@ -52,6 +52,22 @@ pub struct ReaderView {
     pub restore: Option<RestoreView>,
     /// The key legend lines.
     pub key_lines: Vec<String>,
+    /// `"← Bench"`.
+    pub back_label: String,
+    /// `"Done"`.
+    pub done_label: String,
+    /// `"TEXT"`, over the size segments.
+    pub text_caps: String,
+    /// `"WIDTH"`, over the width segments.
+    pub width_caps: String,
+    /// `"ON THE BENCH"`, the side column heading.
+    pub side_caps: String,
+    /// `"KEYS"`, the key legend heading.
+    pub keys_caps: String,
+    /// `"[image: "`; the alt text follows.
+    pub image_prefix: String,
+    /// `"]"`, closing the image placeholder.
+    pub image_suffix: String,
 }
 
 pub(super) fn font_segments(current: ReaderFontSize) -> Vec<Segment> {
@@ -127,6 +143,14 @@ impl AppState {
                 .iter()
                 .map(|line| (*line).to_owned())
                 .collect(),
+            back_label: "← Bench".to_owned(),
+            done_label: "Done".to_owned(),
+            text_caps: "TEXT".to_owned(),
+            width_caps: "WIDTH".to_owned(),
+            side_caps: "ON THE BENCH".to_owned(),
+            keys_caps: "KEYS".to_owned(),
+            image_prefix: "[image: ".to_owned(),
+            image_suffix: "]".to_owned(),
         })
     }
 

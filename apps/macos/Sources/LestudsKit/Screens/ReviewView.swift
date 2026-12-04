@@ -45,7 +45,7 @@ struct ReviewView: View {
     let review: ReviewState
     @Environment(\.palette) private var p
     /// GPUI `p_6`.
-    static let emptyPadding: CGFloat = 24
+    nonisolated static let emptyPadding: CGFloat = 24
 
     var body: some View {
         ScrollView {

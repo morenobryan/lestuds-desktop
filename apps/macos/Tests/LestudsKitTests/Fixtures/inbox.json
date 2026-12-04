@@ -5,7 +5,12 @@
     "windowTitle": "Lestuds",
     "nav": {
       "inboxCount": 1,
-      "reviewCount": 2
+      "reviewCount": 2,
+      "benchLabel": "Bench",
+      "inboxLabel": "Inbox",
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
     },
     "banners": [],
     "capture": {
@@ -54,6 +59,7 @@
       "emptyMessage": null
     },
     "reader": null,
+    "readerEmpty": null,
     "detail": null,
     "detailEmpty": null,
     "review": null,

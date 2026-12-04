@@ -30,13 +30,23 @@ pub struct Banner {
 }
 
 /// Counts shown on the nav tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Nav {
     /// Inbox rows.
     pub inbox_count: usize,
     /// Pending review rows.
     pub review_count: usize,
+    /// `"Bench"`.
+    pub bench_label: String,
+    /// `"Inbox"`.
+    pub inbox_label: String,
+    /// `"Review"`.
+    pub review_label: String,
+    /// The search pill text, `"Search everything"`.
+    pub search_label: String,
+    /// The gear button's accessible name, `"Settings"`.
+    pub settings_label: String,
 }
 
 /// The capture strip under the title bar on Bench and Inbox.
@@ -81,6 +91,8 @@ pub struct ViewState {
     pub inbox: Option<InboxView>,
     /// Reader data.
     pub reader: Option<ReaderView>,
+    /// `"No article is open."`, when the Reader is active with no article.
+    pub reader_empty: Option<String>,
     /// Detail data.
     pub detail: Option<DetailView>,
     /// The detail screen's empty state, when no item is open.

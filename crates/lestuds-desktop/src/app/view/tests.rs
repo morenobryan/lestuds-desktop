@@ -444,10 +444,52 @@ fn inbox_view_labels_and_picker() {
     let picker = inbox.picker.expect("picker");
     assert_eq!(picker.empty_message, None);
     assert_eq!(picker.title, "Triage 2 to…");
+    assert_eq!(picker.cancel_label, "Cancel");
     assert!(!picker.empty);
     assert_eq!(picker.lanes.len(), 1);
     assert_eq!(picker.lanes[0].name, "Reading");
     assert!(picker.lanes[0].highlighted);
+}
+
+/// Every string Swift renders for the nav, the Reader controls and the Inbox
+/// picker cancel comes from here, pinned to the GPUI text in main.rs, reader.rs and
+/// inbox.rs.
+#[test]
+fn copy_swept_from_swift_matches_gpui_text() {
+    let mut harness = harness_with(|_| {});
+    let nav = harness.state.view_state().nav;
+    assert_eq!(nav.bench_label, "Bench");
+    assert_eq!(nav.inbox_label, "Inbox");
+    assert_eq!(nav.review_label, "Review");
+    assert_eq!(nav.search_label, "Search everything");
+    assert_eq!(nav.settings_label, "Settings");
+
+    harness.state.controller.set_view(View::Reader);
+    let state = harness.state.view_state();
+    assert!(state.reader.is_none());
+    assert_eq!(state.reader_empty.as_deref(), Some("No article is open."));
+}
+
+#[test]
+fn reader_copy_matches_gpui_text() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(&store, "A", Medium::Article, Some(&study), Some(1), None);
+    });
+    refreshed(&mut harness);
+    open_article(&mut harness);
+    let state = harness.state.view_state();
+    assert!(state.reader_empty.is_none());
+    let reader = state.reader.expect("reader");
+    assert_eq!(reader.back_label, "← Bench");
+    assert_eq!(reader.done_label, "Done");
+    assert_eq!(reader.text_caps, "TEXT");
+    assert_eq!(reader.width_caps, "WIDTH");
+    assert_eq!(reader.side_caps, "ON THE BENCH");
+    assert_eq!(reader.keys_caps, "KEYS");
+    assert_eq!(reader.image_prefix, "[image: ");
+    assert_eq!(reader.image_suffix, "]");
 }
 
 #[test]

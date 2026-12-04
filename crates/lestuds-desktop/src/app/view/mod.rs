@@ -93,7 +93,12 @@ impl AppState {
         match state.view {
             View::Bench => state.bench = Some(self.bench_view()),
             View::Inbox => state.inbox = Some(self.inbox_view()),
-            View::Reader => state.reader = self.reader_view(),
+            View::Reader => {
+                state.reader = self.reader_view();
+                if state.reader.is_none() {
+                    state.reader_empty = Some("No article is open.".to_owned());
+                }
+            }
             View::Detail => {
                 state.detail = self.detail_view();
                 if state.detail.is_none() {

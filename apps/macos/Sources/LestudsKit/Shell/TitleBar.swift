@@ -11,20 +11,20 @@ struct TitleBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 8, height: 1)
-            NavTab(label: "Bench", active: state.view == .bench, id: "nav-bench") {
+            NavTab(label: state.nav.benchLabel, active: state.view == .bench, id: "nav-bench") {
                 store.send(.navigate(.bench))
             }
-            NavTab(label: "Inbox", count: state.nav.inboxCount, active: state.view == .inbox, id: "nav-inbox") {
+            NavTab(label: state.nav.inboxLabel, count: state.nav.inboxCount, active: state.view == .inbox, id: "nav-inbox") {
                 store.send(.navigate(.inbox))
             }
-            NavTab(label: "Review", count: state.nav.reviewCount, active: state.view == .review, id: "nav-review") {
+            NavTab(label: state.nav.reviewLabel, count: state.nav.reviewCount, active: state.view == .review, id: "nav-review") {
                 store.send(.navigate(.review))
             }
             Color.clear
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
-            SearchPill { store.send(.toggleSearch) }
-            GearButton(active: state.view == .settings) { store.send(.navigate(.settings)) }
+            SearchPill(label: state.nav.searchLabel) { store.send(.toggleSearch) }
+            GearButton(label: state.nav.settingsLabel, active: state.view == .settings) { store.send(.navigate(.settings)) }
         }
         .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
         .padding(.trailing, 20)
@@ -48,12 +48,13 @@ enum TitleBarAction {
 }
 
 private struct SearchPill: View {
+    let label: String
     let action: () -> Void
     @Environment(\.palette) private var p
     var body: some View {
         Pressable(id: "search-pill", action: action) {
             HStack(spacing: 8) {
-                Text("Search everything").ty(Ty.meta)
+                Text(label).ty(Ty.meta)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 KeyChip(label: "⌘K", kind: .filled)
             }
@@ -67,14 +68,16 @@ private struct SearchPill: View {
 }
 
 private struct GearButton: View {
+    let label: String
     let active: Bool
     let action: () -> Void
     var body: some View {
-        Pressable(id: "open-settings", action: action) { GearFace(active: active) }
+        Pressable(id: "open-settings", action: action) { GearFace(label: label, active: active) }
     }
 }
 
 private struct GearFace: View {
+    let label: String
     let active: Bool
     @Environment(\.palette) private var p
     @Environment(\.pressed) private var pressed
@@ -98,6 +101,6 @@ private struct GearFace: View {
             }
             .contentShape(Rectangle())
             .onHover { hover = $0 }
-            .accessibilityLabel("Settings")
+            .accessibilityLabel(label)
     }
 }

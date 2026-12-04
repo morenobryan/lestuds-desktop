@@ -5,13 +5,14 @@ import SwiftUI
 struct ReaderView: View {
     let store: AppStore
     let reader: ReaderState?
+    let emptyMessage: String?
     @Environment(\.palette) private var p
 
     var body: some View {
         if let reader {
             ReaderContent(store: store, reader: reader)
         } else {
-            Text("No article is open.")
+            Text(emptyMessage ?? "")
                 .ty(Ty.body)
                 .foregroundStyle(Color(hex: p.text))
                 .padding(24)
@@ -75,16 +76,16 @@ private struct ReaderContent: View {
     }
 
     private var back: some View {
-        PillButton(label: "← Bench", id: "close-reader") { store.send(.closeReader) }
+        PillButton(label: reader.backLabel, id: "close-reader") { store.send(.closeReader) }
     }
 
     private var done: some View {
-        PillButton(label: "Done", id: "reader-done") { store.send(.completeOpen) }
+        PillButton(label: reader.doneLabel, id: "reader-done") { store.send(.completeOpen) }
     }
 
     private var settings: some View {
         HStack(spacing: 12) {
-            Caps(label: "TEXT", colour: Color(hex: p.muted))
+            Caps(label: reader.textCaps, colour: Color(hex: p.muted))
             SegTrack(size: .small) {
                 ForEach(reader.fontOptions, id: \.value) { option in
                     Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)") {
@@ -92,7 +93,7 @@ private struct ReaderContent: View {
                     }
                 }
             }
-            Caps(label: "WIDTH", colour: Color(hex: p.muted))
+            Caps(label: reader.widthCaps, colour: Color(hex: p.muted))
             SegTrack(size: .small) {
                 ForEach(reader.widthOptions, id: \.value) { option in
                     Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)") {
@@ -106,7 +107,9 @@ private struct ReaderContent: View {
     // MARK: Sheet
 
     private func scrollBody(sideColumns: Bool) -> some View {
-        let style = ReaderStyle(points: reader.fontPoints, line: reader.lineHeight)
+        let style = ReaderStyle(
+            points: reader.fontPoints, line: reader.lineHeight,
+            imagePrefix: reader.imagePrefix, imageSuffix: reader.imageSuffix)
         return ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 32) {
                 if sideColumns { details.frame(width: 184, alignment: .topLeading) }
@@ -165,7 +168,7 @@ private struct ReaderContent: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Caps(label: "ON THE BENCH", colour: Color(hex: p.muted))
+            Caps(label: reader.sideCaps, colour: Color(hex: p.muted))
             Text(reader.sideMeta).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
         }
@@ -173,7 +176,7 @@ private struct ReaderContent: View {
 
     private var keys: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Caps(label: "KEYS", colour: Color(hex: p.muted))
+            Caps(label: reader.keysCaps, colour: Color(hex: p.muted))
             ForEach(reader.keyLines, id: \.self) { line in
                 Text(line).ty(Ty.body.with(size: 14, line: 20))
                     .foregroundStyle(Color(hex: p.muted))

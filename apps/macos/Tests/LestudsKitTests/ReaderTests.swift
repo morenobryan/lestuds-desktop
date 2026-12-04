@@ -95,7 +95,7 @@ import Testing
     }
 
     @Test func inlineStylingAndLinks() throws {
-        let style = ReaderStyle(points: 17, line: 27)
+        let style = ReaderStyle(points: 17, line: 27, imagePrefix: "[image: ", imageSuffix: "]")
         let text = ReaderInline.attributed(
             [
                 .text("a "), .emphasis([.text("em")]), .strong([.text("st")]), .code("c"),
@@ -107,6 +107,8 @@ import Testing
         let links = text.runs.compactMap(\.link)
         #expect(links == [URL(string: "https://x.test")!, URL(string: "javascript:x")!])
         #expect(text.runs.allSatisfy { $0.font != nil })
+        let image = ReaderInline.attributed([.image(src: nil, alt: "pic")], style: style, palette: .light)
+        #expect(String(image.characters) == "[image: pic]")
     }
 
     @Test func listMarkers() {

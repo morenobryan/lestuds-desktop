@@ -5,7 +5,12 @@
     "windowTitle": "Lestuds",
     "nav": {
       "inboxCount": 1,
-      "reviewCount": 2
+      "reviewCount": 2,
+      "benchLabel": "Bench",
+      "inboxLabel": "Inbox",
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
     },
     "banners": [],
     "capture": null,
@@ -81,8 +86,17 @@
         "− / +  text size",
         "[ / ]  width",
         "x  mark done"
-      ]
+      ],
+      "backLabel": "← Bench",
+      "doneLabel": "Done",
+      "textCaps": "TEXT",
+      "widthCaps": "WIDTH",
+      "sideCaps": "ON THE BENCH",
+      "keysCaps": "KEYS",
+      "imagePrefix": "[image: ",
+      "imageSuffix": "]"
     },
+    "readerEmpty": null,
     "detail": null,
     "detailEmpty": null,
     "review": null,

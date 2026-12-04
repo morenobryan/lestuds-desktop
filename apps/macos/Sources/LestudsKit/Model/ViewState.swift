@@ -48,6 +48,11 @@ struct BannerState: Codable, Hashable, Sendable {
 struct Nav: Codable, Hashable, Sendable {
     let inboxCount: Int
     let reviewCount: Int
+    let benchLabel: String
+    let inboxLabel: String
+    let reviewLabel: String
+    let searchLabel: String
+    let settingsLabel: String
 }
 
 struct CaptureStripState: Codable, Hashable, Sendable {
@@ -125,6 +130,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let bench: BenchState?
     let inbox: InboxState?
     let reader: ReaderState?
+    let readerEmpty: String?
     let detail: DetailState?
     let detailEmpty: DetailEmptyState?
     let review: ReviewState?

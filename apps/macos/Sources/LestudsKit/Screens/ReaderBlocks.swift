@@ -5,6 +5,10 @@ import SwiftUI
 struct ReaderStyle {
     let points: Double
     let line: Double
+    let imagePrefix: String
+    let imageSuffix: String
+
+    func imageLabel(_ alt: String) -> String { imagePrefix + alt + imageSuffix }
 
     var body: TypeStyle { TypeStyle(family: .serif, weight: 400, size: points, line: line) }
 }
@@ -43,7 +47,7 @@ enum ReaderInline {
                     children, style: style, palette: p, bold: bold, italic: italic,
                     link: URL(string: href), into: &out)
             case .image(_, let alt):
-                var piece = run("[image: \(alt)]", style, p, bold, true, nil)
+                var piece = run(style.imageLabel(alt), style, p, bold, true, nil)
                 piece.foregroundColor = Color(hex: p.muted)
                 out.append(piece)
             }
@@ -97,7 +101,8 @@ struct BlockView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .heading(let level, let children):
             let size: CGFloat = level <= 1 ? 20 : 18
-            let heading = ReaderStyle(points: size, line: style.line)
+            let heading = ReaderStyle(
+                points: size, line: style.line, imagePrefix: style.imagePrefix, imageSuffix: style.imageSuffix)
             Text(ReaderInline.attributed(children, style: heading, palette: p))
                 .ty(heading.body.with(weight: 600))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,7 +132,7 @@ struct BlockView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
         case .image(_, let alt):
-            Text("[image: \(alt)]").ty(style.body.with(italic: true))
+            Text(style.imageLabel(alt)).ty(style.body.with(italic: true))
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .rule:

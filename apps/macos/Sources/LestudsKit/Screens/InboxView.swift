@@ -41,8 +41,8 @@ struct InboxView: View {
                         .foregroundStyle(Color(hex: p.text))
                         .accessibilityIdentifier("inbox-heading")
                     Spacer()
-                    if state.picker != nil {
-                        PillButton(label: "Cancel", id: "cancel-lane-picker") { store.send(.closeLanePicker) }
+                    if let picker = state.picker {
+                        PillButton(label: picker.cancelLabel, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
                     }
                 }
                 VStack(spacing: 2) {
