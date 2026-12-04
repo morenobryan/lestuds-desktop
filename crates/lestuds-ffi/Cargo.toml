@@ -1,0 +1,42 @@
+[package]
+name = "lestuds-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The C ABI the SwiftUI app links. `extern "C"` and `#[no_mangle]` need
+# `unsafe_code`, which the workspace forbids, so this is the only crate that
+# carries its own lints (R1): everything but the unsafe rules is the workspace table.
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+lestuds-desktop = { path = "../lestuds-desktop", version = "0.1.0" }
+
+[dev-dependencies]
+lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde_json = "1"
+tempfile = "3"
+time = "0.3"
+tiny_http = "0.12"
+
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

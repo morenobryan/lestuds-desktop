@@ -70,7 +70,27 @@ impl Done {
         Self::new(label, |_, _| Output::default())
     }
 
+    /// A job that panicked on its worker: release whatever state was waiting on it.
+    #[must_use]
+    pub fn panicked(label: JobLabel) -> Self {
+        Self::new(label, move |state, _| state.job_panicked(label))
+    }
+
     pub(crate) fn apply(self, state: &mut AppState, now: OffsetDateTime) -> Output {
         (self.apply)(state, now)
+    }
+}
+
+impl AppState {
+    /// Record that a job panicked, so UI state it owned is not stuck "running".
+    fn job_panicked(&mut self, label: JobLabel) -> Output {
+        match label {
+            JobLabel::BackupDaily | JobLabel::BackupDue | JobLabel::BackupNow => {
+                self.backup_ui
+                    .apply_failure("the backup stopped unexpectedly");
+            }
+            _ => {}
+        }
+        Output::changed()
     }
 }

@@ -5,9 +5,15 @@
 //! blocks on its inbox, drains whatever else is queued, and builds one
 //! [`ViewState`] for the whole batch, so a burst of commands costs one push.
 //! A push whose JSON equals the last one, with no effects, is not delivered.
+//!
+//! Nothing on the caller's thread waits on SQLite or on running jobs: `stop`
+//! waits at most [`STOP_GRACE`] for the core's final flush and then returns,
+//! and worker threads are never joined.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,9 +25,9 @@ use lestuds_store::paths;
 use time::OffsetDateTime;
 
 use super::command::Command;
-use super::event::{Event, Tick};
+use super::event::{Done, Event, Tick};
 use super::job::Job;
-use super::view_state::Push;
+use super::view_state::{Effect, Push, ViewState};
 use super::{AppDeps, AppState, Output, Timer};
 
 /// Worker threads blocking work runs on.
@@ -34,9 +40,28 @@ pub const BACKUP_PROBE: Duration = Duration::from_secs(60);
 pub const RUN_POLL: Duration = Duration::from_millis(200);
 /// How long a running section command is polled before giving up.
 pub const RUN_POLL_DEADLINE: time::Duration = time::Duration::seconds(600);
+/// The most inbox messages one pushed frame may cover.
+pub const MAX_BATCH: usize = 256;
+/// How long `stop` waits for the core's final flush before returning anyway.
+pub const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Receives each pushed JSON document. It must not block.
 pub type PushSink = Box<dyn Fn(String) + Send>;
+
+/// The sink, shared so a failed thread spawn can still report through it.
+type Shared = Arc<Mutex<PushSink>>;
+
+type Body = Box<dyn FnOnce() + Send>;
+type SpawnFn = fn(String, Body) -> io::Result<JoinHandle<()>>;
+type EncodeFn = fn(&Push) -> Result<String, serde_json::Error>;
+
+fn os_spawn(name: String, body: Body) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new().name(name).spawn(body)
+}
+
+fn encode(push: &Push) -> Result<String, serde_json::Error> {
+    serde_json::to_string(push)
+}
 
 enum CoreMsg {
     /// Command JSON, parsed on the core thread so `send` never blocks.
@@ -81,6 +106,9 @@ impl Ord for Pending {
 pub struct AppCore {
     sender: mpsc::Sender<CoreMsg>,
     thread: Option<JoinHandle<()>>,
+    /// Disconnects once the core has flushed and shut down.
+    closed: mpsc::Receiver<()>,
+    grace: Duration,
 }
 
 impl AppCore {
@@ -111,13 +139,45 @@ impl AppCore {
         deps_factory: impl FnOnce() -> Result<AppDeps, String> + Send + 'static,
         sink: PushSink,
     ) -> Self {
+        Self::start_configured(deps_factory, sink, os_spawn, STOP_GRACE)
+    }
+
+    fn start_configured(
+        deps_factory: impl FnOnce() -> Result<AppDeps, String> + Send + 'static,
+        sink: PushSink,
+        spawn: SpawnFn,
+        grace: Duration,
+    ) -> Self {
+        let sink: Shared = Arc::new(Mutex::new(sink));
         let (sender, inbox) = mpsc::channel();
+        let (closed_sender, closed) = mpsc::channel::<()>();
         let core_sender = sender.clone();
-        let thread = thread::Builder::new()
-            .name("lestuds-core".to_owned())
-            .spawn(move || core_main(deps_factory, &sink, &inbox, &core_sender))
-            .ok();
-        Self { sender, thread }
+        let core_sink = Arc::clone(&sink);
+        let thread = match spawn(
+            "lestuds-core".to_owned(),
+            Box::new(move || {
+                core_main(
+                    deps_factory,
+                    &core_sink,
+                    &inbox,
+                    &core_sender,
+                    spawn,
+                    closed_sender,
+                );
+            }),
+        ) {
+            Ok(thread) => Some(thread),
+            Err(error) => {
+                push_fatal(&sink, format!("could not start the core thread: {error}"));
+                None
+            }
+        };
+        Self {
+            sender,
+            thread,
+            closed,
+            grace,
+        }
     }
 
     /// Queue a command. Never blocks; a payload that does not parse is dropped.
@@ -125,7 +185,10 @@ impl AppCore {
         let _ = self.sender.send(CoreMsg::Json(json));
     }
 
-    /// Flush, shut the hosted API down and join the core thread.
+    /// Ask the core to flush and shut down, waiting at most [`STOP_GRACE`].
+    ///
+    /// After the grace the core is left to finish on its own and `stop` returns
+    /// without joining it; running jobs are never waited for.
     pub fn stop(mut self) {
         self.finish();
     }
@@ -135,7 +198,14 @@ impl AppCore {
             return;
         };
         let _ = self.sender.send(CoreMsg::Stop);
-        let _ = thread.join();
+        // Nothing is ever sent on `closed`: the core drops its end once it has
+        // flushed, which is what ends this wait.
+        match self.closed.recv_timeout(self.grace) {
+            Err(RecvTimeoutError::Timeout) => drop(thread),
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                let _ = thread.join();
+            }
+        }
     }
 }
 
@@ -145,17 +215,63 @@ impl Drop for AppCore {
     }
 }
 
-fn push_fatal(sink: &PushSink, message: String) {
+fn push_to(sink: &Shared, json: String) {
+    let sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+    (*sink)(json);
+}
+
+fn push_fatal(sink: &Shared, message: String) {
     if let Ok(json) = serde_json::to_string(&Push::Fatal { message }) {
-        sink(json);
+        push_to(sink, json);
+    }
+}
+
+/// The first message and whatever else is already queued, up to [`MAX_BATCH`].
+fn take_batch(first: CoreMsg, inbox: &mpsc::Receiver<CoreMsg>) -> Vec<CoreMsg> {
+    let mut batch = vec![first];
+    batch.extend(std::iter::from_fn(|| inbox.try_recv().ok()).take(MAX_BATCH - 1));
+    batch
+}
+
+/// Push `view` with `effects`, unless it repeats the last frame and carries none.
+///
+/// A frame that cannot be encoded is not delivered, but its effects are kept in
+/// `carried` for the next one.
+fn deliver(
+    sink: &Shared,
+    last: &mut Option<String>,
+    carried: &mut Vec<Effect>,
+    view: ViewState,
+    effects: Vec<Effect>,
+    encode: EncodeFn,
+) {
+    let has_effects = !effects.is_empty();
+    let push = Push::State {
+        state: view,
+        effects,
+    };
+    match encode(&push) {
+        Ok(json) => {
+            if has_effects || last.as_deref() != Some(json.as_str()) {
+                push_to(sink, json.clone());
+                *last = Some(json);
+            }
+        }
+        Err(_) => {
+            if let Push::State { effects, .. } = push {
+                *carried = effects;
+            }
+        }
     }
 }
 
 fn core_main(
     deps_factory: impl FnOnce() -> Result<AppDeps, String>,
-    sink: &PushSink,
+    sink: &Shared,
     inbox: &mpsc::Receiver<CoreMsg>,
     core_sender: &mpsc::Sender<CoreMsg>,
+    spawn: SpawnFn,
+    closed: mpsc::Sender<()>,
 ) {
     let deps = match deps_factory() {
         Ok(deps) => deps,
@@ -168,29 +284,38 @@ fn core_main(
     let (jobs, job_inbox) = mpsc::channel::<Job>();
     let (timers, timer_inbox) = mpsc::channel::<TimerRequest>();
     let job_inbox = Arc::new(Mutex::new(job_inbox));
-    let mut threads = Vec::new();
+    let mut workers = 0_usize;
     for index in 0..WORKERS {
         let job_inbox = Arc::clone(&job_inbox);
         let done_sender = core_sender.clone();
-        let worker = thread::Builder::new()
-            .name(format!("lestuds-worker-{index}"))
-            .spawn(move || worker_main(&job_inbox, &done_sender));
-        threads.extend(worker.ok());
+        // Threads are detached: nothing joins a worker that may be in a long job.
+        let spawned = spawn(
+            format!("lestuds-worker-{index}"),
+            Box::new(move || worker_main(&job_inbox, &done_sender)),
+        );
+        workers += usize::from(spawned.is_ok());
     }
     let timer_sender = core_sender.clone();
-    threads.extend(
-        thread::Builder::new()
-            .name("lestuds-timers".to_owned())
-            .spawn(move || timer_main(&timer_inbox, &timer_sender))
-            .ok(),
+    let timer_thread = spawn(
+        "lestuds-timers".to_owned(),
+        Box::new(move || timer_main(&timer_inbox, &timer_sender)),
     );
+    if workers == 0 || timer_thread.is_err() {
+        push_fatal(
+            sink,
+            "could not start the background threads this app needs".to_owned(),
+        );
+        state.shutdown(OffsetDateTime::now_utc());
+        return;
+    }
 
     let mut last: Option<String> = None;
+    let mut carried: Vec<Effect> = Vec::new();
     let mut pending = Some(startup);
     let mut stopping = false;
     while !stopping {
         let mut changed = false;
-        let mut effects = Vec::new();
+        let mut effects = std::mem::take(&mut carried);
         let mut route = |output: Output| {
             changed |= output.changed;
             effects.extend(output.effects);
@@ -211,8 +336,7 @@ fn core_main(
                 break;
             };
             // Drain the rest of the burst so it costs one push.
-            let batch = std::iter::once(first).chain(std::iter::from_fn(|| inbox.try_recv().ok()));
-            for message in batch {
+            for message in take_batch(first, inbox) {
                 let event = match message {
                     CoreMsg::Json(json) => match serde_json::from_str::<Command>(&json) {
                         Ok(command) => Event::Command(command),
@@ -227,28 +351,28 @@ fn core_main(
                 route(state.handle(event, OffsetDateTime::now_utc()));
             }
         }
-        if stopping || (!changed && effects.is_empty()) {
+        if stopping {
+            carried = effects;
             continue;
         }
-        let push = Push::State {
-            state: state.view_state(),
+        if !changed && effects.is_empty() {
+            continue;
+        }
+        deliver(
+            sink,
+            &mut last,
+            &mut carried,
+            state.view_state(),
             effects,
-        };
-        let Ok(json) = serde_json::to_string(&push) else {
-            continue;
-        };
-        let has_effects = matches!(&push, Push::State { effects, .. } if !effects.is_empty());
-        if has_effects || last.as_deref() != Some(json.as_str()) {
-            sink(json.clone());
-            last = Some(json);
-        }
+            encode,
+        );
     }
     state.shutdown(OffsetDateTime::now_utc());
+    // The flush is done: let `stop` return. Workers and timers are detached and
+    // exit when their channels close; a worker in a long job is not waited for.
+    drop(closed);
     drop(jobs);
     drop(timers);
-    for thread in threads {
-        let _ = thread.join();
-    }
 }
 
 fn worker_main(jobs: &Mutex<mpsc::Receiver<Job>>, done: &mpsc::Sender<CoreMsg>) {
@@ -262,10 +386,13 @@ fn worker_main(jobs: &Mutex<mpsc::Receiver<Job>>, done: &mpsc::Sender<CoreMsg>) 
         let Ok(job) = job else {
             break;
         };
-        let result = match &runtime {
+        let label = job.label;
+        // A panicking job must still answer, or the state waiting on it sticks.
+        let result = catch_unwind(AssertUnwindSafe(|| match &runtime {
             Ok(runtime) => job.run_in(runtime),
             Err(_) => job.run(),
-        };
+        }))
+        .unwrap_or_else(|_| Done::panicked(label));
         if done.send(CoreMsg::Event(Event::Done(result))).is_err() {
             break;
         }
@@ -300,5 +427,251 @@ fn timer_main(requests: &mpsc::Receiver<TimerRequest>, core: &mpsc::Sender<CoreM
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+mod tests {
+    use std::io;
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::app::event::Done;
+    use crate::app::job::JobLabel;
+    use crate::app::view_state::Effect;
+    use crate::calendar::{BusyInterval, CalendarAccess, CalendarError, CalendarProvider};
+    use crate::SystemBackupClock;
+
+    struct NoCalendar;
+
+    impl CalendarProvider for NoCalendar {
+        fn access(&self) -> CalendarAccess {
+            CalendarAccess::Unavailable
+        }
+        fn request_access(&self) -> CalendarAccess {
+            CalendarAccess::Unavailable
+        }
+        fn busy(
+            &self,
+            _from: OffsetDateTime,
+            _to: OffsetDateTime,
+        ) -> Result<Vec<BusyInterval>, CalendarError> {
+            Err(CalendarError::NotGranted(CalendarAccess::Unavailable))
+        }
+    }
+
+    fn deps_in(home: &std::path::Path) -> AppDeps {
+        let mut config = lestuds_store::config::Config::load(home).unwrap();
+        config.port = 0;
+        config.save(home).unwrap();
+        AppDeps {
+            home: home.to_path_buf(),
+            calendar: Arc::new(NoCalendar),
+            backup_clock: Arc::new(SystemBackupClock),
+        }
+    }
+
+    fn collecting_sink() -> (PushSink, mpsc::Receiver<String>) {
+        let (sender, receiver) = mpsc::channel();
+        (
+            Box::new(move |json| {
+                let _ = sender.send(json);
+            }),
+            receiver,
+        )
+    }
+
+    fn json(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn fail_core(name: String, _body: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        assert_eq!(name, "lestuds-core");
+        Err(io::Error::other("no threads"))
+    }
+
+    fn fail_workers(name: String, body: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        if name.starts_with("lestuds-worker") {
+            return Err(io::Error::other("no threads"));
+        }
+        os_spawn(name, body)
+    }
+
+    fn fail_timers(name: String, body: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        if name == "lestuds-timers" {
+            return Err(io::Error::other("no threads"));
+        }
+        os_spawn(name, body)
+    }
+
+    fn fail_one_worker(name: String, body: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+        if name == "lestuds-worker-0" {
+            return Err(io::Error::other("no threads"));
+        }
+        os_spawn(name, body)
+    }
+
+    #[test]
+    fn core_thread_spawn_failure_is_a_fatal_push() {
+        let (sink, pushes) = collecting_sink();
+        let core = AppCore::start_configured(
+            || Err("unreachable".to_owned()),
+            sink,
+            fail_core,
+            STOP_GRACE,
+        );
+        let push = json(&pushes.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert_eq!(push["kind"], "fatal");
+        assert!(push["message"].as_str().unwrap().contains("no threads"));
+        core.stop();
+    }
+
+    #[test]
+    fn no_workers_is_a_fatal_push() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (sink, pushes) = collecting_sink();
+        let core =
+            AppCore::start_configured(move || Ok(deps_in(&home)), sink, fail_workers, STOP_GRACE);
+        let push = json(&pushes.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(push["kind"], "fatal", "{push}");
+        core.stop();
+    }
+
+    #[test]
+    fn no_timer_thread_is_a_fatal_push() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (sink, pushes) = collecting_sink();
+        let core =
+            AppCore::start_configured(move || Ok(deps_in(&home)), sink, fail_timers, STOP_GRACE);
+        let push = json(&pushes.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(push["kind"], "fatal", "{push}");
+        core.stop();
+    }
+
+    #[test]
+    fn one_missing_worker_is_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (sink, pushes) = collecting_sink();
+        let core = AppCore::start_configured(
+            move || Ok(deps_in(&home)),
+            sink,
+            fail_one_worker,
+            STOP_GRACE,
+        );
+        let push = json(&pushes.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(push["kind"], "state", "{push}");
+        core.stop();
+    }
+
+    #[test]
+    fn a_panicking_job_still_sends_its_done() {
+        let (jobs, job_inbox) = mpsc::channel();
+        let (done, done_inbox) = mpsc::channel();
+        let job_inbox = Mutex::new(job_inbox);
+        jobs.send(Job::new(JobLabel::BackupDaily, || {
+            panic!("job blew up");
+        }))
+        .unwrap();
+        jobs.send(Job::new(JobLabel::Refresh, || {
+            Done::new(JobLabel::Refresh, |_, _| Output::default())
+        }))
+        .unwrap();
+        drop(jobs);
+        worker_main(&job_inbox, &done);
+        let labels: Vec<JobLabel> = done_inbox
+            .try_iter()
+            .map(|message| match message {
+                CoreMsg::Event(Event::Done(done)) => done.label,
+                _ => panic!("only Done events expected"),
+            })
+            .collect();
+        assert_eq!(labels, vec![JobLabel::BackupDaily, JobLabel::Refresh]);
+    }
+
+    #[test]
+    fn batches_are_capped() {
+        let (sender, inbox) = mpsc::channel();
+        for index in 0..600 {
+            sender.send(CoreMsg::Json(index.to_string())).unwrap();
+        }
+        let first = inbox.recv().unwrap();
+        assert_eq!(take_batch(first, &inbox).len(), MAX_BATCH);
+        assert_eq!(inbox.try_iter().count(), 600 - MAX_BATCH);
+    }
+
+    fn open_view() -> (tempfile::TempDir, super::super::view_state::ViewState) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, _) =
+            AppState::open(deps_in(dir.path()), OffsetDateTime::now_utc()).unwrap();
+        let view = state.view_state();
+        state.shutdown(OffsetDateTime::now_utc());
+        (dir, view)
+    }
+
+    fn failing_encode(_push: &Push) -> Result<String, serde_json::Error> {
+        Err(serde::ser::Error::custom("cannot encode"))
+    }
+
+    #[test]
+    fn effects_survive_a_serialisation_failure() {
+        let (_dir, view) = open_view();
+        let (sink, pushes) = collecting_sink();
+        let sink: Shared = Arc::new(Mutex::new(sink));
+        let mut last = None;
+        let mut carried = Vec::new();
+        let copy = Effect::CopyText {
+            text: "token".to_owned(),
+        };
+        deliver(
+            &sink,
+            &mut last,
+            &mut carried,
+            view.clone(),
+            vec![copy.clone()],
+            failing_encode,
+        );
+        assert!(pushes.try_recv().is_err(), "nothing was delivered");
+        assert_eq!(carried, vec![copy]);
+
+        let mut effects = std::mem::take(&mut carried);
+        effects.extend([]);
+        deliver(&sink, &mut last, &mut carried, view, effects, |push| {
+            serde_json::to_string(push)
+        });
+        let push = json(&pushes.try_recv().unwrap());
+        assert_eq!(push["effects"][0]["type"], "copyText");
+        assert_eq!(carried, Vec::<Effect>::new());
+    }
+
+    #[test]
+    fn stop_returns_after_the_grace_when_the_core_is_stuck() {
+        let (sink, _pushes) = collecting_sink();
+        let core = AppCore::start_configured(
+            || {
+                thread::sleep(Duration::from_millis(1500));
+                Err("late".to_owned())
+            },
+            sink,
+            os_spawn,
+            Duration::from_millis(100),
+        );
+        let started = Instant::now();
+        core.stop();
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

@@ -122,6 +122,12 @@ fn occupied_port_is_a_banner_not_a_failure() {
 
 fn post_capture(port: u16, token: &str, body: &str) -> u16 {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect API");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .expect("write timeout");
     let request = format!(
         "POST /api/v1/items HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -306,9 +312,54 @@ fn wait_for_push(pushes: &mpsc::Receiver<String>, mut accept: impl FnMut(&Value)
     panic!("no matching push in time");
 }
 
+/// A sink that can park the core thread inside a push, so a test controls
+/// exactly which commands are queued when the core next reads its inbox.
+struct Gate {
+    held: std::sync::Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl Gate {
+    fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            held: std::sync::Mutex::new(false),
+            changed: std::sync::Condvar::new(),
+        })
+    }
+
+    fn hold(&self) {
+        *self.held.lock().unwrap() = true;
+    }
+
+    fn release(&self) {
+        *self.held.lock().unwrap() = false;
+        self.changed.notify_all();
+    }
+
+    /// Called from the sink: park while held (bounded, so a failing test ends).
+    #[allow(clippy::significant_drop_tightening)]
+    fn park(&self, entered: &mpsc::Sender<()>) {
+        let mut held = self.held.lock().unwrap();
+        if !*held {
+            return;
+        }
+        let _ = entered.send(());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while *held {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            held = self.changed.wait_timeout(held, left).unwrap().0;
+        }
+    }
+}
+
 #[test]
 fn runtime_coalesces_and_dedupes_pushes() {
     let (sender, pushes) = mpsc::channel();
+    let (entered_sender, entered) = mpsc::channel();
+    let gate = Gate::new();
+    let sink_gate = std::sync::Arc::clone(&gate);
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     write_port_zero(&home);
@@ -321,33 +372,148 @@ fn runtime_coalesces_and_dedupes_pushes() {
         },
         Box::new(move |json| {
             let _ = sender.send(json);
+            sink_gate.park(&entered_sender);
         }),
     );
     wait_for_push(&pushes, |_| true);
-    // Let the startup jobs settle so only the burst below is counted.
-    std::thread::sleep(Duration::from_millis(500));
-    while pushes.try_recv().is_ok() {}
 
-    for index in 0..200 {
+    // Park the core inside a push, queue a burst behind it, then let it go: the
+    // whole burst is one batch, so it must cost one push.
+    gate.hold();
+    core.send_json(json!({"type": "navigate", "view": "inbox"}).to_string());
+    entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the core parks in the sink");
+    for index in 0..100 {
         core.send_json(
             json!({"type": "setText", "field": {"type": "url"}, "text": format!("http://example.test/{index}")})
                 .to_string(),
         );
     }
-    let last = "http://example.test/199";
-    let mut count = 0;
+    gate.release();
+    let last = "http://example.test/99";
+    let mut seen = Vec::new();
     wait_for_push(&pushes, |push| {
-        count += 1;
-        push["state"]["capture"]["url"]["text"] == last
+        let text = push["state"]["capture"]["url"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let burst = text.starts_with("http://example.test/");
+        seen.push(text);
+        burst
     });
-    assert!(count < 200, "{count} pushes for 200 commands");
-
-    core.send_json(json!({"type": "navigate", "view": "bench"}).to_string());
-    assert!(
-        pushes.recv_timeout(Duration::from_millis(500)).is_err(),
-        "navigating to the screen already showing must not push"
+    assert_eq!(
+        seen.last().map(String::as_str),
+        Some(last),
+        "the first push that shows the burst shows all of it: {seen:?}"
     );
+
+    // Re-navigating to the screen already showing changes nothing, so no push
+    // repeats the previous one. Pushes are compared in arrival order.
+    let mut stream = Vec::new();
+    core.send_json(json!({"type": "navigate", "view": "inbox"}).to_string());
+    core.send_json(
+        json!({"type": "setText", "field": {"type": "url"}, "text": "sentinel"}).to_string(),
+    );
+    wait_for_push(&pushes, |push| {
+        stream.push(push.clone());
+        push["state"]["capture"]["url"]["text"] == "sentinel"
+    });
+    for pair in stream.windows(2) {
+        assert!(
+            pair[0] != pair[1] || !pair[0]["effects"].as_array().unwrap().is_empty(),
+            "an identical push was delivered twice: {}",
+            pair[0]
+        );
+    }
     core.stop();
+}
+
+struct StuckCalendar {
+    entered: std::sync::Mutex<mpsc::Sender<()>>,
+    release: std::sync::Mutex<mpsc::Receiver<()>>,
+}
+
+impl lestuds_desktop::calendar::CalendarProvider for StuckCalendar {
+    fn access(&self) -> CalendarAccess {
+        let _ = self.entered.lock().unwrap().send(());
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(20));
+        CalendarAccess::Unavailable
+    }
+
+    fn request_access(&self) -> CalendarAccess {
+        CalendarAccess::Unavailable
+    }
+
+    fn busy(
+        &self,
+        _from: time::OffsetDateTime,
+        _to: time::OffsetDateTime,
+    ) -> Result<
+        Vec<lestuds_desktop::calendar::BusyInterval>,
+        lestuds_desktop::calendar::CalendarError,
+    > {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn stop_does_not_wait_for_a_running_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_path_buf();
+    let mut config = Config::load(&home).expect("config");
+    config.port = 0;
+    config.calendar_awareness = true;
+    config.save(&home).expect("save config");
+    let (entered_sender, entered) = mpsc::channel();
+    let (release_sender, release) = mpsc::channel();
+    let calendar = std::sync::Arc::new(StuckCalendar {
+        entered: std::sync::Mutex::new(entered_sender),
+        release: std::sync::Mutex::new(release),
+    });
+    let (sender, pushes) = mpsc::channel();
+    let core = AppCore::start_with(
+        move || {
+            Ok(lestuds_desktop::app::AppDeps {
+                home: home.clone(),
+                calendar,
+                backup_clock: std::sync::Arc::new(support::FixedClock(fixed_now())),
+            })
+        },
+        Box::new(move |json| {
+            let _ = sender.send(json);
+        }),
+    );
+    wait_for_push(&pushes, |_| true);
+    entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the calendar prefill job is running on a worker");
+
+    let started = Instant::now();
+    core.stop();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stop waited for a running job: {:?}",
+        started.elapsed()
+    );
+    let _ = release_sender.send(());
+}
+
+#[test]
+fn a_panicked_backup_job_unsticks_the_backup_card() {
+    let mut harness = harness();
+    assert!(harness.state.backup_ui().running, "claimed at startup");
+    let output = harness.state.handle(
+        Event::Done(lestuds_desktop::app::Done::panicked(JobLabel::BackupDaily)),
+        harness.now,
+    );
+    assert!(output.changed);
+    assert!(!harness.state.backup_ui().running);
+    assert!(harness.state.backup_ui().error.is_some());
 }
 
 #[test]

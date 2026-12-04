@@ -3030,6 +3030,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lestuds-ffi"
+version = "0.1.0"
+dependencies = [
+ "lestuds-core",
+ "lestuds-desktop",
+ "lestuds-store",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tiny_http",
+]
+
+[[package]]
 name = "lestuds-mcp"
 version = "0.1.0"
 dependencies = [
@@ -3060,16 +3073,6 @@ dependencies = [
  "thiserror 1.0.69",
  "time",
  "uuid",
-]
-
-[[package]]
-name = "lestuds-swift-bridge"
-version = "0.1.0"
-dependencies = [
- "lestuds-core",
- "lestuds-store",
- "serde_json",
- "time",
 ]
 
 [[package]]
