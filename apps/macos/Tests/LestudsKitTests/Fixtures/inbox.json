@@ -15,7 +15,11 @@
       },
       "editing": false,
       "extracting": false,
-      "placeholder": "Add a URL"
+      "placeholder": "Add a URL",
+      "addLabel": "Add",
+      "extractLabel": "Extract",
+      "refreshLabel": "Refresh",
+      "extractingLabel": "extracting…"
     },
     "bench": null,
     "inbox": {

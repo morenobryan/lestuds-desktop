@@ -41,6 +41,7 @@ pub struct Nav {
 
 /// The capture strip under the title bar on Bench and Inbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CaptureStrip {
     /// The URL field.
     pub url: TextValue,
@@ -50,6 +51,14 @@ pub struct CaptureStrip {
     pub extracting: bool,
     /// Shown while the field is empty and not being edited.
     pub placeholder: String,
+    /// The capture button.
+    pub add_label: String,
+    /// The extract button.
+    pub extract_label: String,
+    /// The refresh button.
+    pub refresh_label: String,
+    /// Shown while an extraction pass runs.
+    pub extracting_label: String,
 }
 
 /// Everything the front end needs to draw one frame.

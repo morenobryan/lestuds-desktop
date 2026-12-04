@@ -178,3 +178,41 @@ enum FixtureError: Error { case notState(String) }
         }
     }
 }
+
+@Suite struct BenchScreenTests {
+    @Test func planPlacesTheDividerBeforeTheRowRustNames() throws {
+        let (state, _) = try Fixture.state("bench")
+        let bench = try #require(state.bench)
+        let none = BenchEntry.plan(bench)
+        #expect(none.count == bench.rows.count)
+        #expect(!none.contains(.divider))
+        let json = try JSONEncoder().encode(bench)
+        var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        object["otherLanesBefore"] = 0
+        let patched = try JSONDecoder().decode(
+            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
+        let plan = BenchEntry.plan(patched)
+        #expect(plan.count == patched.rows.count + 1)
+        #expect(plan[0] == .divider)
+    }
+
+    @Test func labelsComeFromState() throws {
+        let (state, _) = try Fixture.state("bench")
+        let bench = try #require(state.bench)
+        #expect(bench.nextLaneLabel == "Next lane")
+        #expect(bench.momentKey == "1–4")
+        #expect(bench.hints.count == 12)
+        #expect(bench.allLanesLabel == "All")
+        #expect(bench.upNextLabel == "UP NEXT")
+        #expect(bench.thenLabel == "THEN")
+        #expect(bench.otherLanesLabel == "OTHER LANES")
+        #expect(bench.doneLabel == "Done")
+        #expect(bench.snoozeLabel == "Snooze")
+        #expect(bench.rowOpenLabel == "Open")
+        let capture = try #require(state.capture)
+        #expect(capture.addLabel == "Add")
+        #expect(capture.extractLabel == "Extract")
+        #expect(capture.refreshLabel == "Refresh")
+        #expect(capture.extractingLabel == "extracting…")
+    }
+}

@@ -32,6 +32,10 @@ impl AppState {
             editing: self.controller.url_editing(),
             extracting: self.controller.extraction_running(),
             placeholder: "Add a URL".to_owned(),
+            add_label: "Add".to_owned(),
+            extract_label: "Extract".to_owned(),
+            refresh_label: "Refresh".to_owned(),
+            extracting_label: "extracting…".to_owned(),
         });
         ViewState {
             view,

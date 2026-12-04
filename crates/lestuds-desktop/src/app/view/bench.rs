@@ -97,6 +97,8 @@ pub struct BenchView {
     pub moment_label: String,
     /// Whether the moment came from the calendar.
     pub moment_from_calendar: bool,
+    /// The key chip beside the moment label.
+    pub moment_key: String,
     /// 5 / 15 / 30 / 60+.
     pub minutes_options: Vec<Segment>,
     /// Desk / Phone / Bed.
@@ -105,6 +107,8 @@ pub struct BenchView {
     pub lanes: Vec<LaneTab>,
     /// Whether no lane filter is set.
     pub all_lanes_chosen: bool,
+    /// The cycle button's label.
+    pub next_lane_label: String,
     /// `Focus lane` or `Unfocus lane`.
     pub focus_button_label: String,
     /// The up-next card.
@@ -117,6 +121,20 @@ pub struct BenchView {
     pub then_note: String,
     /// `"{n} excluded by place · {m} snoozed"`.
     pub footer: String,
+    /// The first lane tab.
+    pub all_lanes_label: String,
+    /// The hero caption.
+    pub up_next_label: String,
+    /// The caption before the list.
+    pub then_label: String,
+    /// The divider caption.
+    pub other_lanes_label: String,
+    /// The complete button.
+    pub done_label: String,
+    /// The snooze button.
+    pub snooze_label: String,
+    /// The open button on a list row.
+    pub row_open_label: String,
     /// The key hints, in order.
     pub hints: Vec<String>,
     /// Shown when nothing is ranked.
@@ -275,10 +293,12 @@ impl AppState {
             sentence_place: sentence.place.to_owned(),
             moment_label: controller.moment_label(),
             moment_from_calendar: controller.moment_source() == MomentSource::Calendar,
+            moment_key: "1–4".to_owned(),
             minutes_options,
             place_options,
             lanes,
             all_lanes_chosen: moment.section.is_none(),
+            next_lane_label: "Next lane".to_owned(),
             focus_button_label: if focus_is_target {
                 "Unfocus lane"
             } else {
@@ -288,6 +308,13 @@ impl AppState {
             hero,
             rows,
             other_lanes_before: divider.map(|index| index - 1),
+            all_lanes_label: "All".to_owned(),
+            up_next_label: "UP NEXT".to_owned(),
+            then_label: "THEN".to_owned(),
+            other_lanes_label: "OTHER LANES".to_owned(),
+            done_label: "Done".to_owned(),
+            snooze_label: "Snooze".to_owned(),
+            row_open_label: "Open".to_owned(),
             then_note: moment.minutes.map_or_else(
                 || "bar = coverage for this moment".to_owned(),
                 |minutes| format!("bar = what {minutes} min covers"),

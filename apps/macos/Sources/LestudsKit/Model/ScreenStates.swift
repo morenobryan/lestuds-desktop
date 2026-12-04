@@ -60,10 +60,19 @@ struct BenchState: Codable, Hashable, Sendable {
     let sentencePlace: String
     let momentLabel: String
     let momentFromCalendar: Bool
+    let momentKey: String
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
     let lanes: [LaneTabState]
     let allLanesChosen: Bool
+    let allLanesLabel: String
+    let upNextLabel: String
+    let thenLabel: String
+    let otherLanesLabel: String
+    let doneLabel: String
+    let snoozeLabel: String
+    let rowOpenLabel: String
+    let nextLaneLabel: String
     let focusButtonLabel: String
     let hero: BenchHeroState?
     let rows: [BenchRowState]
