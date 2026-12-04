@@ -230,17 +230,9 @@ fn reader_command_shapes_deserialize() {
     );
 }
 
-/// Un-ignore when `AppState::handle_command` (app/mod.rs) handles `OpenItem`
-/// (open the reader, view becomes "reader") and `ReaderScrolled` (record progress),
-/// so `shutdown` -> `flush_reader_on_close` has something to persist. Today both fall
-/// into the `_ => Output::default()` arm. Then confirm the push check
-/// (`state.view == "reader"`) matches the `ViewState` `view` serialisation, and that the
-/// seeded item opens as a reader (it has no extracted content; Task 3 may need to seed
-/// content or capture through the article server instead).
 #[test]
-#[ignore = "AppState::handle_command ignores OpenItem and ReaderScrolled until Task 3 wires the reader"]
 fn stop_without_window_closing_flushes() {
-    use lestuds_core::{Item, ItemId, Medium, NewItem};
+    use lestuds_core::{Item, ItemId, Medium, NewItem, Section, SectionId, SectionKind};
     use lestuds_store::Store;
 
     let dir = tempfile::tempdir().unwrap();
@@ -248,14 +240,23 @@ fn stop_without_window_closing_flushes() {
     let (url, server, handle) = support::start_article_server();
     let id = ItemId::new();
     {
-        let store = Store::open(&home.join("lestuds.db")).unwrap();
+        let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+        store.migrate().unwrap();
+        let lane = Section {
+            id: SectionId::new(),
+            name: "Study".to_owned(),
+            kind: SectionKind::Evergreen,
+            position: 0,
+            is_focus: false,
+        };
+        store.insert_section(&lane).unwrap();
         let item = Item::new(
             id,
             NewItem {
                 url: Some(url),
                 title: "The Bench Ranks".to_owned(),
                 medium: Medium::Article,
-                section_id: None,
+                section_id: Some(lane.id),
                 est_minutes: Some(5),
             },
             support::fixed_now(),

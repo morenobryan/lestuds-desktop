@@ -98,7 +98,6 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         None => action,
     };
     let mut output = match action {
-        KeyAction::None | KeyAction::BeginUrlEdit => Output::default(),
         KeyAction::RefreshMoment => {
             let mut output = Output::default();
             output.jobs.push(state.refresh_job(now));
@@ -118,7 +117,7 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         KeyAction::OpenDetailExternal => state.detail_open_external(),
         KeyAction::MarkDetailConsumed => state.detail_mark_consumed(now),
         KeyAction::SaveDetailField => state.detail_save(now),
-        // Review keys land with Task 4; the reader and palette actions returned above.
+        // None, BeginUrlEdit (the front end focuses the field) and the review keys (Task 4).
         _ => Output::default(),
     };
     // Every key may have edited controller state, as `cx.notify()` always followed.

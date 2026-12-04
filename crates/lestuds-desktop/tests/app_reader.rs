@@ -535,3 +535,115 @@ fn palette_close_restores_the_screen_underneath() {
     assert!(!h.state.controller().search_palette_open());
     assert_eq!(h.state.controller().view(), View::Reader);
 }
+
+fn command_key(h: &mut Harness, key: &str) -> Vec<JobLabel> {
+    h.send(Command::Key(KeyInput {
+        key: key.to_owned(),
+        modifiers: Modifiers {
+            command: true,
+            ..Modifiers::default()
+        },
+        repeat: false,
+    }))
+}
+
+#[test]
+fn completing_from_the_reader_keeps_the_final_fraction() {
+    let (mut h, seeded) = reader_harness();
+    open_via_palette(&mut h, "zebrafish");
+    scroll(&mut h, 0.42);
+    // No debounce tick has fired: the fraction is only in the controller.
+    assert_eq!(key(&mut h, "x"), vec![JobLabel::Complete]);
+    h.settle();
+    assert!((stored_progress(&h, seeded.article.id) - 0.42).abs() < f64::EPSILON);
+}
+
+#[test]
+fn snoozing_from_the_reader_keeps_the_final_fraction() {
+    let (mut h, seeded) = reader_harness();
+    open_via_palette(&mut h, "zebrafish");
+    scroll(&mut h, 0.77);
+    assert_eq!(key(&mut h, "s"), vec![JobLabel::Snooze]);
+    h.settle();
+    assert!((stored_progress(&h, seeded.article.id) - 0.77).abs() < f64::EPSILON);
+}
+
+#[test]
+fn non_finite_scroll_fractions_are_inert() {
+    let (mut h, seeded) = reader_harness();
+    open_via_palette(&mut h, "zebrafish");
+    scroll(&mut h, 0.3);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let timers = h.timers.len();
+        assert!(scroll(&mut h, bad).is_empty());
+        assert_eq!(h.timers.len(), timers);
+        assert_eq!(h.state.controller().reader_progress(), Some(0.3));
+    }
+    key(&mut h, "escape");
+    h.settle();
+    assert!((stored_progress(&h, seeded.article.id) - 0.3).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_stale_palette_result_is_dropped() {
+    let (mut h, _) = reader_harness();
+    h.send(Command::ToggleSearch);
+    h.send(cmd(
+        &json!({"type": "setText", "field": {"type": "search"}, "text": "zebrafish"}),
+    ));
+    let tick = h.timers.last().unwrap().tick;
+    let output = h.state.handle(Event::Tick(tick), h.now);
+    let stale = output.jobs.into_iter().next().expect("a search job");
+    // The query moves on before the first result arrives.
+    h.send(cmd(
+        &json!({"type": "setText", "field": {"type": "search"}, "text": "quokka"}),
+    ));
+    let done = h.state.handle(Event::Done(stale.run()), h.now);
+    assert!(done.jobs.is_empty());
+    assert!(h.state.controller().search_palette().rows.is_empty());
+}
+
+#[test]
+fn enter_in_the_palette_opens_the_result_through_the_key_path() {
+    let (mut h, seeded) = reader_harness();
+    h.send(Command::ToggleSearch);
+    type_search(&mut h, "zebrafish");
+    assert_eq!(key(&mut h, "enter"), vec![JobLabel::SearchOpen]);
+    h.settle();
+    assert_eq!(h.state.controller().reader_id(), Some(seeded.article.id));
+}
+
+#[test]
+fn command_x_in_the_palette_completes_the_result_through_the_key_path() {
+    let (mut h, seeded) = reader_harness();
+    h.send(Command::ToggleSearch);
+    type_search(&mut h, "zebrafish");
+    assert_eq!(command_key(&mut h, "x"), vec![JobLabel::Complete]);
+    h.settle();
+    let stored = Store::open(&h.home.join("lestuds.db"))
+        .unwrap()
+        .get_item(seeded.article.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, lestuds_core::ItemState::Done);
+}
+
+#[test]
+fn submit_search_reaches_the_palette_flow() {
+    let (mut h, seeded) = reader_harness();
+    h.send(Command::ToggleSearch);
+    type_search(&mut h, "zebrafish");
+    h.send(cmd(&json!({"type": "submit", "field": {"type": "search"}})));
+    h.settle();
+    assert_eq!(h.state.controller().reader_id(), Some(seeded.article.id));
+}
+
+#[test]
+fn paste_in_the_palette_routes_to_the_search_query() {
+    let (mut h, _) = reader_harness();
+    h.send(Command::ToggleSearch);
+    h.send(Command::Paste {
+        text: "zebra".to_owned(),
+    });
+    assert_eq!(h.state.controller().search_palette().query, "zebra");
+}

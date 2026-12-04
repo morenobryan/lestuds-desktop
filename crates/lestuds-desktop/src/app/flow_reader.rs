@@ -153,7 +153,7 @@ impl AppState {
 
     /// Record the newest fraction at once and (re)arm the 500 ms persist debounce.
     fn reader_scrolled(&mut self, fraction: f64, now: OffsetDateTime) -> Output {
-        if self.controller.view() != View::Reader {
+        if self.controller.view() != View::Reader || !fraction.is_finite() {
             return Output::default();
         }
         if self
