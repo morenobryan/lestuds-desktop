@@ -19,11 +19,17 @@ import Testing
         #expect(palette.rows.count == 1 && palette.rows[0].selected)
         #expect(palette.hints.contains("Cmd/Ctrl+X done"))
         #expect(try Fixture.state("palette").0.focus == .search)
+        #expect(palette.resultsCaps == "RESULTS")
+        #expect([palette.openLabel, palette.doneLabel, palette.closeLabel] == ["Open", "Done", "Close"])
     }
 
     @Test func pairingFixturesShowNoticeOnlyOnFailure() throws {
         let plain = try #require(try Fixture.state("pairing").0.pairing)
         #expect(plain.notice == nil && !plain.busy)
+        #expect(plain.title == "Connect browser extension")
+        #expect(plain.caution.hasPrefix("Only allow this"))
+        #expect(plain.waitingLabel == "Waiting for Lestuds…")
+        #expect([plain.denyLabel, plain.allowLabel] == ["Deny", "Allow"])
         let failed = try #require(try Fixture.state("pairing-error").0.pairing)
         #expect(failed.notice == "The extension did not respond")
     }

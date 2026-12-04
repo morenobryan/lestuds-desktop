@@ -23,7 +23,7 @@ struct PaletteView: View {
                     Rectangle().fill(Color(hex: p.hairline)).frame(height: 1).padding(.horizontal, 12)
                     PaletteList(store: store, palette: palette)
                     PaletteMessages(palette: palette)
-                    PaletteFooter(store: store, hints: palette.hints)
+                    PaletteFooter(store: store, palette: palette)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.xl))
             }
@@ -40,11 +40,12 @@ struct PaletteInput: View {
     @Environment(\.palette) private var p
     @State private var model = TextFieldModel()
     @FocusState private var focused: Bool
+    @State private var selection: TextSelection?
 
     var body: some View {
         HStack(spacing: 12) {
             TextField(
-                "", text: $model.text,
+                "", text: $model.text, selection: $selection,
                 prompt: Text(palette.placeholder).foregroundStyle(Color(hex: p.muted))
             )
             .textFieldStyle(.plain)
@@ -62,14 +63,25 @@ struct PaletteInput: View {
         .onAppear {
             model.adopt(palette.query, focused: false)
             focused = true
+            caretToEnd()
         }
         // Rust's text wins only when its revision rose (R9); typed text goes up as it is.
-        .onChange(of: palette.query) { _, value in model.adopt(value, focused: focused) }
+        .onChange(of: palette.query) { _, value in model.adopt(value, focused: focused)
+            caretToEnd()
+        }
         .onChange(of: model.text) { _, text in
             if text != palette.query.text { store.send(.setText(field: .search, text: text)) }
         }
         // The field stays focused while the palette is open.
-        .onChange(of: focused) { _, now in if !now { focused = true } }
+        .onChange(of: focused) { _, now in
+            if !now { focused = true }
+            caretToEnd()
+        }
+    }
+
+    /// GPUI keeps the caret at the end of the query; AppKit would select all on focus.
+    private func caretToEnd() {
+        selection = TextSelection(insertionPoint: model.text.endIndex)
     }
 }
 
@@ -84,7 +96,7 @@ struct PaletteList: View {
             ScrollView {
                 VStack(spacing: 2) {
                     if palette.phase == .results {
-                        Caps(label: "RESULTS", colour: Color(hex: p.muted))
+                        Caps(label: palette.resultsCaps, colour: Color(hex: p.muted))
                             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         ForEach(palette.rows, id: \.id) { row in
@@ -144,18 +156,18 @@ struct PaletteMessages: View {
 
 struct PaletteFooter: View {
     let store: AppStore
-    let hints: String
+    let palette: PaletteState
     @Environment(\.palette) private var p
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(hints).ty(Ty.meta.with(size: 12, line: 18, weight: 400))
+            Text(palette.hints).ty(Ty.meta.with(size: 12, line: 18, weight: 400))
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                PillButton(label: "Open", id: "search-open") { store.send(.searchOpen) }
-                PillButton(label: "Done", id: "search-done") { store.send(.searchDone) }
-                PillButton(label: "Close", id: "search-close") { store.send(.searchClose) }
+                PillButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
+                PillButton(label: palette.doneLabel, id: "search-done") { store.send(.searchDone) }
+                PillButton(label: palette.closeLabel, id: "search-close") { store.send(.searchClose) }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)

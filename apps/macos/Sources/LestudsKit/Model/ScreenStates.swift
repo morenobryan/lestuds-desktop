@@ -524,6 +524,10 @@ struct PaletteState: Codable, Hashable, Sendable {
     let error: String?
     let notice: String?
     let hints: String
+    let resultsCaps: String
+    let openLabel: String
+    let doneLabel: String
+    let closeLabel: String
 }
 
 struct PairingState: Codable, Hashable, Sendable {
@@ -531,4 +535,9 @@ struct PairingState: Codable, Hashable, Sendable {
     let origin: String
     let busy: Bool
     let notice: String?
+    let title: String
+    let caution: String
+    let waitingLabel: String
+    let denyLabel: String
+    let allowLabel: String
 }

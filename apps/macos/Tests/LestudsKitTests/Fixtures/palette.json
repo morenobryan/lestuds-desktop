@@ -145,7 +145,11 @@
       "message": null,
       "error": null,
       "notice": null,
-      "hints": "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close"
+      "hints": "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close",
+      "resultsCaps": "RESULTS",
+      "openLabel": "Open",
+      "doneLabel": "Done",
+      "closeLabel": "Close"
     },
     "pairing": null,
     "focus": {

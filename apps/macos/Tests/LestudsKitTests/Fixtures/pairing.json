@@ -130,7 +130,12 @@
       "clientLine": "Lestuds Chrome wants to connect to Lestuds.",
       "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
       "busy": false,
-      "notice": null
+      "notice": null,
+      "title": "Connect browser extension",
+      "caution": "Only allow this if you started the pairing from that extension.",
+      "waitingLabel": "Waiting for Lestuds…",
+      "denyLabel": "Deny",
+      "allowLabel": "Allow"
     },
     "focus": null
   },

@@ -75,6 +75,14 @@ pub struct PaletteView {
     pub notice: Option<String>,
     /// The key legend.
     pub hints: String,
+    /// The caps heading above the results.
+    pub results_caps: String,
+    /// The footer buttons.
+    pub open_label: String,
+    /// See `open_label`.
+    pub done_label: String,
+    /// See `open_label`.
+    pub close_label: String,
 }
 
 impl AppState {
@@ -146,6 +154,10 @@ impl AppState {
             error,
             notice,
             hints: SEARCH_PALETTE_HINTS.to_owned(),
+            results_caps: "RESULTS".to_owned(),
+            open_label: "Open".to_owned(),
+            done_label: "Done".to_owned(),
+            close_label: "Close".to_owned(),
         })
     }
 }
