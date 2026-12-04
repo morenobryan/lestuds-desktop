@@ -217,6 +217,18 @@ fn bench_view_matches_the_gpui_labels() {
     assert!(!bench.moment_from_calendar);
     assert_eq!(bench.moment_key, "1–4");
     assert_eq!(bench.next_lane_label, "Next lane");
+    assert_eq!(bench.all_lanes_label, "All");
+    assert_eq!(bench.up_next_label, "UP NEXT");
+    assert_eq!(bench.then_label, "THEN");
+    assert_eq!(bench.other_lanes_label, "OTHER LANES");
+    assert_eq!(bench.done_label, "Done");
+    assert_eq!(bench.snooze_label, "Snooze");
+    assert_eq!(bench.row_open_label, "Open");
+    let capture = view.capture.as_ref().expect("capture");
+    assert_eq!(capture.add_label, "Add");
+    assert_eq!(capture.extract_label, "Extract");
+    assert_eq!(capture.refresh_label, "Refresh");
+    assert_eq!(capture.extracting_label, "extracting…");
     assert_eq!(
         texts(&bench.minutes_options),
         [("5", false), ("15", true), ("30", false), ("60+", false)]

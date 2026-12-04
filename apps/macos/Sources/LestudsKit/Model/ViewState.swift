@@ -55,6 +55,10 @@ struct CaptureStripState: Codable, Hashable, Sendable {
     let editing: Bool
     let extracting: Bool
     let placeholder: String
+    let addLabel: String
+    let extractLabel: String
+    let refreshLabel: String
+    let extractingLabel: String
 }
 
 enum CommandKind: String, Codable, Sendable {

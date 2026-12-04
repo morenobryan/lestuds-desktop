@@ -99,7 +99,7 @@ struct BenchView: View {
     private var lanes: some View {
         HStack(spacing: 6) {
             Pressable(id: "lane-all", action: { store.send(.setLane(nil)) }) {
-                LaneTabFace(focus: false, chosen: bench.allLanesChosen) { Text("All") }
+                LaneTabFace(focus: false, chosen: bench.allLanesChosen) { Text(bench.allLanesLabel) }
             }
             ForEach(bench.lanes, id: \.id) { lane in
                 Pressable(id: "lane-\(lane.name)", action: { store.send(.setLane(lane.id)) }) {
@@ -125,7 +125,7 @@ struct BenchView: View {
     private func heroCard(_ hero: BenchHeroState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Caps(label: "UP NEXT", colour: Color(hex: p.text))
+                Caps(label: bench.upNextLabel, colour: Color(hex: p.text))
                 Caps(label: hero.mediumCaps, colour: p.mediumColour(hero.medium))
                 Caps(label: hero.sectionTag, colour: Color(hex: hero.inFocus ? p.starText : p.muted))
                 Text(hero.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
@@ -165,8 +165,8 @@ struct BenchView: View {
             PillButton(label: openLabel, kind: primary ? .primary : .secondary, small: !primary, key: "↵", id: "open") {
                 store.send(.openItem(id))
             }
-            PillButton(label: "Done", key: "x", id: "done") { store.send(.completeItem(id)) }
-            PillButton(label: "Snooze", key: "s", id: "snooze") { store.send(.snoozeItem(id)) }
+            PillButton(label: bench.doneLabel, key: "x", id: "done") { store.send(.completeItem(id)) }
+            PillButton(label: bench.snoozeLabel, key: "s", id: "snooze") { store.send(.snoozeItem(id)) }
             if canReorder {
                 PillButton(label: "↑", id: "move-up") { store.send(.moveItem(id: id, direction: .up)) }
                 PillButton(label: "↓", id: "move-down") { store.send(.moveItem(id: id, direction: .down)) }
@@ -178,7 +178,7 @@ struct BenchView: View {
 
     private var thenLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Caps(label: "THEN", colour: Color(hex: p.text))
+            Caps(label: bench.thenLabel, colour: Color(hex: p.text))
             Text(bench.thenNote).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
         }
     }
@@ -194,7 +194,7 @@ struct BenchView: View {
             ForEach(Array(BenchEntry.plan(bench).enumerated()), id: \.offset) { _, entry in
                 switch entry {
                 case .divider:
-                    Caps(label: "OTHER LANES", colour: Color(hex: p.muted))
+                    Caps(label: bench.otherLanesLabel, colour: Color(hex: p.muted))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .overlay(alignment: .top) { Rectangle().fill(Color(hex: p.hairline)).frame(height: 1) }
@@ -226,7 +226,7 @@ struct BenchView: View {
                     }
                 }
                 if row.selected {
-                    controls(id: row.id, openLabel: "Open", primary: false, canReorder: row.canReorder)
+                    controls(id: row.id, openLabel: bench.rowOpenLabel, primary: false, canReorder: row.canReorder)
                 }
             }
             .padding(.horizontal, 14)

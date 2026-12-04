@@ -202,5 +202,17 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.nextLaneLabel == "Next lane")
         #expect(bench.momentKey == "1–4")
         #expect(bench.hints.count == 12)
+        #expect(bench.allLanesLabel == "All")
+        #expect(bench.upNextLabel == "UP NEXT")
+        #expect(bench.thenLabel == "THEN")
+        #expect(bench.otherLanesLabel == "OTHER LANES")
+        #expect(bench.doneLabel == "Done")
+        #expect(bench.snoozeLabel == "Snooze")
+        #expect(bench.rowOpenLabel == "Open")
+        let capture = try #require(state.capture)
+        #expect(capture.addLabel == "Add")
+        #expect(capture.extractLabel == "Extract")
+        #expect(capture.refreshLabel == "Refresh")
+        #expect(capture.extractingLabel == "extracting…")
     }
 }

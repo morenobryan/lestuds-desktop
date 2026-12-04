@@ -6,17 +6,18 @@ struct CaptureStripView: View {
     let strip: CaptureStripState
     @Environment(\.palette) private var p
     @State private var field = TextFieldModel()
+    @State private var rules = CaptureFocus()
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack {
             HStack(spacing: 8) {
                 urlField
-                PillButton(label: "Add", id: "add-url") { store.send(.capture) }
-                PillButton(label: "Extract", id: "extract") { store.send(.extract) }
-                PillButton(label: "Refresh", id: "refresh") { store.send(.refresh) }
+                PillButton(label: strip.addLabel, id: "add-url") { store.send(.capture) }
+                PillButton(label: strip.extractLabel, id: "extract") { store.send(.extract) }
+                PillButton(label: strip.refreshLabel, id: "refresh") { store.send(.refresh) }
                 if strip.extracting {
-                    Text("extracting…").ty(Ty.meta).foregroundStyle(Color(hex: p.starText))
+                    Text(strip.extractingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.starText))
                 }
             }
             .frame(maxWidth: 880, alignment: .leading)
@@ -60,13 +61,14 @@ struct CaptureStripView: View {
                 shape.fill(Color(hex: p.inset0))
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { store.send(.beginEdit(.url)) }
+        .onChange(of: focused) { _, now in
+            if rules.focusChanged(to: now, rustEditing: strip.editing) { store.send(.beginEdit(.url)) }
+        }
     }
 
-    /// Adopt Rust's text (R9) and follow its editing flag for first responder.
+    /// Adopt Rust's text (R9); take focus only when Rust starts an edit.
     private func sync() {
         field.adopt(strip.url, focused: focused)
-        if strip.editing != focused { focused = strip.editing }
+        if let focus = rules.pushed(editing: strip.editing), focus != focused { focused = focus }
     }
 }

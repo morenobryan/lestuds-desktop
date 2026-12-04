@@ -121,6 +121,20 @@ pub struct BenchView {
     pub then_note: String,
     /// `"{n} excluded by place · {m} snoozed"`.
     pub footer: String,
+    /// The first lane tab.
+    pub all_lanes_label: String,
+    /// The hero caption.
+    pub up_next_label: String,
+    /// The caption before the list.
+    pub then_label: String,
+    /// The divider caption.
+    pub other_lanes_label: String,
+    /// The complete button.
+    pub done_label: String,
+    /// The snooze button.
+    pub snooze_label: String,
+    /// The open button on a list row.
+    pub row_open_label: String,
     /// The key hints, in order.
     pub hints: Vec<String>,
     /// Shown when nothing is ranked.
@@ -294,6 +308,13 @@ impl AppState {
             hero,
             rows,
             other_lanes_before: divider.map(|index| index - 1),
+            all_lanes_label: "All".to_owned(),
+            up_next_label: "UP NEXT".to_owned(),
+            then_label: "THEN".to_owned(),
+            other_lanes_label: "OTHER LANES".to_owned(),
+            done_label: "Done".to_owned(),
+            snooze_label: "Snooze".to_owned(),
+            row_open_label: "Open".to_owned(),
             then_note: moment.minutes.map_or_else(
                 || "bar = coverage for this moment".to_owned(),
                 |minutes| format!("bar = what {minutes} min covers"),
