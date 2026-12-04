@@ -495,7 +495,10 @@ fn reader_view_carries_blocks_typography_and_restore() {
         reader.key_lines,
         ["− / +  text size", "[ / ]  width", "x  mark done"]
     );
-    assert!(reader.restore.is_none(), "nothing recorded a restore yet");
+    assert!(
+        reader.restore.is_none(),
+        "a direct controller open records no restore"
+    );
 
     // Typography follows the controller.
     let controller = &mut harness.state.controller;
@@ -504,6 +507,121 @@ fn reader_view_carries_blocks_typography_and_restore() {
     let reader = harness.state.view_state().reader.expect("reader");
     assert!((reader.line_height - 20.0 * 1.62).abs() < 1e-4);
     assert!((reader.column_width - 820.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn reader_restore_follows_the_open_flow() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "An Article",
+            Medium::Article,
+            Some(&study),
+            Some(12),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    let id = harness.state.controller.bench().bench.entries[0].item_id;
+    assert!(harness.state.view_state().reader.is_none());
+
+    harness.send(crate::app::Command::OpenItem { id });
+    harness.settle();
+    let first = harness
+        .state
+        .view_state()
+        .reader
+        .expect("reader")
+        .restore
+        .expect("restore after open");
+    assert!((first.fraction - 0.0).abs() < f64::EPSILON);
+    let json = serde_json::to_value(harness.state.view_state()).expect("json");
+    assert_eq!(json["reader"]["restore"]["token"], first.token);
+
+    harness.send(crate::app::Command::CloseReader);
+    harness.settle();
+    let view = harness.state.view_state();
+    assert_eq!(view.view, View::Bench);
+    assert!(view.reader.is_none());
+    assert!(harness.state.restore().is_none());
+
+    harness.send(crate::app::Command::OpenItem { id });
+    harness.settle();
+    let second = harness
+        .state
+        .view_state()
+        .reader
+        .expect("reader")
+        .restore
+        .expect("restore after reopen");
+    assert_ne!(second.token, first.token, "each open is a fresh token");
+
+    // Clearing the bookkeeping removes it from the view.
+    harness.state.restore = None;
+    assert!(harness
+        .state
+        .view_state()
+        .reader
+        .expect("reader")
+        .restore
+        .is_none());
+}
+
+#[test]
+fn live_flows_reach_the_view_state() {
+    use crate::app::{Command, FieldId};
+    use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "An Article",
+            Medium::Article,
+            Some(&study),
+            Some(12),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+
+    // Capture field: focus, text and revision follow the commands.
+    harness.send(Command::BeginEdit {
+        field: FieldId::Url,
+    });
+    harness.settle();
+    let view = harness.state.view_state();
+    assert_eq!(view.focus, Some(FieldId::Url));
+    let before = view.capture.expect("capture").url.revision;
+    harness.send(Command::SetText {
+        field: FieldId::Url,
+        text: "https://example.com".to_owned(),
+    });
+    let capture = harness.state.view_state().capture.expect("capture");
+    assert_eq!(capture.url.text, "https://example.com");
+    assert_eq!(
+        capture.url.revision, before,
+        "an echo does not bump the revision"
+    );
+
+    // Typography save chain ends in the reader view.
+    let id = harness.state.controller.bench().bench.entries[0].item_id;
+    harness.send(Command::OpenItem { id });
+    harness.settle();
+    harness.send(Command::SetReaderFont {
+        size: ReaderFontSize::Large,
+    });
+    harness.send(Command::SetReaderWidth {
+        width: ReaderLineWidth::Wide,
+    });
+    harness.settle();
+    let reader = harness.state.view_state().reader.expect("reader");
+    assert!((reader.font_points - 20.0).abs() < f32::EPSILON);
+    assert!((reader.column_width - 820.0).abs() < f32::EPSILON);
+    assert_eq!(reader.font_options[2].value, "l");
+    assert!(reader.font_options[2].active);
 }
 
 #[test]

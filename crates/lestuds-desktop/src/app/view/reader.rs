@@ -132,10 +132,13 @@ impl AppState {
 
     /// The pending scroll restore for the open article.
     ///
-    /// The restore bookkeeping belongs to the reader flow; until it records a token
-    /// there is nothing to restore.
-    #[allow(clippy::unused_self)] // The reader flow's bookkeeping lands on `self`.
-    pub(crate) const fn reader_restore(&self) -> Option<RestoreView> {
-        None
+    /// Only a restore recorded for the article that is open counts; a stale one
+    /// for another item is ignored.
+    pub(crate) fn reader_restore(&self) -> Option<RestoreView> {
+        let restore = self.restore()?;
+        (self.controller.reader_id() == Some(restore.item)).then_some(RestoreView {
+            token: restore.token,
+            fraction: restore.fraction,
+        })
     }
 }
