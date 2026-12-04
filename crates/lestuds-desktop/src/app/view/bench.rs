@@ -97,6 +97,8 @@ pub struct BenchView {
     pub moment_label: String,
     /// Whether the moment came from the calendar.
     pub moment_from_calendar: bool,
+    /// The key chip beside the moment label.
+    pub moment_key: String,
     /// 5 / 15 / 30 / 60+.
     pub minutes_options: Vec<Segment>,
     /// Desk / Phone / Bed.
@@ -105,6 +107,8 @@ pub struct BenchView {
     pub lanes: Vec<LaneTab>,
     /// Whether no lane filter is set.
     pub all_lanes_chosen: bool,
+    /// The cycle button's label.
+    pub next_lane_label: String,
     /// `Focus lane` or `Unfocus lane`.
     pub focus_button_label: String,
     /// The up-next card.
@@ -275,10 +279,12 @@ impl AppState {
             sentence_place: sentence.place.to_owned(),
             moment_label: controller.moment_label(),
             moment_from_calendar: controller.moment_source() == MomentSource::Calendar,
+            moment_key: "1–4".to_owned(),
             minutes_options,
             place_options,
             lanes,
             all_lanes_chosen: moment.section.is_none(),
+            next_lane_label: "Next lane".to_owned(),
             focus_button_label: if focus_is_target {
                 "Unfocus lane"
             } else {

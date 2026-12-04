@@ -13,8 +13,12 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     TitleBar(store: store, state: state, fullscreen: fullscreen)
                     Banners(banners: state.banners)
-                    // The capture strip (Bench and Inbox) lands with Task 8.
-                    PlaceholderView(screen: state.view)
+                    if let capture = state.capture { CaptureStripView(store: store, strip: capture) }
+                    if let bench = state.bench, state.view == .bench {
+                        BenchView(store: store, bench: bench)
+                    } else {
+                        PlaceholderView(screen: state.view)
+                    }
                 }
                 // Overlay slots: the palette (Task 12) and the pairing prompt (Task 14).
             }

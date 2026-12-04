@@ -215,6 +215,8 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.sentence_lead, "15 minutes at the ");
     assert_eq!(bench.sentence_place, "desk");
     assert!(!bench.moment_from_calendar);
+    assert_eq!(bench.moment_key, "1–4");
+    assert_eq!(bench.next_lane_label, "Next lane");
     assert_eq!(
         texts(&bench.minutes_options),
         [("5", false), ("15", true), ("30", false), ("60+", false)]

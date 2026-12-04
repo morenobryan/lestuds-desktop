@@ -22,6 +22,7 @@
       "sentencePlace": "desk",
       "momentLabel": "15 min",
       "momentFromCalendar": false,
+      "momentKey": "1–4",
       "minutesOptions": [
         {
           "label": "5",
@@ -71,6 +72,7 @@
         }
       ],
       "allLanesChosen": true,
+      "nextLaneLabel": "Next lane",
       "focusButtonLabel": "Focus lane",
       "hero": {
         "id": "00000000-0000-4000-8000-000000000002",
