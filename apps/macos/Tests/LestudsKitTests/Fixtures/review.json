@@ -15,6 +15,11 @@
     "detail": null,
     "detailEmpty": null,
     "review": {
+      "heading": "Review",
+      "laneCaps": "LANE",
+      "refreshLabel": "Refresh",
+      "auditLabel": "Audit",
+      "openLabel": "Open",
       "suggestionsTabLabel": "Suggestions (1)",
       "verdictsTabLabel": "Verdicts (1)",
       "tab": "suggestions",
@@ -45,7 +50,8 @@
           "links": [
             {
               "label": "Proposal",
-              "url": "https://example.test/p"
+              "url": "https://example.test/p",
+              "text": "Proposal: https://example.test/p"
             }
           ],
           "selected": true,
@@ -63,7 +69,8 @@
           "links": [
             {
               "label": "Audited item",
-              "url": "https://example.test/Watch-me"
+              "url": "https://example.test/Watch-me",
+              "text": "Audited item: https://example.test/Watch-me"
             }
           ],
           "selected": false,

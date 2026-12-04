@@ -15,6 +15,15 @@ pub struct LinkTarget {
     pub label: &'static str,
     /// The URL opened in the system browser.
     pub url: String,
+    /// The composed line shown to the user: `label: url`.
+    pub text: String,
+}
+
+impl LinkTarget {
+    fn new(label: &'static str, url: String) -> Self {
+        let text = format!("{label}: {url}");
+        Self { label, url, text }
+    }
 }
 
 /// The run line's colour role.
@@ -101,6 +110,16 @@ pub struct VerdictCard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewView {
+    /// `"Review"`.
+    pub heading: String,
+    /// `"LANE"`.
+    pub lane_caps: String,
+    /// `"Refresh"`.
+    pub refresh_label: String,
+    /// `"Audit"`.
+    pub audit_label: String,
+    /// `"Open"`.
+    pub open_label: String,
     /// `"Suggestions (2)"`.
     pub suggestions_tab_label: String,
     /// `"Verdicts (0)"`.
@@ -134,10 +153,7 @@ pub struct ReviewView {
 /// Links shown for a proposal: its source URL.
 #[must_use]
 pub fn suggestion_links(row: &SuggestionRow) -> Vec<LinkTarget> {
-    vec![LinkTarget {
-        label: "Proposal",
-        url: row.suggestion.url.clone(),
-    }]
+    vec![LinkTarget::new("Proposal", row.suggestion.url.clone())]
 }
 
 /// Links shown for an audit finding: the audited item and, only for a
@@ -147,17 +163,11 @@ pub fn suggestion_links(row: &SuggestionRow) -> Vec<LinkTarget> {
 pub fn verdict_links(row: &VerdictRow) -> Vec<LinkTarget> {
     let mut links = Vec::new();
     if let Some(url) = &row.item_url {
-        links.push(LinkTarget {
-            label: "Audited item",
-            url: url.clone(),
-        });
+        links.push(LinkTarget::new("Audited item", url.clone()));
     }
     if row.verdict.proposed_action == VerdictAction::Replace {
         if let Some(url) = &row.verdict.replacement_url {
-            links.push(LinkTarget {
-                label: "Replacement",
-                url: url.clone(),
-            });
+            links.push(LinkTarget::new("Replacement", url.clone()));
         }
     }
     links
@@ -279,6 +289,11 @@ impl AppState {
         };
 
         ReviewView {
+            heading: "Review".to_owned(),
+            lane_caps: "LANE".to_owned(),
+            refresh_label: "Refresh".to_owned(),
+            audit_label: "Audit".to_owned(),
+            open_label: "Open".to_owned(),
             suggestions_tab_label: format!(
                 "Suggestions ({})",
                 controller.review_suggestion_count()
@@ -367,10 +382,10 @@ mod link_tests {
     fn a_proposal_row_links_its_source_url() {
         assert_eq!(
             suggestion_links(&suggestion_row("https://example.test/proposal")),
-            vec![LinkTarget {
-                label: "Proposal",
-                url: "https://example.test/proposal".to_owned(),
-            }]
+            vec![LinkTarget::new(
+                "Proposal",
+                "https://example.test/proposal".to_owned()
+            )]
         );
     }
 
@@ -383,14 +398,8 @@ mod link_tests {
                 Some("https://example.test/item"),
             )),
             vec![
-                LinkTarget {
-                    label: "Audited item",
-                    url: "https://example.test/item".to_owned(),
-                },
-                LinkTarget {
-                    label: "Replacement",
-                    url: "https://example.test/replacement".to_owned(),
-                },
+                LinkTarget::new("Audited item", "https://example.test/item".to_owned()),
+                LinkTarget::new("Replacement", "https://example.test/replacement".to_owned()),
             ]
         );
 
@@ -401,10 +410,10 @@ mod link_tests {
                 Some("https://example.test/stale-replacement"),
                 Some("https://example.test/item"),
             )),
-            vec![LinkTarget {
-                label: "Audited item",
-                url: "https://example.test/item".to_owned(),
-            }]
+            vec![LinkTarget::new(
+                "Audited item",
+                "https://example.test/item".to_owned()
+            )]
         );
     }
 
@@ -416,10 +425,10 @@ mod link_tests {
                 Some("https://example.test/replacement"),
                 None,
             )),
-            vec![LinkTarget {
-                label: "Replacement",
-                url: "https://example.test/replacement".to_owned(),
-            }]
+            vec![LinkTarget::new(
+                "Replacement",
+                "https://example.test/replacement".to_owned()
+            )]
         );
     }
 }

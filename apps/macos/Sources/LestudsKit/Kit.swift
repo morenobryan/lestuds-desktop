@@ -199,42 +199,54 @@ private struct PillFace: View {
     }
 }
 
+/// Segment sizing: GPUI's `small` flag on `seg_track`/`segment`.
+struct SegSize: Sendable {
+    let trackRadius, height, minWidth, horizontalPadding, labelSize, labelLine: CGFloat
+    static let regular = SegSize(
+        trackRadius: 22, height: 36, minWidth: 50, horizontalPadding: 15, labelSize: 14, labelLine: 20)
+    static let small = SegSize(
+        trackRadius: 18, height: 30, minWidth: 40, horizontalPadding: 12, labelSize: 13, labelLine: 18)
+}
+
 struct SegTrack<Content: View>: View {
     var onCard = false
+    var size = SegSize.regular
     @ViewBuilder let content: Content
     @Environment(\.palette) private var p
     var body: some View {
         HStack(spacing: 2) { content }
             .padding(3)
-            .background(RoundedRectangle(cornerRadius: 22).fill(Color(hex: onCard ? p.inset1 : p.inset0)))
+            .background(RoundedRectangle(cornerRadius: size.trackRadius).fill(Color(hex: onCard ? p.inset1 : p.inset0)))
     }
 }
 
 struct Segment: View {
     let label: String
     let active: Bool
+    var size = SegSize.regular
     var id: String?
     let action: () -> Void
 
     var body: some View {
-        Pressable(id: id, action: action) { SegmentFace(label: label, active: active) }
+        Pressable(id: id, action: action) { SegmentFace(label: label, active: active, size: size) }
     }
 }
 
 private struct SegmentFace: View {
     let label: String
     let active: Bool
+    let size: SegSize
     @Environment(\.palette) private var p
     @State private var hover = false
     var body: some View {
-        Text(label).ty(Ty.label)
+        Text(label).ty(Ty.label.with(size: size.labelSize, line: size.labelLine))
             .foregroundStyle(Color(hex: active || hover ? p.text : p.muted))
-            .padding(.horizontal, 15)
-            .frame(minWidth: 50, minHeight: 36, maxHeight: 36)
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(minWidth: size.minWidth, minHeight: size.height, maxHeight: size.height)
             .background {
                 if active {
                     ZStack {
-                        ShadowStack(elevation: .ep, corner: 18)
+                        ShadowStack(elevation: .ep, corner: size.height / 2)
                         Capsule().fill(Color(hex: p.raised))
                     }
                 }

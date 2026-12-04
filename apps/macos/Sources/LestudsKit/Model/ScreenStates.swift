@@ -358,6 +358,7 @@ struct ReviewTriggerState: Codable, Hashable, Sendable {
 struct LinkTargetState: Codable, Hashable, Sendable {
     let label: String
     let url: String
+    let text: String
 }
 
 struct SuggestionCardState: Codable, Hashable, Sendable {
@@ -385,6 +386,11 @@ struct VerdictCardState: Codable, Hashable, Sendable {
 }
 
 struct ReviewState: Codable, Hashable, Sendable {
+    let heading: String
+    let laneCaps: String
+    let refreshLabel: String
+    let auditLabel: String
+    let openLabel: String
     let suggestionsTabLabel: String
     let verdictsTabLabel: String
     let tab: ReviewTab
