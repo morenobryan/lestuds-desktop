@@ -130,7 +130,7 @@
       "clientLine": "Lestuds Chrome wants to connect to Lestuds.",
       "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
       "busy": false,
-      "notice": null
+      "notice": "The extension did not respond"
     },
     "focus": null
   },

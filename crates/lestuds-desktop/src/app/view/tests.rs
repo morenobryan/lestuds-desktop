@@ -1530,12 +1530,32 @@ fn scenario() -> Scenario {
     snap(&mut frames, "palette", &mut harness);
     harness.state.controller.close_search();
 
+    // Every banner at once, in header order: API status, error, notice.
+    harness.state.api_unavailable = Some("API unavailable: port 8765 is in use".to_owned());
+    harness
+        .state
+        .controller
+        .report_message_error("Could not open the link");
+    let _ = harness
+        .state
+        .controller
+        .open_link_target("ftp://example.test");
+    snap(&mut frames, "banners", &mut harness);
+    harness.state.api_unavailable = None;
+    harness.state.controller.clear_error();
+    harness.state.controller.clear_notice();
+
     harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
         id: "req".to_owned(),
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
     }]);
     snap(&mut frames, "pairing", &mut harness);
+    harness
+        .state
+        .pairing_ui
+        .fail("The extension did not respond");
+    snap(&mut frames, "pairing-error", &mut harness);
 
     Scenario {
         harness,

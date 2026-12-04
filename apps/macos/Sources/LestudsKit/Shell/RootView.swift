@@ -16,7 +16,8 @@ struct RootView: View {
                     // The capture strip (Bench and Inbox) lands with Task 8.
                     PlaceholderView(screen: state.view)
                 }
-                // Overlay slots: the palette (Task 12) and the pairing prompt (Task 14).
+                if let palette = state.palette { PaletteView(store: store, palette: palette) }
+                if let pairing = state.pairing { PairingView(store: store, pairing: pairing) }
             }
         }
         .ignoresSafeArea(.container, edges: .top)

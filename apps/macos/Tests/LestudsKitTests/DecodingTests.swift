@@ -6,7 +6,7 @@ import Testing
 enum Fixture {
     static let names = [
         "bench", "inbox", "reader", "detail", "review", "review-verdicts", "settings",
-        "settings-loading", "palette", "pairing", "closed", "fatal",
+        "settings-loading", "palette", "pairing", "banners", "pairing-error", "closed", "fatal",
     ]
 
     static func load(_ name: String) throws -> Push {
