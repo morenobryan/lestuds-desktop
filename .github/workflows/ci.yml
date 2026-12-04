@@ -12,7 +12,7 @@ env:
 jobs:
   check:
     name: fmt, clippy, test, deny, coverage
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -25,6 +25,9 @@ jobs:
 
       - name: Install toolchain
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt,llvm-tools-preview
+
+      - name: Swift toolchain
+        run: xcrun swift --version
 
       - name: Format
         run: cargo fmt --all --check
@@ -46,3 +49,15 @@ jobs:
 
       - name: Core coverage
         run: cargo llvm-cov -p lestuds-core --fail-under-lines 90
+
+      - name: Build FFI library
+        run: cargo build -p lestuds-ffi
+
+      - name: Swift build and test
+        run: cd apps/macos && swift build && swift test
+
+      - name: Swift generated sources are current
+        run: cargo test -p lestuds-desktop --test swift_generated
+
+      - name: Bundle dev app
+        run: scripts/bundle.sh dev
