@@ -22,6 +22,7 @@ scraper = "0.29"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tempfile = "3"
 tiny_http = "0.12"
 

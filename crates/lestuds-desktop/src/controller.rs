@@ -939,6 +939,20 @@ impl Controller {
         }
     }
 
+    /// Validate a link the user clicked before it is handed to the system.
+    ///
+    /// Anything that is not an `http` or `https` link records the same notice
+    /// [`Controller::detail_external_target`] does and returns `None`.
+    pub fn open_link_target(&mut self, url: &str) -> Option<String> {
+        match external_open_url(url) {
+            Ok(url) => Some(url.to_owned()),
+            Err(notice) => {
+                self.notice = Some(notice.to_owned());
+                None
+            }
+        }
+    }
+
     /// The reader body text size.
     #[must_use]
     pub const fn reader_font_size(&self) -> ReaderFontSize {

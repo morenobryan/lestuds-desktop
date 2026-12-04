@@ -9,6 +9,7 @@
 
 pub mod command;
 pub mod event;
+pub mod flow_services;
 pub mod job;
 pub mod runtime;
 pub mod text;
@@ -22,6 +23,7 @@ use time::OffsetDateTime;
 
 pub use command::{Command, FieldId, KeyInput};
 pub use event::{Done, Event, Tick};
+pub use flow_services::Opener;
 pub use job::{Job, JobLabel};
 pub use runtime::AppCore;
 pub use view_state::{Effect, Push, ViewState};
@@ -48,6 +50,8 @@ pub struct AppDeps {
     pub calendar: Arc<dyn CalendarProvider>,
     /// The clock backup names and the daily check use.
     pub backup_clock: Arc<dyn BackupClock>,
+    /// Opens a validated URL for the Detail screen's "Open externally".
+    pub opener: Opener,
 }
 
 impl AppDeps {
@@ -58,6 +62,7 @@ impl AppDeps {
             home,
             calendar: Arc::new(HelperCalendar::discover()),
             backup_clock: Arc::new(SystemBackupClock),
+            opener: flow_services::system_opener(),
         }
     }
 }
@@ -107,6 +112,8 @@ pub struct AppState {
     backup_ui: BackupState,
     backup_clock: Arc<dyn BackupClock>,
     calendar: Arc<dyn CalendarProvider>,
+    opener: Opener,
+    calendar_saving: bool,
     text: TextEcho,
     closed: bool,
 }
@@ -125,6 +132,7 @@ impl AppState {
             home,
             calendar,
             backup_clock,
+            opener,
         } = deps;
         let mut controller = Controller::open(&home)?;
         // Host the API over the store the study loop already opened.
@@ -159,6 +167,8 @@ impl AppState {
             backup_ui: BackupState::default(),
             backup_clock,
             calendar,
+            opener,
+            calendar_saving: false,
             text: TextEcho::default(),
             closed: false,
         };
@@ -200,7 +210,11 @@ impl AppState {
         }
         self.closed = true;
         // The single acknowledged synchronous teardown write, as in the GPUI shell.
-        let _ = self.controller.flush_reader_on_close(now);
+        if let Err(error) = self.controller.flush_reader_on_close(now) {
+            // GPUI dropped this error. Record it in the controller so a final
+            // frame, if one is still pushed, carries the banner.
+            self.controller.report_error(&error);
+        }
         self.hosted.shutdown();
     }
 
@@ -214,6 +228,12 @@ impl AppState {
     #[must_use]
     pub const fn settings_ui(&self) -> &SettingsUi {
         &self.settings_ui
+    }
+
+    /// The pairing prompt's state.
+    #[must_use]
+    pub const fn pairing_ui(&self) -> &PairingUi {
+        &self.pairing_ui
     }
 
     /// The Backup card's state.
@@ -260,7 +280,7 @@ impl AppState {
                 Output::changed()
             }
             // The remaining intents land with the flows that own them.
-            _ => Output::default(),
+            other => self.handle_service_command(other, now),
         }
     }
 
@@ -268,9 +288,8 @@ impl AppState {
         match tick {
             Tick::ChangePoll => self.change_poll(now),
             Tick::BackupProbe => self.backup_probe(),
-            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } | Tick::RunPoll { .. } => {
-                Output::default()
-            }
+            Tick::RunPoll { run_id, started } => self.run_poll(run_id, started, now),
+            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => Output::default(),
         }
     }
 
@@ -445,8 +464,15 @@ impl AppState {
             Done::new(JobLabel::BackupDaily, move |state, _| {
                 state.backup_ui.finish_due(&check);
                 // Startup also fills the card when today's backup already existed.
-                if let Ok(snapshot) = snapshot {
-                    state.backup_ui.apply_refresh(&snapshot);
+                // A failed check already recorded its own error; do not replace it.
+                match snapshot {
+                    Ok(snapshot) => {
+                        state.backup_ui.apply_refresh(&snapshot);
+                    }
+                    Err(error) if check.is_ok() => {
+                        state.backup_ui.apply_refresh_failure(error.to_string());
+                    }
+                    Err(_) => {}
                 }
                 Output::changed()
             })
