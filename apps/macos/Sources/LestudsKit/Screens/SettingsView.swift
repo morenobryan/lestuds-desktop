@@ -80,32 +80,42 @@ private struct NativeField: View {
     let value: TextValue
     let placeholder: String
     let active: Bool
-    var width: CGFloat?
+    /// GPUI's port box is as wide as its text (plus the caret while editing).
+    var fitsText = false
     var id: String
 
     @State private var model = TextFieldModel()
     @FocusState private var focused: Bool
+    @State private var selection: TextSelection?
 
     var body: some View {
         FieldBox(focused: focused, compact: true) {
-            TextField(
-                "", text: binding, prompt: Text(placeholder),
-                axis: .horizontal
-            )
-            .textFieldStyle(.plain)
-            .focused($focused)
-            .accessibilityIdentifier(id)
-            .onSubmit { store.send(.submit(field)) }
+            ZStack(alignment: .leading) {
+                if fitsText {
+                    Text(model.text + (active ? "▌" : "")).hidden().lineLimit(1)
+                }
+                TextField(
+                    "", text: binding, selection: $selection, prompt: Text(placeholder),
+                    axis: .horizontal
+                )
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .accessibilityIdentifier(id)
+                .onSubmit { store.send(.submit(field)) }
+            }
         }
-        .frame(width: width)
+        .fixedSize(horizontal: fitsText, vertical: false)
         .onAppear { model.adopt(value, focused: false) }
         .onChange(of: value) { _, new in model.adopt(new, focused: focused) }
         .onChange(of: focused) { _, now in
             if now, !active { store.send(.beginEdit(field)) }
+            if now { selection = TextSelection(insertionPoint: model.text.endIndex) }
         }
         .onChange(of: active) { _, now in
             if now, !focused { focused = true }
             if !now, focused { focused = false }
+            // GPUI puts the caret after the text; AppKit would select it all.
+            if now { selection = TextSelection(insertionPoint: model.text.endIndex) }
         }
     }
 
@@ -167,7 +177,7 @@ struct SettingsContent: View {
                 muted(s.labels.port)
                 NativeField(
                     store: store, field: .port, value: s.port.value, placeholder: "",
-                    active: s.port.editing, width: 88, id: "settings-port")
+                    active: s.port.editing, fitsText: true, id: "settings-port")
                 if s.port.editing {
                     PillButton(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
                     PillButton(label: s.labels.cancel, id: "cancel-port") { store.send(.cancelEdit(.port)) }
