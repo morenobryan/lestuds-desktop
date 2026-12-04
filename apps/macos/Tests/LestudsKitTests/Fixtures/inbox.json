@@ -1,0 +1,44 @@
+{
+  "kind": "state",
+  "state": {
+    "view": "inbox",
+    "windowTitle": "Lestuds",
+    "nav": {
+      "inboxCount": 3,
+      "reviewCount": 1
+    },
+    "banners": [
+      {
+        "tone": "info",
+        "text": "Local API: port 8765 is in use"
+      },
+      {
+        "tone": "error",
+        "text": "Could not save"
+      }
+    ],
+    "capture": {
+      "url": {
+        "text": "https://example.com/a",
+        "revision": 2
+      },
+      "editing": true,
+      "extracting": false
+    },
+    "bench": null,
+    "inbox": {},
+    "reader": null,
+    "detail": null,
+    "review": null,
+    "settings": null,
+    "palette": null,
+    "pairing": null,
+    "focus": null
+  },
+  "effects": [
+    {
+      "type": "openUrl",
+      "url": "https://example.com/a"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "kind": "state",
+  "state": {
+    "view": "settings",
+    "windowTitle": "Lestuds",
+    "nav": {
+      "inboxCount": 3,
+      "reviewCount": 1
+    },
+    "banners": [
+      {
+        "tone": "info",
+        "text": "Local API: port 8765 is in use"
+      },
+      {
+        "tone": "error",
+        "text": "Could not save"
+      }
+    ],
+    "capture": null,
+    "bench": null,
+    "inbox": null,
+    "reader": null,
+    "detail": null,
+    "review": null,
+    "settings": {},
+    "palette": null,
+    "pairing": null,
+    "focus": null
+  },
+  "effects": [
+    {
+      "type": "copyText",
+      "text": "token-123"
+    }
+  ]
+}

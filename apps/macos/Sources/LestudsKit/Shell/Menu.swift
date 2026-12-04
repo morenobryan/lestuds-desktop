@@ -1,0 +1,51 @@
+// The main menu. Settings and Search send the same key Rust would have seen; the Edit
+// menu gives native fields Cut/Copy/Paste/Select All.
+import AppKit
+
+@MainActor
+enum MainMenu {
+    static func build(target: AppDelegate, appName: String) -> NSMenu {
+        let main = NSMenu()
+
+        let app = submenu(main, appName)
+        app.addItem(item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", target: NSApp))
+        app.addItem(.separator())
+        app.addItem(item("Settings…", #selector(AppDelegate.openSettings), ",", target: target))
+        app.addItem(item("Search", #selector(AppDelegate.openSearch), "k", target: target))
+        app.addItem(.separator())
+        app.addItem(item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h", target: NSApp))
+        let others = item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", target: NSApp)
+        others.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(others)
+        app.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:)), "", target: NSApp))
+        app.addItem(.separator())
+        app.addItem(item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q", target: NSApp))
+
+        let edit = submenu(main, "Edit")
+        edit.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
+        edit.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
+        edit.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
+        edit.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+
+        let window = submenu(main, "Window")
+        window.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        window.addItem(item("Zoom", #selector(NSWindow.performZoom(_:)), ""))
+        window.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        NSApp.windowsMenu = window
+        return main
+    }
+
+    private static func submenu(_ main: NSMenu, _ title: String) -> NSMenu {
+        let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: title)
+        entry.submenu = menu
+        main.addItem(entry)
+        return menu
+    }
+
+    private static func item(_ title: String, _ action: Selector, _ key: String, target: AnyObject? = nil) -> NSMenuItem {
+        let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        entry.target = target
+        return entry
+    }
+}

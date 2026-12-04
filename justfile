@@ -1,5 +1,5 @@
 # The gate every task runs: formatting, lints, tests, dependency policy.
-check: fmt clippy test deny
+check: fmt clippy test deny swift
 
 fmt:
     cargo fmt --all --check
@@ -12,6 +12,19 @@ test:
 
 deny:
     cargo deny check
+
+# SwiftUI app: build the Rust staticlib, then build and test the package.
+swift:
+    cargo build -p lestuds-ffi
+    rm -f apps/macos/.build/debug/Lestuds
+    cd apps/macos && swift build && swift test
+
+# Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
+app:
+    @test -n "$LESTUDS_HOME" || (echo "set LESTUDS_HOME to a throwaway home" >&2; exit 1)
+    cargo build -p lestuds-ffi
+    rm -f apps/macos/.build/debug/Lestuds
+    cd apps/macos && swift run Lestuds
 
 # Chrome extension units; pure modules with Node's built-in test runner.
 extension-test:

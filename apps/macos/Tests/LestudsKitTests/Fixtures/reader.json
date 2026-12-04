@@ -1,0 +1,32 @@
+{
+  "kind": "state",
+  "state": {
+    "view": "reader",
+    "windowTitle": "Lestuds",
+    "nav": {
+      "inboxCount": 3,
+      "reviewCount": 1
+    },
+    "banners": [
+      {
+        "tone": "info",
+        "text": "Local API: port 8765 is in use"
+      },
+      {
+        "tone": "error",
+        "text": "Could not save"
+      }
+    ],
+    "capture": null,
+    "bench": null,
+    "inbox": null,
+    "reader": {},
+    "detail": null,
+    "review": null,
+    "settings": null,
+    "palette": null,
+    "pairing": null,
+    "focus": null
+  },
+  "effects": []
+}

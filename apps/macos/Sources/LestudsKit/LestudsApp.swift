@@ -1,0 +1,38 @@
+// The entry point `main.swift` calls: wire the core, the store and the window together.
+import AppKit
+import CLestuds
+
+public enum LestudsApp {
+    /// Register the bundled fonts; the number registered (9 expected).
+    public static func registerFonts() -> Int { Fonts.register() }
+
+    /// Run the app. `appearance` is the `--light`/`--dark` override; `snapshot` the
+    /// capture-and-quit path. Never returns.
+    @MainActor
+    public static func run(dark: Bool?, snapshot: String?) -> Never {
+        Fonts.register()
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        if let dark { app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+
+        let channel = Bundle.main.object(forInfoDictionaryKey: "LestudsChannel") as? String
+        let relay = Relay()
+        // The callback may arrive (even synchronously) before the store exists: the relay
+        // holds nothing until `store` is set, and every push is delivered on the main actor.
+        let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
+        let store = AppStore(bridge: core ?? NullBridge())
+        relay.store = store
+        let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)
+        app.delegate = delegate
+        app.run()
+        exit(0)
+    }
+}
+
+@MainActor private final class Relay {
+    var store: AppStore?
+}
+
+private struct NullBridge: CoreBridge {
+    func send(_ json: String) {}
+}

@@ -1,0 +1,159 @@
+import AppKit
+import Foundation
+import Testing
+
+@testable import LestudsKit
+
+final class FakeBridge: CoreBridge, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+    var sent: [String] { lock.withLock { storage } }
+    func send(_ json: String) { lock.withLock { storage.append(json) } }
+}
+
+@MainActor
+private func makeStore(
+    bridge: FakeBridge = FakeBridge(),
+    pasteboard: NSPasteboard? = nil,
+    opened: Box<[URL]> = Box([]),
+    closed: Box<Int> = Box(0)
+) -> AppStore {
+    let store = AppStore(
+        bridge: bridge,
+        pasteboard: pasteboard ?? NSPasteboard(name: NSPasteboard.Name("lestuds.test.\(UUID())")),
+        openURL: { opened.value.append($0) })
+    store.onClosed = { closed.value += 1 }
+    return store
+}
+
+@MainActor final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
+@MainActor @Suite struct AppStoreTests {
+    @Test func sendRecordsTheCommandJSON() {
+        let bridge = FakeBridge()
+        let store = makeStore(bridge: bridge)
+        store.send(.toggleSearch)
+        store.send(.navigate(.inbox))
+        #expect(bridge.sent == [#"{"type":"toggleSearch"}"#, #"{"type":"navigate","view":"inbox"}"#])
+    }
+
+    @Test func applyingAStateReplacesIt() throws {
+        let store = makeStore()
+        let (state, effects) = try Fixture.state("bench")
+        store.apply(.state(state, effects: effects))
+        #expect(store.state?.view == .bench)
+        #expect(store.fatal == nil)
+    }
+
+    @Test func closedCallsTheTerminationHookOnce() throws {
+        let closed = Box(0)
+        let store = makeStore(closed: closed)
+        let (state, _) = try Fixture.state("bench")
+        store.apply(.state(state, effects: [.closed]))
+        store.apply(.state(state, effects: [.closed]))
+        #expect(closed.value == 1)
+    }
+
+    @Test func copyTextWritesThePasteboard() throws {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("lestuds.test.\(UUID())"))
+        let store = makeStore(pasteboard: pasteboard)
+        let (state, _) = try Fixture.state("settings")
+        store.apply(.state(state, effects: [.copyText("token-123")]))
+        #expect(pasteboard.string(forType: .string) == "token-123")
+    }
+
+    @Test func openUrlOpensOnlyParsableURLs() throws {
+        let opened = Box<[URL]>([])
+        let store = makeStore(opened: opened)
+        let (state, _) = try Fixture.state("bench")
+        store.apply(.state(state, effects: [.openUrl("https://example.com/a")]))
+        #expect(opened.value == [URL(string: "https://example.com/a")!])
+    }
+
+    @Test func fatalIsRecordedAndReported() {
+        let store = makeStore()
+        var reported: [String] = []
+        store.onFatal = { reported.append($0) }
+        store.apply(.fatal("boom"))
+        #expect(store.fatal == "boom")
+        #expect(reported == ["boom"])
+    }
+
+    @Test func receiveDecodesAndAppliesInOrder() throws {
+        let store = makeStore()
+        let bench = try String(
+            contentsOf: #require(
+                Bundle.module.url(forResource: "bench", withExtension: "json", subdirectory: "Fixtures")),
+            encoding: .utf8)
+        let closed = Box(0)
+        store.onClosed = { closed.value += 1 }
+        store.receive([bench, "not json"])
+        #expect(store.state?.view == .bench)
+        #expect(closed.value == 0)
+    }
+
+    @Test func commandVOutsideAFieldSendsPasteFromThePasteboard() {
+        let bridge = FakeBridge()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("lestuds.test.\(UUID())"))
+        pasteboard.clearContents()
+        pasteboard.setString("https://example.com/p", forType: .string)
+        let store = makeStore(bridge: bridge, pasteboard: pasteboard)
+        let key = KeyEventInfo(key: "v", modifiers: Modifiers(command: true))
+        #expect(store.handle(key: key, editing: nil))
+        #expect(bridge.sent == [#"{"text":"https://example.com/p","type":"paste"}"#])
+    }
+
+    @Test func commandVInsideAFieldIsLeftToTheField() {
+        let bridge = FakeBridge()
+        let store = makeStore(bridge: bridge)
+        let key = KeyEventInfo(key: "v", modifiers: Modifiers(command: true))
+        #expect(!store.handle(key: key, editing: .url))
+        #expect(bridge.sent.isEmpty)
+    }
+
+    @Test func forwardedKeysSendAKeyCommand() {
+        let bridge = FakeBridge()
+        let store = makeStore(bridge: bridge)
+        #expect(store.handle(key: KeyEventInfo(key: "j", isRepeat: true), editing: nil))
+        #expect(bridge.sent.count == 1)
+        #expect(bridge.sent[0].contains(#""key":"j""#))
+        #expect(bridge.sent[0].contains(#""repeat":true"#))
+        #expect(!store.handle(key: KeyEventInfo(key: "q", modifiers: Modifiers(command: true)), editing: nil))
+        #expect(bridge.sent.count == 1)
+    }
+}
+
+@Suite struct PushBufferTests {
+    private let plain = #"{"kind":"state","state":{"n":1},"effects":[]}"#
+    private let plain2 = #"{"kind":"state","state":{"n":2},"effects":[]}"#
+    private let withEffect = #"{"kind":"state","state":{"n":3},"effects":[{"type":"closed"}]}"#
+
+    @Test func plainStatesCoalesceToTheLatestAndScheduleOneHop() {
+        let buffer = PushBuffer()
+        #expect(buffer.push(plain))
+        #expect(!buffer.push(plain2))
+        #expect(buffer.drain() == [plain2])
+        #expect(buffer.drain().isEmpty)
+        #expect(buffer.push(plain))
+    }
+
+    @Test func pushesCarryingEffectsAreNeverDropped() {
+        let buffer = PushBuffer()
+        _ = buffer.push(plain)
+        _ = buffer.push(withEffect)
+        _ = buffer.push(plain2)
+        #expect(buffer.drain() == [plain, withEffect, plain2])
+    }
+
+    @Test func fatalIsKept() {
+        let buffer = PushBuffer()
+        let fatal = #"{"kind":"fatal","message":"x"}"#
+        _ = buffer.push(plain)
+        _ = buffer.push(fatal)
+        _ = buffer.push(plain2)
+        #expect(buffer.drain() == [plain, fatal, plain2])
+    }
+}

@@ -13,6 +13,7 @@ pub mod server;
 mod service;
 pub mod settings;
 pub mod theme;
+pub mod theme_swift;
 pub mod titlebar;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
