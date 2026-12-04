@@ -18,6 +18,7 @@ use lestuds_store::{
     InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
     VerdictAction,
 };
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
@@ -46,7 +47,8 @@ pub const SEARCH_DEBOUNCE: Duration = Duration::milliseconds(120);
 pub const SNOOZE_WINDOW: Duration = Duration::hours(24);
 
 /// Which primary screen the session is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum View {
     /// The ranked bench.
     Bench,
@@ -63,7 +65,8 @@ pub enum View {
 }
 
 /// Which review column is showing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ReviewTab {
     /// Pending refresh suggestions.
     #[default]
@@ -3844,6 +3847,17 @@ impl Controller {
             }
         }
         self.shortcut_key(key, repeat)
+    }
+
+    /// Replace the inline URL field with `text`, dropping control characters.
+    ///
+    /// The native text field owns the string while it is focused; this adopts
+    /// whatever it last sent.
+    pub fn set_url_input(&mut self, text: &str) {
+        self.url_input = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
     }
 
     /// Append pasted text to the inline URL field, dropping control characters.

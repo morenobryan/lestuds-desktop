@@ -1,0 +1,79 @@
+//! The chrome fields of [`ViewState`]: title, nav, banners, capture strip, focus.
+
+use lestuds_store::config::Channel;
+
+use crate::app::command::FieldId;
+use crate::app::view_state::{Banner, CaptureStrip, Nav, Tone, ViewState};
+use crate::app::AppState;
+use crate::controller::View;
+
+impl AppState {
+    /// The nav counts, banners, capture strip and focus around the active screen.
+    pub(crate) fn chrome(&mut self) -> ViewState {
+        let view = self.controller.view();
+        let banners = self
+            .api_unavailable
+            .iter()
+            .map(|status| (Tone::Info, status.clone()))
+            .chain(
+                self.controller
+                    .error()
+                    .map(|text| (Tone::Error, text.to_owned())),
+            )
+            .chain(
+                self.controller
+                    .notice()
+                    .map(|text| (Tone::Info, text.to_owned())),
+            )
+            .map(|(tone, text)| Banner { tone, text })
+            .collect();
+        let capture = matches!(view, View::Bench | View::Inbox).then(|| CaptureStrip {
+            url: self.text.value(FieldId::Url, self.controller.url_input()),
+            editing: self.controller.url_editing(),
+            extracting: self.controller.extraction_running(),
+        });
+        ViewState {
+            view,
+            window_title: Channel::current().display_name().to_owned(),
+            nav: Nav {
+                inbox_count: self.controller.inbox().len(),
+                review_count: self.controller.review_total_pending_count(),
+            },
+            banners,
+            capture,
+            bench: None,
+            inbox: None,
+            reader: None,
+            detail: None,
+            review: None,
+            settings: None,
+            palette: None,
+            pairing: None,
+            focus: self.focus(),
+        }
+    }
+
+    /// Which native field should hold focus.
+    fn focus(&self) -> Option<FieldId> {
+        if self.controller.search_palette_open() {
+            return Some(FieldId::Search);
+        }
+        if self.controller.view() == View::Settings {
+            if self.settings_ui.port_editing {
+                return Some(FieldId::Port);
+            }
+            if let Some(field) = self.settings_ui.section_commands.active() {
+                return Some(FieldId::Command {
+                    section: field.section,
+                    kind: field.kind.into(),
+                });
+            }
+        }
+        if let Some(field) = self.controller.detail_active() {
+            return Some(FieldId::Detail {
+                field: field.into(),
+            });
+        }
+        self.controller.url_editing().then_some(FieldId::Url)
+    }
+}
