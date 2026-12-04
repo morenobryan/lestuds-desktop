@@ -1,5 +1,10 @@
 # lestuds backlog
 
+## M9 (done)
+
+The SwiftUI front end (`apps/macos`) replaces GPUI; the Rust app core and `lestuds-ffi` carry the
+behaviour. Run it with `just app`, bundle it with `just bundle`, test it with `just swift`.
+
 ## Post-v1 — design and packaging (queued 2026-12-01)
 
 Run this after M5, the richer M2 UI, and calendar awareness are complete. This task is an

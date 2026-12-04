@@ -1,0 +1,97 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": {
+      "auditLabel": "Audit",
+      "chooseLaneCaption": "Choose a lane to refresh or audit its command.",
+      "emptyMessage": null,
+      "error": null,
+      "filters": [
+        {
+          "active": true,
+          "label": "All",
+          "value": ""
+        },
+        {
+          "active": false,
+          "label": "AI",
+          "value": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "heading": "Review",
+      "hint": "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back",
+      "laneCaps": "LANE",
+      "notice": null,
+      "openLabel": "Open",
+      "pendingLine": "2 pending in this lane view",
+      "refreshLabel": "Refresh",
+      "run": null,
+      "suggestions": [
+        {
+          "acceptLabel": "Accept",
+          "body": "because",
+          "confirmLine": null,
+          "id": "00000000-0000-4000-8000-000000000005",
+          "links": [
+            {
+              "label": "Proposal",
+              "text": "Proposal: https://example.test/p",
+              "url": "https://example.test/p"
+            }
+          ],
+          "meta": "AI · Article · 7 min · no source",
+          "rejectLabel": "Reject",
+          "selected": true,
+          "title": "Proposal"
+        }
+      ],
+      "suggestionsTabLabel": "Suggestions (1)",
+      "tab": "suggestions",
+      "trigger": null,
+      "verdicts": [
+        {
+          "acceptLabel": "Accept",
+          "body": "stale",
+          "confirmLine": null,
+          "id": "00000000-0000-4000-8000-000000000006",
+          "links": [
+            {
+              "label": "Audited item",
+              "text": "Audited item: https://example.test/Watch-me",
+              "url": "https://example.test/Watch-me"
+            }
+          ],
+          "meta": "AI · Dated · proposed Delete",
+          "rejectLabel": "Dismiss",
+          "selected": false,
+          "title": "Watch me"
+        }
+      ],
+      "verdictsTabLabel": "Verdicts (1)"
+    },
+    "settings": null,
+    "view": "review",
+    "windowTitle": "Lestuds"
+  }
+}

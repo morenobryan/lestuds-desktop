@@ -148,6 +148,17 @@ impl SettingsUi {
         self.error = None;
     }
 
+    /// Replace the port field's text from a native field.
+    ///
+    /// Keeps ASCII digits only, at most five, and does nothing unless the port
+    /// editor is active.
+    pub fn set_port_input(&mut self, text: &str) {
+        if !self.port_editing {
+            return;
+        }
+        self.port_input = text.chars().filter(char::is_ascii_digit).take(5).collect();
+    }
+
     /// Focus one section command field, ending any port edit.
     pub fn begin_command_edit(&mut self, field: CommandField) {
         self.port_editing = false;

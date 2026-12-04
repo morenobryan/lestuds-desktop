@@ -34,19 +34,17 @@ $ cargo install --locked --path crates/lestuds-cli
 
 ## Desktop app (macOS)
 
-The desktop app is a separate binary in the same workspace. It shares the CLI's
-`LESTUDS_HOME` and SQLite database, so capturing from either surface shows up on
-the other.
+The desktop app is a native SwiftUI app (`apps/macos`, macOS 26 or later, Xcode 26
+toolchain) over the Rust core. It shares the CLI's `LESTUDS_HOME` and SQLite database,
+so capturing from either surface shows up on the other.
 
 ```console
-$ cargo run --locked -p lestuds-desktop
+$ just swift        # build lestuds-ffi, then swift build and swift test
+$ LESTUDS_HOME="$(mktemp -d)" just app
 ```
 
-To try it against an isolated database, point it at a temporary directory:
-
-```console
-$ LESTUDS_HOME="$(mktemp -d)" cargo run --locked -p lestuds-desktop
-```
+`just app` runs the app from source; `just bundle` builds `Lestuds.app` (see
+the bundle section below). `LESTUDS_HOME` points it at an isolated database.
 
 The window opens on the bench. Use:
 
@@ -148,7 +146,7 @@ card and the rest of the app keeps working. A date-only name shows only its date
 a same-day manual backup shows the real `HH:MM:SS`.
 
 The native app is macOS-only. The controller, service and tests build on other
-platforms, but the GPUI window does not.
+platforms, but the SwiftUI app does not.
 
 
 ### Calendar awareness (M7)
@@ -185,7 +183,7 @@ fits (5, 15, 30 or 60+), and the bench shows e.g. `15 min · from calendar`.
 
 ### Bundled fonts
 
-The desktop app bundles Newsreader (titles and the reader) and Instrument Sans (interface), both under the SIL Open Font License 1.1. The files live in `crates/lestuds-desktop/assets/fonts/` with each family's licence text (`OFL-Newsreader.txt`, `OFL-InstrumentSans.txt`) and are compiled in with `include_bytes!`. They were taken from the variable fonts in the official Google Fonts repository (`github.com/google/fonts`, `ofl/newsreader` and `ofl/instrumentsans`) and cut into static instances (Newsreader 400/500/600 plus italic 400/500 at optical size 16; Instrument Sans 400/500/600/700 at width 100) with fontTools `instancer`, because GPUI 0.2.2 does not select weights from variable fonts. Neither licence declares a Reserved Font Name. `cargo deny` covers Cargo crates only; these files are not Cargo dependencies.
+The desktop app bundles Newsreader (titles and the reader) and Instrument Sans (interface), both under the SIL Open Font License 1.1. The files live in `apps/macos/Sources/LestudsKit/Resources/Fonts/` with each family's licence text (`OFL-Newsreader.txt`, `OFL-InstrumentSans.txt`) and are registered by the app at startup. They were taken from the variable fonts in the official Google Fonts repository (`github.com/google/fonts`, `ofl/newsreader` and `ofl/instrumentsans`) and cut into static instances (Newsreader 400/500/600 plus italic 400/500 at optical size 16; Instrument Sans 400/500/600/700 at width 100) with fontTools `instancer`. Neither licence declares a Reserved Font Name. `cargo deny` covers Cargo crates only; these files are not Cargo dependencies.
 
 ### The Reading Room (M8)
 
@@ -220,7 +218,10 @@ by side:
 | Default API port | 8765 | 8766 |
 
 The channel is fixed at build time by `LESTUDS_CHANNEL=dev|stable` (default `stable`);
-`LESTUDS_HOME` still overrides the data directory.
+`LESTUDS_HOME` still overrides the data directory. `scripts/bundle.sh` builds
+`lestuds-ffi`, then the SwiftUI package in release mode, and assembles the `.app`
+(executable `Lestuds`, the `lestuds-calendar-helper`, the font resource bundle, icons),
+ad-hoc signed; its validation block checks the plist, the layout and `--check-fonts`.
 
 ```sh
 just bundle        # build target/bundle/stable/Lestuds.app

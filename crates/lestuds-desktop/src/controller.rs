@@ -18,6 +18,7 @@ use lestuds_store::{
     InsertOutcome, MoveDirection, MoveOutcome, Run, RunId, RunKind, RunStatus, Store, StoreError,
     VerdictAction,
 };
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::background;
@@ -46,7 +47,8 @@ pub const SEARCH_DEBOUNCE: Duration = Duration::milliseconds(120);
 pub const SNOOZE_WINDOW: Duration = Duration::hours(24);
 
 /// Which primary screen the session is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum View {
     /// The ranked bench.
     Bench,
@@ -63,7 +65,8 @@ pub enum View {
 }
 
 /// Which review column is showing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ReviewTab {
     /// Pending refresh suggestions.
     #[default]
@@ -927,6 +930,20 @@ impl Controller {
     /// returns `None`, so the shell never hands another scheme to `open`.
     pub fn detail_external_target(&mut self) -> Option<String> {
         let url = self.detail_url()?;
+        match external_open_url(url) {
+            Ok(url) => Some(url.to_owned()),
+            Err(notice) => {
+                self.notice = Some(notice.to_owned());
+                None
+            }
+        }
+    }
+
+    /// Validate a link the user clicked before it is handed to the system.
+    ///
+    /// Anything that is not an `http` or `https` link records the same notice
+    /// [`Controller::detail_external_target`] does and returns `None`.
+    pub fn open_link_target(&mut self, url: &str) -> Option<String> {
         match external_open_url(url) {
             Ok(url) => Some(url.to_owned()),
             Err(notice) => {
@@ -2449,6 +2466,26 @@ impl Controller {
         true
     }
 
+    /// Replace one detail field's input with `text`, dropping control characters.
+    ///
+    /// The native text field owns the string while it is focused; this adopts
+    /// whatever it last sent and clears the field error. Returns `false` when
+    /// `field` is not the active field, leaving the input untouched.
+    pub fn set_detail_input(&mut self, field: DetailField, text: &str) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if detail.active != Some(field) {
+            return false;
+        }
+        *detail.input_mut(field) = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
+        detail.error = None;
+        true
+    }
+
     /// Stop editing the active detail field without discarding the item.
     pub fn detail_cancel_edit(&mut self) {
         if let Some(detail) = self.detail.as_mut() {
@@ -3844,6 +3881,17 @@ impl Controller {
             }
         }
         self.shortcut_key(key, repeat)
+    }
+
+    /// Replace the inline URL field with `text`, dropping control characters.
+    ///
+    /// The native text field owns the string while it is focused; this adopts
+    /// whatever it last sent.
+    pub fn set_url_input(&mut self, text: &str) {
+        self.url_input = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
     }
 
     /// Append pasted text to the inline URL field, dropping control characters.

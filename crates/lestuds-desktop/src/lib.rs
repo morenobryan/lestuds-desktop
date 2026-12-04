@@ -1,5 +1,6 @@
 //! Desktop actions over the shared lestuds store.
 
+pub mod app;
 pub mod background;
 pub mod backup;
 pub mod bench_layout;
@@ -12,6 +13,7 @@ pub mod server;
 mod service;
 pub mod settings;
 pub mod theme;
+pub mod theme_swift;
 pub mod titlebar;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};

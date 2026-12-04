@@ -9,15 +9,6 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# GPUI's transitive graph: the published gpui 0.2.2 crate resolves internals and a
-# vendored tar/reqwest fork from exactly these Zed git repositories.
-allow-git = [
-    "https://github.com/zed-industries/zed",
-    "https://github.com/zed-industries/async-tar",
-    "https://github.com/zed-industries/reqwest.git",
-    "https://github.com/zed-industries/font-kit",
-]
-
 [licenses]
 version = 2
 # Workspace crates are unpublished application code (`publish = false`); the gate covers
@@ -35,33 +26,3 @@ allow = [
     # data licence.
     "CDLA-Permissive-2.0",
 ]
-
-# GPUI's transitive graph: these crates carry licences outside the workspace allow list.
-# Each exception is pinned to the exact version in Cargo.lock.
-[[licenses.exceptions]]
-crate = "ar_archive_writer@0.5.5"
-allow = ["Apache-2.0 WITH LLVM-exception"]
-
-[[licenses.exceptions]]
-crate = "foldhash@0.1.5"
-allow = ["Zlib"]
-
-[[licenses.exceptions]]
-crate = "foldhash@0.2.0"
-allow = ["Zlib"]
-
-[[licenses.exceptions]]
-crate = "nanorand@0.7.0"
-allow = ["Zlib"]
-
-[[licenses.exceptions]]
-crate = "slotmap@1.1.1"
-allow = ["Zlib"]
-
-[[licenses.exceptions]]
-crate = "hexf-parse@0.2.1"
-allow = ["CC0-1.0"]
-
-[[licenses.exceptions]]
-crate = "libfuzzer-sys@0.4.13"
-allow = ["NCSA"]

@@ -1,0 +1,41 @@
+import SwiftUI
+
+struct RootView: View {
+    let store: AppStore
+    @Environment(\.colorScheme) private var scheme
+    @State private var fullscreen = false
+
+    var body: some View {
+        let palette = scheme == .dark ? Palette.dark : Palette.light
+        ZStack {
+            Color(hex: palette.ground)
+            if let state = store.state {
+                VStack(spacing: 0) {
+                    TitleBar(store: store, state: state, fullscreen: fullscreen)
+                    Banners(banners: state.banners)
+                    // Rust gates the capture strip to Bench and Inbox.
+                    if let capture = state.capture { CaptureStripView(store: store, strip: capture) }
+                    switch state.view {
+                    case .bench:
+                        if let bench = state.bench { BenchView(store: store, bench: bench) }
+                    case .inbox:
+                        if let inbox = state.inbox { InboxView(store: store, state: inbox) }
+                    case .reader:
+                        ReaderView(store: store, reader: state.reader, emptyMessage: state.readerEmpty)
+                    case .detail:
+                        DetailScreen(store: store, detail: state.detail)
+                    case .review:
+                        if let review = state.review { ReviewView(store: store, review: review) }
+                    case .settings:
+                        if let settings = state.settings { SettingsView(store: store, state: settings) }
+                    }
+                }
+                if let palette = state.palette { PaletteView(store: store, palette: palette) }
+                if let pairing = state.pairing { PairingView(store: store, pairing: pairing) }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .environment(\.palette, palette)
+        .background(WindowConfigurator(title: store.state?.windowTitle, fullscreen: $fullscreen))
+    }
+}

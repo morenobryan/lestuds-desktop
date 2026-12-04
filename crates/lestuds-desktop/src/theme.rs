@@ -3,7 +3,7 @@
 //! The values come from `docs/superpowers/specs/2026-12-02-lestuds-m8-harbor-tokens.md`
 //! (the "Depth & tokens" board). This module is pure: no I/O and no GPUI types, so the
 //! token lookups and the WCAG contrast rules are unit-testable on any platform. The
-//! native shell converts these values into GPUI colours and box shadows.
+//! native shell converts these values into its own colours and shadows.
 //!
 //! Depth rule: surfaces never carry borders. Depth comes from same-hue surface steps,
 //! layered low-alpha shadows, darker inset fills, spacing and type weight.
@@ -452,6 +452,9 @@ pub struct TypeStyle {
     pub size: f32,
     /// Line height in px.
     pub line: f32,
+    /// Letter spacing in em (negative tightens). GPUI has no letter spacing, so
+    /// only the native front end applies it.
+    pub tracking_em: f32,
 }
 
 const fn style(family: &'static str, weight: u16, size: f32, line: f32) -> TypeStyle {
@@ -460,18 +463,65 @@ const fn style(family: &'static str, weight: u16, size: f32, line: f32) -> TypeS
         weight,
         size,
         line,
+        tracking_em: 0.0,
+    }
+}
+
+const fn tracked(base: TypeStyle, tracking_em: f32) -> TypeStyle {
+    TypeStyle {
+        tracking_em,
+        ..base
+    }
+}
+
+/// Layout numbers every front end shares, so breakpoints have one source.
+pub mod layout {
+    /// The reader shows its side columns from this window width (px).
+    pub const READER_SIDE_COLUMNS_MIN: f32 = 1000.0;
+    /// The detail screen puts its metadata rail beside the card from this width (px).
+    pub const DETAIL_SIDE_COLUMN_MIN: f32 = 900.0;
+    /// Reader line height is the body size times this factor.
+    pub const READER_LINE_HEIGHT_FACTOR: f32 = 1.62;
+
+    /// Whether the reader has side columns at `width`.
+    #[must_use]
+    pub fn reader_has_side_columns(width: f32) -> bool {
+        width >= READER_SIDE_COLUMNS_MIN
+    }
+
+    /// Whether the detail screen has its side column at `width`.
+    #[must_use]
+    pub fn detail_has_side_column(width: f32) -> bool {
+        width >= DETAIL_SIDE_COLUMN_MIN
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn side_columns_collapse_below_desktop_width() {
+            assert!(!reader_has_side_columns(999.0));
+            assert!(reader_has_side_columns(1000.0));
+        }
+
+        #[test]
+        fn detail_stacks_below_wide_breakpoint() {
+            assert!(!detail_has_side_column(899.0));
+            assert!(detail_has_side_column(900.0));
+        }
     }
 }
 
 /// The type scale from the tokens board. GPUI 0.2.2 has no letter spacing, so the
 /// board's tracking is not applied (recorded in the task report).
 pub mod ty {
-    use super::{font, style, TypeStyle};
+    use super::{font, style, tracked, TypeStyle};
 
     /// Display: Newsreader 600, 52/56.
-    pub const DISPLAY: TypeStyle = style(font::SERIF, 600, 52.0, 56.0);
+    pub const DISPLAY: TypeStyle = tracked(style(font::SERIF, 600, 52.0, 56.0), -0.02);
     /// Heading: Newsreader 500, 40/44.
-    pub const HEADING: TypeStyle = style(font::SERIF, 500, 40.0, 44.0);
+    pub const HEADING: TypeStyle = tracked(style(font::SERIF, 500, 40.0, 44.0), -0.01);
     /// Section: Newsreader 600, 26/32.
     pub const SECTION: TypeStyle = style(font::SERIF, 600, 26.0, 32.0);
     /// Row title: Newsreader 500, 20/26.
@@ -483,23 +533,10 @@ pub mod ty {
     /// Meta: Instrument Sans 500, 13/18.
     pub const META: TypeStyle = style(font::SANS, 500, 13.0, 18.0);
     /// Meta caps: Instrument Sans 700, 12/16.
-    pub const CAPS: TypeStyle = style(font::SANS, 700, 12.0, 16.0);
+    pub const CAPS: TypeStyle = tracked(style(font::SANS, 700, 12.0, 16.0), 0.08);
     /// Key hint: Instrument Sans 600, 11/18.
     pub const KEY: TypeStyle = style(font::SANS, 600, 11.0, 18.0);
 }
-
-/// The font files bundled into the binary, registered at startup.
-pub const FONT_FILES: [&[u8]; 9] = [
-    include_bytes!("../assets/fonts/Newsreader-400.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-500.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-600.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Italic-400.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Italic-500.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-400.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-500.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-600.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-700.ttf"),
-];
 
 #[cfg(test)]
 mod tests {
@@ -738,10 +775,24 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_fonts_are_truetype_files() {
-        for bytes in FONT_FILES {
-            assert!(bytes.len() > 10_000);
-            assert_eq!(bytes.get(..4), Some(&[0x00, 0x01, 0x00, 0x00][..]));
+    fn tracking_follows_the_token_values() {
+        assert!((ty::DISPLAY.tracking_em + 0.02).abs() < f32::EPSILON);
+        assert!((ty::HEADING.tracking_em + 0.01).abs() < f32::EPSILON);
+        assert!((ty::CAPS.tracking_em - 0.08).abs() < f32::EPSILON);
+        for plain in [
+            ty::SECTION,
+            ty::TITLE,
+            ty::BODY,
+            ty::LABEL,
+            ty::META,
+            ty::KEY,
+        ] {
+            assert!(plain.tracking_em.abs() < f32::EPSILON);
         }
+    }
+
+    #[test]
+    fn the_reader_line_height_factor_is_the_board_value() {
+        assert!((layout::READER_LINE_HEIGHT_FACTOR - 1.62).abs() < f32::EPSILON);
     }
 }

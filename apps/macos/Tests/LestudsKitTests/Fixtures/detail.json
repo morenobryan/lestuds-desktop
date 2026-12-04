@@ -1,0 +1,98 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": {
+      "actions": {
+        "markConsumed": true,
+        "openExternal": true
+      },
+      "backLabel": "← Bench",
+      "byline": null,
+      "capsLine": "VIDEO · AI",
+      "card": {
+        "fields": [
+          {
+            "active": true,
+            "field": {
+              "field": "positionHint",
+              "type": "detail"
+            },
+            "label": "Position",
+            "placeholder": "—",
+            "value": {
+              "revision": 0,
+              "text": ""
+            }
+          }
+        ],
+        "help": "Set a manual position hint (for example 12:30 or §3).",
+        "progress": null,
+        "saveLabel": "Save",
+        "title": "Position"
+      },
+      "coverCaps": "VIDEO",
+      "doneLabel": "Done",
+      "error": null,
+      "globalError": null,
+      "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
+      "markConsumedLabel": "Mark watched/read",
+      "medium": "video",
+      "metadata": [
+        {
+          "label": "Kind",
+          "value": "Video"
+        },
+        {
+          "label": "Lane",
+          "value": "AI"
+        },
+        {
+          "label": "Status",
+          "value": "Queued"
+        },
+        {
+          "label": "Estimate",
+          "value": "9 min"
+        },
+        {
+          "label": "Priority",
+          "value": "0.00"
+        },
+        {
+          "label": "Progress",
+          "value": "0%"
+        }
+      ],
+      "notice": null,
+      "openExternalLabel": "Open externally",
+      "title": "Watch me"
+    },
+    "detailEmpty": null,
+    "focus": {
+      "field": "positionHint",
+      "type": "detail"
+    },
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "view": "detail",
+    "windowTitle": "Lestuds"
+  }
+}

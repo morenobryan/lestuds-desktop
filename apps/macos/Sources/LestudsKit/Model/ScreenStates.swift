@@ -1,0 +1,627 @@
+// Per-screen mirrors of crates/lestuds-desktop/src/app/view/*.rs, modelled only as far as
+// decoding needs. The screen tasks (8-14) build their views on these and may extend them.
+// Field names are the Rust serialisation (camelCase). Types that would clash with a Kit
+// view take a `State` suffix (ruling F7).
+import Foundation
+
+enum Medium: String, Codable, Sendable {
+    case article, paper, video, book, project
+}
+
+/// A labelled choice. `value` is the wire spelling: decimal minutes ("" = 60+), a place,
+/// a lane id ("" = all lanes), a font ("s"/"m"/"l") or a width.
+struct SegmentState: Codable, Hashable, Sendable {
+    let label: String
+    let active: Bool
+    let value: String
+}
+
+// MARK: Bench
+
+struct LaneTabState: Codable, Hashable, Sendable {
+    let id: SectionId
+    let name: String
+    let isFocus: Bool
+    let count: Int
+    let chosen: Bool
+}
+
+struct BenchHeroState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let title: String
+    let medium: Medium
+    let mediumCaps: String
+    let sectionTag: String
+    let inFocus: Bool
+    let statusLine: String
+    let openLabel: String
+    let fitLabel: String?
+    let fitFraction: Double?
+    let spareLabel: String?
+    let canReorder: Bool
+}
+
+struct BenchRowState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let title: String
+    let medium: Medium
+    let mediumCaps: String
+    let section: String
+    let status: String
+    let reading: Bool
+    let estimate: String
+    let coverage: Double?
+    let selected: Bool
+    let canReorder: Bool
+}
+
+struct BenchState: Codable, Hashable, Sendable {
+    let sentenceLead: String
+    let sentencePlace: String
+    let momentLabel: String
+    let momentFromCalendar: Bool
+    let momentKey: String
+    let minutesOptions: [SegmentState]
+    let placeOptions: [SegmentState]
+    let lanes: [LaneTabState]
+    let allLanesChosen: Bool
+    let allLanesLabel: String
+    let upNextLabel: String
+    let thenLabel: String
+    let otherLanesLabel: String
+    let doneLabel: String
+    let snoozeLabel: String
+    let rowOpenLabel: String
+    let nextLaneLabel: String
+    let focusButtonLabel: String
+    let hero: BenchHeroState?
+    let rows: [BenchRowState]
+    let otherLanesBefore: Int?
+    let thenNote: String
+    let footer: String
+    let hints: [String]
+    let emptyMessage: String?
+}
+
+// MARK: Inbox
+
+struct InboxRowState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let title: String
+    let medium: Medium
+    let mediumCaps: String
+    let urlLine: String
+    let statusLine: String
+    let selected: Bool
+    let inBatch: Bool
+}
+
+struct PickerLaneState: Codable, Hashable, Sendable {
+    let id: SectionId
+    let name: String
+    let highlighted: Bool
+}
+
+struct LanePickerState: Codable, Hashable, Sendable {
+    let title: String
+    let lanes: [PickerLaneState]
+    let empty: Bool
+    let emptyMessage: String?
+    let cancelLabel: String
+}
+
+struct TriageLaneState: Codable, Hashable, Sendable {
+    let name: String
+    let label: String
+}
+
+struct InboxState: Codable, Hashable, Sendable {
+    let heading: String
+    let batchCount: Int
+    let rows: [InboxRowState]
+    let triageLanes: [TriageLaneState]
+    let picker: LanePickerState?
+    let hints: [String]
+    let emptyMessage: String?
+}
+
+// MARK: Reader
+
+/// Inline content, flat on the wire: `{type, children | value | href | src, alt}`.
+indirect enum InlineState: Hashable, Sendable {
+    case text(String)
+    case emphasis([InlineState])
+    case strong([InlineState])
+    case code(String)
+    case link(children: [InlineState], href: String)
+    case image(src: String?, alt: String)
+}
+
+extension InlineState: Codable {
+    private enum Keys: String, CodingKey { case type, children, value, href, src, alt }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "text": self = .text(try c.decode(String.self, forKey: .value))
+        case "emphasis": self = .emphasis(try c.decode([InlineState].self, forKey: .children))
+        case "strong": self = .strong(try c.decode([InlineState].self, forKey: .children))
+        case "code": self = .code(try c.decode(String.self, forKey: .value))
+        case "link":
+            self = .link(
+                children: try c.decode([InlineState].self, forKey: .children),
+                href: try c.decode(String.self, forKey: .href))
+        case "image":
+            self = .image(
+                src: try c.decodeIfPresent(String.self, forKey: .src),
+                alt: try c.decode(String.self, forKey: .alt))
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: c, debugDescription: "unknown inline \(other)")
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .text(let value):
+            try c.encode("text", forKey: .type)
+            try c.encode(value, forKey: .value)
+        case .emphasis(let children):
+            try c.encode("emphasis", forKey: .type)
+            try c.encode(children, forKey: .children)
+        case .strong(let children):
+            try c.encode("strong", forKey: .type)
+            try c.encode(children, forKey: .children)
+        case .code(let value):
+            try c.encode("code", forKey: .type)
+            try c.encode(value, forKey: .value)
+        case .link(let children, let href):
+            try c.encode("link", forKey: .type)
+            try c.encode(children, forKey: .children)
+            try c.encode(href, forKey: .href)
+        case .image(let src, let alt):
+            try c.encode("image", forKey: .type)
+            try c.encode(src, forKey: .src)
+            try c.encode(alt, forKey: .alt)
+        }
+    }
+}
+
+/// A reader block, flat on the wire like `InlineState`.
+indirect enum BlockState: Hashable, Sendable {
+    case paragraph([InlineState])
+    case heading(level: Int, children: [InlineState])
+    case list(ordered: Bool, items: [[BlockState]])
+    case blockquote([BlockState])
+    case codeBlock(language: String?, text: String)
+    case image(src: String?, alt: String)
+    case rule
+}
+
+extension BlockState: Codable {
+    private enum Keys: String, CodingKey {
+        case type, children, level, ordered, items, language, text, src, alt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "paragraph": self = .paragraph(try c.decode([InlineState].self, forKey: .children))
+        case "heading":
+            self = .heading(
+                level: try c.decode(Int.self, forKey: .level),
+                children: try c.decode([InlineState].self, forKey: .children))
+        case "list":
+            self = .list(
+                ordered: try c.decode(Bool.self, forKey: .ordered),
+                items: try c.decode([[BlockState]].self, forKey: .items))
+        case "blockquote": self = .blockquote(try c.decode([BlockState].self, forKey: .children))
+        case "codeBlock":
+            self = .codeBlock(
+                language: try c.decodeIfPresent(String.self, forKey: .language),
+                text: try c.decode(String.self, forKey: .text))
+        case "image":
+            self = .image(
+                src: try c.decodeIfPresent(String.self, forKey: .src),
+                alt: try c.decode(String.self, forKey: .alt))
+        case "rule": self = .rule
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: c, debugDescription: "unknown block \(other)")
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .paragraph(let children):
+            try c.encode("paragraph", forKey: .type)
+            try c.encode(children, forKey: .children)
+        case .heading(let level, let children):
+            try c.encode("heading", forKey: .type)
+            try c.encode(level, forKey: .level)
+            try c.encode(children, forKey: .children)
+        case .list(let ordered, let items):
+            try c.encode("list", forKey: .type)
+            try c.encode(ordered, forKey: .ordered)
+            try c.encode(items, forKey: .items)
+        case .blockquote(let children):
+            try c.encode("blockquote", forKey: .type)
+            try c.encode(children, forKey: .children)
+        case .codeBlock(let language, let text):
+            try c.encode("codeBlock", forKey: .type)
+            try c.encode(language, forKey: .language)
+            try c.encode(text, forKey: .text)
+        case .image(let src, let alt):
+            try c.encode("image", forKey: .type)
+            try c.encode(src, forKey: .src)
+            try c.encode(alt, forKey: .alt)
+        case .rule:
+            try c.encode("rule", forKey: .type)
+        }
+    }
+}
+
+struct RestoreState: Codable, Hashable, Sendable {
+    let token: UInt64
+    let fraction: Double
+}
+
+struct ReaderState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let metaCaps: String
+    let sideMeta: String
+    let title: String
+    let blocks: [BlockState]
+    let emptyMessage: String?
+    let progress: Double
+    let fontPoints: Double
+    let lineHeight: Double
+    let columnWidth: Double
+    let fontOptions: [SegmentState]
+    let widthOptions: [SegmentState]
+    let restore: RestoreState?
+    let keyLines: [String]
+    let backLabel: String
+    let doneLabel: String
+    let textCaps: String
+    let widthCaps: String
+    let sideCaps: String
+    let keysCaps: String
+    let imagePrefix: String
+    let imageSuffix: String
+}
+
+// MARK: Detail
+
+struct DetailActionsState: Codable, Hashable, Sendable {
+    let openExternal: Bool
+    let markConsumed: Bool
+}
+
+struct MetadataLineState: Codable, Hashable, Sendable {
+    let label: String
+    let value: String
+}
+
+struct CardProgressState: Codable, Hashable, Sendable {
+    let fraction: Double
+    let label: String
+}
+
+struct DetailFieldState: Codable, Hashable, Sendable {
+    let field: FieldId
+    let label: String
+    let value: TextValue
+    let placeholder: String
+    let active: Bool
+}
+
+struct DetailCardState: Codable, Hashable, Sendable {
+    let title: String
+    let help: String?
+    let progress: CardProgressState?
+    let fields: [DetailFieldState]
+    let saveLabel: String?
+}
+
+struct DetailEmptyState: Codable, Hashable, Sendable {
+    let title: String
+    let message: String
+}
+
+struct DetailState: Codable, Hashable, Sendable {
+    let backLabel: String
+    let openExternalLabel: String
+    let markConsumedLabel: String
+    let doneLabel: String
+    let title: String
+    let medium: Medium
+    let capsLine: String
+    let byline: String?
+    let actions: DetailActionsState
+    let metadata: [MetadataLineState]
+    let coverCaps: String
+    let card: DetailCardState?
+    let error: String?
+    let notice: String?
+    let globalError: String?
+    let hint: String
+}
+
+// MARK: Review
+
+enum RunTone: String, Codable, Sendable { case running, finished, failed }
+
+struct RunState: Codable, Hashable, Sendable {
+    let message: String
+    let tone: RunTone
+    let logTail: String?
+}
+
+struct ReviewTriggerState: Codable, Hashable, Sendable {
+    let caption: String
+}
+
+struct LinkTargetState: Codable, Hashable, Sendable {
+    let label: String
+    let url: String
+    let text: String
+}
+
+struct SuggestionCardState: Codable, Hashable, Sendable {
+    let id: SuggestionId
+    let title: String
+    let meta: String
+    let body: String
+    let links: [LinkTargetState]
+    let selected: Bool
+    let acceptLabel: String
+    let rejectLabel: String
+    let confirmLine: String?
+}
+
+struct VerdictCardState: Codable, Hashable, Sendable {
+    let id: VerdictId
+    let title: String
+    let meta: String
+    let body: String
+    let links: [LinkTargetState]
+    let selected: Bool
+    let acceptLabel: String
+    let rejectLabel: String
+    let confirmLine: String?
+}
+
+struct ReviewState: Codable, Hashable, Sendable {
+    let heading: String
+    let laneCaps: String
+    let refreshLabel: String
+    let auditLabel: String
+    let openLabel: String
+    let suggestionsTabLabel: String
+    let verdictsTabLabel: String
+    let tab: ReviewTab
+    let pendingLine: String
+    let filters: [SegmentState]
+    let trigger: ReviewTriggerState?
+    let chooseLaneCaption: String
+    let error: String?
+    let notice: String?
+    let run: RunState?
+    let suggestions: [SuggestionCardState]
+    let verdicts: [VerdictCardState]
+    let emptyMessage: String?
+    let hint: String
+}
+
+// MARK: Settings
+
+struct ConnectionState: Codable, Hashable, Sendable {
+    let status: String
+    let running: Bool
+}
+
+struct PortState: Codable, Hashable, Sendable {
+    let value: TextValue
+    let editing: Bool
+    let note: String
+}
+
+struct RotateState: Codable, Hashable, Sendable {
+    let confirming: Bool
+    let confirmation: String
+}
+
+struct OriginRowState: Codable, Hashable, Sendable {
+    let origin: String
+    let target: String
+}
+
+struct AutoFileState: Codable, Hashable, Sendable {
+    let on: Bool
+    let label: String
+    let buttonLabel: String
+}
+
+struct CalendarState: Codable, Hashable, Sendable {
+    let status: String
+    let enabled: Bool
+    let buttonLabel: String
+}
+
+struct ReaderSettingsState: Codable, Hashable, Sendable {
+    let fontOptions: [SegmentState]
+    let widthOptions: [SegmentState]
+}
+
+struct FocusRowState: Codable, Hashable, Sendable {
+    let section: SectionId
+    let name: String
+    let focused: Bool
+    let buttonLabel: String
+}
+
+struct BackupState: Codable, Hashable, Sendable {
+    let last: String
+    let retention: String
+    let warning: String?
+    let error: String?
+    let running: Bool
+    let buttonLabel: String
+}
+
+struct CommandEditorState: Codable, Hashable, Sendable {
+    let field: FieldId
+    let label: String
+    let value: TextValue
+    let placeholder: String
+    let active: Bool
+    let dirty: Bool
+    let lossy: Bool
+}
+
+struct CommandRowState: Codable, Hashable, Sendable {
+    let section: SectionId
+    let name: String
+    let idText: String
+    let refresh: CommandEditorState
+    let audit: CommandEditorState
+    let error: String?
+    let notice: String?
+}
+
+struct SettingsLabelsState: Codable, Hashable, Sendable {
+    let title: String
+    let subtitle: String
+    let connection: String
+    let api: String
+    let port: String
+    let loopback: String
+    let browserToken: String
+    let token: String
+    let tokenHelp: String
+    let pairedBrowsers: String
+    let noOrigins: String
+    let capture: String
+    let autoFile: String
+    let defaultSection: String
+    let captureHelp: String
+    let calendar: String
+    let calendarLabel: String
+    let calendarHelp: String
+    let reader: String
+    let readerHelp: String
+    let textSize: String
+    let lineWidth: String
+    let sectionFocus: String
+    let focusHelp: String
+    let noSections: String
+    let focusTag: String
+    let backup: String
+    let lastBackup: String
+    let retention: String
+    let backupHelp: String
+    let sectionCommands: String
+    let unsaved: String
+    let lossyWarning: String
+    let save: String
+    let cancel: String
+    let edit: String
+    let copy: String
+    let rotate: String
+    let confirmRotate: String
+    let remove: String
+    let clear: String
+}
+
+struct SettingsBodyState: Codable, Hashable, Sendable {
+    let labels: SettingsLabelsState
+    let warning: String?
+    let connection: ConnectionState
+    let port: PortState
+    let tokenTail: String
+    let tokenDisplay: String
+    let rotate: RotateState
+    let originsHelp: String
+    let origins: [OriginRowState]
+    let autoFile: AutoFileState
+    let defaultSection: String
+    let calendar: CalendarState
+    let reader: ReaderSettingsState
+    let focusRows: [FocusRowState]
+    let backup: BackupState
+    let commandsHelp: [String]
+    let commandRows: [CommandRowState]
+    let error: String?
+    let notice: String?
+}
+
+/// Rust flattens the body beside `loading`: before the first load only `loading` is on
+/// the wire, afterwards the body fields sit at the same level.
+struct SettingsState: Codable, Hashable, Sendable {
+    let loading: String?
+    let body: SettingsBodyState?
+
+    private enum Keys: String, CodingKey { case loading, connection }
+
+    init(loading: String?, body: SettingsBodyState?) {
+        self.loading = loading
+        self.body = body
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        loading = try c.decodeIfPresent(String.self, forKey: .loading)
+        body = c.contains(.connection) ? try SettingsBodyState(from: decoder) : nil
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(loading, forKey: .loading)
+        try body?.encode(to: encoder)
+    }
+}
+
+// MARK: Overlays
+
+enum PalettePhase: String, Codable, Sendable {
+    case blank, searching, error, noMatches, noMoreResults, results
+}
+
+struct PaletteRowState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let title: String
+    let meta: String
+    let snippet: String
+    let selected: Bool
+}
+
+struct PaletteState: Codable, Hashable, Sendable {
+    let query: TextValue
+    let placeholder: String
+    let countLabel: String
+    let phase: PalettePhase
+    let rows: [PaletteRowState]
+    let message: String?
+    let error: String?
+    let notice: String?
+    let hints: String
+    let resultsCaps: String
+    let openLabel: String
+    let doneLabel: String
+    let closeLabel: String
+}
+
+struct PairingState: Codable, Hashable, Sendable {
+    let clientLine: String
+    let origin: String
+    let busy: Bool
+    let notice: String?
+    let title: String
+    let caution: String
+    let waitingLabel: String
+    let denyLabel: String
+    let allowLabel: String
+}

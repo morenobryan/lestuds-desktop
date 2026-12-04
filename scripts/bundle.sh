@@ -3,7 +3,7 @@
 #
 #   scripts/bundle.sh <stable|dev> [--install]
 #
-# Uses only the Rust toolchain and macOS built-ins (swift, sips, iconutil, plutil,
+# Uses the Rust toolchain, SwiftPM (apps/macos) and macOS built-ins (sips, iconutil, plutil,
 # codesign). The bundle is ad-hoc signed, not notarized. The icon is the committed
 # 1024 PNG from crates/lestuds-desktop/assets/icon (regenerate: scripts/render-icons.sh).
 set -euo pipefail
@@ -23,21 +23,33 @@ version="$(awk '/^\[workspace.package\]/{f=1;next} /^\[/{f=0} f && /^version *=/
 [[ -n "$version" ]] || { echo "workspace version not found" >&2; exit 1; }
 
 echo "==> building $name $version (channel $channel)"
-(cd "$root" && LESTUDS_CHANNEL="$channel" CARGO_TARGET_DIR="$target" \
-    cargo build --release -p lestuds-desktop)
-binary="$target/release/lestuds-desktop"
+# lestuds-ffi depends on lestuds-desktop, whose build script compiles the calendar helper.
+# MACOSX_DEPLOYMENT_TARGET keeps the staticlib objects at the app's 26.0 minimum (no ld warnings).
+(cd "$root" && LESTUDS_CHANNEL="$channel" CARGO_TARGET_DIR="$target" MACOSX_DEPLOYMENT_TARGET=26.0 \
+    cargo build --release -p lestuds-ffi)
 # The build script's OUT_DIR is release/build/lestuds-desktop-<hash>/out (older cargo) or
 # release/build/lestuds-desktop/<hash>/out (newer cargo layout); take the newest helper.
 helper="$(ls -t "$target"/release/build/lestuds-desktop*/out/lestuds-calendar-helper \
     "$target"/release/build/lestuds-desktop/*/out/lestuds-calendar-helper 2>/dev/null | head -n 1 || true)"
-[[ -x "$binary" ]] || { echo "missing $binary" >&2; exit 1; }
 [[ -n "$helper" && -x "$helper" ]] || { echo "calendar helper was not built (is swiftc installed?)" >&2; exit 1; }
+
+echo "==> swift build (release)"
+swift_scratch="$target/swift/$channel"
+# Force a relink so the binary always carries this channel's staticlib.
+rm -f "$swift_scratch/release/Lestuds"
+(cd "$root" && LESTUDS_FFI_LIB_DIR="$target/release" swift build -c release \
+    --package-path apps/macos --scratch-path "$swift_scratch")
+binary="$swift_scratch/release/Lestuds"
+resources="$swift_scratch/release/Lestuds_LestudsKit.bundle"
+[[ -x "$binary" ]] || { echo "missing $binary" >&2; exit 1; }
+[[ -d "$resources" ]] || { echo "missing $resources" >&2; exit 1; }
 
 stage="$target/bundle/$channel"
 app="$stage/$name.app"
 rm -rf "$stage"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/lestuds-desktop"
+cp "$binary" "$app/Contents/MacOS/Lestuds"
+ditto "$resources" "$app/Contents/Resources/Lestuds_LestudsKit.bundle"
 cp "$helper" "$app/Contents/MacOS/lestuds-calendar-helper"
 
 echo "==> icon"
@@ -62,7 +74,7 @@ if xcrun --find actool >/dev/null 2>&1 && [[ -d "$icon_pkg" ]]; then
     actool_out="$stage/actool"
     mkdir -p "$actool_out"
     if xcrun actool "$icon_pkg" --compile "$actool_out" --app-icon "$(basename "$icon_pkg" .icon)" --platform macosx \
-        --minimum-deployment-target 14.0 --output-partial-info-plist "$actool_out/partial.plist" \
+        --minimum-deployment-target 26.0 --output-partial-info-plist "$actool_out/partial.plist" \
         --include-all-app-icons >"$actool_out/log.txt" 2>&1 && [[ -f "$actool_out/Assets.car" ]]; then
         cp "$actool_out/Assets.car" "$app/Contents/Resources/Assets.car"
         icon_name="$(basename "$icon_pkg" .icon)"
@@ -82,7 +94,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleExecutable</key><string>lestuds-desktop</string>
+    <key>CFBundleExecutable</key><string>Lestuds</string>
     <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleName</key><string>$name</string>
     <key>CFBundleDisplayName</key><string>$name</string>
@@ -91,7 +103,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$version</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
 $icon_name_key
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LestudsChannel</key><string>$channel</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -113,11 +126,25 @@ expect CFBundleIdentifier "$bundle_id"
 expect CFBundleShortVersionString "$version"
 expect CFBundleIconFile AppIcon
 [[ -z "$icon_name" ]] || expect CFBundleIconName "$icon_name"
-expect LSMinimumSystemVersion 14.0
+expect CFBundleExecutable Lestuds
+expect LSMinimumSystemVersion 26.0
+expect LestudsChannel "$channel"
 expect LSApplicationCategoryType public.app-category.education
 expect NSHighResolutionCapable true
 plutil -extract NSCalendarsFullAccessUsageDescription raw -o - "$plist" >/dev/null
 plutil -extract NSCalendarsUsageDescription raw -o - "$plist" >/dev/null
+[[ -x "$app/Contents/MacOS/Lestuds" ]] || { echo "missing Contents/MacOS/Lestuds" >&2; exit 1; }
+[[ -x "$app/Contents/MacOS/lestuds-calendar-helper" ]] || { echo "missing calendar helper" >&2; exit 1; }
+# SwiftPM's resource bundle layout depends on the toolchain: newer Xcode emits a
+# macOS-style Contents/Resources/Fonts, older ones a flat Fonts. Accept either;
+# --check-fonts below proves the app's own accessor finds them.
+kit="$app/Contents/Resources/Lestuds_LestudsKit.bundle"
+fonts="$kit/Contents/Resources/Fonts"
+[[ -d "$fonts" ]] || fonts="$kit/Fonts"
+[[ -d "$fonts" ]] || { echo "missing Fonts in $kit (checked Contents/Resources/Fonts and Fonts)" >&2; exit 1; }
+font_count="$(find "$fonts" -name '*.ttf' | wc -l | tr -d ' ')"
+[[ "$font_count" == 9 ]] || { echo "expected 9 .ttf faces in $fonts, found $font_count" >&2; exit 1; }
+"$app/Contents/MacOS/Lestuds" --check-fonts || { echo "Lestuds --check-fonts failed" >&2; exit 1; }
 
 echo "==> ad-hoc sign"
 codesign --force --deep -s - "$app"

@@ -1,0 +1,77 @@
+{
+  "effects": [
+    {
+      "type": "openUrl",
+      "url": "https://example.test/Read-me"
+    }
+  ],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": {
+      "batchCount": 0,
+      "emptyMessage": null,
+      "heading": "Inbox",
+      "hints": [
+        "j/k move",
+        "space select",
+        "t lane picker",
+        "↵ assign",
+        "esc close"
+      ],
+      "picker": null,
+      "rows": [
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "inBatch": false,
+          "medium": "project",
+          "mediumCaps": "PROJECT",
+          "selected": true,
+          "statusLine": "manual · no estimate",
+          "title": "Inboxed",
+          "urlLine": "no URL"
+        }
+      ],
+      "triageLanes": [
+        {
+          "label": "Triage → AI",
+          "name": "AI"
+        }
+      ]
+    },
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "view": "inbox",
+    "windowTitle": "Lestuds"
+  }
+}

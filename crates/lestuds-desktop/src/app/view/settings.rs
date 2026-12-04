@@ -1,0 +1,552 @@
+//! The Settings screen.
+
+use lestuds_store::RunKind;
+use serde::Serialize;
+
+use super::reader::{font_segments, width_segments};
+use super::Segment;
+use crate::app::command::{CommandKind, FieldId};
+use crate::app::text::TextValue;
+use crate::app::AppState;
+use crate::settings::{
+    command_kind_label, offline_settings_warning, port_note, remove_origin_help,
+    rotate_confirmation, CommandField, PortNote,
+};
+
+/// The API connection line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionView {
+    /// `Running on 127.0.0.1:8765` or `Unavailable`.
+    pub status: String,
+    /// Whether the API is serving (success colour) or not (danger colour).
+    pub running: bool,
+}
+
+/// The port field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PortView {
+    /// The field text: the edit buffer while editing, else the configured port.
+    pub value: TextValue,
+    /// Whether the field is being edited.
+    pub editing: bool,
+    /// What the configured port means for the running server.
+    pub note: String,
+}
+
+/// The rotate-token control.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RotateView {
+    /// Whether the confirmation is showing.
+    pub confirming: bool,
+    /// The confirmation text.
+    pub confirmation: String,
+}
+
+/// One paired browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OriginRow {
+    /// The origin shown.
+    pub origin: String,
+    /// What `RemoveOrigin` sends.
+    pub target: String,
+}
+
+/// The auto-file row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoFileView {
+    /// Whether auto-file is on.
+    pub on: bool,
+    /// `On` or `Off`.
+    pub label: String,
+    /// `Turn off` or `Turn on`.
+    pub button_label: String,
+}
+
+/// The calendar row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarView {
+    /// The status word.
+    pub status: String,
+    /// Whether calendar awareness is on.
+    pub enabled: bool,
+    /// `Turn off` or `Turn on`.
+    pub button_label: String,
+}
+
+/// The reader typography controls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderSettingsView {
+    /// S / M / L.
+    pub font_options: Vec<Segment>,
+    /// Narrow / Medium / Wide.
+    pub width_options: Vec<Segment>,
+}
+
+/// One lane in the focus card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusRow {
+    /// The lane.
+    pub section: String,
+    /// The lane's name.
+    pub name: String,
+    /// Whether it is the focus lane.
+    pub focused: bool,
+    /// `Clear focus` or `Focus`.
+    pub button_label: String,
+}
+
+/// The Backup card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupView {
+    /// The newest backup's label.
+    pub last: String,
+    /// `Newest 7 backups`.
+    pub retention: String,
+    /// A retention prune warning.
+    pub warning: Option<String>,
+    /// The newest failure.
+    pub error: Option<String>,
+    /// Whether a backup is running.
+    pub running: bool,
+    /// `Back up now` or `Backing up…`.
+    pub button_label: String,
+}
+
+/// One refresh or audit command editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CommandEditor {
+    /// The field's identity across the ABI.
+    pub field: FieldId,
+    /// `Refresh` or `Audit`.
+    pub label: String,
+    /// The text and its revision.
+    pub value: TextValue,
+    /// Shown while the text is empty.
+    pub placeholder: String,
+    /// Whether the field owns keyboard input.
+    pub active: bool,
+    /// Whether the text differs from what is saved.
+    pub dirty: bool,
+    /// Whether the stored argv cannot be shown losslessly.
+    pub lossy: bool,
+}
+
+/// One lane's command editors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandRowView {
+    /// The lane.
+    pub section: String,
+    /// The lane's name.
+    pub name: String,
+    /// The lane's id as text.
+    pub id_text: String,
+    /// The refresh command.
+    pub refresh: CommandEditor,
+    /// The audit command.
+    pub audit: CommandEditor,
+    /// The row's error.
+    pub error: Option<String>,
+    /// The row's notice.
+    pub notice: Option<String>,
+}
+
+/// Every fixed string the Settings screen draws, verbatim from the GPUI view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsLabels {
+    /// `Settings`
+    pub title: String,
+    /// `Connection and capture · Esc returns to `
+    pub subtitle: String,
+    /// `Connection`
+    pub connection: String,
+    /// `API`
+    pub api: String,
+    /// `Port`
+    pub port: String,
+    /// `Loopback only (127.0.0.1).`
+    pub loopback: String,
+    /// `Browser token`
+    pub browser_token: String,
+    /// `Token`
+    pub token: String,
+    /// `Copy only for a trusted paired extension`
+    pub token_help: String,
+    /// `Paired browsers`
+    pub paired_browsers: String,
+    /// `No browser extensions are paired.`
+    pub no_origins: String,
+    /// `Capture`
+    pub capture: String,
+    /// `Auto-file captures`
+    pub auto_file: String,
+    /// `Default section`
+    pub default_section: String,
+    /// `Auto-file sends captures to the last use`
+    pub capture_help: String,
+    /// `Calendar`
+    pub calendar: String,
+    /// `Use calendar free/busy to suggest the mo`
+    pub calendar_label: String,
+    /// `Reads only when you are busy, on this Ma`
+    pub calendar_help: String,
+    /// `Reader`
+    pub reader: String,
+    /// `Typography applies immediately and is ke`
+    pub reader_help: String,
+    /// `Text size`
+    pub text_size: String,
+    /// `Line width`
+    pub line_width: String,
+    /// `Section focus`
+    pub section_focus: String,
+    /// `Exactly one lane can be the focus; click`
+    pub focus_help: String,
+    /// `No sections yet.`
+    pub no_sections: String,
+    /// `★ focus`
+    pub focus_tag: String,
+    /// `Backup`
+    pub backup: String,
+    /// `Last backup`
+    pub last_backup: String,
+    /// `Retention`
+    pub retention: String,
+    /// `A verified copy is written to the data f`
+    pub backup_help: String,
+    /// `Section commands`
+    pub section_commands: String,
+    /// `unsaved`
+    pub unsaved: String,
+    /// `Stored argv contains whitespace or an em`
+    pub lossy_warning: String,
+    /// `Save`
+    pub save: String,
+    /// `Cancel`
+    pub cancel: String,
+    /// `Edit`
+    pub edit: String,
+    /// `Copy`
+    pub copy: String,
+    /// `Rotate token…`
+    pub rotate: String,
+    /// `Rotate token`
+    pub confirm_rotate: String,
+    /// `Remove`
+    pub remove: String,
+    /// `Clear`
+    pub clear: String,
+}
+
+impl SettingsLabels {
+    pub(super) fn new() -> Self {
+        Self {
+            title: "Settings".to_owned(),
+            subtitle: "Connection and capture · Esc returns to the bench".to_owned(),
+            connection: "Connection".to_owned(),
+            api: "API".to_owned(),
+            port: "Port".to_owned(),
+            loopback: "Loopback only (127.0.0.1).".to_owned(),
+            browser_token: "Browser token".to_owned(),
+            token: "Token".to_owned(),
+            token_help: "Copy only for a trusted paired extension or CLI client. The full token never appears here.".to_owned(),
+            paired_browsers: "Paired browsers".to_owned(),
+            no_origins: "No browser extensions are paired.".to_owned(),
+            capture: "Capture".to_owned(),
+            auto_file: "Auto-file captures".to_owned(),
+            default_section: "Default section".to_owned(),
+            capture_help: "Auto-file sends captures to the last used lane; with it off they land in the inbox.".to_owned(),
+            calendar: "Calendar".to_owned(),
+            calendar_label: "Use calendar free/busy to suggest the moment".to_owned(),
+            calendar_help: "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.".to_owned(),
+            reader: "Reader".to_owned(),
+            reader_help: "Typography applies immediately and is kept across items and restarts.".to_owned(),
+            text_size: "Text size".to_owned(),
+            line_width: "Line width".to_owned(),
+            section_focus: "Section focus".to_owned(),
+            focus_help: "Exactly one lane can be the focus; clicking the active star clears it.".to_owned(),
+            no_sections: "No sections yet.".to_owned(),
+            focus_tag: "★ focus".to_owned(),
+            backup: "Backup".to_owned(),
+            last_backup: "Last backup".to_owned(),
+            retention: "Retention".to_owned(),
+            backup_help: "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.".to_owned(),
+            section_commands: "Section commands".to_owned(),
+            unsaved: "unsaved".to_owned(),
+            lossy_warning: "Stored argv contains whitespace or an empty value. Save without editing keeps it unchanged; editing replaces it.".to_owned(),
+            save: "Save".to_owned(),
+            cancel: "Cancel".to_owned(),
+            edit: "Edit".to_owned(),
+            copy: "Copy".to_owned(),
+            rotate: "Rotate token…".to_owned(),
+            confirm_rotate: "Rotate token".to_owned(),
+            remove: "Remove".to_owned(),
+            clear: "Clear".to_owned(),
+        }
+    }
+}
+
+/// Settings once the snapshot has loaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsBody {
+    /// The fixed copy.
+    pub labels: SettingsLabels,
+    /// The offline warning.
+    pub warning: Option<String>,
+    /// The API connection.
+    pub connection: ConnectionView,
+    /// The port field.
+    pub port: PortView,
+    /// The last characters of the token.
+    pub token_tail: String,
+    /// `•••• abcd`.
+    pub token_display: String,
+    /// The rotate control.
+    pub rotate: RotateView,
+    /// The paired-browser help line.
+    pub origins_help: String,
+    /// The paired browsers.
+    pub origins: Vec<OriginRow>,
+    /// The auto-file row.
+    pub auto_file: AutoFileView,
+    /// The remembered default lane.
+    pub default_section: String,
+    /// The calendar row.
+    pub calendar: CalendarView,
+    /// The reader typography controls.
+    pub reader: ReaderSettingsView,
+    /// The focus card's rows.
+    pub focus_rows: Vec<FocusRow>,
+    /// The Backup card.
+    pub backup: BackupView,
+    /// The command card's explanation paragraphs.
+    pub commands_help: Vec<String>,
+    /// The command editors, one row per lane.
+    pub command_rows: Vec<CommandRowView>,
+    /// The newest error.
+    pub error: Option<String>,
+    /// The newest notice.
+    pub notice: Option<String>,
+}
+
+/// Everything the Settings screen draws.
+///
+/// While the snapshot loads only `loading` is present; afterwards the body's fields
+/// sit beside it at the top level.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SettingsView {
+    /// The loading or load-failure message.
+    pub loading: Option<String>,
+    /// The loaded body.
+    #[serde(flatten)]
+    pub body: Option<SettingsBody>,
+}
+
+const COMMANDS_HELP: [&str; 4] = [
+    "Commands run directly as argv, with no shell. Each field splits on whitespace only: quotes are literal and there is no quoting or escaping.",
+    "A bare executable name is resolved through PATH; absolute paths are allowed, and a relative path containing a separator is rejected. Saving an empty field clears that command.",
+    "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
+    "Section commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts.",
+];
+
+const fn on_off_button(on: bool) -> &'static str {
+    if on {
+        "Turn off"
+    } else {
+        "Turn on"
+    }
+}
+
+impl AppState {
+    fn command_editor(&mut self, index: usize, kind: RunKind) -> Option<CommandEditor> {
+        let row = self.settings_ui.section_commands.rows().get(index)?;
+        let field = FieldId::Command {
+            section: row.section,
+            kind: CommandKind::from(kind),
+        };
+        let input = row.input(kind).to_owned();
+        let dirty = row.is_dirty(kind);
+        let lossy = row.is_lossy(kind);
+        let active = self.settings_ui.section_commands.active()
+            == Some(CommandField {
+                section: row.section,
+                kind,
+            });
+        Some(CommandEditor {
+            field,
+            label: command_kind_label(kind).to_owned(),
+            value: self.text.value(field, &input),
+            placeholder: "No command".to_owned(),
+            active,
+            dirty,
+            lossy,
+        })
+    }
+
+    // One declarative pass over every card, as the GPUI view was.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn settings_view(&mut self) -> SettingsView {
+        let Some(state) = self.settings_ui.state.clone() else {
+            return SettingsView {
+                loading: Some(
+                    self.settings_ui
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Loading settings…".to_owned()),
+                ),
+                body: None,
+            };
+        };
+        let bound_port = self.hosted.addr().map(|addr| addr.port());
+        let serving = bound_port.is_some();
+        let note = match port_note(state.port, bound_port) {
+            PortNote::RunningSame => "The running server already uses this port.",
+            PortNote::RestartRequired => {
+                "Restart lestuds to apply the configured port; make sure it is free."
+            }
+            PortNote::Unavailable => {
+                "The API is not serving. Fix the configured port, then restart lestuds."
+            }
+        };
+        let port_text = if self.settings_ui.port_editing {
+            self.settings_ui.port_input.clone()
+        } else {
+            state.port.to_string()
+        };
+        let default_section = state.default_section.map_or_else(
+            || "Inbox (no lane remembered)".to_owned(),
+            |id| {
+                self.controller
+                    .sections()
+                    .iter()
+                    .find(|section| section.id == id)
+                    .map_or_else(
+                        || "Unknown lane (archived?)".to_owned(),
+                        |section| section.name.clone(),
+                    )
+            },
+        );
+        let origins = state
+            .paired_origins
+            .iter()
+            .filter_map(|origin| {
+                self.settings_ui
+                    .remove_origin_target(origin)
+                    .map(|target| OriginRow {
+                        origin: origin.clone(),
+                        target,
+                    })
+            })
+            .collect();
+        let calendar_enabled = self.controller.calendar_enabled();
+        let focus_rows = self
+            .controller
+            .sections()
+            .iter()
+            .map(|section| FocusRow {
+                section: section.id.to_string(),
+                name: section.name.clone(),
+                focused: section.is_focus,
+                button_label: if section.is_focus {
+                    "Clear focus"
+                } else {
+                    "Focus"
+                }
+                .to_owned(),
+            })
+            .collect();
+        let backup = BackupView {
+            last: self.backup_ui.last_backup_label(),
+            retention: format!("Newest {} backups", self.backup_ui.retention),
+            warning: self.backup_ui.warning.clone(),
+            error: self.backup_ui.error.clone(),
+            running: self.backup_ui.running,
+            button_label: if self.backup_ui.running {
+                "Backing up…"
+            } else {
+                "Back up now"
+            }
+            .to_owned(),
+        };
+        let mut command_rows = Vec::new();
+        for index in 0..self.settings_ui.section_commands.rows().len() {
+            let (Some(refresh), Some(audit)) = (
+                self.command_editor(index, RunKind::Refresh),
+                self.command_editor(index, RunKind::Audit),
+            ) else {
+                continue;
+            };
+            let Some(row) = self.settings_ui.section_commands.rows().get(index) else {
+                continue;
+            };
+            command_rows.push(CommandRowView {
+                section: row.section.to_string(),
+                name: row.name.clone(),
+                id_text: row.section.to_string(),
+                refresh,
+                audit,
+                error: row.error.clone(),
+                notice: row.notice.clone(),
+            });
+        }
+        let port_value = self.text.value(FieldId::Port, &port_text);
+        SettingsView {
+            loading: None,
+            body: Some(SettingsBody {
+                labels: SettingsLabels::new(),
+                warning: offline_settings_warning(serving).map(str::to_owned),
+                connection: ConnectionView {
+                    status: bound_port.map_or_else(
+                        || "Unavailable".to_owned(),
+                        |port| format!("Running on 127.0.0.1:{port}"),
+                    ),
+                    running: serving,
+                },
+                port: PortView {
+                    value: port_value,
+                    editing: self.settings_ui.port_editing,
+                    note: note.to_owned(),
+                },
+                token_display: format!("•••• {}", state.token_tail),
+                token_tail: state.token_tail.clone(),
+                rotate: RotateView {
+                    confirming: self.settings_ui.confirm_rotate,
+                    confirmation: rotate_confirmation(serving).to_owned(),
+                },
+                origins_help: remove_origin_help(serving).to_owned(),
+                origins,
+                auto_file: AutoFileView {
+                    on: state.auto_file,
+                    label: if state.auto_file { "On" } else { "Off" }.to_owned(),
+                    button_label: on_off_button(state.auto_file).to_owned(),
+                },
+                default_section,
+                calendar: CalendarView {
+                    status: self.controller.calendar_status(),
+                    enabled: calendar_enabled,
+                    button_label: on_off_button(calendar_enabled).to_owned(),
+                },
+                reader: ReaderSettingsView {
+                    font_options: font_segments(self.controller.reader_font_size()),
+                    width_options: width_segments(self.controller.reader_line_width(), false),
+                },
+                focus_rows,
+                backup,
+                commands_help: COMMANDS_HELP
+                    .iter()
+                    .map(|line| (*line).to_owned())
+                    .collect(),
+                command_rows,
+                error: self.settings_ui.error.clone(),
+                notice: self.settings_ui.notice.clone(),
+            }),
+        }
+    }
+}

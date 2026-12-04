@@ -6,6 +6,7 @@ members = [
     "crates/lestuds-core",
     "crates/lestuds-desktop",
     "crates/lestuds-extract",
+    "crates/lestuds-ffi",
     "crates/lestuds-mcp",
     "crates/lestuds-store",
 ]

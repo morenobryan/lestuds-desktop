@@ -1,0 +1,180 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "doneLabel": "Done",
+      "emptyMessage": null,
+      "focusButtonLabel": "Focus lane",
+      "footer": "0 excluded by place · 0 snoozed",
+      "hero": {
+        "canReorder": false,
+        "fitFraction": 0.20000000298023224,
+        "fitLabel": "3 of your 15 min",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "inFocus": false,
+        "medium": "article",
+        "mediumCaps": "ARTICLE",
+        "openLabel": "Open in Reader",
+        "sectionTag": "AI",
+        "spareLabel": "12 min to spare",
+        "statusLine": "reading · extracting · 0%",
+        "title": "Read me"
+      },
+      "hints": [
+        "j/k move",
+        "⇧J/K reorder",
+        "↵ open",
+        "x done",
+        "s snooze",
+        "f focus lane",
+        "/ lanes",
+        "1–4 time",
+        "d p b place",
+        "i inbox",
+        "u add URL",
+        "⌘K search"
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "count": 2,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "isFocus": false,
+          "name": "AI"
+        }
+      ],
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentFromCalendar": false,
+      "momentKey": "1–4",
+      "momentLabel": "15 min",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowOpenLabel": "Open",
+      "rows": [
+        {
+          "canReorder": true,
+          "coverage": 1.0,
+          "estimate": "9 min",
+          "id": "00000000-0000-4000-8000-000000000003",
+          "medium": "video",
+          "mediumCaps": "VIDEO",
+          "reading": false,
+          "section": "AI",
+          "selected": false,
+          "status": "queued",
+          "title": "Watch me"
+        }
+      ],
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze",
+      "thenLabel": "THEN",
+      "thenNote": "bar = what 15 min covers",
+      "upNextLabel": "UP NEXT"
+    },
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": {
+      "type": "search"
+    },
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": {
+      "closeLabel": "Close",
+      "countLabel": "1 result",
+      "doneLabel": "Done",
+      "error": null,
+      "hints": "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close",
+      "message": null,
+      "notice": null,
+      "openLabel": "Open",
+      "phase": "results",
+      "placeholder": "Search titles and text…",
+      "query": {
+        "revision": 1,
+        "text": "read"
+      },
+      "resultsCaps": "RESULTS",
+      "rows": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "meta": "AI · Article · 3 min",
+          "selected": true,
+          "snippet": "Hi",
+          "title": "Read me"
+        }
+      ]
+    },
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

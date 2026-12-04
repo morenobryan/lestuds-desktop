@@ -1,0 +1,145 @@
+// Reader blocks to SwiftUI (R12: emphasis, strong, inline code and links are styled).
+import SwiftUI
+
+/// Sizes the sheet needs, from ViewState.
+struct ReaderStyle {
+    let points: Double
+    let line: Double
+    let imagePrefix: String
+    let imageSuffix: String
+
+    func imageLabel(_ alt: String) -> String { imagePrefix + alt + imageSuffix }
+
+    var body: TypeStyle { TypeStyle(family: .serif, weight: 400, size: points, line: line) }
+}
+
+enum ReaderInline {
+    /// `bold` is the block's own weight (headings); each run sets its font, so it must start there.
+    static func attributed(
+        _ inlines: [InlineState], style: ReaderStyle, palette p: Palette, bold: Bool = false
+    ) -> AttributedString {
+        var out = AttributedString()
+        append(inlines, style: style, palette: p, bold: bold, italic: false, link: nil, into: &out)
+        return out
+    }
+
+    private static func font(_ style: ReaderStyle, bold: Bool, italic: Bool) -> Font {
+        let face = style.body.with(weight: bold ? 600 : 400, italic: italic)
+        return .custom(face.postScriptName, fixedSize: face.size)
+    }
+
+    private static func append(
+        _ inlines: [InlineState], style: ReaderStyle, palette p: Palette,
+        bold: Bool, italic: Bool, link: URL?, into out: inout AttributedString
+    ) {
+        for inline in inlines {
+            switch inline {
+            case .text(let value):
+                out.append(run(value, style, p, bold, italic, link))
+            case .emphasis(let children):
+                append(children, style: style, palette: p, bold: bold, italic: true, link: link, into: &out)
+            case .strong(let children):
+                append(children, style: style, palette: p, bold: true, italic: italic, link: link, into: &out)
+            case .code(let value):
+                var piece = run(value, style, p, bold, italic, link)
+                piece.font = .system(size: style.points * 0.88, design: .monospaced)
+                piece.backgroundColor = Color(hex: p.inset1)
+                out.append(piece)
+            case .link(let children, let href):
+                append(
+                    children, style: style, palette: p, bold: bold, italic: italic,
+                    link: URL(string: href), into: &out)
+            case .image(_, let alt):
+                var piece = run(style.imageLabel(alt), style, p, bold, true, nil)
+                piece.foregroundColor = Color(hex: p.muted)
+                out.append(piece)
+            }
+        }
+    }
+
+    private static func run(
+        _ value: String, _ style: ReaderStyle, _ p: Palette, _ bold: Bool, _ italic: Bool, _ link: URL?
+    ) -> AttributedString {
+        var piece = AttributedString(value)
+        piece.font = font(style, bold: bold, italic: italic)
+        if let link {
+            piece.link = link
+            piece.foregroundColor = Color(hex: p.accent)
+            piece.underlineStyle = .single
+        }
+        return piece
+    }
+}
+
+enum ListMarker {
+    static func prefix(ordered: Bool, index: Int) -> String { ordered ? "\(index + 1). " : "• " }
+}
+
+/// A stack of blocks at the sheet's text size.
+struct BlockStack: View {
+    let blocks: [BlockState]
+    let style: ReaderStyle
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                BlockView(block: block, style: style)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct BlockView: View {
+    let block: BlockState
+    let style: ReaderStyle
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        switch block {
+        case .paragraph(let inlines):
+            Text(ReaderInline.attributed(inlines, style: style, palette: p))
+                .ty(style.body)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .heading(let level, let children):
+            let size: CGFloat = level <= 1 ? 20 : 18
+            let heading = ReaderStyle(
+                points: size, line: style.line, imagePrefix: style.imagePrefix, imageSuffix: style.imageSuffix)
+            Text(ReaderInline.attributed(children, style: heading, palette: p, bold: true))
+                .ty(heading.body.with(weight: 600))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .list(let ordered, let items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        Text(ListMarker.prefix(ordered: ordered, index: index)).ty(style.body)
+                        BlockStack(blocks: item, style: style)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .blockquote(let inner):
+            BlockStack(blocks: inner, style: style)
+                .foregroundStyle(Color(hex: p.muted))
+                .padding(.leading, 12)
+        case .codeBlock(let language, let text):
+            VStack(alignment: .leading, spacing: 0) {
+                if let language, !language.isEmpty {
+                    Text(language).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                }
+                Text(text).font(.system(size: 14, design: .monospaced))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
+        case .image(_, let alt):
+            Text(style.imageLabel(alt)).ty(style.body.with(italic: true))
+                .foregroundStyle(Color(hex: p.muted))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .rule:
+            Rectangle().fill(Color(hex: p.inset1)).frame(height: 4).frame(maxWidth: .infinity)
+        }
+    }
+}

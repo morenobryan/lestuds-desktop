@@ -1,0 +1,213 @@
+{
+  "effects": [
+    {
+      "text": "token-123",
+      "type": "copyText"
+    }
+  ],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": {
+      "autoFile": {
+        "buttonLabel": "Turn on",
+        "label": "Off",
+        "on": false
+      },
+      "backup": {
+        "buttonLabel": "Back up now",
+        "error": null,
+        "last": "2026-12-04",
+        "retention": "Newest 14 backups",
+        "running": false,
+        "warning": null
+      },
+      "calendar": {
+        "buttonLabel": "Turn on",
+        "enabled": false,
+        "status": "Off"
+      },
+      "commandRows": [
+        {
+          "audit": {
+            "active": false,
+            "dirty": false,
+            "field": {
+              "kind": "audit",
+              "section": "00000000-0000-4000-8000-000000000002",
+              "type": "command"
+            },
+            "label": "Audit",
+            "lossy": false,
+            "placeholder": "No command",
+            "value": {
+              "revision": 0,
+              "text": ""
+            }
+          },
+          "error": null,
+          "idText": "00000000-0000-4000-8000-000000000002",
+          "name": "AI",
+          "notice": null,
+          "refresh": {
+            "active": false,
+            "dirty": false,
+            "field": {
+              "kind": "refresh",
+              "section": "00000000-0000-4000-8000-000000000002",
+              "type": "command"
+            },
+            "label": "Refresh",
+            "lossy": false,
+            "placeholder": "No command",
+            "value": {
+              "revision": 0,
+              "text": ""
+            }
+          },
+          "section": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "commandsHelp": [
+        "Commands run directly as argv, with no shell. Each field splits on whitespace only: quotes are literal and there is no quoting or escaping.",
+        "A bare executable name is resolved through PATH; absolute paths are allowed, and a relative path containing a separator is rejected. Saving an empty field clears that command.",
+        "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
+        "Section commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts."
+      ],
+      "connection": {
+        "running": true,
+        "status": "Running on 127.0.0.1:8765"
+      },
+      "defaultSection": "Inbox (no lane remembered)",
+      "error": null,
+      "focusRows": [
+        {
+          "buttonLabel": "Focus",
+          "focused": false,
+          "name": "AI",
+          "section": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "labels": {
+        "api": "API",
+        "autoFile": "Auto-file captures",
+        "backup": "Backup",
+        "backupHelp": "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.",
+        "browserToken": "Browser token",
+        "calendar": "Calendar",
+        "calendarHelp": "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.",
+        "calendarLabel": "Use calendar free/busy to suggest the moment",
+        "cancel": "Cancel",
+        "capture": "Capture",
+        "captureHelp": "Auto-file sends captures to the last used lane; with it off they land in the inbox.",
+        "clear": "Clear",
+        "confirmRotate": "Rotate token",
+        "connection": "Connection",
+        "copy": "Copy",
+        "defaultSection": "Default section",
+        "edit": "Edit",
+        "focusHelp": "Exactly one lane can be the focus; clicking the active star clears it.",
+        "focusTag": "★ focus",
+        "lastBackup": "Last backup",
+        "lineWidth": "Line width",
+        "loopback": "Loopback only (127.0.0.1).",
+        "lossyWarning": "Stored argv contains whitespace or an empty value. Save without editing keeps it unchanged; editing replaces it.",
+        "noOrigins": "No browser extensions are paired.",
+        "noSections": "No sections yet.",
+        "pairedBrowsers": "Paired browsers",
+        "port": "Port",
+        "reader": "Reader",
+        "readerHelp": "Typography applies immediately and is kept across items and restarts.",
+        "remove": "Remove",
+        "retention": "Retention",
+        "rotate": "Rotate token…",
+        "save": "Save",
+        "sectionCommands": "Section commands",
+        "sectionFocus": "Section focus",
+        "subtitle": "Connection and capture · Esc returns to the bench",
+        "textSize": "Text size",
+        "title": "Settings",
+        "token": "Token",
+        "tokenHelp": "Copy only for a trusted paired extension or CLI client. The full token never appears here.",
+        "unsaved": "unsaved"
+      },
+      "loading": null,
+      "notice": null,
+      "origins": [],
+      "originsHelp": "Remove an origin to revoke its access in this running app.",
+      "port": {
+        "editing": false,
+        "note": "Restart lestuds to apply the configured port; make sure it is free.",
+        "value": {
+          "revision": 1,
+          "text": "0"
+        }
+      },
+      "reader": {
+        "fontOptions": [
+          {
+            "active": false,
+            "label": "S",
+            "value": "s"
+          },
+          {
+            "active": true,
+            "label": "M",
+            "value": "m"
+          },
+          {
+            "active": false,
+            "label": "L",
+            "value": "l"
+          }
+        ],
+        "widthOptions": [
+          {
+            "active": false,
+            "label": "Narrow",
+            "value": "narrow"
+          },
+          {
+            "active": true,
+            "label": "Medium",
+            "value": "medium"
+          },
+          {
+            "active": false,
+            "label": "Wide",
+            "value": "wide"
+          }
+        ]
+      },
+      "rotate": {
+        "confirmation": "Rotate the token? Extensions using the old token must pair again.",
+        "confirming": false
+      },
+      "tokenDisplay": "•••• abcd",
+      "tokenTail": "abcd",
+      "warning": null
+    },
+    "view": "settings",
+    "windowTitle": "Lestuds"
+  }
+}
