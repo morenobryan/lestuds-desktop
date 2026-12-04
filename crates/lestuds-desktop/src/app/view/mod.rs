@@ -33,8 +33,7 @@ pub use settings::{
 use lestuds_core::{ItemState, Medium};
 
 use crate::app::AppState;
-use crate::controller::{Controller, View};
-use crate::settings::SettingsUi;
+use crate::controller::View;
 
 /// One choice in a segmented control.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,29 +100,7 @@ impl AppState {
         state.pairing = self.pairing_view();
         state
     }
-
-    /// Test hook: the session controller, mutably, so tests can stage state the
-    /// command flows reach in other tasks.
-    #[doc(hidden)]
-    pub const fn controller_for_test(&mut self) -> &mut Controller {
-        &mut self.controller
-    }
-
-    /// Test hook: the Settings screen's state, mutably.
-    #[doc(hidden)]
-    pub const fn settings_ui_for_test(&mut self) -> &mut SettingsUi {
-        &mut self.settings_ui
-    }
-
-    /// Test hook: the Backup card's state, mutably.
-    #[doc(hidden)]
-    pub const fn backup_ui_for_test(&mut self) -> &mut crate::backup::BackupState {
-        &mut self.backup_ui
-    }
-
-    /// Test hook: the pairing prompt's state, mutably.
-    #[doc(hidden)]
-    pub const fn pairing_ui_for_test(&mut self) -> &mut crate::pairing_ui::PairingUi {
-        &mut self.pairing_ui
-    }
 }
+
+#[cfg(test)]
+mod tests;

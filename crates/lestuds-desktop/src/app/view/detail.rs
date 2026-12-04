@@ -54,6 +54,7 @@ pub struct DetailField {
 
 /// The medium-specific editor card.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DetailCard {
     /// The card heading.
     pub title: String,

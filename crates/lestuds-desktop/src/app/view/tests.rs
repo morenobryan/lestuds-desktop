@@ -12,21 +12,108 @@
     clippy::indexing_slicing
 )]
 
-mod support;
-
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::app::command::{DetailFieldId, FieldId};
+use crate::app::view::{RunTone, Segment};
+use crate::{ReviewTab, RunNotice, View};
 use lestuds_core::{Item, ItemId, Medium, NewItem, Section, SectionKind, UuidGen};
-use lestuds_desktop::app::command::{DetailFieldId, FieldId};
-use lestuds_desktop::app::view::{RunTone, Segment};
-use lestuds_desktop::{ReviewTab, RunNotice, View};
 use lestuds_store::{
     NewSuggestion, NewVerdict, RunKind, RunStatus, Store, VerdictAction, VerdictGrade,
 };
 use serde_json::{json, Value};
-use support::{fixed_now, harness_with, Harness};
 use time::OffsetDateTime;
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use crate::app::{AppDeps, AppState, Event, Job};
+use crate::calendar::{BusyInterval, CalendarAccess, CalendarError, CalendarProvider};
+use crate::BackupClock;
+
+fn fixed_now() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_796_378_400).expect("fixed timestamp")
+}
+
+struct NoCalendar;
+
+impl CalendarProvider for NoCalendar {
+    fn access(&self) -> CalendarAccess {
+        CalendarAccess::Unavailable
+    }
+    fn request_access(&self) -> CalendarAccess {
+        CalendarAccess::Unavailable
+    }
+    fn busy(
+        &self,
+        _from: OffsetDateTime,
+        _to: OffsetDateTime,
+    ) -> Result<Vec<BusyInterval>, CalendarError> {
+        Err(CalendarError::Unavailable)
+    }
+}
+
+struct FixedClock(OffsetDateTime);
+
+impl BackupClock for FixedClock {
+    fn now(&self) -> OffsetDateTime {
+        self.0
+    }
+}
+
+struct Harness {
+    state: AppState,
+    pending: VecDeque<Job>,
+    now: OffsetDateTime,
+    home: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let mut config = lestuds_store::config::Config::load(&home).expect("config");
+    config.port = 0;
+    config.save(&home).expect("save config");
+    setup(&home);
+    let now = fixed_now();
+    let deps = AppDeps {
+        home: home.clone(),
+        calendar: Arc::new(NoCalendar),
+        backup_clock: Arc::new(FixedClock(now)),
+    };
+    let (state, output) = AppState::open(deps, now).expect("app opens");
+    Harness {
+        state,
+        pending: output.jobs.into(),
+        now,
+        home,
+        _dir: dir,
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.state.shutdown(self.now);
+    }
+}
+
+impl Harness {
+    fn send(&mut self, command: crate::app::Command) {
+        let output = self.state.handle(Event::Command(command), self.now);
+        self.pending.extend(output.jobs);
+    }
+
+    fn settle(&mut self) {
+        while let Some(job) = self.pending.pop_front() {
+            let done = job.run();
+            let output = self.state.handle(Event::Done(done), self.now);
+            self.pending.extend(output.jobs);
+        }
+    }
+}
 
 const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -76,11 +163,7 @@ fn item(
 
 fn refreshed(harness: &mut Harness) {
     let now = harness.now;
-    harness
-        .state
-        .controller_for_test()
-        .refresh(now)
-        .expect("refresh");
+    harness.state.controller.refresh(now).expect("refresh");
 }
 
 fn texts(segments: &[Segment]) -> Vec<(&str, bool)> {
@@ -120,7 +203,7 @@ fn bench_view_matches_the_gpui_labels() {
     });
     let now = harness.now;
     refreshed(&mut harness);
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_minutes_manual(Some(15));
     controller.set_focus(study_id, now).expect("focus");
     refreshed(&mut harness);
@@ -219,7 +302,7 @@ fn bench_view_other_forms() {
         );
     });
     refreshed(&mut harness);
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_minutes_manual(None);
     refreshed(&mut harness);
     let bench = harness.state.view_state().bench.expect("bench");
@@ -238,15 +321,15 @@ fn bench_view_other_forms() {
 
     // Focus the lane, select its row: the button flips to Unfocus.
     let now = harness.now;
-    let lane_id = harness.state.controller().sections()[0].id;
+    let lane_id = harness.state.controller.sections()[0].id;
     harness
         .state
-        .controller_for_test()
+        .controller
         .set_focus(Some(lane_id), now)
         .expect("focus");
     refreshed(&mut harness);
-    let id = harness.state.controller().bench().bench.entries[0].item_id;
-    harness.state.controller_for_test().select_bench(id);
+    let id = harness.state.controller.bench().bench.entries[0].item_id;
+    harness.state.controller.select_bench(id);
     let bench = harness.state.view_state().bench.expect("bench");
     assert_eq!(bench.focus_button_label, "Unfocus lane");
 }
@@ -278,7 +361,7 @@ fn inbox_view_labels_and_picker() {
         item(&store, "Second", Medium::Project, None, Some(9), None);
     });
     refreshed(&mut harness);
-    harness.state.controller_for_test().set_view(View::Inbox);
+    harness.state.controller.set_view(View::Inbox);
 
     let view = harness.state.view_state();
     let inbox = view.inbox.expect("inbox");
@@ -323,7 +406,7 @@ fn inbox_view_labels_and_picker() {
         .iter()
         .map(|item| item.id)
         .collect();
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.toggle_batch(ids[0]);
     controller.toggle_batch(ids[1]);
     let inbox = harness.state.view_state().inbox.expect("inbox");
@@ -335,7 +418,7 @@ fn inbox_view_labels_and_picker() {
     let store = Store::open(&lestuds_store::paths::database_path(&harness.home)).unwrap();
     lane(&store, "Reading");
     refreshed(&mut harness);
-    assert!(harness.state.controller_for_test().open_lane_picker());
+    assert!(harness.state.controller.open_lane_picker());
     let inbox = harness.state.view_state().inbox.expect("inbox");
     assert_eq!(inbox.triage_lanes, ["Reading"]);
     let picker = inbox.picker.expect("picker");
@@ -349,7 +432,7 @@ fn inbox_view_labels_and_picker() {
 #[test]
 fn an_empty_inbox_says_so() {
     let mut harness = harness_with(|_| {});
-    harness.state.controller_for_test().set_view(View::Inbox);
+    harness.state.controller.set_view(View::Inbox);
     let inbox = harness.state.view_state().inbox.expect("inbox");
     assert_eq!(
         inbox.empty_message.as_deref(),
@@ -358,9 +441,9 @@ fn an_empty_inbox_says_so() {
 }
 
 fn open_article(harness: &mut Harness) -> ItemId {
-    let id = harness.state.controller().bench().bench.entries[0].item_id;
+    let id = harness.state.controller.bench().bench.entries[0].item_id;
     let now = harness.now;
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.select_bench(id);
     controller.open_selected(now).expect("open");
     id
@@ -415,7 +498,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
     assert!(reader.restore.is_none(), "nothing recorded a restore yet");
 
     // Typography follows the controller.
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_reader_font_size(lestuds_store::config::ReaderFontSize::Large);
     controller.set_reader_line_width(lestuds_store::config::ReaderLineWidth::Wide);
     let reader = harness.state.view_state().reader.expect("reader");
@@ -438,7 +521,7 @@ fn reader_view_with_content_has_blocks() {
         );
     });
     refreshed(&mut harness);
-    let id = harness.state.controller().bench().bench.entries[0].item_id;
+    let id = harness.state.controller.bench().bench.entries[0].item_id;
     {
         let store = Store::open(&lestuds_store::paths::database_path(&harness.home)).unwrap();
         store
@@ -453,7 +536,7 @@ fn reader_view_with_content_has_blocks() {
             .expect("content");
     }
     let now = harness.now;
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.select_bench(id);
     controller.open_selected(now).expect("open");
     let reader = harness.state.view_state().reader.expect("reader");
@@ -470,7 +553,7 @@ fn reader_view_with_content_has_blocks() {
 
 #[test]
 fn reader_document_wire_shape() {
-    use lestuds_desktop::{Block, Inline};
+    use crate::{Block, Inline};
     let blocks = vec![
         Block::Heading {
             level: 2,
@@ -514,7 +597,7 @@ fn open_detail(harness: &mut Harness, id: ItemId) {
     let now = harness.now;
     harness
         .state
-        .controller_for_test()
+        .controller
         .open_detail(id, now)
         .expect("detail");
 }
@@ -604,14 +687,14 @@ fn detail_view_per_medium() {
     // Active field reveals Save.
     harness
         .state
-        .controller_for_test()
-        .detail_begin_edit(lestuds_desktop::DetailField::PositionHint);
+        .controller
+        .detail_begin_edit(crate::DetailField::PositionHint);
     let card = harness.state.view_state().detail.unwrap().card.unwrap();
     assert!(card.fields[0].active);
     assert_eq!(card.save_label.as_deref(), Some("Save"));
 
     // Book: progress line, page and total, Save pages.
-    harness.state.controller_for_test().close_detail();
+    harness.state.controller.close_detail();
     open_detail(&mut harness, ids[1].id);
     let detail = harness.state.view_state().detail.expect("detail");
     assert!(!detail.actions.open_external);
@@ -629,13 +712,13 @@ fn detail_view_per_medium() {
     assert_eq!(card.fields[1].placeholder, "Total pages");
     harness
         .state
-        .controller_for_test()
-        .detail_begin_edit(lestuds_desktop::DetailField::Page);
+        .controller
+        .detail_begin_edit(crate::DetailField::Page);
     let card = harness.state.view_state().detail.unwrap().card.unwrap();
     assert_eq!(card.save_label.as_deref(), Some("Save pages"));
 
     // Project: notes card; no lane shows an em dash.
-    harness.state.controller_for_test().close_detail();
+    harness.state.controller.close_detail();
     open_detail(&mut harness, ids[2].id);
     let detail = harness.state.view_state().detail.expect("detail");
     assert_eq!(detail.metadata[1].value, "—");
@@ -649,7 +732,7 @@ fn detail_view_per_medium() {
     assert_eq!(card.fields[0].label, "Notes");
 
     // Paper behaves like video for the header buttons.
-    harness.state.controller_for_test().close_detail();
+    harness.state.controller.close_detail();
     open_detail(&mut harness, ids[3].id);
     let detail = harness.state.view_state().detail.expect("detail");
     assert!(detail.actions.mark_consumed);
@@ -706,7 +789,7 @@ fn review_view_tabs_links_and_confirm() {
             .finish_run(audit.id, RunStatus::Finished, None, 1, NOW)
             .unwrap();
     });
-    harness.state.controller_for_test().set_view(View::Review);
+    harness.state.controller.set_view(View::Review);
     let view = harness.state.view_state();
     assert_eq!(view.nav.review_count, 2);
     let review = view.review.expect("review");
@@ -738,8 +821,8 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.empty_message, None);
 
     // Lane filter chooses the command target.
-    let lane_id = harness.state.controller().sections()[0].id;
-    let controller = harness.state.controller_for_test();
+    let lane_id = harness.state.controller.sections()[0].id;
+    let controller = &mut harness.state.controller;
     controller.set_review_section(Some(lane_id));
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(review.trigger.unwrap().caption, "Commands for AI");
@@ -747,7 +830,7 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.filters[1].value, lane_id.to_string());
 
     // Verdict tab; one accept on a delete verdict arms the confirmation.
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_review_tab(ReviewTab::Verdicts);
     let review = harness.state.view_state().review.unwrap();
     let card = &review.verdicts[0];
@@ -760,7 +843,7 @@ fn review_view_tabs_links_and_confirm() {
     assert!(card.selected);
     assert_eq!(card.confirm_line, None);
 
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     assert!(
         controller.prepare_review_accept().is_none(),
         "arms, does not decide"
@@ -777,17 +860,14 @@ fn review_view_tabs_links_and_confirm() {
 #[test]
 fn review_empty_messages_and_run_banner() {
     let mut harness = harness_with(|_| {});
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_view(View::Review);
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
         Some("No pending suggestions for this lane. Configure a refresh command for the section in Settings, then press Refresh.")
     );
-    harness
-        .state
-        .controller_for_test()
-        .set_review_tab(ReviewTab::Verdicts);
+    harness.state.controller.set_review_tab(ReviewTab::Verdicts);
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
@@ -809,7 +889,7 @@ fn settings_view_cards() {
         lane(&store, "Study");
         lane(&store, "Work");
     });
-    harness.state.controller_for_test().set_view(View::Settings);
+    harness.state.controller.set_view(View::Settings);
     refreshed(&mut harness);
     harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
     harness.settle();
@@ -846,7 +926,7 @@ fn settings_view_cards() {
     assert!(!body.rotate.confirming);
 
     // Port edit, rotate confirm, a differing configured port.
-    let ui = harness.state.settings_ui_for_test();
+    let ui = &mut harness.state.settings_ui;
     ui.begin_port_edit();
     ui.request_rotate();
     let configured = ui.state.as_ref().unwrap().port;
@@ -866,7 +946,7 @@ fn settings_view_cards() {
         .unwrap()
         .parse()
         .unwrap();
-    let ui = harness.state.settings_ui_for_test();
+    let ui = &mut harness.state.settings_ui;
     ui.state.as_mut().unwrap().port = bound;
     ui.cancel_port_edit();
     let body = harness.state.view_state().settings.unwrap().body.unwrap();
@@ -874,12 +954,12 @@ fn settings_view_cards() {
     assert_eq!(body.port.value.text, bound.to_string());
 
     // Backup running, default section naming a lane, lossy and dirty commands.
-    harness.state.backup_ui_for_test().running = true;
-    let lane_id = harness.state.controller().sections()[0].id;
-    let lane_name = harness.state.controller().sections()[0].name.clone();
+    harness.state.backup_ui.running = true;
+    let lane_id = harness.state.controller.sections()[0].id;
+    let lane_name = harness.state.controller.sections()[0].name.clone();
     harness
         .state
-        .settings_ui_for_test()
+        .settings_ui
         .state
         .as_mut()
         .unwrap()
@@ -891,7 +971,7 @@ fn settings_view_cards() {
 
     harness
         .state
-        .settings_ui_for_test()
+        .settings_ui
         .state
         .as_mut()
         .unwrap()
@@ -902,21 +982,21 @@ fn settings_view_cards() {
 
 #[test]
 fn settings_commands_report_dirty_lossy_and_active() {
-    use lestuds_desktop::app::command::CommandKind;
-    use lestuds_desktop::CommandField;
+    use crate::app::command::CommandKind;
+    use crate::CommandField;
     let mut harness = harness_with(|home| {
         let store = migrated(home);
         lane(&store, "Study");
     });
-    harness.state.controller_for_test().set_view(View::Settings);
+    harness.state.controller.set_view(View::Settings);
     harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
     harness.settle();
-    let section = harness.state.controller().sections()[0].id;
+    let section = harness.state.controller.sections()[0].id;
     let field = CommandField {
         section,
         kind: RunKind::Refresh,
     };
-    let ui = harness.state.settings_ui_for_test();
+    let ui = &mut harness.state.settings_ui;
     ui.begin_command_edit(field);
     ui.section_commands.set_input(field, "echo hi");
     let body = harness.state.view_state().settings.unwrap().body.unwrap();
@@ -951,7 +1031,7 @@ fn settings_loading_and_unavailable() {
         config.port = port;
         config.save(home).unwrap();
     });
-    harness.state.controller_for_test().set_view(View::Settings);
+    harness.state.controller.set_view(View::Settings);
     // Jobs have not run: the snapshot is not loaded.
     let settings = harness.state.view_state().settings.unwrap();
     assert_eq!(settings.loading.as_deref(), Some("Loading settings…"));
@@ -972,7 +1052,7 @@ fn settings_loading_and_unavailable() {
 fn palette_view_phases() {
     let mut harness = harness_with(|_| {});
     assert!(harness.state.view_state().palette.is_none());
-    harness.state.controller_for_test().open_search();
+    harness.state.controller.open_search();
     let palette = harness.state.view_state().palette.expect("palette");
     assert_eq!(palette.count_label, "type to search");
     assert_eq!(
@@ -991,10 +1071,10 @@ fn palette_view_phases() {
         "the palette query holds focus"
     );
 
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.set_search_query("rust");
     controller.search(NOW).ok();
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     let revision = controller.search_revision();
     controller.apply_search_results(revision, Vec::new());
     let palette = harness.state.view_state().palette.unwrap();
@@ -1005,7 +1085,7 @@ fn palette_view_phases() {
         Some("No matches for this query.")
     );
 
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.apply_search_error(revision, "boom".to_owned());
     let palette = harness.state.view_state().palette.unwrap();
     assert_eq!(palette.count_label, "search failed");
@@ -1018,9 +1098,9 @@ fn palette_view_phases() {
 
 #[test]
 fn palette_view_searching_results_and_no_more() {
-    use lestuds_desktop::SearchRow;
+    use crate::SearchRow;
     let mut harness = harness_with(|_| {});
-    let controller = harness.state.controller_for_test();
+    let controller = &mut harness.state.controller;
     controller.open_search();
     controller.set_search_query("rust");
     let revision = controller.search_revision();
@@ -1047,7 +1127,7 @@ fn palette_view_searching_results_and_no_more() {
     let first = rows[0].item_id;
     harness
         .state
-        .controller_for_test()
+        .controller
         .apply_search_results(revision, rows);
     let palette = harness.state.view_state().palette.unwrap();
     assert_eq!(palette.count_label, "2 results");
@@ -1060,17 +1140,14 @@ fn palette_view_searching_results_and_no_more() {
 
     harness
         .state
-        .controller_for_test()
+        .controller
         .apply_search_results(revision, vec![row("Solo", "", None, None)]);
     let palette = harness.state.view_state().palette.unwrap();
     assert_eq!(palette.count_label, "1 result");
 
     // Completing the last row leaves "no remaining results".
-    let only = harness.state.controller().search_palette().rows[0].item_id;
-    harness
-        .state
-        .controller_for_test()
-        .remove_search_result(only);
+    let only = harness.state.controller.search_palette().rows[0].item_id;
+    harness.state.controller.remove_search_result(only);
     let palette = harness.state.view_state().palette.unwrap();
     assert_eq!(palette.count_label, "no remaining results");
     assert_eq!(
@@ -1089,7 +1166,7 @@ fn pairing_view_reflects_the_prompt() {
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
     };
-    harness.state.pairing_ui_for_test().sync(&[prompt]);
+    harness.state.pairing_ui.sync(&[prompt]);
     let pairing = harness.state.view_state().pairing.expect("pairing");
     assert_eq!(
         pairing.client_line,
@@ -1101,10 +1178,10 @@ fn pairing_view_reflects_the_prompt() {
     );
     assert!(!pairing.busy);
     assert_eq!(pairing.notice, None);
-    let _ = harness.state.pairing_ui_for_test().approve();
+    let _ = harness.state.pairing_ui.approve();
     harness
         .state
-        .pairing_ui_for_test()
+        .pairing_ui
         .fail("could not approve pairing (x)");
     let pairing = harness.state.view_state().pairing.unwrap();
     assert_eq!(
@@ -1137,10 +1214,10 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
 
     let mut screens: Vec<Value> = Vec::new();
     for view in [View::Bench, View::Inbox, View::Review, View::Settings] {
-        harness.state.controller_for_test().set_view(view);
+        harness.state.controller.set_view(view);
         screens.push(serde_json::to_value(harness.state.view_state()).unwrap());
     }
-    harness.state.controller_for_test().open_search();
+    harness.state.controller.open_search();
     screens.push(serde_json::to_value(harness.state.view_state()).unwrap());
 
     for json in &screens {
@@ -1165,4 +1242,181 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
     assert!(settings["port"]["value"]["revision"].is_number());
     assert!(screens[4]["palette"]["countLabel"].is_string());
     assert_eq!(screens[4]["palette"]["phase"], "blank");
+}
+
+fn assert_no_underscore_keys(value: &Value, path: &str) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                assert!(!key.contains('_'), "snake_case key {key:?} at {path}");
+                assert_no_underscore_keys(child, &format!("{path}.{key}"));
+            }
+        }
+        Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                assert_no_underscore_keys(child, &format!("{path}[{index}]"));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn every_screen_serialises_without_snake_case_keys() {
+    let mut video = None;
+    let mut article = None;
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let ai = lane(&store, "AI");
+        article = Some(item(
+            &store,
+            "Read me",
+            Medium::Article,
+            Some(&ai),
+            Some(3),
+            None,
+        ));
+        video = Some(item(
+            &store,
+            "Watch me",
+            Medium::Video,
+            Some(&ai),
+            Some(9),
+            None,
+        ));
+        item(&store, "Inboxed", Medium::Project, None, None, None);
+        store
+            .put_content(
+                article.as_ref().unwrap().id,
+                &lestuds_store::Content {
+                    html: "<p>Hi <a href=\"https://example.test\">there</a></p>".to_owned(),
+                    text: "Hi there".to_owned(),
+                    word_count: 2,
+                },
+            )
+            .unwrap();
+        let refresh = store.create_run(RunKind::Refresh, ai.id, NOW).unwrap();
+        store
+            .insert_suggestions(
+                refresh.id,
+                &[NewSuggestion {
+                    section_id: ai.id,
+                    url: "https://example.test/p".to_owned(),
+                    title: "Proposal".to_owned(),
+                    medium: Medium::Article,
+                    est_minutes: Some(7),
+                    rationale: "because".to_owned(),
+                    source: None,
+                }],
+                NOW,
+            )
+            .unwrap();
+        store
+            .finish_run(refresh.id, RunStatus::Finished, None, 1, NOW)
+            .unwrap();
+        let audit = store.create_run(RunKind::Audit, ai.id, NOW).unwrap();
+        store
+            .insert_verdicts(
+                audit.id,
+                &[NewVerdict {
+                    item_id: video.as_ref().unwrap().id,
+                    grade: VerdictGrade::Dated,
+                    reason: "stale".to_owned(),
+                    replacement_url: None,
+                    proposed_action: VerdictAction::Delete,
+                }],
+                NOW,
+            )
+            .unwrap();
+        store
+            .finish_run(audit.id, RunStatus::Finished, None, 1, NOW)
+            .unwrap();
+    });
+    harness.settle();
+    refreshed(&mut harness);
+    let token = lestuds_store::config::Token::load_or_create(&harness.home)
+        .unwrap()
+        .expose()
+        .to_owned();
+    let now = harness.now;
+    let mut frames: Vec<(&str, Value)> = Vec::new();
+    fn snap<'a>(frames: &mut Vec<(&'a str, Value)>, name: &'a str, harness: &mut Harness) {
+        frames.push((
+            name,
+            serde_json::to_value(harness.state.view_state()).unwrap(),
+        ));
+    }
+
+    snap(&mut frames, "bench", &mut harness);
+    harness.state.controller.set_view(View::Inbox);
+    snap(&mut frames, "inbox", &mut harness);
+    harness.state.controller.set_view(View::Bench);
+
+    // Reader.
+    let id = article.as_ref().unwrap().id;
+    harness.state.controller.select_bench(id);
+    harness.state.controller.open_selected(now).unwrap();
+    snap(&mut frames, "reader", &mut harness);
+    harness.state.controller.close_reader(now).unwrap();
+
+    // Detail with an active field so the save button shows.
+    harness
+        .state
+        .controller
+        .open_detail(video.as_ref().unwrap().id, now)
+        .unwrap();
+    harness
+        .state
+        .controller
+        .detail_begin_edit(crate::DetailField::PositionHint);
+    snap(&mut frames, "detail", &mut harness);
+    let detail = &frames.last().unwrap().1["detail"]["card"];
+    assert_eq!(detail["saveLabel"], "Save");
+    harness.state.controller.close_detail();
+
+    // Review with cards on both tabs, and a delete confirmation armed.
+    harness.state.controller.set_view(View::Review);
+    snap(&mut frames, "review suggestions", &mut harness);
+    harness.state.controller.set_review_tab(ReviewTab::Verdicts);
+    let _ = harness.state.controller.prepare_review_accept();
+    snap(&mut frames, "review verdicts", &mut harness);
+
+    harness.state.controller.set_view(View::Settings);
+    harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
+    harness.settle();
+    snap(&mut frames, "settings", &mut harness);
+
+    harness.state.controller.set_view(View::Bench);
+    harness.state.controller.open_search();
+    harness.state.controller.set_search_query("read");
+    let revision = harness.state.controller.search_revision();
+    harness.state.controller.apply_search_results(
+        revision,
+        vec![crate::SearchRow {
+            item_id: id,
+            title: "Read me".to_owned(),
+            section: Some("AI".to_owned()),
+            medium: Medium::Article,
+            est_minutes: Some(3),
+            snippet: "Hi".to_owned(),
+            score: 1.0,
+        }],
+    );
+    snap(&mut frames, "palette", &mut harness);
+    harness.state.controller.close_search();
+
+    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
+        id: "req".to_owned(),
+        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+        client_name: "Lestuds Chrome".to_owned(),
+    }]);
+    snap(&mut frames, "pairing", &mut harness);
+
+    for (name, json) in &frames {
+        assert_no_underscore_keys(json, name);
+        assert!(
+            !serde_json::to_string(json).unwrap().contains(&token),
+            "{name}: the token must never be in a frame"
+        );
+    }
 }
