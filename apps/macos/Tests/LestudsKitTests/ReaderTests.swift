@@ -111,6 +111,15 @@ import Testing
         #expect(String(image.characters) == "[image: pic]")
     }
 
+    /// Each run sets its own font, so a heading's weight has to be passed down (GPUI: bold).
+    @Test func headingRunsStartBold() {
+        let style = ReaderStyle(points: 18, line: 27, imagePrefix: "", imageSuffix: "")
+        let plain = ReaderInline.attributed([.text("h")], style: style, palette: .light)
+        let bold = ReaderInline.attributed([.text("h")], style: style, palette: .light, bold: true)
+        #expect(plain.runs.first?.font == .custom(style.body.postScriptName, fixedSize: 18))
+        #expect(bold.runs.first?.font == .custom(style.body.with(weight: 600).postScriptName, fixedSize: 18))
+    }
+
     @Test func listMarkers() {
         #expect(ListMarker.prefix(ordered: true, index: 1) == "2. ")
         #expect(ListMarker.prefix(ordered: false, index: 4) == "• ")

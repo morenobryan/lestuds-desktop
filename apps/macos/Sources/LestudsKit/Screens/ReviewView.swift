@@ -157,7 +157,7 @@ struct ReviewView: View {
     private func cardView(_ card: ReviewCardModel) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(card.title).ty(Ty.title).foregroundStyle(Color(hex: p.text))
+                Text(card.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
                 Text(card.meta).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
                 Text(card.body).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.text))
                 ForEach(Array(card.links.enumerated()), id: \.offset) { index, link in

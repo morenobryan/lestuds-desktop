@@ -101,7 +101,7 @@ private struct DetailContent: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Caps(label: detail.capsLine, colour: mediumColour)
-                Text(detail.title).ty(Ty.heading)
+                Text(detail.title.noHyphenBreak).ty(Ty.heading)
                 if let byline = detail.byline {
                     Text(byline).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
                 }
@@ -144,6 +144,10 @@ private struct DetailContent: View {
                     PillButton(label: save, id: "detail-save") { store.send(.detailSave) }
                     Spacer(minLength: 0)
                 }
+            } else if !card.fields.isEmpty {
+                // GPUI lays out an empty element where the Save button goes, so the card's
+                // last gap (12 pt) is there while the field is not being edited.
+                Color.clear.frame(height: 0)
             }
         }
         .padding(16)
@@ -156,7 +160,7 @@ private struct DetailContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 Caps(label: detail.coverCaps, colour: mediumColour)
                 Spacer(minLength: 20)
-                Text(detail.title).ty(Ty.section)
+                Text(detail.title.noHyphenBreak).ty(Ty.section)
                 if let byline = detail.byline {
                     Spacer(minLength: 20)
                     Text(byline).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))

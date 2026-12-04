@@ -428,7 +428,7 @@ struct HintLine: View {
     let keys: [String]
     @Environment(\.palette) private var p
     var body: some View {
-        Wrap(spacing: 22, lineSpacing: 4) {
+        Wrap(spacing: 22, lineSpacing: 4, centered: true) {
             ForEach(Array(keys.enumerated()), id: \.offset) { _, key in Text(key) }
         }
         .ty(Ty.meta.with(size: 12, line: 18, weight: 400))
@@ -443,6 +443,8 @@ struct Wrap: SwiftUI.Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 4
     var alignment: VerticalAlignment = .center
+    /// GPUI's `justify_center`: each line is centred in the bounds.
+    var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(width: proposal.width ?? .infinity, subviews)
@@ -454,7 +456,7 @@ struct Wrap: SwiftUI.Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(width: bounds.width, subviews) {
-            var x = bounds.minX
+            var x = bounds.minX + (centered ? max(0, (bounds.width - row.width) / 2) : 0)
             for index in row.items {
                 let size = subviews[index].sizeThatFits(.unspecified)
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
@@ -485,4 +487,10 @@ struct Wrap: SwiftUI.Layout {
         }
         return rows
     }
+}
+
+extension String {
+    /// GPUI wraps at spaces only: a hyphen is not a break opportunity. A word joiner after
+    /// each hyphen keeps "Local-first" together; it has no width and needs no glyph.
+    var noHyphenBreak: String { replacingOccurrences(of: "-", with: "-\u{2060}") }
 }

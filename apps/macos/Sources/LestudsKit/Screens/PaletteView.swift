@@ -129,7 +129,7 @@ private struct PaletteRow: View {
     var body: some View {
         ListRow(id: "search-row-\(row.id)", selected: row.selected, action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).ty(Ty.title)
+                Text(row.title.noHyphenBreak).ty(Ty.title)
                 Text(row.meta).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 Text(row.snippet).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
             }
@@ -144,13 +144,12 @@ private struct PaletteRow: View {
 struct PaletteMessages: View {
     let palette: PaletteState
     var body: some View {
-        if palette.error != nil || palette.notice != nil {
-            VStack(spacing: 4) {
-                if let error = palette.error { Banner(tone: .error, text: error) }
-                if let notice = palette.notice { Banner(tone: .info, text: notice) }
-            }
-            .padding(.horizontal, 12).padding(.bottom, 8)
+        // GPUI always lays this block out, so its 8 pt of bottom padding is there when empty.
+        VStack(spacing: 4) {
+            if let error = palette.error { Banner(tone: .error, text: error) }
+            if let notice = palette.notice { Banner(tone: .info, text: notice) }
         }
+        .padding(.horizontal, 12).padding(.bottom, 8)
     }
 }
 

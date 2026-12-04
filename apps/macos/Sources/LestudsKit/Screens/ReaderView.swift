@@ -144,7 +144,7 @@ private struct ReaderContent: View {
     private func sheet(style: ReaderStyle, sideColumns: Bool) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             Caps(label: reader.metaCaps, colour: Color(hex: p.article))
-            Text(reader.title)
+            Text(reader.title.noHyphenBreak)
                 .ty(Ty.heading.with(size: 46, line: 50, weight: 600))
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 20) {

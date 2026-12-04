@@ -139,7 +139,7 @@ struct BenchView: View {
                     }
                 }
             }
-            Text(hero.title).ty(Ty.display).foregroundStyle(Color(hex: p.text))
+            Text(hero.title.noHyphenBreak).ty(Ty.display).foregroundStyle(Color(hex: p.text))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 controls(id: hero.id, openLabel: hero.openLabel, primary: true, canReorder: hero.canReorder)
@@ -148,7 +148,7 @@ struct BenchView: View {
                     Text(spare).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 22)
         }
         .padding(.horizontal, 32)
         .padding(.top, 26)
@@ -161,7 +161,8 @@ struct BenchView: View {
     }
 
     private func controls(id: ItemId, openLabel: String, primary: Bool, canReorder: Bool) -> some View {
-        HStack(spacing: 8) {
+        // GPUI's wrapped row starts items at the top: the primary button is taller than the rest.
+        HStack(alignment: .top, spacing: 8) {
             PillButton(label: openLabel, kind: primary ? .primary : .secondary, small: !primary, key: "↵", id: "open") {
                 store.send(.openItem(id))
             }
@@ -209,11 +210,11 @@ struct BenchView: View {
 
     private func listRow(_ row: BenchRowState) -> some View {
         // A plain tap, not a Button: the controls inside are Buttons themselves.
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     Caps(label: row.mediumCaps, colour: p.mediumColour(row.medium))
                         .frame(width: 76, alignment: .leading)
-                    Text(row.title).ty(Ty.title).foregroundStyle(Color(hex: p.text))
+                    Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
                         .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
                     Text(row.section).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                         .frame(width: 100, alignment: .leading)

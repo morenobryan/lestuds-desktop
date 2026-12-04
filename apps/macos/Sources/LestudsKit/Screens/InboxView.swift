@@ -62,7 +62,7 @@ struct InboxView: View {
             }
             .padding(.horizontal, 40)
             .padding(.vertical, 12)
-            .frame(maxWidth: 1040 + 80)
+            .frame(maxWidth: 1040)
             .overlay(alignment: .topTrailing) {
                 if let picker = state.picker {
                     InboxLanePicker(store: store, picker: picker)
@@ -94,7 +94,7 @@ private struct InboxRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Caps(label: row.mediumCaps, colour: Color(hex: InboxStyle.mediumColour(row.medium, p)))
-                Text(row.title).ty(Ty.title).foregroundStyle(Color(hex: p.text))
+                Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
                 Text(row.urlLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 Text(row.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
             }
@@ -106,6 +106,9 @@ private struct InboxRow: View {
                     }
                 }
             }
+            // The text column gives way first, like GPUI's `flex_1`: the buttons keep their labels.
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

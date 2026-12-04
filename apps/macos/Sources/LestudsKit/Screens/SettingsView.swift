@@ -26,7 +26,7 @@ struct SettingsView: View {
                 SettingsContent(store: store, s: content)
                     .padding(.horizontal, 40)
                     .padding(.vertical, 12)
-                    .frame(maxWidth: 1120)
+                    .frame(maxWidth: 1040)
                     .frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("screen-settings")

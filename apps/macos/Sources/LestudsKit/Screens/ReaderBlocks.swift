@@ -14,9 +14,12 @@ struct ReaderStyle {
 }
 
 enum ReaderInline {
-    static func attributed(_ inlines: [InlineState], style: ReaderStyle, palette p: Palette) -> AttributedString {
+    /// `bold` is the block's own weight (headings); each run sets its font, so it must start there.
+    static func attributed(
+        _ inlines: [InlineState], style: ReaderStyle, palette p: Palette, bold: Bool = false
+    ) -> AttributedString {
         var out = AttributedString()
-        append(inlines, style: style, palette: p, bold: false, italic: false, link: nil, into: &out)
+        append(inlines, style: style, palette: p, bold: bold, italic: false, link: nil, into: &out)
         return out
     }
 
@@ -103,7 +106,7 @@ struct BlockView: View {
             let size: CGFloat = level <= 1 ? 20 : 18
             let heading = ReaderStyle(
                 points: size, line: style.line, imagePrefix: style.imagePrefix, imageSuffix: style.imageSuffix)
-            Text(ReaderInline.attributed(children, style: heading, palette: p))
+            Text(ReaderInline.attributed(children, style: heading, palette: p, bold: true))
                 .ty(heading.body.with(weight: 600))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .list(let ordered, let items):
