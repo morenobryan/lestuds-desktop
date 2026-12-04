@@ -19,6 +19,24 @@ pub struct DetailActions {
     pub mark_consumed: bool,
 }
 
+/// The screen shown when the detail view is active but no item is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DetailEmpty {
+    /// The heading.
+    pub title: String,
+    /// The explanation.
+    pub message: String,
+}
+
+impl DetailEmpty {
+    pub(super) fn new() -> Self {
+        Self {
+            title: "Detail".to_owned(),
+            message: "No item is open. Esc returns to the bench.".to_owned(),
+        }
+    }
+}
+
 /// One label and value on the metadata rail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MetadataLine {
@@ -72,6 +90,14 @@ pub struct DetailCard {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetailView {
+    /// The back button, `"← Bench"`.
+    pub back_label: String,
+    /// The `Open externally` button.
+    pub open_external_label: String,
+    /// The `Mark watched/read` button.
+    pub mark_consumed_label: String,
+    /// The `Done` button.
+    pub done_label: String,
     /// The title.
     pub title: String,
     /// The medium, for its colour.
@@ -182,6 +208,10 @@ impl AppState {
             Medium::Article => None,
         };
         Some(DetailView {
+            back_label: "← Bench".to_owned(),
+            open_external_label: "Open externally".to_owned(),
+            mark_consumed_label: "Mark watched/read".to_owned(),
+            done_label: "Done".to_owned(),
             title: item.title.clone(),
             medium: item.medium,
             caps_line: format!("{} · {}", medium.to_uppercase(), section.to_uppercase()),

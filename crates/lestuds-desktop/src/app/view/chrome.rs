@@ -50,6 +50,7 @@ impl AppState {
             inbox: None,
             reader: None,
             detail: None,
+            detail_empty: None,
             review: None,
             settings: None,
             palette: None,

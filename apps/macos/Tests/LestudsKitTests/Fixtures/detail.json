@@ -13,6 +13,10 @@
     "inbox": null,
     "reader": null,
     "detail": {
+      "backLabel": "← Bench",
+      "openExternalLabel": "Open externally",
+      "markConsumedLabel": "Mark watched/read",
+      "doneLabel": "Done",
       "title": "Watch me",
       "medium": "video",
       "capsLine": "VIDEO · AI",
@@ -74,6 +78,7 @@
       "globalError": null,
       "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench"
     },
+    "detailEmpty": null,
     "review": null,
     "settings": null,
     "palette": null,

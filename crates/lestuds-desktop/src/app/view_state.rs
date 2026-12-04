@@ -5,8 +5,8 @@ use serde::Serialize;
 use super::command::FieldId;
 use super::text::TextValue;
 use super::view::{
-    BenchView, DetailView, InboxView, PairingView, PaletteView, ReaderView, ReviewView,
-    SettingsView,
+    BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView, ReaderView,
+    ReviewView, SettingsView,
 };
 use crate::controller::View;
 
@@ -83,6 +83,8 @@ pub struct ViewState {
     pub reader: Option<ReaderView>,
     /// Detail data.
     pub detail: Option<DetailView>,
+    /// The detail screen's empty state, when no item is open.
+    pub detail_empty: Option<DetailEmpty>,
     /// Review data.
     pub review: Option<ReviewView>,
     /// Settings data.

@@ -742,6 +742,20 @@ fn open_detail(harness: &mut Harness, id: ItemId) {
 }
 
 #[test]
+fn detail_without_an_open_item_carries_its_empty_state() {
+    let mut harness = harness_with(|home| {
+        migrated(home);
+    });
+    harness.state.controller.set_view(View::Detail);
+    let view = harness.state.view_state();
+    assert_eq!(view.view, View::Detail);
+    assert!(view.detail.is_none());
+    let empty = view.detail_empty.expect("empty state");
+    assert_eq!(empty.title, "Detail");
+    assert_eq!(empty.message, "No item is open. Esc returns to the bench.");
+}
+
+#[test]
 fn detail_view_per_medium() {
     let mut ids = Vec::new();
     let mut harness = harness_with(|home| {
@@ -782,6 +796,11 @@ fn detail_view_per_medium() {
     let detail = view.detail.expect("detail");
     assert_eq!(detail.title, "A Video");
     assert_eq!(detail.caps_line, "VIDEO · STUDY");
+    assert_eq!(detail.back_label, "← Bench");
+    assert_eq!(detail.open_external_label, "Open externally");
+    assert_eq!(detail.mark_consumed_label, "Mark watched/read");
+    assert_eq!(detail.done_label, "Done");
+    assert_eq!(view.detail_empty, None);
     assert_eq!(detail.cover_caps, "VIDEO");
     assert!(detail.actions.open_external);
     assert!(detail.actions.mark_consumed);

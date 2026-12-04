@@ -16,7 +16,9 @@ mod settings;
 use serde::Serialize;
 
 pub use bench::{BenchHero, BenchRowView, BenchView, LaneTab};
-pub use detail::{CardProgress, DetailActions, DetailCard, DetailField, DetailView, MetadataLine};
+pub use detail::{
+    CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
+};
 pub use inbox::{InboxRow, InboxView, LanePicker, PickerLane, TriageLane};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
@@ -92,7 +94,12 @@ impl AppState {
             View::Bench => state.bench = Some(self.bench_view()),
             View::Inbox => state.inbox = Some(self.inbox_view()),
             View::Reader => state.reader = self.reader_view(),
-            View::Detail => state.detail = self.detail_view(),
+            View::Detail => {
+                state.detail = self.detail_view();
+                if state.detail.is_none() {
+                    state.detail_empty = Some(DetailEmpty::new());
+                }
+            }
             View::Review => state.review = Some(self.review_view()),
             View::Settings => state.settings = Some(self.settings_view()),
         }
