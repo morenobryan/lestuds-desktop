@@ -44,6 +44,9 @@ final class BenchModel {
     var snoozed = 1
     var home: String?
     var source = "fixtures"
+    var inboxCount: Int? = 4
+    /// Review counts are not bridged in the spike; fixtures show a sample.
+    var reviewCount: Int? = 2
 
     var visible: [Row] { rows.filter { laneFilter == nil || $0.lane == laneFilter } }
 
@@ -76,6 +79,7 @@ private struct BenchPayload: Decodable {
     let lanes: [Lane]
     let excludedByPlace: Int
     let snoozed: Int
+    let inbox: Int
 }
 
 extension BenchModel {
@@ -99,6 +103,8 @@ extension BenchModel {
             lanes = payload.lanes
             excluded = payload.excludedByPlace
             snoozed = payload.snoozed
+            inboxCount = payload.inbox
+            reviewCount = nil
             source = "live: \(payload.rows.count) rows from Rust"
             if !rows.contains(where: { $0.id == selected }) { selected = visible.dropFirst().first?.id ?? "" }
         }

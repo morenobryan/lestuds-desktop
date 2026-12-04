@@ -59,7 +59,7 @@ struct RootView: View {
     var body: some View {
         let palette = scheme == .dark ? Palette.darkPalette : Palette.light
         VStack(spacing: 0) {
-            TitleBar()
+            TitleBar(model: model)
             CaptureStrip()
             BenchView(model: model)
         }
@@ -111,8 +111,15 @@ struct RootView: View {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--home"), i + 1 < args.count {
             model.home = args[i + 1]
-            model.reload()
+        } else if !args.contains("--fixtures") {
+            // Default to the stable app's library, read-only, when it exists.
+            let stable = FileManager.default.homeDirectoryForCurrentUser
+                .appending(path: "Library/Application Support/lestuds")
+            if FileManager.default.fileExists(atPath: stable.appending(path: "lestuds.db").path) {
+                model.home = stable.path
+            }
         }
+        model.reload()
         if args.contains("--dark") { override = .dark }
         if args.contains("--light") { override = .light }
         if let i = args.firstIndex(of: "--shadows"), i + 1 < args.count,
@@ -128,14 +135,15 @@ struct RootView: View {
 // MARK: - Title bar
 
 struct TitleBar: View {
+    let model: BenchModel
     @Environment(\.palette) private var p
 
     var body: some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 8, height: 1)
             NavTab(label: "Bench", active: true)
-            NavTab(label: "Inbox", count: 4, active: false)
-            NavTab(label: "Review", count: 2, active: false)
+            NavTab(label: "Inbox", count: model.inboxCount, active: false)
+            NavTab(label: "Review", count: model.reviewCount, active: false)
             // The whole 52 pt bar drags the window and double-click zooms; GPUI could only
             // drag from the native 28 pt strip (ruling R4).
             Color.clear

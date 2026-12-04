@@ -11,6 +11,8 @@ swift run HarborSpike                         # fixture data
 swift run HarborSpike -- --home "$LESTUDS_HOME"   # live bench, composed by Rust
 ```
 
+Or install it next to the real app: `apps/swiftui-spike/bundle.sh` builds `~/Applications/Lestuds SwiftUI Spike.app`. With no flags, it reads the stable library (`~/Library/Application Support/lestuds`) when one exists. Pass `--fixtures` for the sample data.
+
 Keys: `j`/`k` move · `1`–`4` time · `d` `p` `b` place · `/` lanes · `t` light/dark · `e` cycles the shadow method.
 Flags: `--light`, `--dark`, `--shadows native|spread|layer`, `--snapshot <png>` (captures the window and quits).
 

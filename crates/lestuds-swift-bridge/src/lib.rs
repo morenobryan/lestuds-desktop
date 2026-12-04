@@ -94,6 +94,7 @@ pub fn bench_json(home: &Path, minutes: Option<u32>, place: Place) -> Result<Val
         "lanes": lanes,
         "excludedByPlace": bench.excluded_by_place,
         "snoozed": bench.snoozed,
+        "inbox": items(&store, ItemState::Inbox)?.len(),
     }))
 }
 

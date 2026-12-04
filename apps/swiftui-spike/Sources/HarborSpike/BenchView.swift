@@ -158,6 +158,12 @@ struct BenchView: View {
         let focusId = model.lanes.first(where: \.isFocus)?.id
         let divider = rest.firstIndex { $0.lane != focusId }
         return VStack(spacing: 4) {
+            if model.visible.isEmpty {
+                Text("Nothing matches this moment. Try a longer break or another place.")
+                    .ty(Ty.body).foregroundStyle(Color(hex: p.muted))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+            }
             ForEach(Array(rest.enumerated()), id: \.element.id) { index, row in
                 if index == divider, index > 0 {
                     Caps(label: "OTHER LANES", colour: Color(hex: p.muted))
