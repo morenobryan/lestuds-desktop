@@ -13,6 +13,7 @@
     "inbox": null,
     "reader": null,
     "detail": null,
+    "detailEmpty": null,
     "review": {
       "suggestionsTabLabel": "Suggestions (1)",
       "verdictsTabLabel": "Verdicts (1)",

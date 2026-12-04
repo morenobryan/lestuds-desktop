@@ -122,6 +122,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let inbox: InboxState?
     let reader: ReaderState?
     let detail: DetailState?
+    let detailEmpty: DetailEmptyState?
     let review: ReviewState?
     let settings: SettingsState?
     let palette: PaletteState?

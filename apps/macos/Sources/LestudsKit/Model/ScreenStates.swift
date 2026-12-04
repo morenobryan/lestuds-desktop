@@ -302,7 +302,16 @@ struct DetailCardState: Codable, Hashable, Sendable {
     let saveLabel: String?
 }
 
+struct DetailEmptyState: Codable, Hashable, Sendable {
+    let title: String
+    let message: String
+}
+
 struct DetailState: Codable, Hashable, Sendable {
+    let backLabel: String
+    let openExternalLabel: String
+    let markConsumedLabel: String
+    let doneLabel: String
     let title: String
     let medium: Medium
     let capsLine: String

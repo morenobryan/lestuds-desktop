@@ -48,6 +48,7 @@
     },
     "reader": null,
     "detail": null,
+    "detailEmpty": null,
     "review": null,
     "settings": null,
     "palette": null,

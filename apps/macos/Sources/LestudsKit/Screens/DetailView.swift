@@ -26,10 +26,10 @@ struct DetailScreen: View {
     var body: some View {
         if let detail {
             DetailContent(store: store, detail: detail, focus: store.state?.focus)
-        } else {
+        } else if let empty = store.state?.detailEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Detail").ty(Ty.title)
-                Text("No item is open. Esc returns to the bench.")
+                Text(empty.title).ty(Ty.title)
+                Text(empty.message)
                     .ty(Ty.body.with(size: 14, line: 20))
                     .foregroundStyle(Color(hex: p.muted))
             }
@@ -52,7 +52,7 @@ private struct DetailContent: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        PillButton(label: "← Bench", id: "detail-back") { store.send(.detailBack) }
+                        PillButton(label: detail.backLabel, id: "detail-back") { store.send(.detailBack) }
                         Spacer(minLength: 0)
                     }
                     layout(wide: wide)
@@ -108,16 +108,16 @@ private struct DetailContent: View {
             }
             HStack(spacing: 8) {
                 if detail.actions.openExternal {
-                    PillButton(label: "Open externally", id: "detail-open-external") {
+                    PillButton(label: detail.openExternalLabel, id: "detail-open-external") {
                         store.send(.detailOpenExternal)
                     }
                 }
                 if detail.actions.markConsumed {
-                    PillButton(label: "Mark watched/read", id: "detail-mark-consumed") {
+                    PillButton(label: detail.markConsumedLabel, id: "detail-mark-consumed") {
                         store.send(.detailMarkConsumed)
                     }
                 }
-                PillButton(label: "Done", id: "detail-done") { store.send(.completeOpen) }
+                PillButton(label: detail.doneLabel, id: "detail-done") { store.send(.completeOpen) }
             }
             if let card = detail.card { cardView(card) }
         }
@@ -211,7 +211,7 @@ private struct DetailFieldRow: View {
         .onChange(of: focus) { _, new in focused = new == field.field }
         .onChange(of: focused) { _, now in
             if now, focus != field.field { store.send(.beginEdit(field.field)) }
-            if !now { model.adopt(field.value, focused: false) }
+            if !now { model.adoptOnBlur(field.value) }
         }
     }
 

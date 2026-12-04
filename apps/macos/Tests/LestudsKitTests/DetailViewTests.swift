@@ -20,11 +20,32 @@ import Testing
     @Test func bannersAppearInOrder() throws {
         let base = try #require(try Fixture.state("detail").0.detail)
         let detail = DetailState(
+            backLabel: base.backLabel, openExternalLabel: base.openExternalLabel,
+            markConsumedLabel: base.markConsumedLabel, doneLabel: base.doneLabel,
             title: base.title, medium: base.medium, capsLine: base.capsLine, byline: base.byline,
             actions: base.actions, metadata: base.metadata, coverCaps: base.coverCaps,
             card: base.card, error: "a", notice: "b", globalError: "c", hint: base.hint)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
         #expect(banners.map(\.tone) == [.error, .info, .error])
+    }
+
+    @Test func labelsComeFromState() throws {
+        let detail = try #require(try Fixture.state("detail").0.detail)
+        #expect(detail.backLabel == "← Bench")
+        #expect(detail.openExternalLabel == "Open externally")
+        #expect(detail.markConsumedLabel == "Mark watched/read")
+        #expect(detail.doneLabel == "Done")
+        #expect(try Fixture.state("detail").0.detailEmpty == nil)
+    }
+
+    @Test func blurDoesNotRegressTypedTextToAStaleValue() {
+        var model = TextFieldModel(text: "", revision: 3)
+        model.text = "typed just now"
+        model.adoptOnBlur(TextValue(text: "", revision: 3))
+        #expect(model.text == "typed just now")
+        model.adoptOnBlur(TextValue(text: "from rust", revision: 4))
+        #expect(model.text == "from rust")
+        #expect(model.revision == 4)
     }
 }
