@@ -9,7 +9,9 @@
 
 pub mod command;
 pub mod event;
+mod flow_items;
 pub mod job;
+mod keys;
 pub mod runtime;
 pub mod text;
 pub mod view;
@@ -22,6 +24,7 @@ use time::OffsetDateTime;
 
 pub use command::{Command, FieldId, KeyInput};
 pub use event::{Done, Event, Tick};
+pub use flow_items::Restore;
 pub use job::{Job, JobLabel};
 pub use runtime::AppCore;
 pub use view_state::{Effect, Push, ViewState};
@@ -108,6 +111,8 @@ pub struct AppState {
     backup_clock: Arc<dyn BackupClock>,
     calendar: Arc<dyn CalendarProvider>,
     text: TextEcho,
+    restore: Option<Restore>,
+    restore_token: u64,
     closed: bool,
 }
 
@@ -160,6 +165,8 @@ impl AppState {
             backup_clock,
             calendar,
             text: TextEcho::default(),
+            restore: None,
+            restore_token: 0,
             closed: false,
         };
         let mut output = Output::changed();
@@ -247,20 +254,10 @@ impl AppState {
                 self.controller.set_url_input(&text);
                 Output::changed()
             }
-            Command::Key(input) => {
-                // Task 2 routes the returned action; until then the controller
-                // only applies the edits the key itself makes.
-                let editing = self.controller.url_editing();
-                let _ = self.controller.handle_key(
-                    &input.key,
-                    editing,
-                    input.modifiers.into(),
-                    input.repeat,
-                );
-                Output::changed()
-            }
+            Command::Key(input) => keys::route_key(self, input, now),
+            Command::Paste { text } => keys::paste(self, &text),
             // The remaining intents land with the flows that own them.
-            _ => Output::default(),
+            other => self.item_command(other, now),
         }
     }
 

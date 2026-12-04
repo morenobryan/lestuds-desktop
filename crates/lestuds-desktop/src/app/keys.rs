@@ -1,0 +1,149 @@
+//! Key and paste routing: a port of the GPUI shell's `on_key_down` and `dispatch_key`.
+//!
+//! Focus calls from the GPUI version have no counterpart here; the front end derives
+//! focus from the view state. Keys arrive named the way GPUI named them (`KeyInput`).
+
+use time::OffsetDateTime;
+
+use super::command::{KeyInput, NavTarget};
+use super::{AppState, Output};
+use crate::controller::{KeyAction, KeyModifiers, View};
+
+/// Route one key exactly as `Shell::on_key_down` did, in the same branch order.
+pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -> Output {
+    let KeyInput {
+        key,
+        modifiers,
+        repeat,
+    } = input;
+    let modifiers = KeyModifiers::from(modifiers);
+    let is_escape = key.eq_ignore_ascii_case("escape");
+
+    // An open pairing prompt swallows every key; Escape denies it.
+    if state.pairing_ui.visible().is_some() {
+        if is_escape {
+            state.deny_pairing(now);
+        }
+        return Output::changed();
+    }
+    if modifiers.command && key == "," {
+        return state.navigate(NavTarget::Settings, now);
+    }
+    if modifiers.command && key.eq_ignore_ascii_case("k") {
+        state.controller.toggle_search();
+        return Output::changed();
+    }
+    // Paste arrives as `Command::Paste` with the text; ⌘V itself does nothing here.
+    if modifiers.command && key.eq_ignore_ascii_case("v") {
+        return Output::default();
+    }
+    if state.controller.search_palette_open() {
+        // The palette's deferred reader-progress flush belongs to the reader flow.
+        let action = state.controller.handle_key(&key, false, modifiers, repeat);
+        return dispatch(state, action, now);
+    }
+    if state.controller.view() == View::Settings {
+        let command_active = state.settings_ui.section_commands.active().is_some();
+        let editing = command_active || state.settings_ui.port_editing;
+        if editing && is_escape {
+            state.settings_ui.cancel_edits();
+        } else if !editing && is_escape {
+            state.controller.set_view(View::Bench);
+        }
+        // Other keys while a Settings field is editing belong to the native field
+        // (`SetText`/`Submit`), so they are inert here.
+        return Output::changed();
+    }
+    let editing = state.controller.url_editing();
+    let action = state
+        .controller
+        .handle_key(&key, editing, modifiers, repeat);
+    dispatch(state, action, now)
+}
+
+/// Pasted text outside a native field: the detail field or the URL field.
+pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
+    if state.pairing_ui.visible().is_some()
+        || state.controller.search_palette_open()
+        || state.controller.view() == View::Settings
+    {
+        return Output::default();
+    }
+    if state.controller.detail_active().is_some() {
+        state.controller.append_detail_text(text);
+    } else {
+        if !state.controller.url_editing() {
+            state.controller.begin_url_edit();
+        }
+        state.controller.append_url_text(text);
+    }
+    Output::changed()
+}
+
+/// Act on a [`KeyAction`] exactly as `Shell::dispatch_key` did.
+// The deferred arms stay separate so the reader, review and palette flows replace them one by one.
+#[allow(clippy::match_same_arms)]
+pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateTime) -> Output {
+    let mut output = match action {
+        KeyAction::None | KeyAction::BeginUrlEdit => Output::default(),
+        KeyAction::RefreshMoment => {
+            let mut output = Output::default();
+            output.jobs.push(state.refresh_job(now));
+            output
+        }
+        KeyAction::CaptureUrl => state.capture(now),
+        KeyAction::OpenSelected => state.open_selected(now),
+        KeyAction::CompleteSelected => state.complete(now),
+        KeyAction::SnoozeSelected => state.snooze(now),
+        KeyAction::CancelUrlEdit => {
+            state.controller.cancel_url_edit();
+            Output::default()
+        }
+        KeyAction::MoveSelected(direction) => state.move_selected(direction, now),
+        KeyAction::ToggleFocus => state.toggle_focus(now),
+        KeyAction::TriageBatch(section) => state.triage_batch(section, false, now),
+        KeyAction::OpenDetailExternal => state.detail_open_external(),
+        KeyAction::MarkDetailConsumed => state.detail_mark_consumed(now),
+        KeyAction::SaveDetailField => state.detail_save(now),
+        // Owned by the reader, review and palette flows, which land with Tasks 3 and 4.
+        KeyAction::CloseReader
+        | KeyAction::CloseReaderToInbox
+        | KeyAction::ReviewAccept
+        | KeyAction::ReviewReject
+        | KeyAction::ReviewConfirmDelete
+        | KeyAction::SearchPalette
+        | KeyAction::SearchActivate
+        | KeyAction::SearchComplete
+        | KeyAction::ReaderFontSmaller
+        | KeyAction::ReaderFontLarger
+        | KeyAction::ReaderWidthNarrower
+        | KeyAction::ReaderWidthWider => Output::default(),
+    };
+    // Every key may have edited controller state, as `cx.notify()` always followed.
+    output.changed = true;
+    output
+}
+
+impl AppState {
+    /// Deny the visible pairing prompt. Synchronous, as in the GPUI shell.
+    pub(super) fn deny_pairing(&mut self, now: OffsetDateTime) {
+        let Some(prompt) = self.pairing_ui.deny() else {
+            return;
+        };
+        let denied = self
+            .hosted
+            .pairing()
+            .is_some_and(|pairing| pairing.deny(&prompt.id, now).is_ok());
+        if denied {
+            self.pairing_ui.finish();
+        } else {
+            self.pairing_ui.fail("could not deny pairing");
+        }
+    }
+
+    /// The pairing prompt state, read-only.
+    #[must_use]
+    pub const fn pairing_ui(&self) -> &crate::pairing_ui::PairingUi {
+        &self.pairing_ui
+    }
+}

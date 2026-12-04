@@ -2452,6 +2452,26 @@ impl Controller {
         true
     }
 
+    /// Replace one detail field's input with `text`, dropping control characters.
+    ///
+    /// The native text field owns the string while it is focused; this adopts
+    /// whatever it last sent and clears the field error. Returns `false` when
+    /// `field` is not the active field, leaving the input untouched.
+    pub fn set_detail_input(&mut self, field: DetailField, text: &str) -> bool {
+        let Some(detail) = self.detail.as_mut() else {
+            return false;
+        };
+        if detail.active != Some(field) {
+            return false;
+        }
+        *detail.input_mut(field) = text
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
+        detail.error = None;
+        true
+    }
+
     /// Stop editing the active detail field without discarding the item.
     pub fn detail_cancel_edit(&mut self) {
         if let Some(detail) = self.detail.as_mut() {
