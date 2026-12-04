@@ -17,7 +17,7 @@ use serde::Serialize;
 
 pub use bench::{BenchHero, BenchRowView, BenchView, LaneTab};
 pub use detail::{CardProgress, DetailActions, DetailCard, DetailField, DetailView, MetadataLine};
-pub use inbox::{InboxRow, InboxView, LanePicker, PickerLane};
+pub use inbox::{InboxRow, InboxView, LanePicker, PickerLane, TriageLane};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};

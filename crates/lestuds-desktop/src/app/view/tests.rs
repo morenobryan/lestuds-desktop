@@ -384,8 +384,12 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.rows.len(), 2);
     assert!(inbox.picker.is_none());
     assert_eq!(
-        inbox.triage_lanes,
-        ["Study"],
+        inbox
+            .triage_lanes
+            .iter()
+            .map(|lane| (lane.name.as_str(), lane.label.as_str()))
+            .collect::<Vec<_>>(),
+        [("Study", "Triage → Study")],
         "no lanes falls back to Study"
     );
     assert_eq!(inbox.empty_message, None);
@@ -435,8 +439,10 @@ fn inbox_view_labels_and_picker() {
     refreshed(&mut harness);
     assert!(harness.state.controller.open_lane_picker());
     let inbox = harness.state.view_state().inbox.expect("inbox");
-    assert_eq!(inbox.triage_lanes, ["Reading"]);
+    assert_eq!(inbox.triage_lanes[0].name, "Reading");
+    assert_eq!(inbox.triage_lanes[0].label, "Triage → Reading");
     let picker = inbox.picker.expect("picker");
+    assert_eq!(picker.empty_message, None);
     assert_eq!(picker.title, "Triage 2 to…");
     assert!(!picker.empty);
     assert_eq!(picker.lanes.len(), 1);
