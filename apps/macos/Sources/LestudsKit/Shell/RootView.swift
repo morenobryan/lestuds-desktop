@@ -14,7 +14,11 @@ struct RootView: View {
                     TitleBar(store: store, state: state, fullscreen: fullscreen)
                     Banners(banners: state.banners)
                     // The capture strip (Bench and Inbox) lands with Task 8.
-                    PlaceholderView(screen: state.view)
+                    if state.view == .inbox, let inbox = state.inbox {
+                        InboxView(store: store, state: inbox)
+                    } else {
+                        PlaceholderView(screen: state.view)
+                    }
                 }
                 // Overlay slots: the palette (Task 12) and the pairing prompt (Task 14).
             }
