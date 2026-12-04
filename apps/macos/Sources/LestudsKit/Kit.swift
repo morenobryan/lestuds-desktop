@@ -379,7 +379,7 @@ struct ListRow<Content: View>: View {
 struct FieldBox<Content: View>: View {
     var parent: Level = .l1
     var focused = false
-    /// GPUI's `py_1`/`text_sm` box: 4 px vertical padding, no minimum height, 14/20 regular.
+    /// GPUI's `px_2`/`py_1`/`text_sm` box: 8 px horizontal and 4 px vertical padding, no minimum height, 14/20 regular.
     var compact = false
     @ViewBuilder let content: Content
     @Environment(\.palette) private var p
@@ -388,7 +388,7 @@ struct FieldBox<Content: View>: View {
         content
             .ty(compact ? Ty.body.with(size: 14, line: 20) : Ty.body.with(weight: 500))
             .foregroundStyle(Color(hex: p.text))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, compact ? 8 : 12)
             .padding(.vertical, compact ? 4 : 8)
             .frame(minHeight: compact ? nil : 40)
             .background {

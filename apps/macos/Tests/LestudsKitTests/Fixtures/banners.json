@@ -28,13 +28,18 @@
       },
       "editing": false,
       "extracting": false,
-      "placeholder": "Add a URL"
+      "placeholder": "Add a URL",
+      "addLabel": "Add",
+      "extractLabel": "Extract",
+      "refreshLabel": "Refresh",
+      "extractingLabel": "extracting…"
     },
     "bench": {
       "sentenceLead": "15 minutes at the ",
       "sentencePlace": "desk",
       "momentLabel": "15 min",
       "momentFromCalendar": false,
+      "momentKey": "1–4",
       "minutesOptions": [
         {
           "label": "5",
@@ -84,6 +89,7 @@
         }
       ],
       "allLanesChosen": true,
+      "nextLaneLabel": "Next lane",
       "focusButtonLabel": "Focus lane",
       "hero": {
         "id": "00000000-0000-4000-8000-000000000002",
@@ -117,6 +123,13 @@
       "otherLanesBefore": null,
       "thenNote": "bar = what 15 min covers",
       "footer": "0 excluded by place · 0 snoozed",
+      "allLanesLabel": "All",
+      "upNextLabel": "UP NEXT",
+      "thenLabel": "THEN",
+      "otherLanesLabel": "OTHER LANES",
+      "doneLabel": "Done",
+      "snoozeLabel": "Snooze",
+      "rowOpenLabel": "Open",
       "hints": [
         "j/k move",
         "⇧J/K reorder",
@@ -136,6 +149,7 @@
     "inbox": null,
     "reader": null,
     "detail": null,
+    "detailEmpty": null,
     "review": null,
     "settings": null,
     "palette": null,

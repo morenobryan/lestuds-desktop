@@ -258,18 +258,18 @@ struct SettingsContent: View {
             Text(s.labels.readerHelp)
                 .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
             settingRow(s.labels.textSize) {
-                SegTrack(onCard: true) {
+                SegTrack(onCard: true, size: .small) {
                     ForEach(s.reader.fontOptions, id: \.value) { option in
-                        Segment(label: option.label, active: option.active, id: "reader-font-\(option.value)") {
+                        Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)") {
                             if let command = SettingsCommands.readerFont(option) { store.send(command) }
                         }
                     }
                 }
             }
             settingRow(s.labels.lineWidth) {
-                SegTrack(onCard: true) {
+                SegTrack(onCard: true, size: .small) {
                     ForEach(s.reader.widthOptions, id: \.value) { option in
-                        Segment(label: option.label, active: option.active, id: "reader-width-\(option.value)") {
+                        Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)") {
                             if let command = SettingsCommands.readerWidth(option) { store.send(command) }
                         }
                     }

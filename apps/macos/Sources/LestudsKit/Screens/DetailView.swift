@@ -211,7 +211,7 @@ private struct DetailFieldRow: View {
         .onChange(of: focus) { _, new in focused = new == field.field }
         .onChange(of: focused) { _, now in
             if now, focus != field.field { store.send(.beginEdit(field.field)) }
-            if !now { model.adoptOnBlur(field.value) }
+            if !now { model.adopt(field.value, focused: true) }
         }
     }
 

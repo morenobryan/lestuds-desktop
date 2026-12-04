@@ -28,8 +28,6 @@ struct RootView: View {
                         if let review = state.review { ReviewView(store: store, review: review) }
                     case .settings:
                         if let settings = state.settings { SettingsView(store: store, state: settings) }
-                    default:
-                        PlaceholderView(screen: state.view)
                     }
                 }
                 if let palette = state.palette { PaletteView(store: store, palette: palette) }
