@@ -4,6 +4,10 @@ use serde::Serialize;
 
 use super::command::FieldId;
 use super::text::TextValue;
+use super::view::{
+    BenchView, DetailView, InboxView, PairingView, PaletteView, ReaderView, ReviewView,
+    SettingsView,
+};
 use crate::controller::View;
 
 /// Banner colouring.
@@ -44,14 +48,12 @@ pub struct CaptureStrip {
     pub editing: bool,
     /// Whether an extraction pass is running.
     pub extracting: bool,
+    /// Shown while the field is empty and not being edited.
+    pub placeholder: String,
 }
 
-/// Placeholder for a screen's data until its view builder lands (Task 5).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Pending {}
-
 /// Everything the front end needs to draw one frame.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewState {
     /// The active screen.
@@ -65,21 +67,21 @@ pub struct ViewState {
     /// The capture strip, on Bench and Inbox only.
     pub capture: Option<CaptureStrip>,
     /// Bench data.
-    pub bench: Option<Pending>,
+    pub bench: Option<BenchView>,
     /// Inbox data.
-    pub inbox: Option<Pending>,
+    pub inbox: Option<InboxView>,
     /// Reader data.
-    pub reader: Option<Pending>,
+    pub reader: Option<ReaderView>,
     /// Detail data.
-    pub detail: Option<Pending>,
+    pub detail: Option<DetailView>,
     /// Review data.
-    pub review: Option<Pending>,
+    pub review: Option<ReviewView>,
     /// Settings data.
-    pub settings: Option<Pending>,
+    pub settings: Option<SettingsView>,
     /// Palette data.
-    pub palette: Option<Pending>,
+    pub palette: Option<PaletteView>,
     /// Pairing prompt data.
-    pub pairing: Option<Pending>,
+    pub pairing: Option<PairingView>,
     /// The native field that should hold focus.
     pub focus: Option<FieldId>,
 }
@@ -103,7 +105,10 @@ pub enum Effect {
 }
 
 /// What the callback receives.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+// A frame is built once and moved to the callback; boxing it would only change
+// the runtime's construction sites.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Push {
     /// A new frame, with the effects gathered while building it.
