@@ -1100,6 +1100,28 @@ fn settings_view_cards() {
 }
 
 #[test]
+fn settings_labels_match_the_gpui_text() {
+    // The GPUI view is the reference copy: every label must appear in it verbatim.
+    let source = include_str!("../../settings_view.rs");
+    let mut flat = source.to_owned();
+    while let Some(at) = flat.find("\\\n") {
+        let rest = flat[at + 2..].trim_start().to_owned();
+        flat.truncate(at);
+        flat.push_str(&rest);
+    }
+    let labels = serde_json::to_value(super::settings::SettingsLabels::new()).unwrap();
+    let map = labels.as_object().unwrap();
+    assert_eq!(map.len(), 41);
+    for (name, value) in map {
+        let text = value.as_str().unwrap();
+        assert!(
+            flat.contains(text),
+            "{name}: {text:?} is not in settings_view.rs"
+        );
+    }
+}
+
+#[test]
 fn settings_commands_report_dirty_lossy_and_active() {
     use crate::app::command::CommandKind;
     use crate::CommandField;

@@ -453,7 +453,52 @@ struct CommandRowState: Codable, Hashable, Sendable {
     let notice: String?
 }
 
+struct SettingsLabelsState: Codable, Hashable, Sendable {
+    let title: String
+    let subtitle: String
+    let connection: String
+    let api: String
+    let port: String
+    let loopback: String
+    let browserToken: String
+    let token: String
+    let tokenHelp: String
+    let pairedBrowsers: String
+    let noOrigins: String
+    let capture: String
+    let autoFile: String
+    let defaultSection: String
+    let captureHelp: String
+    let calendar: String
+    let calendarLabel: String
+    let calendarHelp: String
+    let reader: String
+    let readerHelp: String
+    let textSize: String
+    let lineWidth: String
+    let sectionFocus: String
+    let focusHelp: String
+    let noSections: String
+    let focusTag: String
+    let backup: String
+    let lastBackup: String
+    let retention: String
+    let backupHelp: String
+    let sectionCommands: String
+    let unsaved: String
+    let lossyWarning: String
+    let save: String
+    let cancel: String
+    let edit: String
+    let copy: String
+    let rotate: String
+    let confirmRotate: String
+    let remove: String
+    let clear: String
+}
+
 struct SettingsBodyState: Codable, Hashable, Sendable {
+    let labels: SettingsLabelsState
     let warning: String?
     let connection: ConnectionState
     let port: PortState

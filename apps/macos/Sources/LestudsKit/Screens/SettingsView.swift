@@ -87,7 +87,7 @@ private struct NativeField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        FieldBox(focused: focused) {
+        FieldBox(focused: focused, compact: true) {
             TextField(
                 "", text: binding, prompt: Text(placeholder),
                 axis: .horizontal
@@ -121,7 +121,7 @@ private struct NativeField: View {
 
 // MARK: - Content
 
-private struct SettingsContent: View {
+struct SettingsContent: View {
     let store: AppStore
     let s: SettingsBodyState
     @Environment(\.palette) private var p
@@ -144,75 +144,78 @@ private struct SettingsContent: View {
         }
     }
 
+    /// What the token row shows: the masked display only.
+    static func tokenText(_ s: SettingsBodyState) -> String { s.tokenDisplay }
+
     private func muted(_ text: String) -> some View { Text(text).copy(p.muted) }
 
     private var header: some View {
         HStack {
-            Text("Settings").ty(Ty.heading)
+            Text(s.labels.title).ty(Ty.heading)
             Spacer()
-            muted("Connection and capture · Esc returns to the bench")
+            muted(s.labels.subtitle)
         }
     }
 
     private var connection: some View {
-        SettingsCard(title: "Connection") {
+        SettingsCard(title: s.labels.connection) {
             LabelRow {
-                muted("API")
+                muted(s.labels.api)
                 Text(s.connection.status).copy(s.connection.running ? p.success : p.danger)
             }
             LabelRow {
-                muted("Port")
+                muted(s.labels.port)
                 NativeField(
                     store: store, field: .port, value: s.port.value, placeholder: "",
                     active: s.port.editing, width: 88, id: "settings-port")
                 if s.port.editing {
-                    PillButton(label: "Save", id: "save-port") { store.send(.submit(.port)) }
-                    PillButton(label: "Cancel", id: "cancel-port") { store.send(.cancelEdit(.port)) }
+                    PillButton(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
+                    PillButton(label: s.labels.cancel, id: "cancel-port") { store.send(.cancelEdit(.port)) }
                 } else {
-                    PillButton(label: "Edit", id: "edit-port") { store.send(.beginEdit(.port)) }
+                    PillButton(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
                 }
             }
-            muted("Loopback only (127.0.0.1).")
+            muted(s.labels.loopback)
             Text(s.port.note).copy(p.starText)
         }
     }
 
     private var token: some View {
-        SettingsCard(title: "Browser token") {
+        SettingsCard(title: s.labels.browserToken) {
             LabelRow {
-                muted("Token")
-                Text(s.tokenDisplay).copy(p.text)
-                PillButton(label: "Copy", id: "copy-token") { store.send(.copyToken) }
+                muted(s.labels.token)
+                Text(Self.tokenText(s)).copy(p.text)
+                PillButton(label: s.labels.copy, id: "copy-token") { store.send(.copyToken) }
             }
             muted(
-                "Copy only for a trusted paired extension or CLI client. The full token never appears here.")
+                s.labels.tokenHelp)
             if s.rotate.confirming {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(s.rotate.confirmation).copy(p.danger)
                     HStack(spacing: 8) {
                         Spacer()
-                        PillButton(label: "Cancel", id: "cancel-rotate") { store.send(.cancelRotate) }
-                        PillButton(label: "Rotate token", id: "confirm-rotate") { store.send(.confirmRotate) }
+                        PillButton(label: s.labels.cancel, id: "cancel-rotate") { store.send(.cancelRotate) }
+                        PillButton(label: s.labels.confirmRotate, id: "confirm-rotate") { store.send(.confirmRotate) }
                     }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
             } else {
-                HStack { PillButton(label: "Rotate token…", id: "rotate-token") { store.send(.requestRotate) } }
+                HStack { PillButton(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) } }
             }
         }
     }
 
     private var origins: some View {
-        SettingsCard(title: "Paired browsers") {
+        SettingsCard(title: s.labels.pairedBrowsers) {
             muted(s.originsHelp)
             VStack(spacing: 8) {
-                if s.origins.isEmpty { muted("No browser extensions are paired.").frame(maxWidth: .infinity, alignment: .leading) }
+                if s.origins.isEmpty { muted(s.labels.noOrigins).frame(maxWidth: .infinity, alignment: .leading) }
                 ForEach(s.origins, id: \.target) { row in
                     HStack(spacing: 12) {
                         Text(row.origin).copy(p.starText)
                         Spacer()
-                        PillButton(label: "Remove", id: "remove-origin-\(row.target)") {
+                        PillButton(label: s.labels.remove, id: "remove-origin-\(row.target)") {
                             store.send(.removeOrigin(row.target))
                         }
                     }
@@ -225,36 +228,36 @@ private struct SettingsContent: View {
     }
 
     private var capture: some View {
-        SettingsCard(title: "Capture") {
+        SettingsCard(title: s.labels.capture) {
             LabelRow {
-                muted("Auto-file captures")
+                muted(s.labels.autoFile)
                 Text(s.autoFile.label).copy(s.autoFile.on ? p.success : p.muted)
                 PillButton(label: s.autoFile.buttonLabel, id: "toggle-auto-file") { store.send(.toggleAutoFile) }
             }
             LabelRow {
-                muted("Default section")
+                muted(s.labels.defaultSection)
                 Text(s.defaultSection).copy(p.text)
             }
-            muted("Auto-file sends captures to the last used lane; with it off they land in the inbox.")
+            muted(s.labels.captureHelp)
         }
     }
 
     private var calendar: some View {
-        SettingsCard(title: "Calendar") {
+        SettingsCard(title: s.labels.calendar) {
             LabelRow {
-                muted("Use calendar free/busy to suggest the moment")
+                muted(s.labels.calendarLabel)
                 Text(s.calendar.status).copy(s.calendar.enabled ? p.success : p.muted)
                 PillButton(label: s.calendar.buttonLabel, id: "toggle-calendar") { store.send(.toggleCalendar) }
             }
-            muted("Reads only when you are busy, on this Mac. Event titles and details are never read or stored.")
+            muted(s.labels.calendarHelp)
         }
     }
 
     private var reader: some View {
-        SettingsCard(title: "Reader") {
-            Text("Typography applies immediately and is kept across items and restarts.")
+        SettingsCard(title: s.labels.reader) {
+            Text(s.labels.readerHelp)
                 .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-            settingRow("Text size") {
+            settingRow(s.labels.textSize) {
                 SegTrack(onCard: true) {
                     ForEach(s.reader.fontOptions, id: \.value) { option in
                         Segment(label: option.label, active: option.active, id: "reader-font-\(option.value)") {
@@ -263,7 +266,7 @@ private struct SettingsContent: View {
                     }
                 }
             }
-            settingRow("Line width") {
+            settingRow(s.labels.lineWidth) {
                 SegTrack(onCard: true) {
                     ForEach(s.reader.widthOptions, id: \.value) { option in
                         Segment(label: option.label, active: option.active, id: "reader-width-\(option.value)") {
@@ -285,14 +288,14 @@ private struct SettingsContent: View {
     }
 
     private var focus: some View {
-        SettingsCard(title: "Section focus") {
-            muted("Exactly one lane can be the focus; clicking the active star clears it.")
+        SettingsCard(title: s.labels.sectionFocus) {
+            muted(s.labels.focusHelp)
             VStack(spacing: 8) {
-                if s.focusRows.isEmpty { muted("No sections yet.").frame(maxWidth: .infinity, alignment: .leading) }
+                if s.focusRows.isEmpty { muted(s.labels.noSections).frame(maxWidth: .infinity, alignment: .leading) }
                 ForEach(s.focusRows, id: \.section) { row in
                     HStack(spacing: 12) {
                         Text(row.name).copy(p.text)
-                        if row.focused { Text("★ focus").copy(p.success) }
+                        if row.focused { Text(s.labels.focusTag).copy(p.success) }
                         Spacer()
                         PillButton(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
                             store.send(.toggleSectionFocus(row.section))
@@ -307,17 +310,17 @@ private struct SettingsContent: View {
     }
 
     private var backup: some View {
-        SettingsCard(title: "Backup") {
+        SettingsCard(title: s.labels.backup) {
             LabelRow {
-                muted("Last backup")
+                muted(s.labels.lastBackup)
                 Text(s.backup.last).copy(p.text)
             }
             LabelRow {
-                muted("Retention")
+                muted(s.labels.retention)
                 Text(s.backup.retention).copy(p.text)
             }
             muted(
-                "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app."
+                s.labels.backupHelp
             )
             if let warning = s.backup.warning { Text(warning).copy(p.starText) }
             if let error = s.backup.error { Text(error).copy(p.danger) }
@@ -326,11 +329,11 @@ private struct SettingsContent: View {
     }
 
     private var commands: some View {
-        SettingsCard(title: "Section commands") {
+        SettingsCard(title: s.labels.sectionCommands) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in muted(line) }
             }
-            if s.commandRows.isEmpty { muted("No sections yet.") }
+            if s.commandRows.isEmpty { muted(s.labels.noSections) }
             ForEach(s.commandRows, id: \.section) { row in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -353,17 +356,17 @@ private struct SettingsContent: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 muted(e.label)
-                if e.dirty { Text("unsaved").copy(p.starText) }
+                if e.dirty { Text(s.labels.unsaved).copy(p.starText) }
                 Spacer()
-                PillButton(label: "Save", id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
-                PillButton(label: "Clear", id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
+                PillButton(label: s.labels.save, id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
+                PillButton(label: s.labels.clear, id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
             }
             NativeField(
                 store: store, field: e.field, value: e.value, placeholder: e.placeholder,
                 active: e.active, id: "command-\(slug)")
             if e.lossy {
                 Text(
-                    "Stored argv contains whitespace or an empty value. Save without editing keeps it unchanged; editing replaces it."
+                    s.labels.lossyWarning
                 ).copy(p.starText)
             }
         }

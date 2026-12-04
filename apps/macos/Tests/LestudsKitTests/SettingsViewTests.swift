@@ -21,8 +21,19 @@ import Testing
 
     @Test func tokenCarriesOnlyTheMaskedDisplay() throws {
         let s = try body()
-        #expect(s.tokenDisplay == "•••• abcd")
-        #expect(s.tokenTail == "abcd")
+        #expect(SettingsContent.tokenText(s) == "•••• abcd")
+        #expect(SettingsContent.tokenText(s).count == 9)
+        #expect(Command.copyToken.json == #"{"type":"copyToken"}"#)
+    }
+
+    @Test func fixedCopyComesFromTheState() throws {
+        let l = try body().labels
+        #expect(l.title == "Settings")
+        #expect(l.rotate == "Rotate token…")
+        #expect(l.confirmRotate == "Rotate token")
+        #expect(l.focusTag == "★ focus")
+        #expect(l.noSections == "No sections yet.")
+        #expect(l.lossyWarning.hasPrefix("Stored argv contains whitespace"))
     }
 
     @Test func loadingHasNoBody() throws {

@@ -156,10 +156,148 @@ pub struct CommandRowView {
     pub notice: Option<String>,
 }
 
+/// Every fixed string the Settings screen draws, verbatim from the GPUI view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsLabels {
+    /// `Settings`
+    pub title: String,
+    /// `Connection and capture · Esc returns to `
+    pub subtitle: String,
+    /// `Connection`
+    pub connection: String,
+    /// `API`
+    pub api: String,
+    /// `Port`
+    pub port: String,
+    /// `Loopback only (127.0.0.1).`
+    pub loopback: String,
+    /// `Browser token`
+    pub browser_token: String,
+    /// `Token`
+    pub token: String,
+    /// `Copy only for a trusted paired extension`
+    pub token_help: String,
+    /// `Paired browsers`
+    pub paired_browsers: String,
+    /// `No browser extensions are paired.`
+    pub no_origins: String,
+    /// `Capture`
+    pub capture: String,
+    /// `Auto-file captures`
+    pub auto_file: String,
+    /// `Default section`
+    pub default_section: String,
+    /// `Auto-file sends captures to the last use`
+    pub capture_help: String,
+    /// `Calendar`
+    pub calendar: String,
+    /// `Use calendar free/busy to suggest the mo`
+    pub calendar_label: String,
+    /// `Reads only when you are busy, on this Ma`
+    pub calendar_help: String,
+    /// `Reader`
+    pub reader: String,
+    /// `Typography applies immediately and is ke`
+    pub reader_help: String,
+    /// `Text size`
+    pub text_size: String,
+    /// `Line width`
+    pub line_width: String,
+    /// `Section focus`
+    pub section_focus: String,
+    /// `Exactly one lane can be the focus; click`
+    pub focus_help: String,
+    /// `No sections yet.`
+    pub no_sections: String,
+    /// `★ focus`
+    pub focus_tag: String,
+    /// `Backup`
+    pub backup: String,
+    /// `Last backup`
+    pub last_backup: String,
+    /// `Retention`
+    pub retention: String,
+    /// `A verified copy is written to the data f`
+    pub backup_help: String,
+    /// `Section commands`
+    pub section_commands: String,
+    /// `unsaved`
+    pub unsaved: String,
+    /// `Stored argv contains whitespace or an em`
+    pub lossy_warning: String,
+    /// `Save`
+    pub save: String,
+    /// `Cancel`
+    pub cancel: String,
+    /// `Edit`
+    pub edit: String,
+    /// `Copy`
+    pub copy: String,
+    /// `Rotate token…`
+    pub rotate: String,
+    /// `Rotate token`
+    pub confirm_rotate: String,
+    /// `Remove`
+    pub remove: String,
+    /// `Clear`
+    pub clear: String,
+}
+
+impl SettingsLabels {
+    pub(super) fn new() -> Self {
+        Self {
+            title: "Settings".to_owned(),
+            subtitle: "Connection and capture · Esc returns to the bench".to_owned(),
+            connection: "Connection".to_owned(),
+            api: "API".to_owned(),
+            port: "Port".to_owned(),
+            loopback: "Loopback only (127.0.0.1).".to_owned(),
+            browser_token: "Browser token".to_owned(),
+            token: "Token".to_owned(),
+            token_help: "Copy only for a trusted paired extension or CLI client. The full token never appears here.".to_owned(),
+            paired_browsers: "Paired browsers".to_owned(),
+            no_origins: "No browser extensions are paired.".to_owned(),
+            capture: "Capture".to_owned(),
+            auto_file: "Auto-file captures".to_owned(),
+            default_section: "Default section".to_owned(),
+            capture_help: "Auto-file sends captures to the last used lane; with it off they land in the inbox.".to_owned(),
+            calendar: "Calendar".to_owned(),
+            calendar_label: "Use calendar free/busy to suggest the moment".to_owned(),
+            calendar_help: "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.".to_owned(),
+            reader: "Reader".to_owned(),
+            reader_help: "Typography applies immediately and is kept across items and restarts.".to_owned(),
+            text_size: "Text size".to_owned(),
+            line_width: "Line width".to_owned(),
+            section_focus: "Section focus".to_owned(),
+            focus_help: "Exactly one lane can be the focus; clicking the active star clears it.".to_owned(),
+            no_sections: "No sections yet.".to_owned(),
+            focus_tag: "★ focus".to_owned(),
+            backup: "Backup".to_owned(),
+            last_backup: "Last backup".to_owned(),
+            retention: "Retention".to_owned(),
+            backup_help: "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.".to_owned(),
+            section_commands: "Section commands".to_owned(),
+            unsaved: "unsaved".to_owned(),
+            lossy_warning: "Stored argv contains whitespace or an empty value. Save without editing keeps it unchanged; editing replaces it.".to_owned(),
+            save: "Save".to_owned(),
+            cancel: "Cancel".to_owned(),
+            edit: "Edit".to_owned(),
+            copy: "Copy".to_owned(),
+            rotate: "Rotate token…".to_owned(),
+            confirm_rotate: "Rotate token".to_owned(),
+            remove: "Remove".to_owned(),
+            clear: "Clear".to_owned(),
+        }
+    }
+}
+
 /// Settings once the snapshot has loaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsBody {
+    /// The fixed copy.
+    pub labels: SettingsLabels,
     /// The offline warning.
     pub warning: Option<String>,
     /// The API connection.
@@ -362,6 +500,7 @@ impl AppState {
         SettingsView {
             loading: None,
             body: Some(SettingsBody {
+                labels: SettingsLabels::new(),
                 warning: offline_settings_warning(serving).map(str::to_owned),
                 connection: ConnectionView {
                     status: bound_port.map_or_else(
