@@ -1,29 +1,29 @@
 [
   {
-    "type": "key",
     "key": "j",
     "modifiers": {
+      "alt": true,
       "command": true,
       "control": false,
-      "alt": true,
       "shift": false
     },
-    "repeat": true
+    "repeat": true,
+    "type": "key"
   },
   {
-    "type": "key",
     "key": "escape",
     "modifiers": {
+      "alt": false,
       "command": false,
       "control": false,
-      "alt": false,
       "shift": false
     },
-    "repeat": false
+    "repeat": false,
+    "type": "key"
   },
   {
-    "type": "paste",
-    "text": "pasted"
+    "text": "pasted",
+    "type": "paste"
   },
   {
     "type": "navigate",
@@ -33,72 +33,72 @@
     "type": "toggleSearch"
   },
   {
-    "type": "beginEdit",
     "field": {
       "type": "url"
-    }
+    },
+    "type": "beginEdit"
   },
   {
-    "type": "setText",
     "field": {
       "type": "search"
     },
-    "text": "query"
+    "text": "query",
+    "type": "setText"
   },
   {
-    "type": "submit",
     "field": {
       "type": "port"
-    }
+    },
+    "type": "submit"
   },
   {
-    "type": "cancelEdit",
     "field": {
-      "type": "command",
+      "kind": "audit",
       "section": "11111111-1111-4111-8111-111111111111",
-      "kind": "audit"
-    }
+      "type": "command"
+    },
+    "type": "cancelEdit"
   },
   {
-    "type": "selectBench",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "openItem",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "completeItem",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "snoozeItem",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "moveItem",
     "id": "11111111-1111-4111-8111-111111111111",
-    "direction": "down"
+    "type": "selectBench"
   },
   {
-    "type": "setMinutes",
-    "minutes": 15
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "openItem"
   },
   {
-    "type": "setMinutes",
-    "minutes": null
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "completeItem"
   },
   {
-    "type": "setPlace",
-    "place": "bed"
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "snoozeItem"
   },
   {
-    "type": "setLane",
-    "section": "22222222-2222-4222-8222-222222222222"
+    "direction": "down",
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "moveItem"
   },
   {
-    "type": "setLane",
-    "section": null
+    "minutes": 15,
+    "type": "setMinutes"
+  },
+  {
+    "minutes": null,
+    "type": "setMinutes"
+  },
+  {
+    "place": "bed",
+    "type": "setPlace"
+  },
+  {
+    "section": "22222222-2222-4222-8222-222222222222",
+    "type": "setLane"
+  },
+  {
+    "section": null,
+    "type": "setLane"
   },
   {
     "type": "cycleLane"
@@ -116,21 +116,21 @@
     "type": "refresh"
   },
   {
-    "type": "selectInbox",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "toggleBatch",
-    "id": "11111111-1111-4111-8111-111111111111"
-  },
-  {
-    "type": "triageItem",
     "id": "11111111-1111-4111-8111-111111111111",
-    "section": "AI"
+    "type": "selectInbox"
   },
   {
-    "type": "triageBatch",
-    "section": "AI"
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "toggleBatch"
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "section": "AI",
+    "type": "triageItem"
+  },
+  {
+    "section": "AI",
+    "type": "triageBatch"
   },
   {
     "type": "closeLanePicker"
@@ -142,16 +142,16 @@
     "type": "completeOpen"
   },
   {
-    "type": "setReaderFont",
-    "size": "l"
+    "size": "l",
+    "type": "setReaderFont"
   },
   {
     "type": "setReaderWidth",
     "width": "narrow"
   },
   {
-    "type": "readerScrolled",
-    "fraction": 0.5
+    "fraction": 0.5,
+    "type": "readerScrolled"
   },
   {
     "type": "openLink",
@@ -170,42 +170,42 @@
     "type": "detailSave"
   },
   {
-    "type": "reviewTab",
-    "tab": "verdicts"
+    "tab": "verdicts",
+    "type": "reviewTab"
   },
   {
-    "type": "reviewSection",
-    "section": "22222222-2222-4222-8222-222222222222"
+    "section": "22222222-2222-4222-8222-222222222222",
+    "type": "reviewSection"
   },
   {
-    "type": "reviewSection",
-    "section": null
+    "section": null,
+    "type": "reviewSection"
   },
   {
-    "type": "reviewTrigger",
-    "kind": "refresh"
+    "kind": "refresh",
+    "type": "reviewTrigger"
   },
   {
-    "type": "reviewAccept",
     "target": {
       "suggestion": "11111111-1111-4111-8111-111111111111"
-    }
+    },
+    "type": "reviewAccept"
   },
   {
-    "type": "reviewReject",
     "target": {
       "verdict": "22222222-2222-4222-8222-222222222222"
-    }
+    },
+    "type": "reviewReject"
   },
   {
-    "type": "selectReview",
     "target": {
       "suggestion": "22222222-2222-4222-8222-222222222222"
-    }
+    },
+    "type": "selectReview"
   },
   {
-    "type": "searchSelect",
-    "id": "11111111-1111-4111-8111-111111111111"
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "searchSelect"
   },
   {
     "type": "searchOpen"
@@ -229,8 +229,8 @@
     "type": "copyToken"
   },
   {
-    "type": "removeOrigin",
-    "origin": "chrome-extension://abc"
+    "origin": "chrome-extension://abc",
+    "type": "removeOrigin"
   },
   {
     "type": "toggleAutoFile"
@@ -239,23 +239,23 @@
     "type": "toggleCalendar"
   },
   {
-    "type": "toggleSectionFocus",
-    "section": "22222222-2222-4222-8222-222222222222"
+    "section": "22222222-2222-4222-8222-222222222222",
+    "type": "toggleSectionFocus"
   },
   {
-    "type": "saveCommand",
     "field": {
-      "type": "detail",
-      "field": "totalPages"
-    }
+      "field": "totalPages",
+      "type": "detail"
+    },
+    "type": "saveCommand"
   },
   {
-    "type": "clearCommand",
     "field": {
-      "type": "command",
+      "kind": "refresh",
       "section": "11111111-1111-4111-8111-111111111111",
-      "kind": "refresh"
-    }
+      "type": "command"
+    },
+    "type": "clearCommand"
   },
   {
     "type": "backupNow"

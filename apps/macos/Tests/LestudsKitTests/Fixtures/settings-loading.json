@@ -1,32 +1,32 @@
 {
+  "effects": [],
   "kind": "state",
   "state": {
-    "view": "settings",
-    "windowTitle": "Lestuds",
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
     "nav": {
-      "inboxCount": 0,
-      "reviewCount": 0,
       "benchLabel": "Bench",
+      "inboxCount": 0,
       "inboxLabel": "Inbox",
+      "reviewCount": 0,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
       "settingsLabel": "Settings"
     },
-    "banners": [],
-    "capture": null,
-    "bench": null,
-    "inbox": null,
+    "pairing": null,
+    "palette": null,
     "reader": null,
     "readerEmpty": null,
-    "detail": null,
-    "detailEmpty": null,
     "review": null,
     "settings": {
       "loading": "Loading settings…"
     },
-    "palette": null,
-    "pairing": null,
-    "focus": null
-  },
-  "effects": []
+    "view": "settings",
+    "windowTitle": "Lestuds"
+  }
 }

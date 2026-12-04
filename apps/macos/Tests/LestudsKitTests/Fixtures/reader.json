@@ -1,109 +1,109 @@
 {
+  "effects": [],
   "kind": "state",
   "state": {
-    "view": "reader",
-    "windowTitle": "Lestuds",
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
     "nav": {
-      "inboxCount": 1,
-      "reviewCount": 2,
       "benchLabel": "Bench",
+      "inboxCount": 1,
       "inboxLabel": "Inbox",
+      "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
       "settingsLabel": "Settings"
     },
-    "banners": [],
-    "capture": null,
-    "bench": null,
-    "inbox": null,
+    "pairing": null,
+    "palette": null,
     "reader": {
-      "id": "00000000-0000-4000-8000-000000000002",
-      "metaCaps": "ARTICLE · 3 MIN · 0% READ",
-      "sideMeta": "Article · 3 min · 0% read",
-      "title": "Read me",
+      "backLabel": "← Bench",
       "blocks": [
         {
-          "type": "paragraph",
           "children": [
             {
               "type": "text",
               "value": "Hi "
             },
             {
-              "type": "link",
               "children": [
                 {
                   "type": "text",
                   "value": "there"
                 }
               ],
-              "href": "https://example.test"
+              "href": "https://example.test",
+              "type": "link"
             }
-          ]
+          ],
+          "type": "paragraph"
         }
       ],
-      "emptyMessage": null,
-      "progress": 0.0,
-      "fontPoints": 17.0,
-      "lineHeight": 27.540000915527344,
       "columnWidth": 680.0,
+      "doneLabel": "Done",
+      "emptyMessage": null,
       "fontOptions": [
         {
-          "label": "S",
           "active": false,
+          "label": "S",
           "value": "s"
         },
         {
-          "label": "M",
           "active": true,
+          "label": "M",
           "value": "m"
         },
         {
-          "label": "L",
           "active": false,
+          "label": "L",
           "value": "l"
         }
       ],
-      "widthOptions": [
-        {
-          "label": "N",
-          "active": false,
-          "value": "narrow"
-        },
-        {
-          "label": "M",
-          "active": true,
-          "value": "medium"
-        },
-        {
-          "label": "W",
-          "active": false,
-          "value": "wide"
-        }
-      ],
-      "restore": null,
+      "fontPoints": 17.0,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "imagePrefix": "[image: ",
+      "imageSuffix": "]",
       "keyLines": [
         "− / +  text size",
         "[ / ]  width",
         "x  mark done"
       ],
-      "backLabel": "← Bench",
-      "doneLabel": "Done",
-      "textCaps": "TEXT",
-      "widthCaps": "WIDTH",
-      "sideCaps": "ON THE BENCH",
       "keysCaps": "KEYS",
-      "imagePrefix": "[image: ",
-      "imageSuffix": "]"
+      "lineHeight": 27.540000915527344,
+      "metaCaps": "ARTICLE · 3 MIN · 0% READ",
+      "progress": 0.0,
+      "restore": null,
+      "sideCaps": "ON THE BENCH",
+      "sideMeta": "Article · 3 min · 0% read",
+      "textCaps": "TEXT",
+      "title": "Read me",
+      "widthCaps": "WIDTH",
+      "widthOptions": [
+        {
+          "active": false,
+          "label": "N",
+          "value": "narrow"
+        },
+        {
+          "active": true,
+          "label": "M",
+          "value": "medium"
+        },
+        {
+          "active": false,
+          "label": "W",
+          "value": "wide"
+        }
+      ]
     },
     "readerEmpty": null,
-    "detail": null,
-    "detailEmpty": null,
     "review": null,
     "settings": null,
-    "palette": null,
-    "pairing": null,
-    "focus": null
-  },
-  "effects": []
+    "view": "reader",
+    "windowTitle": "Lestuds"
+  }
 }

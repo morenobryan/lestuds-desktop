@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # parity-home.sh <dir> [port]
 #
-# Seed a throwaway Lestuds home so the GPUI and SwiftUI apps can be screenshotted
+# Seed a throwaway Lestuds home so the SwiftUI app can be screenshotted
 # against identical data. Everything goes through the `lestuds` CLI (direct mode for
 # captures, the CLI's own HTTP path for suggest/audit against a headless `serve`);
 # nothing writes SQLite directly. Run the app with LESTUDS_HOME=<dir> afterwards;

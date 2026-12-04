@@ -606,7 +606,6 @@ impl AppState {
         output
     }
 
-    /// `deny_pairing`: synchronous, as in GPUI.
     /// ⌘V on Settings: append to the active section-command field, else nothing
     /// (`settings_paste_command`).
     pub(super) fn paste_settings_command(&mut self, text: &str) -> Output {
@@ -618,6 +617,7 @@ impl AppState {
         }
     }
 
+    /// `deny_pairing`: synchronous, as in GPUI.
     fn pairing_deny(&mut self, now: OffsetDateTime) -> Output {
         self.deny_pairing(now);
         Output::changed()

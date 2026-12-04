@@ -1,54 +1,34 @@
 {
+  "effects": [
+    {
+      "type": "openUrl",
+      "url": "https://example.test/Read-me"
+    }
+  ],
   "kind": "state",
   "state": {
-    "view": "inbox",
-    "windowTitle": "Lestuds",
-    "nav": {
-      "inboxCount": 1,
-      "reviewCount": 2,
-      "benchLabel": "Bench",
-      "inboxLabel": "Inbox",
-      "reviewLabel": "Review",
-      "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
-    },
     "banners": [],
-    "capture": {
-      "url": {
-        "text": "",
-        "revision": 0
-      },
-      "editing": false,
-      "extracting": false,
-      "placeholder": "Add a URL",
-      "addLabel": "Add",
-      "extractLabel": "Extract",
-      "refreshLabel": "Refresh",
-      "extractingLabel": "extracting…"
-    },
     "bench": null,
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
     "inbox": {
-      "heading": "Inbox",
       "batchCount": 0,
-      "rows": [
-        {
-          "id": "00000000-0000-4000-8000-000000000004",
-          "title": "Inboxed",
-          "medium": "project",
-          "mediumCaps": "PROJECT",
-          "urlLine": "no URL",
-          "statusLine": "manual · no estimate",
-          "selected": true,
-          "inBatch": false
-        }
-      ],
-      "triageLanes": [
-        {
-          "name": "AI",
-          "label": "Triage → AI"
-        }
-      ],
-      "picker": null,
+      "emptyMessage": null,
+      "heading": "Inbox",
       "hints": [
         "j/k move",
         "space select",
@@ -56,22 +36,42 @@
         "↵ assign",
         "esc close"
       ],
-      "emptyMessage": null
+      "picker": null,
+      "rows": [
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "inBatch": false,
+          "medium": "project",
+          "mediumCaps": "PROJECT",
+          "selected": true,
+          "statusLine": "manual · no estimate",
+          "title": "Inboxed",
+          "urlLine": "no URL"
+        }
+      ],
+      "triageLanes": [
+        {
+          "label": "Triage → AI",
+          "name": "AI"
+        }
+      ]
     },
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
     "reader": null,
     "readerEmpty": null,
-    "detail": null,
-    "detailEmpty": null,
     "review": null,
     "settings": null,
-    "palette": null,
-    "pairing": null,
-    "focus": null
-  },
-  "effects": [
-    {
-      "type": "openUrl",
-      "url": "https://example.test/Read-me"
-    }
-  ]
+    "view": "inbox",
+    "windowTitle": "Lestuds"
+  }
 }

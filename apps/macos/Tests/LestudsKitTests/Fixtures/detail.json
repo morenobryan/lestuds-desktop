@@ -1,36 +1,46 @@
 {
+  "effects": [],
   "kind": "state",
   "state": {
-    "view": "detail",
-    "windowTitle": "Lestuds",
-    "nav": {
-      "inboxCount": 1,
-      "reviewCount": 2,
-      "benchLabel": "Bench",
-      "inboxLabel": "Inbox",
-      "reviewLabel": "Review",
-      "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
-    },
     "banners": [],
-    "capture": null,
     "bench": null,
-    "inbox": null,
-    "reader": null,
-    "readerEmpty": null,
+    "capture": null,
     "detail": {
-      "backLabel": "← Bench",
-      "openExternalLabel": "Open externally",
-      "markConsumedLabel": "Mark watched/read",
-      "doneLabel": "Done",
-      "title": "Watch me",
-      "medium": "video",
-      "capsLine": "VIDEO · AI",
-      "byline": null,
       "actions": {
-        "openExternal": true,
-        "markConsumed": true
+        "markConsumed": true,
+        "openExternal": true
       },
+      "backLabel": "← Bench",
+      "byline": null,
+      "capsLine": "VIDEO · AI",
+      "card": {
+        "fields": [
+          {
+            "active": true,
+            "field": {
+              "field": "positionHint",
+              "type": "detail"
+            },
+            "label": "Position",
+            "placeholder": "—",
+            "value": {
+              "revision": 0,
+              "text": ""
+            }
+          }
+        ],
+        "help": "Set a manual position hint (for example 12:30 or §3).",
+        "progress": null,
+        "saveLabel": "Save",
+        "title": "Position"
+      },
+      "coverCaps": "VIDEO",
+      "doneLabel": "Done",
+      "error": null,
+      "globalError": null,
+      "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
+      "markConsumedLabel": "Mark watched/read",
+      "medium": "video",
       "metadata": [
         {
           "label": "Kind",
@@ -57,42 +67,32 @@
           "value": "0%"
         }
       ],
-      "coverCaps": "VIDEO",
-      "card": {
-        "title": "Position",
-        "help": "Set a manual position hint (for example 12:30 or §3).",
-        "progress": null,
-        "fields": [
-          {
-            "field": {
-              "type": "detail",
-              "field": "positionHint"
-            },
-            "label": "Position",
-            "value": {
-              "text": "",
-              "revision": 0
-            },
-            "placeholder": "—",
-            "active": true
-          }
-        ],
-        "saveLabel": "Save"
-      },
-      "error": null,
       "notice": null,
-      "globalError": null,
-      "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench"
+      "openExternalLabel": "Open externally",
+      "title": "Watch me"
     },
     "detailEmpty": null,
+    "focus": {
+      "field": "positionHint",
+      "type": "detail"
+    },
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
     "review": null,
     "settings": null,
-    "palette": null,
-    "pairing": null,
-    "focus": {
-      "type": "detail",
-      "field": "positionHint"
-    }
-  },
-  "effects": []
+    "view": "detail",
+    "windowTitle": "Lestuds"
+  }
 }

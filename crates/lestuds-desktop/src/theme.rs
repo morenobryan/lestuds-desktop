@@ -3,7 +3,7 @@
 //! The values come from `docs/superpowers/specs/2026-12-02-lestuds-m8-harbor-tokens.md`
 //! (the "Depth & tokens" board). This module is pure: no I/O and no GPUI types, so the
 //! token lookups and the WCAG contrast rules are unit-testable on any platform. The
-//! native shell converts these values into GPUI colours and box shadows.
+//! native shell converts these values into its own colours and shadows.
 //!
 //! Depth rule: surfaces never carry borders. Depth comes from same-hue surface steps,
 //! layered low-alpha shadows, darker inset fills, spacing and type weight.
@@ -538,19 +538,6 @@ pub mod ty {
     pub const KEY: TypeStyle = style(font::SANS, 600, 11.0, 18.0);
 }
 
-/// The font files bundled into the binary, registered at startup.
-pub const FONT_FILES: [&[u8]; 9] = [
-    include_bytes!("../assets/fonts/Newsreader-400.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-500.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-600.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Italic-400.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Italic-500.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-400.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-500.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-600.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSans-700.ttf"),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -785,14 +772,6 @@ mod tests {
         assert_eq!(ty::BODY.family, font::SANS);
         assert_eq!(ty::TITLE.family, font::SERIF);
         assert!((ty::KEY.size - 11.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn the_bundled_fonts_are_truetype_files() {
-        for bytes in FONT_FILES {
-            assert!(bytes.len() > 10_000);
-            assert_eq!(bytes.get(..4), Some(&[0x00, 0x01, 0x00, 0x00][..]));
-        }
     }
 
     #[test]

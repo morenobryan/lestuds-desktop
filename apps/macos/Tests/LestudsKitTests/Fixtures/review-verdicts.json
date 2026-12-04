@@ -1,97 +1,97 @@
 {
+  "effects": [],
   "kind": "state",
   "state": {
-    "view": "review",
-    "windowTitle": "Lestuds",
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
     "nav": {
-      "inboxCount": 1,
-      "reviewCount": 2,
       "benchLabel": "Bench",
+      "inboxCount": 1,
       "inboxLabel": "Inbox",
+      "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
       "settingsLabel": "Settings"
     },
-    "banners": [],
-    "capture": null,
-    "bench": null,
-    "inbox": null,
+    "pairing": null,
+    "palette": null,
     "reader": null,
     "readerEmpty": null,
-    "detail": null,
-    "detailEmpty": null,
     "review": {
-      "heading": "Review",
-      "laneCaps": "LANE",
-      "refreshLabel": "Refresh",
       "auditLabel": "Audit",
-      "openLabel": "Open",
-      "suggestionsTabLabel": "Suggestions (1)",
-      "verdictsTabLabel": "Verdicts (1)",
-      "tab": "verdicts",
-      "pendingLine": "2 pending in this lane view",
+      "chooseLaneCaption": "Choose a lane to refresh or audit its command.",
+      "emptyMessage": null,
+      "error": null,
       "filters": [
         {
-          "label": "All",
           "active": true,
+          "label": "All",
           "value": ""
         },
         {
-          "label": "AI",
           "active": false,
-          "value": "00000000-0000-4000-8000-000000000001"
+          "label": "AI",
+          "value": "00000000-0000-4000-8000-000000000002"
         }
       ],
-      "trigger": null,
-      "chooseLaneCaption": "Choose a lane to refresh or audit its command.",
-      "error": null,
+      "heading": "Review",
+      "hint": "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back",
+      "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",
+      "openLabel": "Open",
+      "pendingLine": "2 pending in this lane view",
+      "refreshLabel": "Refresh",
       "run": null,
       "suggestions": [
         {
-          "id": "00000000-0000-4000-8000-000000000005",
-          "title": "Proposal",
-          "meta": "AI · Article · 7 min · no source",
+          "acceptLabel": "Accept",
           "body": "because",
+          "confirmLine": null,
+          "id": "00000000-0000-4000-8000-000000000005",
           "links": [
             {
               "label": "Proposal",
-              "url": "https://example.test/p",
-              "text": "Proposal: https://example.test/p"
+              "text": "Proposal: https://example.test/p",
+              "url": "https://example.test/p"
             }
           ],
-          "selected": true,
-          "acceptLabel": "Accept",
+          "meta": "AI · Article · 7 min · no source",
           "rejectLabel": "Reject",
-          "confirmLine": null
+          "selected": true,
+          "title": "Proposal"
         }
       ],
+      "suggestionsTabLabel": "Suggestions (1)",
+      "tab": "verdicts",
+      "trigger": null,
       "verdicts": [
         {
-          "id": "00000000-0000-4000-8000-000000000006",
-          "title": "Watch me",
-          "meta": "AI · Dated · proposed Delete",
+          "acceptLabel": "Confirm delete",
           "body": "stale",
+          "confirmLine": "Delete needs confirmation: press d or click Confirm delete again.",
+          "id": "00000000-0000-4000-8000-000000000006",
           "links": [
             {
               "label": "Audited item",
-              "url": "https://example.test/Watch-me",
-              "text": "Audited item: https://example.test/Watch-me"
+              "text": "Audited item: https://example.test/Watch-me",
+              "url": "https://example.test/Watch-me"
             }
           ],
-          "selected": true,
-          "acceptLabel": "Confirm delete",
+          "meta": "AI · Dated · proposed Delete",
           "rejectLabel": "Dismiss",
-          "confirmLine": "Delete needs confirmation: press d or click Confirm delete again."
+          "selected": true,
+          "title": "Watch me"
         }
       ],
-      "emptyMessage": null,
-      "hint": "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back"
+      "verdictsTabLabel": "Verdicts (1)"
     },
     "settings": null,
-    "palette": null,
-    "pairing": null,
-    "focus": null
-  },
-  "effects": []
+    "view": "review",
+    "windowTitle": "Lestuds"
+  }
 }

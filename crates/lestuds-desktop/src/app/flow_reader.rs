@@ -44,9 +44,6 @@ impl AppState {
                 field: FieldId::Search,
                 text,
             } => self.search_text(&text),
-            Command::Paste { text } if self.controller.search_palette_open() => {
-                self.paste_search(&text)
-            }
             Command::Submit {
                 field: FieldId::Search,
             }

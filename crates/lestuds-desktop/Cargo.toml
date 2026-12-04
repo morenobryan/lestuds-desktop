@@ -16,11 +16,6 @@ time = "0.3"
 tokio = { version = "1", features = ["sync", "rt"] }
 scraper = "0.29"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# gpui 0.2.2's published .cargo_vcs_info.json identifies this Zed revision.
-# Compile shaders at startup; a Command Line Tools-only build has no `metal`.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
-
 [dev-dependencies]
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tempfile = "3"

@@ -27,12 +27,13 @@ Milestones:
 4. M4 — AI refresh/audit contract, review queue, command hooks, MCP
 5. M5 — backup/export and lifecycle polish (no import)
 6. Calendar awareness — read free/busy to prefill the moment, opt-in
+7. M9 — SwiftUI front end replaces GPUI
 
 ## Engineering rules
 
 - Rust 2021, `unsafe_code = "forbid"`, strict Clippy (`all`/`pedantic`/`nursery`) with
   `-D warnings`, tests-first, and `just gate` on every merge.
-- GPUI stays at the edge: core, store, extract and API must not depend on it.
+- SwiftUI stays at the edge: core, store, extract, api and lestuds-desktop have no UI dependency; only `lestuds-ffi` may use `unsafe` (M9 R1).
 - No network or SQLite work on the render/key thread. Loopback only; no secrets in URLs,
   logs or browser storage other than the extension's local token.
 - Narrow, transactional writes; preserve concurrent edits; the core state machine is the
@@ -44,4 +45,4 @@ Milestones:
 
 - Design: `docs/superpowers/specs/`
 - Plans and ledgers: `docs/superpowers/plans/`, `.superpowers/sdd/`
-- Run the product: `just gate`; `cargo run -p lestuds-desktop`; `cargo run -p lestuds-cli -- serve`
+- Run the product: `just gate`; `LESTUDS_HOME=<throwaway> just app`; `cargo run -p lestuds-cli -- serve`
