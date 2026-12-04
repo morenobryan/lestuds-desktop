@@ -222,6 +222,18 @@ fn push_to(sink: &Shared, json: String) {
     (*sink)(json);
 }
 
+/// What the front end is told when a handler panics on the core thread. It carries no
+/// panic payload, which could hold a token or user text.
+const CORE_PANIC_MESSAGE: &str = "The core stopped unexpectedly. Restart Lestuds.";
+
+/// Run one core-thread handler. A panic is caught and answered with a fatal push, so the
+/// UI never freezes silently on a dead core; `None` means the core must stop.
+fn guarded<T>(sink: &Shared, body: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(body))
+        .map_err(|_| push_fatal(sink, CORE_PANIC_MESSAGE.to_owned()))
+        .ok()
+}
+
 fn push_fatal(sink: &Shared, message: String) {
     if let Ok(json) = serde_json::to_string(&Push::Fatal { message }) {
         push_to(sink, json);
@@ -264,6 +276,24 @@ fn deliver(
                 *carried = effects;
             }
         }
+    }
+}
+
+/// Flush on the way out. A panic here must not unwind past the `closed` hand-off, so it is
+/// caught; after a panic elsewhere the state may be inconsistent but the flush is still tried.
+fn shutdown_state(state: &mut AppState) -> Result<(), crate::DesktopError> {
+    catch_unwind(AssertUnwindSafe(|| {
+        state.shutdown(OffsetDateTime::now_utc())
+    }))
+    .unwrap_or(Ok(()))
+}
+
+fn report_shutdown_error(error: &crate::DesktopError) {
+    // No frame is pushed once stopping, so stderr is the only sink that
+    // survives teardown. The message carries no token or push JSON.
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!("lestuds: could not save reading progress on close: {error}");
     }
 }
 
@@ -350,7 +380,12 @@ fn core_main(
                         break;
                     }
                 };
-                route(state.handle(event, OffsetDateTime::now_utc()));
+                let Some(output) = guarded(sink, || state.handle(event, OffsetDateTime::now_utc()))
+                else {
+                    stopping = true;
+                    break;
+                };
+                route(output);
             }
         }
         if stopping {
@@ -360,22 +395,13 @@ fn core_main(
         if !changed && effects.is_empty() {
             continue;
         }
-        deliver(
-            sink,
-            &mut last,
-            &mut carried,
-            state.view_state(),
-            effects,
-            encode,
-        );
+        let Some(view) = guarded(sink, || state.view_state()) else {
+            break;
+        };
+        deliver(sink, &mut last, &mut carried, view, effects, encode);
     }
-    if let Err(error) = state.shutdown(OffsetDateTime::now_utc()) {
-        // No frame is pushed once stopping, so stderr is the only sink that
-        // survives teardown. The message carries no token or push JSON.
-        #[allow(clippy::print_stderr)]
-        {
-            eprintln!("lestuds: could not save reading progress on close: {error}");
-        }
+    if let Err(error) = shutdown_state(&mut state) {
+        report_shutdown_error(&error);
     }
     // The flush is done: let `stop` return. Workers and timers are detached and
     // exit when their channels close; a worker in a long job is not waited for.
@@ -654,14 +680,38 @@ mod tests {
         assert!(pushes.try_recv().is_err(), "nothing was delivered");
         assert_eq!(carried, vec![copy]);
 
-        let mut effects = std::mem::take(&mut carried);
-        effects.extend([]);
+        let effects = std::mem::take(&mut carried);
         deliver(&sink, &mut last, &mut carried, view, effects, |push| {
             serde_json::to_string(push)
         });
         let push = json(&pushes.try_recv().unwrap());
         assert_eq!(push["effects"][0]["type"], "copyText");
         assert_eq!(carried, Vec::<Effect>::new());
+    }
+
+    #[test]
+    fn a_panic_on_the_core_thread_is_a_fatal_push_without_the_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (sink, pushes) = collecting_sink();
+        let core =
+            AppCore::start_configured(move || Ok(deps_in(&home)), sink, os_spawn, STOP_GRACE);
+        let first = json(&pushes.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(first["kind"], "state", "{first}");
+        // A completion whose apply step panics runs inside `state.handle` on the core thread.
+        core.sender
+            .send(CoreMsg::Event(Event::Done(Done::new(
+                JobLabel::Refresh,
+                |_, _| panic!("secret-token-123"),
+            ))))
+            .unwrap();
+        let push = pushes.recv_timeout(Duration::from_secs(10)).unwrap();
+        let value = json(&push);
+        assert_eq!(value["kind"], "fatal", "{value}");
+        assert!(!push.contains("secret-token-123"), "{push}");
+        let started = Instant::now();
+        core.stop();
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

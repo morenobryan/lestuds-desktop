@@ -11,6 +11,8 @@ struct ReaderView: View {
     var body: some View {
         if let reader {
             ReaderContent(store: store, reader: reader)
+                // A new article starts with fresh scroll state, not the previous one's range.
+                .id(reader.id)
         } else {
             Text(emptyMessage ?? "")
                 .ty(Ty.body)

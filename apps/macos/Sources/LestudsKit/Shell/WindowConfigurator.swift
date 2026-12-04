@@ -10,10 +10,18 @@ struct WindowConfigurator: NSViewRepresentable {
         private var observers: [NSObjectProtocol] = []
         private var titlebarObservation: NSKeyValueObservation?
         var onFullscreenChange: (Bool) -> Void = { _ in }
+        /// The channel's name from ViewState. `updateNSView` can run before the view has a
+        /// window, so the title is also applied when the window arrives.
+        var title: String?
+
+        func applyTitle() {
+            if let title, window?.title != title { window?.title = title }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
+            applyTitle()
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.styleMask.insert(.fullSizeContentView)
@@ -88,6 +96,7 @@ struct WindowConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: Probe, context: Context) {
-        if let title, nsView.window?.title != title { nsView.window?.title = title }
+        nsView.title = title
+        nsView.applyTitle()
     }
 }

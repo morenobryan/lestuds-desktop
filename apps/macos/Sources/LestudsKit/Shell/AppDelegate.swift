@@ -9,8 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let core: RustCore?
     private(set) var window: NSWindow?
     private var keyMonitor: Any?
-    private var terminating = false
-    private var replied = false
+    private var gate = TerminationGate()
     private let snapshotPath: String?
 
     init(store: AppStore, core: RustCore?, snapshotPath: String? = nil) {
@@ -18,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.core = core
         self.snapshotPath = snapshotPath
         super.init()
-        store.onClosed = { [weak self] in self?.finishTermination() }
+        store.onClosed = { [weak self] in self?.finish(self?.gate.closed() ?? .nothing) }
         store.onFatal = { message in
             let alert = NSAlert()
             alert.alertStyle = .critical
@@ -30,12 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.build(target: self, appName: ProcessInfo.processInfo.processName)
+        NSApp.mainMenu = MainMenu.build(target: self, appName: AppIdentity.current)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 980, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Lestuds"
+        window.title = AppIdentity.current
         window.isRestorable = false
         window.minSize = NSSize(width: 760, height: 520)
         window.delegate = self
@@ -64,19 +63,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if replied || core == nil { return .terminateNow }
-        if terminating { return .terminateLater }
-        terminating = true
+        let (reply, begin) = gate.requested(hasCore: core != nil)
+        guard begin else { return reply == .terminateNow ? .terminateNow : .terminateLater }
         store.send(.windowClosing)
-        // `closed` normally answers; after 3 s stop the core anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.finishTermination() }
+        // `closed` normally answers. After 3 s reply anyway, without `core.stop()`: it blocks
+        // while the core thread is stuck, and the process exits regardless (amended F5/R7).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.finish(self?.gate.timedOut() ?? .nothing)
+        }
         return .terminateLater
     }
 
-    private func finishTermination() {
-        guard terminating, !replied else { return }
-        replied = true
-        core?.stop()
+    private func finish(_ action: TerminationGate.Finish) {
+        switch action {
+        case .nothing: return
+        case .stopCoreThenReply: core?.stop()
+        case .replyOnly: break
+        }
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 

@@ -37,9 +37,9 @@ struct CaptureStripView: View {
             )
             .textFieldStyle(.plain)
             .focused($focused)
-            .onChange(of: field.text) { _, text in
-                // Only a user edit differs from what Rust last said.
-                if text != strip.url.text { store.send(.setText(field: .url, text: text)) }
+            .onChange(of: field.text) {
+                // Only a user edit differs from what this field last sent or adopted.
+                if let text = field.edited() { store.send(.setText(field: .url, text: text)) }
             }
             .onSubmit { store.send(.submit(.url)) }
             .accessibilityIdentifier("url-field")

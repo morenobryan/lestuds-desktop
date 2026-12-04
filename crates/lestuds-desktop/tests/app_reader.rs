@@ -136,6 +136,22 @@ fn key(h: &mut Harness, key: &str) -> Vec<JobLabel> {
 }
 
 #[test]
+fn reader_scrolled_pushes_only_when_the_displayed_percentage_changes() {
+    let (mut h, _seeded) = reader_harness();
+    open_via_palette(&mut h, "zebrafish");
+    let changed = |h: &mut Harness, fraction: f64| {
+        h.state
+            .handle(Event::Command(Command::ReaderScrolled { fraction }), h.now)
+            .changed
+    };
+    // The first scroll moves the bar and "% read" at once, not after the debounce.
+    assert!(changed(&mut h, 0.4));
+    // Same displayed percent (40%): nothing to push.
+    assert!(!changed(&mut h, 0.402));
+    assert!(changed(&mut h, 0.5));
+}
+
+#[test]
 fn reader_scrolled_records_now_and_ticks_after_500_ms() {
     let (mut h, seeded) = reader_harness();
     open_via_palette(&mut h, "zebrafish");

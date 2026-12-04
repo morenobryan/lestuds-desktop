@@ -69,8 +69,8 @@ struct PaletteInput: View {
         .onChange(of: palette.query) { _, value in
             if model.adopt(value, focused: focused) { caretToEnd() }
         }
-        .onChange(of: model.text) { _, text in
-            if text != palette.query.text { store.send(.setText(field: .search, text: text)) }
+        .onChange(of: model.text) {
+            if let text = model.edited() { store.send(.setText(field: .search, text: text)) }
         }
         // The field stays focused while the palette is open.
         .onChange(of: focused) { _, now in

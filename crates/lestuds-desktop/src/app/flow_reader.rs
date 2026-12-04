@@ -153,6 +153,8 @@ impl AppState {
         if self.controller.view() != View::Reader || !fraction.is_finite() {
             return Output::default();
         }
+        let shown = |progress: Option<f64>| progress.map(|value| format!("{:.0}", value * 100.0));
+        let before = shown(self.controller.reader_progress());
         if self
             .controller
             .record_scroll(fraction.clamp(0.0, 1.0), now)
@@ -162,7 +164,11 @@ impl AppState {
             return Output::changed();
         }
         self.scroll_generation = self.scroll_generation.wrapping_add(1);
-        let mut output = Output::default();
+        // The bar and "% read" track the scroll; the write itself stays debounced.
+        let mut output = Output {
+            changed: shown(self.controller.reader_progress()) != before,
+            ..Output::default()
+        };
         output.timers.push(Timer {
             after: SCROLL_DEBOUNCE.unsigned_abs(),
             tick: Tick::ScrollTick {

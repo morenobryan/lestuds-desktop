@@ -206,8 +206,8 @@ private struct DetailFieldRow: View {
             focused = focus == field.field
         }
         .onChange(of: field.value) { _, value in model.adopt(value, focused: focused) }
-        .onChange(of: model.text) { _, text in
-            if text != field.value.text { store.send(.setText(field: field.field, text: text)) }
+        .onChange(of: model.text) {
+            if let text = model.edited() { store.send(.setText(field: field.field, text: text)) }
         }
         .onChange(of: focus) { _, new in focused = new == field.field }
         .onChange(of: focused) { _, now in

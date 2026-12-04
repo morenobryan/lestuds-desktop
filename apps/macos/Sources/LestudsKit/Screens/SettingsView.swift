@@ -129,7 +129,7 @@ private struct NativeField: View {
             get: { model.text },
             set: { text in
                 model.text = text
-                store.send(.setText(field: field, text: text))
+                if let sent = model.edited() { store.send(.setText(field: field, text: sent)) }
             })
     }
 }
