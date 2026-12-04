@@ -223,6 +223,7 @@ pub fn source() -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use super::{source, SCALE, TRACKING};
 
