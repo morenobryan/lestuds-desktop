@@ -82,6 +82,8 @@ private struct NativeField: View {
     let active: Bool
     /// GPUI's port box is as wide as its text (plus the caret while editing).
     var fitsText = false
+    /// GPUI wraps long command lines inside the field instead of clipping them.
+    var wraps = false
     var id: String
 
     @State private var model = TextFieldModel()
@@ -96,8 +98,11 @@ private struct NativeField: View {
                 }
                 TextField(
                     "", text: binding, selection: $selection, prompt: Text(placeholder),
-                    axis: .horizontal
+                    axis: wraps ? .vertical : .horizontal
                 )
+                .lineLimit(wraps ? 1...12 : 1...1)
+                // GPUI's wrapped command lines sit 22 pt apart; the native field draws 18.
+                .lineSpacing(wraps ? 4 : 0)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .accessibilityIdentifier(id)
@@ -139,7 +144,7 @@ struct SettingsContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             header
-            if let warning = s.warning { Banner(tone: .info, text: warning) }
+            if let warning = s.warning { Banner(tone: .info, text: warning, settings: true) }
             connection
             token
             origins
@@ -149,8 +154,8 @@ struct SettingsContent: View {
             focus
             backup
             commands
-            if let error = s.error { Banner(tone: .error, text: error) }
-            if let notice = s.notice { Banner(tone: .info, text: notice) }
+            if let error = s.error { Banner(tone: .error, text: error, settings: true) }
+            if let notice = s.notice { Banner(tone: .info, text: notice, settings: true) }
         }
     }
 
@@ -334,7 +339,7 @@ struct SettingsContent: View {
             )
             if let warning = s.backup.warning { Text(warning).copy(p.starText) }
             if let error = s.backup.error { Text(error).copy(p.danger) }
-            HStack { PillButton(label: s.backup.buttonLabel, id: "backup-now") { store.send(.backupNow) } }
+            PillButton(label: s.backup.buttonLabel, id: "backup-now", fill: true) { store.send(.backupNow) }
         }
     }
 
@@ -373,7 +378,7 @@ struct SettingsContent: View {
             }
             NativeField(
                 store: store, field: e.field, value: e.value, placeholder: e.placeholder,
-                active: e.active, id: "command-\(slug)")
+                active: e.active, wraps: true, id: "command-\(slug)")
             if e.lossy {
                 Text(
                     s.labels.lossyWarning

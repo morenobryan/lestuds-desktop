@@ -155,11 +155,13 @@ struct PillButton: View {
     var small = true
     var key: String?
     var id: String?
+    /// Stretch across the container (GPUI buttons that are a direct child of a column).
+    var fill = false
     var action: () -> Void = {}
 
     var body: some View {
         Pressable(id: id, action: action) {
-            PillFace(label: label, kind: kind, small: small, key: key)
+            PillFace(label: label, kind: kind, small: small, key: key, fill: fill)
         }
     }
 }
@@ -169,6 +171,7 @@ private struct PillFace: View {
     let kind: ButtonKind
     let small: Bool
     let key: String?
+    var fill = false
     @Environment(\.palette) private var p
     @Environment(\.pressed) private var pressed
     @State private var hover = false
@@ -183,6 +186,7 @@ private struct PillFace: View {
         }
         .foregroundStyle(Color(hex: primary ? p.onAccent : p.text))
         .padding(.horizontal, small ? 16 : 22)
+        .frame(maxWidth: fill ? .infinity : nil)
         .frame(height: height)
         .background {
             if primary {
@@ -408,16 +412,18 @@ struct FieldBox<Content: View>: View {
 struct Banner: View {
     let tone: Tone
     let text: String
+    /// Settings' own banners are `px_3`/`py_2`/`text_sm` (12/8, 14 regular), not `ui::banner`.
+    var settings = false
     @Environment(\.palette) private var p
     var body: some View {
         let (fill, ink): (UInt32, UInt32) = switch tone {
         case .info: (p.focusTint, p.starText)
         case .error: (p.inset1, p.danger)
         }
-        Text(text).ty(Ty.meta)
+        Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta)
             .foregroundStyle(Color(hex: ink))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, settings ? 12 : 14)
+            .padding(.vertical, settings ? 8 : 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: fill)))
     }
