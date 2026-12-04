@@ -35,7 +35,7 @@ impl AppState {
         self.restore
     }
 
-    const fn set_restore(&mut self, item: ItemId, fraction: f64) {
+    pub(super) const fn set_restore(&mut self, item: ItemId, fraction: f64) {
         self.restore_token = self.restore_token.wrapping_add(1);
         self.restore = Some(Restore {
             item,
@@ -133,7 +133,7 @@ impl AppState {
                 self.controller.close_lane_picker();
                 Output::changed()
             }
-            _ => Output::default(),
+            other => self.reader_command(other, now),
         }
     }
 
@@ -536,7 +536,7 @@ impl AppState {
     }
 
     /// `open_detail_async`.
-    fn open_detail(&mut self, id: ItemId, now: OffsetDateTime) -> Output {
+    pub(super) fn open_detail(&mut self, id: ItemId, now: OffsetDateTime) -> Output {
         if !self.controller.begin_item_action(id) {
             return Output::default();
         }

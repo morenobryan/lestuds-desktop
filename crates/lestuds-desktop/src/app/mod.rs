@@ -10,6 +10,7 @@
 pub mod command;
 pub mod event;
 mod flow_items;
+mod flow_reader;
 pub mod job;
 mod keys;
 pub mod runtime;
@@ -114,6 +115,7 @@ pub struct AppState {
     restore: Option<Restore>,
     restore_token: u64,
     closed: bool,
+    scroll_generation: u64,
 }
 
 impl AppState {
@@ -168,6 +170,7 @@ impl AppState {
             restore: None,
             restore_token: 0,
             closed: false,
+            scroll_generation: 0,
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -265,9 +268,8 @@ impl AppState {
         match tick {
             Tick::ChangePoll => self.change_poll(now),
             Tick::BackupProbe => self.backup_probe(),
-            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } | Tick::RunPoll { .. } => {
-                Output::default()
-            }
+            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => self.reader_tick(tick, now),
+            Tick::RunPoll { .. } => Output::default(),
         }
     }
 
@@ -311,9 +313,13 @@ impl AppState {
             NavTarget::Review => View::Review,
             NavTarget::Settings => View::Settings,
         };
-        // Leaving the reader persists progress first; Task 3 owns that path.
-        if self.controller.view() != View::Reader {
-            self.controller.set_view(view);
+        // GPUI's tabs leave the reader through `exit_reader_async`; Review and
+        // Settings only do so when they are not already showing.
+        let already_there = matches!(target, NavTarget::Review | NavTarget::Settings)
+            && self.controller.view() == view;
+        if !already_there {
+            let exit = self.exit_reader(view, now);
+            output.jobs.extend(exit.jobs);
         }
         match target {
             NavTarget::Bench | NavTarget::Inbox => {}

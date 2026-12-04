@@ -38,9 +38,14 @@ pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTi
         return Output::default();
     }
     if state.controller.search_palette_open() {
-        // The palette's deferred reader-progress flush belongs to the reader flow.
         let action = state.controller.handle_key(&key, false, modifiers, repeat);
-        return dispatch(state, action, now);
+        // The palette's deferred reader-progress flush (as `on_key_down` did).
+        let write = state.controller.take_deferred_progress_write();
+        let mut output = dispatch(state, action, now);
+        if let Some(write) = write {
+            output.jobs.push(state.save_progress_job(write));
+        }
+        return output;
     }
     if state.controller.view() == View::Settings {
         let command_active = state.settings_ui.section_commands.active().is_some();
@@ -63,10 +68,13 @@ pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTi
 
 /// Pasted text outside a native field: the detail field or the URL field.
 pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
-    if state.pairing_ui.visible().is_some()
-        || state.controller.search_palette_open()
-        || state.controller.view() == View::Settings
-    {
+    if state.pairing_ui.visible().is_some() {
+        return Output::default();
+    }
+    if state.controller.search_palette_open() {
+        return state.paste_search(text);
+    }
+    if state.controller.view() == View::Settings {
         return Output::default();
     }
     if state.controller.detail_active().is_some() {
@@ -81,9 +89,14 @@ pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
 }
 
 /// Act on a [`KeyAction`] exactly as `Shell::dispatch_key` did.
-// The deferred arms stay separate so the reader, review and palette flows replace them one by one.
-#[allow(clippy::match_same_arms)]
 pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateTime) -> Output {
+    let action = match state.reader_action(action, now) {
+        Some(mut output) => {
+            output.changed = true;
+            return output;
+        }
+        None => action,
+    };
     let mut output = match action {
         KeyAction::None | KeyAction::BeginUrlEdit => Output::default(),
         KeyAction::RefreshMoment => {
@@ -105,19 +118,8 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         KeyAction::OpenDetailExternal => state.detail_open_external(),
         KeyAction::MarkDetailConsumed => state.detail_mark_consumed(now),
         KeyAction::SaveDetailField => state.detail_save(now),
-        // Owned by the reader, review and palette flows, which land with Tasks 3 and 4.
-        KeyAction::CloseReader
-        | KeyAction::CloseReaderToInbox
-        | KeyAction::ReviewAccept
-        | KeyAction::ReviewReject
-        | KeyAction::ReviewConfirmDelete
-        | KeyAction::SearchPalette
-        | KeyAction::SearchActivate
-        | KeyAction::SearchComplete
-        | KeyAction::ReaderFontSmaller
-        | KeyAction::ReaderFontLarger
-        | KeyAction::ReaderWidthNarrower
-        | KeyAction::ReaderWidthWider => Output::default(),
+        // Review keys land with Task 4; the reader and palette actions returned above.
+        _ => Output::default(),
     };
     // Every key may have edited controller state, as `cx.notify()` always followed.
     output.changed = true;
