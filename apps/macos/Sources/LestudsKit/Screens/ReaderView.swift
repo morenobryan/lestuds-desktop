@@ -84,17 +84,17 @@ private struct ReaderContent: View {
     private var settings: some View {
         HStack(spacing: 12) {
             Caps(label: "TEXT", colour: Color(hex: p.muted))
-            SegTrack {
+            SmallSegTrack {
                 ForEach(reader.fontOptions, id: \.value) { option in
-                    Segment(label: option.label, active: option.active, id: "reader-font-\(option.value)") {
+                    SmallSegment(label: option.label, active: option.active, id: "reader-font-\(option.value)") {
                         if let size = ReaderFontSize(rawValue: option.value) { store.send(.setReaderFont(size)) }
                     }
                 }
             }
             Caps(label: "WIDTH", colour: Color(hex: p.muted))
-            SegTrack {
+            SmallSegTrack {
                 ForEach(reader.widthOptions, id: \.value) { option in
-                    Segment(label: option.label, active: option.active, id: "reader-width-\(option.value)") {
+                    SmallSegment(label: option.label, active: option.active, id: "reader-width-\(option.value)") {
                         if let width = ReaderLineWidth(rawValue: option.value) { store.send(.setReaderWidth(width)) }
                     }
                 }
