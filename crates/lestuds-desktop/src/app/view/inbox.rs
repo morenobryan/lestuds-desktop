@@ -50,6 +50,18 @@ pub struct LanePicker {
     pub lanes: Vec<PickerLane>,
     /// Whether there are no lanes yet.
     pub empty: bool,
+    /// Shown when there are no lanes.
+    pub empty_message: Option<String>,
+}
+
+/// One per-row triage button: the lane to send to and the button's label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageLane {
+    /// The lane name sent with `triageItem`.
+    pub name: String,
+    /// `"Triage → Study"`.
+    pub label: String,
 }
 
 /// Everything the Inbox screen draws.
@@ -63,13 +75,23 @@ pub struct InboxView {
     /// The captured items.
     pub rows: Vec<InboxRow>,
     /// Lane names for the per-row triage buttons.
-    pub triage_lanes: Vec<String>,
+    pub triage_lanes: Vec<TriageLane>,
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
     pub hints: Vec<String>,
     /// Shown when the inbox is empty.
     pub empty_message: Option<String>,
+}
+
+fn build_picker(batch_count: usize, lanes: Vec<PickerLane>) -> LanePicker {
+    let empty = lanes.is_empty();
+    LanePicker {
+        title: format!("Triage {batch_count} to…"),
+        lanes,
+        empty,
+        empty_message: empty.then(|| "No lanes yet.".to_owned()),
+    }
 }
 
 const fn extraction_word(status: Option<(ExtractionStatus, bool)>) -> &'static str {
@@ -117,25 +139,29 @@ impl AppState {
             .collect();
         let picker = controller.lane_picker_open().then(|| {
             let index = controller.lane_picker_index();
-            LanePicker {
-                title: format!("Triage {batch_count} to…"),
-                lanes: lanes
-                    .iter()
-                    .enumerate()
-                    .map(|(position, lane)| PickerLane {
-                        id: lane.id.to_string(),
-                        name: lane.name.clone(),
-                        highlighted: index == Some(position),
-                    })
-                    .collect(),
-                empty: lanes.is_empty(),
-            }
+            let picker_lanes: Vec<PickerLane> = lanes
+                .iter()
+                .enumerate()
+                .map(|(position, lane)| PickerLane {
+                    id: lane.id.to_string(),
+                    name: lane.name.clone(),
+                    highlighted: index == Some(position),
+                })
+                .collect();
+            build_picker(batch_count, picker_lanes)
         });
-        let triage_lanes = if lanes.is_empty() {
+        let names: Vec<String> = if lanes.is_empty() {
             vec!["Study".to_owned()]
         } else {
             lanes.iter().map(|lane| lane.name.clone()).collect()
         };
+        let triage_lanes = names
+            .into_iter()
+            .map(|name| TriageLane {
+                label: format!("Triage → {name}"),
+                name,
+            })
+            .collect();
         InboxView {
             heading: if batch_count == 0 {
                 "Inbox".to_owned()
@@ -160,5 +186,18 @@ impl AppState {
             .map(|hint| (*hint).to_owned())
             .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_picker;
+
+    #[test]
+    fn a_picker_without_lanes_carries_its_copy() {
+        let picker = build_picker(2, Vec::new());
+        assert!(picker.empty);
+        assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
+        assert_eq!(picker.title, "Triage 2 to…");
     }
 }

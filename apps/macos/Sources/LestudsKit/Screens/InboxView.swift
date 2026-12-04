@@ -20,10 +20,12 @@ enum InboxStyle {
         (lane.highlighted ? "\u{25B8} " : "  ") + lane.name
     }
 
-    /// The per-row triage target buttons, as (label, section) pairs.
-    static func triageButtons(_ lanes: [String]) -> [(label: String, section: String)] {
-        lanes.map { ("Triage \u{2192} \($0)", $0) }
+    // Both triage commands carry the lane NAME (flow_items.rs matches by name).
+    static func triageItem(_ row: InboxRowState, _ lane: TriageLaneState) -> Command {
+        .triageItem(id: row.id, section: lane.name)
     }
+
+    static func triageBatch(_ lane: PickerLaneState) -> Command { .triageBatch(section: lane.name) }
 }
 
 struct InboxView: View {
@@ -77,7 +79,7 @@ struct InboxView: View {
 private struct InboxRow: View {
     let store: AppStore
     let row: InboxRowState
-    let lanes: [String]
+    let lanes: [TriageLaneState]
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -98,9 +100,9 @@ private struct InboxRow: View {
             }
             .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                ForEach(InboxStyle.triageButtons(lanes), id: \.section) { button in
-                    PillButton(label: button.label, id: "triage-\(row.id.raw)-\(button.section)") {
-                        store.send(.triageItem(id: row.id, section: button.section))
+                ForEach(lanes, id: \.name) { lane in
+                    PillButton(label: lane.label, id: "triage-\(row.id.raw)-\(lane.name)") {
+                        store.send(InboxStyle.triageItem(row, lane))
                     }
                 }
             }
@@ -130,7 +132,7 @@ private struct InboxLanePicker: View {
                     ForEach(picker.lanes, id: \.id) { lane in
                         ListRow(
                             id: "picker-\(lane.id.raw)", selected: lane.highlighted,
-                            action: { store.send(.triageBatch(section: lane.name)) }  // by name (flow_items.rs)
+                            action: { store.send(InboxStyle.triageBatch(lane)) }
                         ) {
                             Text(InboxStyle.pickerLabel(lane)).ty(Ty.label)
                                 .foregroundStyle(Color(hex: p.text))
@@ -139,8 +141,8 @@ private struct InboxLanePicker: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    if picker.empty {
-                        Text("No lanes yet.").ty(Ty.meta.with(size: 14, line: 20, weight: 400))
+                    if let message = picker.emptyMessage {
+                        Text(message).ty(Ty.meta.with(size: 14, line: 20, weight: 400))
                             .foregroundStyle(Color(hex: p.muted))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

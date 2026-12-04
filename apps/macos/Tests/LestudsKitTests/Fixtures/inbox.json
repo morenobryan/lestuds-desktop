@@ -34,7 +34,10 @@
         }
       ],
       "triageLanes": [
-        "AI"
+        {
+          "name": "AI",
+          "label": "Triage → AI"
+        }
       ],
       "picker": null,
       "hints": [

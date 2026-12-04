@@ -97,13 +97,19 @@ struct LanePickerState: Codable, Hashable, Sendable {
     let title: String
     let lanes: [PickerLaneState]
     let empty: Bool
+    let emptyMessage: String?
+}
+
+struct TriageLaneState: Codable, Hashable, Sendable {
+    let name: String
+    let label: String
 }
 
 struct InboxState: Codable, Hashable, Sendable {
     let heading: String
     let batchCount: Int
     let rows: [InboxRowState]
-    let triageLanes: [String]
+    let triageLanes: [TriageLaneState]
     let picker: LanePickerState?
     let hints: [String]
     let emptyMessage: String?
