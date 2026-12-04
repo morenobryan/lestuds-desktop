@@ -16,6 +16,16 @@ pub struct PairingView {
     pub busy: bool,
     /// A failure to show in the prompt.
     pub notice: Option<String>,
+    /// The card title.
+    pub title: String,
+    /// The muted caution line.
+    pub caution: String,
+    /// Shown instead of the buttons while busy.
+    pub waiting_label: String,
+    /// The deny button.
+    pub deny_label: String,
+    /// The allow button.
+    pub allow_label: String,
 }
 
 impl AppState {
@@ -26,6 +36,11 @@ impl AppState {
             origin: prompt.origin.clone(),
             busy: self.pairing_ui.is_busy(),
             notice: self.pairing_ui.notice().map(str::to_owned),
+            title: "Connect browser extension".to_owned(),
+            caution: "Only allow this if you started the pairing from that extension.".to_owned(),
+            waiting_label: "Waiting for Lestuds…".to_owned(),
+            deny_label: "Deny".to_owned(),
+            allow_label: "Allow".to_owned(),
         })
     }
 }

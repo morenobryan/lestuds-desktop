@@ -1250,6 +1250,15 @@ fn palette_view_phases() {
         "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close"
     );
     assert_eq!(palette.placeholder, "Search titles and text…");
+    assert_eq!(palette.results_caps, "RESULTS");
+    assert_eq!(
+        [
+            palette.open_label.as_str(),
+            palette.done_label.as_str(),
+            palette.close_label.as_str()
+        ],
+        ["Open", "Done", "Close"]
+    );
     assert!(palette.rows.is_empty());
     assert_eq!(
         harness.state.view_state().focus,
@@ -1364,6 +1373,14 @@ fn pairing_view_reflects_the_prompt() {
     );
     assert!(!pairing.busy);
     assert_eq!(pairing.notice, None);
+    assert_eq!(pairing.title, "Connect browser extension");
+    assert_eq!(
+        pairing.caution,
+        "Only allow this if you started the pairing from that extension."
+    );
+    assert_eq!(pairing.waiting_label, "Waiting for Lestuds…");
+    assert_eq!(pairing.deny_label, "Deny");
+    assert_eq!(pairing.allow_label, "Allow");
     let _ = harness.state.pairing_ui.approve();
     harness
         .state
@@ -1597,12 +1614,39 @@ fn scenario() -> Scenario {
     snap(&mut frames, "palette", &mut harness);
     harness.state.controller.close_search();
 
+    // Every banner at once, in header order: API status, error, notice.
+    harness.state.api_unavailable = Some("API unavailable: port 8765 is in use".to_owned());
+    harness
+        .state
+        .controller
+        .report_message_error("Could not open the link");
+    let _ = harness
+        .state
+        .controller
+        .open_link_target("ftp://example.test");
+    snap(&mut frames, "banners", &mut harness);
+    harness.state.api_unavailable = None;
+    harness.state.controller.clear_error();
+    harness.state.controller.clear_notice();
+
     harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
         id: "req".to_owned(),
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
     }]);
     snap(&mut frames, "pairing", &mut harness);
+    harness
+        .state
+        .pairing_ui
+        .fail("The extension did not respond");
+    snap(&mut frames, "pairing-error", &mut harness);
+    // Restore the plain prompt so later frames (closed, fatal) match the base fixtures.
+    harness.state.pairing_ui.sync(&[]);
+    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
+        id: "req".to_owned(),
+        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+        client_name: "Lestuds Chrome".to_owned(),
+    }]);
 
     Scenario {
         harness,

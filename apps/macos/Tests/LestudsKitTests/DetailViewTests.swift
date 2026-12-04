@@ -42,9 +42,9 @@ import Testing
     @Test func blurDoesNotRegressTypedTextToAStaleValue() {
         var model = TextFieldModel(text: "", revision: 3)
         model.text = "typed just now"
-        model.adoptOnBlur(TextValue(text: "", revision: 3))
+        model.adopt(TextValue(text: "", revision: 3), focused: true)
         #expect(model.text == "typed just now")
-        model.adoptOnBlur(TextValue(text: "from rust", revision: 4))
+        model.adopt(TextValue(text: "from rust", revision: 4), focused: true)
         #expect(model.text == "from rust")
         #expect(model.revision == 4)
     }

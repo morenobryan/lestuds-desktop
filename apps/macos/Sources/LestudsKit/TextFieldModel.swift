@@ -9,17 +9,13 @@ struct TextFieldModel: Equatable, Sendable {
         self.revision = revision
     }
 
-    /// On blur: Rust's text wins only if it is newer than what Swift last adopted, so text
-    /// typed just before the blur is never replaced by a stale echo.
-    mutating func adoptOnBlur(_ value: TextValue) {
-        guard value.revision > revision else { return }
+    /// True when Rust's text replaced the local text (so a caret needs placing).
+    @discardableResult
+    mutating func adopt(_ value: TextValue, focused: Bool) -> Bool {
+        guard !focused || value.revision > revision else { return false }
+        let changed = text != value.text
         text = value.text
         revision = value.revision
-    }
-
-    mutating func adopt(_ value: TextValue, focused: Bool) {
-        guard !focused || value.revision > revision else { return }
-        text = value.text
-        revision = value.revision
+        return changed
     }
 }
