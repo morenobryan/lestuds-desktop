@@ -1,0 +1,99 @@
+import AppKit
+import Testing
+
+@testable import LestudsKit
+
+@Suite struct KeyMapTests {
+    private func name(
+        _ keyCode: UInt16, _ characters: String? = nil, _ ignoring: String? = nil,
+        _ flags: NSEvent.ModifierFlags = []
+    ) -> String? {
+        KeyMap.name(
+            keyCode: keyCode, characters: characters, ignoringModifiers: ignoring, flags: flags)
+    }
+
+    @Test func namedKeys() {
+        #expect(name(53) == "escape")
+        #expect(name(36, "\r") == "enter")
+        #expect(name(76, "\u{3}") == "enter")
+        #expect(name(51, "\u{7f}") == "backspace")
+        #expect(name(117, "\u{F728}") == "delete")
+        #expect(name(48, "\t") == "tab")
+        #expect(name(126, "\u{F700}") == "up")
+        #expect(name(125, "\u{F701}") == "down")
+        #expect(name(123, "\u{F702}") == "left")
+        #expect(name(124, "\u{F703}") == "right")
+    }
+
+    @Test func printableKeys() {
+        #expect(name(38, "J", "j", [.shift]) == "J")
+        #expect(name(24, "+", "=", [.shift]) == "+")
+        #expect(name(49, " ", " ") == " ")
+        #expect(name(40, "k", "k") == "k")
+    }
+
+    @Test func commandControlAndOptionUseTheUnmodifiedCharacter() {
+        #expect(name(40, "k", "k", [.command]) == "k")
+        #expect(name(40, "K", "K", [.command, .shift]) == "k")
+        #expect(name(43, ",", ",", [.command]) == ",")
+        #expect(name(8, "\u{3}", "c", [.control]) == "c")
+        #expect(name(7, "≈", "x", [.option]) == "x")
+    }
+
+    @Test func unnamedKeysAreNil() {
+        #expect(name(122, "\u{F704}") == nil)
+        #expect(name(0, nil, nil) == nil)
+        #expect(name(0, "", "") == nil)
+    }
+
+    private func key(_ name: String, command: Bool = false, shift: Bool = false) -> KeyEventInfo {
+        KeyEventInfo(key: name, modifiers: Modifiers(command: command, shift: shift))
+    }
+
+    @Test func commandKAndCommaAlwaysForward() {
+        for editing in [nil, FieldId.url, .search, .port] {
+            #expect(KeyMap.forward(key("k", command: true), editing: editing))
+            #expect(KeyMap.forward(key(",", command: true), editing: editing))
+        }
+    }
+
+    @Test func notEditingForwardsEverythingExceptSystemCommandKeys() {
+        #expect(KeyMap.forward(key("j"), editing: nil))
+        #expect(KeyMap.forward(key("escape"), editing: nil))
+        #expect(KeyMap.forward(key("J", shift: true), editing: nil))
+        #expect(!KeyMap.forward(key("q", command: true), editing: nil))
+        #expect(!KeyMap.forward(key("w", command: true), editing: nil))
+        #expect(!KeyMap.forward(key("m", command: true), editing: nil))
+        #expect(!KeyMap.forward(key("h", command: true), editing: nil))
+        #expect(KeyMap.forward(key("v", command: true), editing: nil))
+    }
+
+    @Test func commandVIsNativeInsideAField() {
+        #expect(!KeyMap.forward(key("v", command: true), editing: .url))
+        #expect(!KeyMap.forward(key("v", command: true), editing: .search))
+    }
+
+    @Test func editingForwardsOnlyEscapeAndFieldSpecificKeys() {
+        #expect(KeyMap.forward(key("escape"), editing: .url))
+        #expect(!KeyMap.forward(key("a"), editing: .url))
+        #expect(!KeyMap.forward(key("enter"), editing: .url))
+        #expect(!KeyMap.forward(key("up"), editing: .url))
+        #expect(KeyMap.forward(key("up"), editing: .search))
+        #expect(KeyMap.forward(key("down"), editing: .search))
+        #expect(!KeyMap.forward(key("left"), editing: .search))
+        #expect(KeyMap.forward(key("t", command: true), editing: .search))
+        #expect(KeyMap.forward(key("x", command: true), editing: .search))
+        #expect(!KeyMap.forward(key("x", command: true), editing: .url))
+        #expect(!KeyMap.forward(key("x", command: true), editing: .port))
+    }
+
+    @Test func tabIsForwardedOnlyInPageFields() {
+        for field in [DetailFieldId.page, .totalPages] {
+            #expect(KeyMap.forward(key("tab"), editing: .detail(field)))
+            #expect(KeyMap.forward(key("tab", shift: true), editing: .detail(field)))
+        }
+        #expect(!KeyMap.forward(key("tab"), editing: .detail(.notes)))
+        #expect(!KeyMap.forward(key("tab"), editing: .detail(.positionHint)))
+        #expect(!KeyMap.forward(key("tab"), editing: .url))
+    }
+}
