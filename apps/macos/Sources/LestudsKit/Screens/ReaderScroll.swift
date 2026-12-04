@@ -31,8 +31,7 @@ struct ReaderScroll: Equatable {
     private(set) var metrics = ScrollMetrics.zero
     private var handled: UInt64?
     private var pending: RestoreState?
-    private var passes = 0
-    /// The offset our own restore scrolled to; the geometry change it causes is not reported.
+    /// The offset our own restore scrolled to; its landing is not reported.
     private var restoredOffset: CGFloat?
 
     /// A restore request; each token is honoured once, however often it is pushed again.
@@ -40,31 +39,28 @@ struct ReaderScroll: Equatable {
         guard let restore, restore.token != handled else { return }
         handled = restore.token
         pending = restore
-        passes = 0
     }
 
     var isRestorePending: Bool { pending != nil }
 
-    /// New geometry. A pending restore applies once the content is scrollable; it gives up
-    /// only after two measured (non-zero) layouts with no scroll range, so transitional
-    /// callbacks never abandon it. Any other change reports the position, whatever the
-    /// scroll phase (keyboard scrolling is `.animating`), except the restore's own landing.
+    /// New geometry. A pending restore applies as soon as the content is scrollable, however
+    /// late that is. Only a pure offset change (same content and container size) reports, so
+    /// layout never overwrites stored progress, and keyboard (`.animating`) scrolls still do.
+    /// The restore's own landing is skipped.
     mutating func update(_ metrics: ScrollMetrics) -> Action? {
+        let previous = self.metrics
         self.metrics = metrics
         if let pending {
-            guard metrics.scrollable else {
-                if metrics.container > 0, metrics.content > 0 {
-                    passes += 1
-                    if passes >= 2 { self.pending = nil }
-                }
-                return nil
-            }
+            guard metrics.scrollable else { return nil }
             self.pending = nil
             let fraction = pending.fraction.isFinite ? min(max(pending.fraction, 0), 1) : 0
             let target = CGFloat(fraction) * metrics.range
             restoredOffset = target
             return .scrollTo(target)
         }
+        guard metrics.content == previous.content, metrics.container == previous.container,
+            abs(metrics.offset - previous.offset) >= 0.5
+        else { return nil }
         if let restored = restoredOffset {
             restoredOffset = nil
             if abs(metrics.offset - restored) < 1 { return nil }

@@ -28,19 +28,38 @@ import Testing
         #expect(scroll.update(metrics(10)) == .scrollTo(1500))
     }
 
-    @Test func givesUpAfterTwoMeasuredUnscrollablePasses() {
+    @Test func unscrollablePassesKeepTheRestoreAliveForLateContent() {
         var scroll = ReaderScroll()
         scroll.receive(RestoreState(token: 1, fraction: 0.5))
         #expect(scroll.update(metrics(0, content: 100)) == nil)
-        #expect(scroll.isRestorePending)
         #expect(scroll.update(metrics(0, content: 100)) == nil)
-        #expect(!scroll.isRestorePending)
-        #expect(scroll.update(metrics(0)) == .report(0))
+        #expect(scroll.update(metrics(0, content: 100)) == nil)
+        #expect(scroll.isRestorePending)
+        // Content measured late: the restore applies, nothing reports 0.
+        #expect(scroll.update(metrics(0)) == .scrollTo(750))
+        #expect(scroll.update(metrics(750)) == nil)
+    }
+
+    @Test func layoutChangesNeverReport() {
+        var scroll = ReaderScroll()
+        #expect(scroll.update(metrics(0)) == nil)
+        #expect(scroll.update(metrics(0, content: 3000)) == nil)
+        #expect(scroll.update(metrics(0, content: 3000, container: 600)) == nil)
+    }
+
+    @Test func aContentChangeBeforeTheRestoreLandsDoesNotConsumeIt() {
+        var scroll = ReaderScroll()
+        scroll.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(scroll.update(metrics(0)) == .scrollTo(750))
+        #expect(scroll.update(metrics(0, content: 2400)) == nil)
+        #expect(scroll.update(metrics(750, content: 2400)) == nil)
+        #expect(scroll.update(metrics(800, content: 2400)) == .report(800.0 / 1900))
     }
 
     @Test func reportsAnyNonRestoreGeometryChangeWithoutPhase() {
         var scroll = ReaderScroll()
-        // Keyboard scrolling arrives as .animating: no phase gate, every change reports.
+        // Keyboard scrolling arrives as .animating: no phase gate, every offset change reports.
+        #expect(scroll.update(metrics(0)) == nil)
         #expect(scroll.update(metrics(750)) == .report(0.5))
         #expect(scroll.update(metrics(1500)) == .report(1))
         #expect(scroll.update(metrics(0, content: 400)) == nil)
