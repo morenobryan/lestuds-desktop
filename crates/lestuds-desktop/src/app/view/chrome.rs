@@ -31,6 +31,7 @@ impl AppState {
             url: self.text.value(FieldId::Url, self.controller.url_input()),
             editing: self.controller.url_editing(),
             extracting: self.controller.extraction_running(),
+            placeholder: "Add a URL".to_owned(),
         });
         ViewState {
             view,

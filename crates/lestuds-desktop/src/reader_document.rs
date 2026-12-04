@@ -6,9 +6,11 @@
 //! retained as data, so markup in the source can never execute in the reader.
 
 use scraper::{ElementRef, Html, Node, Selector};
+use serde::ser::Serializer;
+use serde::Serialize;
 
 /// A complete reader document: an ordered list of blocks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ReaderDocument {
     /// The document's top-level blocks.
     pub blocks: Vec<Block>,
@@ -483,5 +485,106 @@ fn http_target(value: Option<&str>) -> Option<String> {
         Some(value.to_owned())
     } else {
         None
+    }
+}
+
+/// The wire shape of a [`Block`]: a flat object tagged by `type`.
+///
+/// Serde's internal tagging cannot carry the tuple variants' sequences, so the
+/// public enums serialise through these borrowed mirrors.
+#[derive(Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum BlockWire<'a> {
+    Paragraph {
+        children: &'a [Inline],
+    },
+    Heading {
+        level: u8,
+        children: &'a [Inline],
+    },
+    List {
+        ordered: bool,
+        items: &'a [Vec<Block>],
+    },
+    Blockquote {
+        children: &'a [Block],
+    },
+    CodeBlock {
+        language: &'a Option<String>,
+        text: &'a str,
+    },
+    Image {
+        src: &'a Option<String>,
+        alt: &'a str,
+    },
+    Rule,
+}
+
+/// The wire shape of an [`Inline`].
+#[derive(Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum InlineWire<'a> {
+    Text {
+        value: &'a str,
+    },
+    Emphasis {
+        children: &'a [Inline],
+    },
+    Strong {
+        children: &'a [Inline],
+    },
+    Code {
+        value: &'a str,
+    },
+    Link {
+        children: &'a [Inline],
+        href: &'a str,
+    },
+    Image {
+        src: &'a Option<String>,
+        alt: &'a str,
+    },
+}
+
+impl Serialize for Block {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Paragraph(children) => BlockWire::Paragraph { children },
+            Self::Heading { level, children } => BlockWire::Heading {
+                level: *level,
+                children,
+            },
+            Self::List { ordered, items } => BlockWire::List {
+                ordered: *ordered,
+                items,
+            },
+            Self::Blockquote(children) => BlockWire::Blockquote { children },
+            Self::CodeBlock { language, text } => BlockWire::CodeBlock { language, text },
+            Self::Image { src, alt } => BlockWire::Image { src, alt },
+            Self::Rule => BlockWire::Rule,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl Serialize for Inline {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Text(value) => InlineWire::Text { value },
+            Self::Emphasis(children) => InlineWire::Emphasis { children },
+            Self::Strong(children) => InlineWire::Strong { children },
+            Self::Code(value) => InlineWire::Code { value },
+            Self::Link { children, href } => InlineWire::Link { children, href },
+            Self::Image { src, alt } => InlineWire::Image { src, alt },
+        }
+        .serialize(serializer)
     }
 }

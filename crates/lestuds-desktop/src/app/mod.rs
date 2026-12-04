@@ -190,7 +190,7 @@ impl AppState {
 
     /// The frame to render now. `&mut` because text revisions advance (R9).
     pub fn view_state(&mut self) -> ViewState {
-        self.chrome()
+        self.build_view_state()
     }
 
     /// Flush what must not be lost and stop the hosted API. Idempotent.

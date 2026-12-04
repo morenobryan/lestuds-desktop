@@ -1,0 +1,425 @@
+//! The Review screen.
+
+use lestuds_store::VerdictAction;
+use serde::Serialize;
+
+use super::Segment;
+use crate::app::AppState;
+use crate::controller::{ReviewTab, RunNotice};
+use crate::{SuggestionRow, VerdictRow};
+
+/// A visible link target attached to a review row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkTarget {
+    /// Short description of what the URL points at.
+    pub label: &'static str,
+    /// The URL opened in the system browser.
+    pub url: String,
+}
+
+/// The run line's colour role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunTone {
+    /// Still executing.
+    Running,
+    /// Finished.
+    Finished,
+    /// Failed, or could not start.
+    Failed,
+}
+
+/// The refresh/audit run banner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunView {
+    /// One line, such as `Refresh finished for Study: 2 proposals`.
+    pub message: String,
+    /// Colour role.
+    pub tone: RunTone,
+    /// The bounded output tail.
+    pub log_tail: Option<String>,
+}
+
+/// The command buttons for the chosen lane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewTrigger {
+    /// `"Commands for Study"`.
+    pub caption: String,
+}
+
+/// One pending refresh suggestion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionCard {
+    /// The suggestion.
+    pub id: String,
+    /// The proposal's title.
+    pub title: String,
+    /// `"Study · Article · 12 min · source"`.
+    pub meta: String,
+    /// The rationale.
+    pub body: String,
+    /// Links with an Open button each.
+    pub links: Vec<LinkTarget>,
+    /// Whether the card is selected.
+    pub selected: bool,
+    /// `Accept`.
+    pub accept_label: String,
+    /// `Reject`.
+    pub reject_label: String,
+    /// Always `None` for suggestions.
+    pub confirm_line: Option<String>,
+}
+
+/// One pending audit verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerdictCard {
+    /// The verdict.
+    pub id: String,
+    /// The audited item's title.
+    pub title: String,
+    /// `"Study · Dated · proposed Replace"`.
+    pub meta: String,
+    /// The reason.
+    pub body: String,
+    /// Links with an Open button each.
+    pub links: Vec<LinkTarget>,
+    /// Whether the card is selected.
+    pub selected: bool,
+    /// `Accept` or `Confirm delete`.
+    pub accept_label: String,
+    /// `Dismiss`.
+    pub reject_label: String,
+    /// The delete confirmation line, while armed.
+    pub confirm_line: Option<String>,
+}
+
+/// Everything the Review screen draws.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewView {
+    /// `"Suggestions (2)"`.
+    pub suggestions_tab_label: String,
+    /// `"Verdicts (0)"`.
+    pub verdicts_tab_label: String,
+    /// The visible tab.
+    pub tab: ReviewTab,
+    /// `"2 pending in this lane view"`.
+    pub pending_line: String,
+    /// All plus one per lane.
+    pub filters: Vec<Segment>,
+    /// The command buttons, once a lane is chosen.
+    pub trigger: Option<ReviewTrigger>,
+    /// What to say while no lane is chosen.
+    pub choose_lane_caption: String,
+    /// The session error.
+    pub error: Option<String>,
+    /// The review notice.
+    pub notice: Option<String>,
+    /// The run banner.
+    pub run: Option<RunView>,
+    /// Pending suggestions under the lane filter.
+    pub suggestions: Vec<SuggestionCard>,
+    /// Pending verdicts under the lane filter.
+    pub verdicts: Vec<VerdictCard>,
+    /// Shown when the visible tab is empty.
+    pub empty_message: Option<String>,
+    /// The key legend.
+    pub hint: String,
+}
+
+/// Links shown for a proposal: its source URL.
+#[must_use]
+pub fn suggestion_links(row: &SuggestionRow) -> Vec<LinkTarget> {
+    vec![LinkTarget {
+        label: "Proposal",
+        url: row.suggestion.url.clone(),
+    }]
+}
+
+/// Links shown for an audit finding: the audited item and, only for a
+/// `replace` action, the replacement URL. Stored replacement URLs on other
+/// actions are legacy data and are not actionable.
+#[must_use]
+pub fn verdict_links(row: &VerdictRow) -> Vec<LinkTarget> {
+    let mut links = Vec::new();
+    if let Some(url) = &row.item_url {
+        links.push(LinkTarget {
+            label: "Audited item",
+            url: url.clone(),
+        });
+    }
+    if row.verdict.proposed_action == VerdictAction::Replace {
+        if let Some(url) = &row.verdict.replacement_url {
+            links.push(LinkTarget {
+                label: "Replacement",
+                url: url.clone(),
+            });
+        }
+    }
+    links
+}
+
+/// Keep a stored log tail readable without making one run dominate the view.
+#[must_use]
+pub fn log_tail(log: &str) -> String {
+    const LIMIT: usize = 2_000;
+    if log.len() <= LIMIT {
+        return log.to_owned();
+    }
+    let mut start = log.len() - LIMIT;
+    while start < log.len() && !log.is_char_boundary(start) {
+        start += 1;
+    }
+    log.get(start..).map_or_else(String::new, str::to_owned)
+}
+
+fn run_view(run: &RunNotice) -> RunView {
+    RunView {
+        message: run.message(),
+        tone: match run {
+            RunNotice::Running { .. } => RunTone::Running,
+            RunNotice::Finished { .. } => RunTone::Finished,
+            RunNotice::Failed { .. } | RunNotice::Error { .. } => RunTone::Failed,
+        },
+        log_tail: run.log().map(log_tail),
+    }
+}
+
+impl AppState {
+    // One declarative pass over both tabs, as the GPUI view was.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn review_view(&self) -> ReviewView {
+        let controller = &self.controller;
+        let state = controller.review();
+        let suggestions = controller.review_suggestions();
+        let verdicts = controller.review_verdicts();
+
+        let mut filters = vec![Segment::new("All", state.section_filter.is_none(), "")];
+        filters.extend(controller.sections().iter().map(|section| {
+            Segment::new(
+                section.name.clone(),
+                state.section_filter == Some(section.id),
+                section.id.to_string(),
+            )
+        }));
+
+        let suggestion_cards: Vec<SuggestionCard> = suggestions
+            .iter()
+            .map(|row| SuggestionCard {
+                id: row.suggestion.id.to_string(),
+                title: row.suggestion.title.clone(),
+                meta: format!(
+                    "{} · {:?} · {} min · {}",
+                    row.section_name,
+                    row.suggestion.medium,
+                    row.suggestion
+                        .est_minutes
+                        .map_or_else(|| "—".to_owned(), |minutes| minutes.to_string()),
+                    row.suggestion
+                        .source
+                        .clone()
+                        .unwrap_or_else(|| "no source".to_owned()),
+                ),
+                body: row.suggestion.rationale.clone(),
+                links: suggestion_links(row),
+                selected: state.selected_suggestion == Some(row.suggestion.id),
+                accept_label: "Accept".to_owned(),
+                reject_label: "Reject".to_owned(),
+                confirm_line: None,
+            })
+            .collect();
+        let verdict_cards: Vec<VerdictCard> = verdicts
+            .iter()
+            .map(|row| {
+                let id = row.verdict.id;
+                let selected = state.selected_verdict == Some(id);
+                let action = row.verdict.proposed_action;
+                let confirm = selected
+                    && action == VerdictAction::Delete
+                    && state.confirm_delete_for == Some(id);
+                VerdictCard {
+                    id: id.to_string(),
+                    title: row.item_title.clone(),
+                    meta: format!(
+                        "{} · {:?} · proposed {:?}",
+                        row.section_name
+                            .clone()
+                            .unwrap_or_else(|| "unknown section".to_owned()),
+                        row.verdict.grade,
+                        action
+                    ),
+                    body: row.verdict.reason.clone(),
+                    links: verdict_links(row),
+                    selected,
+                    accept_label: if confirm { "Confirm delete" } else { "Accept" }.to_owned(),
+                    reject_label: "Dismiss".to_owned(),
+                    confirm_line: confirm.then(|| {
+                        "Delete needs confirmation: press d or click Confirm delete again."
+                            .to_owned()
+                    }),
+                }
+            })
+            .collect();
+
+        let empty_message = match state.tab {
+            ReviewTab::Suggestions => suggestion_cards.is_empty().then(|| {
+                "No pending suggestions for this lane. Configure a refresh command for the \
+                 section in Settings, then press Refresh."
+                    .to_owned()
+            }),
+            ReviewTab::Verdicts => verdict_cards.is_empty().then(|| {
+                "No pending verdicts for this lane. Configure an audit command for the \
+                 section in Settings, then press Audit."
+                    .to_owned()
+            }),
+        };
+
+        ReviewView {
+            suggestions_tab_label: format!(
+                "Suggestions ({})",
+                controller.review_suggestion_count()
+            ),
+            verdicts_tab_label: format!("Verdicts ({})", controller.review_verdict_count()),
+            tab: state.tab,
+            pending_line: format!(
+                "{} pending in this lane view",
+                controller.review_pending_count()
+            ),
+            filters,
+            trigger: controller.review_section().map(|section| ReviewTrigger {
+                caption: format!("Commands for {}", section.name),
+            }),
+            choose_lane_caption: "Choose a lane to refresh or audit its command.".to_owned(),
+            error: controller.error().map(str::to_owned),
+            notice: state.notice.clone(),
+            run: state.run.as_ref().map(run_view),
+            suggestions: suggestion_cards,
+            verdicts: verdict_cards,
+            empty_message,
+            hint: "j/k move · a accept · r reject/dismiss · d delete confirmation · \
+                   Tab or 1/2 switch · Esc back"
+                .to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::{suggestion_links, verdict_links, LinkTarget};
+    use crate::{SuggestionRow, VerdictRow};
+    use lestuds_core::{ItemId, Medium};
+    use lestuds_store::{
+        RunId, Suggestion, SuggestionId, SuggestionStatus, Verdict, VerdictAction, VerdictGrade,
+        VerdictId, VerdictStatus,
+    };
+    use time::OffsetDateTime;
+
+    fn verdict_row(
+        action: VerdictAction,
+        replacement: Option<&str>,
+        item_url: Option<&str>,
+    ) -> VerdictRow {
+        VerdictRow {
+            verdict: Verdict {
+                id: VerdictId::new(),
+                run_id: RunId::new(),
+                item_id: ItemId::new(),
+                grade: VerdictGrade::Dated,
+                reason: "reason".to_owned(),
+                replacement_url: replacement.map(str::to_owned),
+                proposed_action: action,
+                status: VerdictStatus::Pending,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+            },
+            section_id: None,
+            section_name: None,
+            item_title: "Item".to_owned(),
+            item_url: item_url.map(str::to_owned),
+        }
+    }
+
+    fn suggestion_row(url: &str) -> SuggestionRow {
+        SuggestionRow {
+            suggestion: Suggestion {
+                id: SuggestionId::new(),
+                run_id: RunId::new(),
+                section_id: lestuds_core::SectionId::new(),
+                url: url.to_owned(),
+                url_key: url.to_owned(),
+                title: "Proposal".to_owned(),
+                medium: Medium::Article,
+                est_minutes: None,
+                rationale: "reason".to_owned(),
+                source: None,
+                status: SuggestionStatus::Pending,
+                existing_item_id: None,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+            },
+            section_name: "Lane".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_proposal_row_links_its_source_url() {
+        assert_eq!(
+            suggestion_links(&suggestion_row("https://example.test/proposal")),
+            vec![LinkTarget {
+                label: "Proposal",
+                url: "https://example.test/proposal".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_verdict_row_links_the_item_and_only_replace_adds_the_replacement() {
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Replace,
+                Some("https://example.test/replacement"),
+                Some("https://example.test/item"),
+            )),
+            vec![
+                LinkTarget {
+                    label: "Audited item",
+                    url: "https://example.test/item".to_owned(),
+                },
+                LinkTarget {
+                    label: "Replacement",
+                    url: "https://example.test/replacement".to_owned(),
+                },
+            ]
+        );
+
+        // A stored replacement URL on a non-replace action is not rendered.
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Archive,
+                Some("https://example.test/stale-replacement"),
+                Some("https://example.test/item"),
+            )),
+            vec![LinkTarget {
+                label: "Audited item",
+                url: "https://example.test/item".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_missing_item_url_leaves_only_the_replacement_link() {
+        assert_eq!(
+            verdict_links(&verdict_row(
+                VerdictAction::Replace,
+                Some("https://example.test/replacement"),
+                None,
+            )),
+            vec![LinkTarget {
+                label: "Replacement",
+                url: "https://example.test/replacement".to_owned(),
+            }]
+        );
+    }
+}
