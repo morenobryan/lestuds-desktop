@@ -10,6 +10,19 @@ import Testing
         #expect(model.revision == 4)
     }
 
+    @Test func adoptReportsWhetherTheTextWasReplaced() {
+        var model = TextFieldModel(text: "typed", revision: 4)
+        // A keystroke echo: same revision while focused changes nothing.
+        let echo = model.adopt(TextValue(text: "typed!", revision: 4), focused: true)
+        #expect(!echo)
+        // Rust rewrote the text.
+        let rewritten = model.adopt(TextValue(text: "cleared", revision: 5), focused: true)
+        #expect(rewritten)
+        // Same text again, even with a newer revision: nothing to place.
+        let same = model.adopt(TextValue(text: "cleared", revision: 6), focused: true)
+        #expect(!same)
+    }
+
     @Test func higherRevisionWhileFocusedIsAdopted() {
         var model = TextFieldModel(text: "typed", revision: 4)
         model.adopt(TextValue(text: "cleared", revision: 5), focused: true)

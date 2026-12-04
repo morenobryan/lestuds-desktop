@@ -66,8 +66,8 @@ struct PaletteInput: View {
             caretToEnd()
         }
         // Rust's text wins only when its revision rose (R9); typed text goes up as it is.
-        .onChange(of: palette.query) { _, value in model.adopt(value, focused: focused)
-            caretToEnd()
+        .onChange(of: palette.query) { _, value in
+            if model.adopt(value, focused: focused) { caretToEnd() }
         }
         .onChange(of: model.text) { _, text in
             if text != palette.query.text { store.send(.setText(field: .search, text: text)) }

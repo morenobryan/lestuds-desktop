@@ -9,9 +9,13 @@ struct TextFieldModel: Equatable, Sendable {
         self.revision = revision
     }
 
-    mutating func adopt(_ value: TextValue, focused: Bool) {
-        guard !focused || value.revision > revision else { return }
+    /// True when Rust's text replaced the local text (so a caret needs placing).
+    @discardableResult
+    mutating func adopt(_ value: TextValue, focused: Bool) -> Bool {
+        guard !focused || value.revision > revision else { return false }
+        let changed = text != value.text
         text = value.text
         revision = value.revision
+        return changed
     }
 }
