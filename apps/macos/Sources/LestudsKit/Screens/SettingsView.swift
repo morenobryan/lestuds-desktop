@@ -164,7 +164,7 @@ private struct SettingsContent: View {
                 muted("Port")
                 NativeField(
                     store: store, field: .port, value: s.port.value, placeholder: "",
-                    active: s.port.editing, width: 120, id: "settings-port")
+                    active: s.port.editing, width: 88, id: "settings-port")
                 if s.port.editing {
                     PillButton(label: "Save", id: "save-port") { store.send(.submit(.port)) }
                     PillButton(label: "Cancel", id: "cancel-port") { store.send(.cancelEdit(.port)) }
