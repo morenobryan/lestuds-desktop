@@ -44,11 +44,13 @@ struct ReviewView: View {
     let store: AppStore
     let review: ReviewState
     @Environment(\.palette) private var p
+    /// GPUI `p_6`.
+    static let emptyPadding: CGFloat = 24
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Review").ty(Ty.heading).foregroundStyle(Color(hex: p.text))
+                Text(review.heading).ty(Ty.heading).foregroundStyle(Color(hex: p.text))
                 tabs
                 laneFilter
                 triggerRow
@@ -86,10 +88,10 @@ struct ReviewView: View {
 
     private var laneFilter: some View {
         Wrap(spacing: 12, lineSpacing: 8) {
-            Caps(label: "LANE", colour: Color(hex: p.muted))
-            SegTrack(onCard: false) {
+            Caps(label: review.laneCaps, colour: Color(hex: p.muted))
+            SegTrack(size: .small) {
                 ForEach(Array(review.filters.enumerated()), id: \.offset) { index, filter in
-                    Segment(label: filter.label, active: filter.active, id: "review-filter-\(index)") {
+                    Segment(label: filter.label, active: filter.active, size: .small, id: "review-filter-\(index)") {
                         // The "All" segment carries an empty value: no lane filter.
                         store.send(.reviewSection(filter.value.isEmpty ? nil : Uid(raw: filter.value)))
                     }
@@ -103,10 +105,10 @@ struct ReviewView: View {
             Text(reviewTriggerCaption(review)).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
             if review.trigger != nil {
-                PillButton(label: "Refresh", id: "review-refresh") {
+                PillButton(label: review.refreshLabel, id: "review-refresh") {
                     store.send(.reviewTrigger(.refresh))
                 }
-                PillButton(label: "Audit", id: "review-audit") {
+                PillButton(label: review.auditLabel, id: "review-audit") {
                     store.send(.reviewTrigger(.audit))
                 }
             }
@@ -139,9 +141,9 @@ struct ReviewView: View {
         let cards = reviewCards(review)
         if cards.isEmpty {
             if let empty = review.emptyMessage {
-                Text(empty).ty(Ty.body.with(size: 14, line: 20))
+                Text(empty).ty(Ty.body)
                     .foregroundStyle(Color(hex: p.muted))
-                    .padding(.horizontal, 18).padding(.vertical, 14)
+                    .padding(Self.emptyPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .panel()
             }
@@ -160,9 +162,9 @@ struct ReviewView: View {
                 Text(card.body).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.text))
                 ForEach(Array(card.links.enumerated()), id: \.offset) { index, link in
                     HStack(spacing: 8) {
-                        Text("\(link.label): \(link.url)").ty(Ty.body.with(size: 14, line: 20))
+                        Text(link.text).ty(Ty.body.with(size: 14, line: 20))
                             .foregroundStyle(Color(hex: p.accent))
-                        PillButton(label: "Open", id: "review-\(card.id)-link-\(index)") {
+                        PillButton(label: review.openLabel, id: "review-\(card.id)-link-\(index)") {
                             store.send(.openLink(link.url))
                         }
                     }

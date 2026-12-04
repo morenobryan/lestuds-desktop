@@ -934,6 +934,12 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(card.links.len(), 1);
     assert_eq!(card.links[0].label, "Proposal");
     assert_eq!(card.links[0].url, "https://example.test/p");
+    assert_eq!(card.links[0].text, "Proposal: https://example.test/p");
+    assert_eq!(review.heading, "Review");
+    assert_eq!(review.lane_caps, "LANE");
+    assert_eq!(review.refresh_label, "Refresh");
+    assert_eq!(review.audit_label, "Audit");
+    assert_eq!(review.open_label, "Open");
     assert_eq!(card.accept_label, "Accept");
     assert_eq!(card.reject_label, "Reject");
     assert_eq!(card.confirm_line, None);
