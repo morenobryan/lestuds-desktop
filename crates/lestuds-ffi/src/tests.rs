@@ -213,10 +213,32 @@ fn no_push_begins_after_stop_returns() {
     assert_eq!(collector.pushes.lock().unwrap().len(), count);
 }
 
-/// Needs the reader flow (Task 3): until `openItem` opens the reader, there is no
-/// progress for the closing flush to persist. Task 3 removes the `ignore`.
+/// The command shapes the flush test sends must parse into the current `Command`.
 #[test]
-#[ignore = "the reader flow lands in Task 3"]
+fn reader_command_shapes_deserialize() {
+    use lestuds_core::ItemId;
+    use lestuds_desktop::app::Command;
+
+    let id = ItemId::new();
+    let open: Command =
+        serde_json::from_value(json!({"type": "openItem", "id": id.to_string()})).unwrap();
+    assert!(matches!(open, Command::OpenItem { id: parsed } if parsed == id));
+    let scrolled: Command =
+        serde_json::from_value(json!({"type": "readerScrolled", "fraction": 0.5})).unwrap();
+    assert!(
+        matches!(scrolled, Command::ReaderScrolled { fraction } if (fraction - 0.5).abs() < f64::EPSILON)
+    );
+}
+
+/// Un-ignore when `AppState::handle_command` (app/mod.rs) handles `OpenItem`
+/// (open the reader, view becomes "reader") and `ReaderScrolled` (record progress),
+/// so `shutdown` -> `flush_reader_on_close` has something to persist. Today both fall
+/// into the `_ => Output::default()` arm. Then confirm the push check
+/// (`state.view == "reader"`) matches the `ViewState` `view` serialisation, and that the
+/// seeded item opens as a reader (it has no extracted content; Task 3 may need to seed
+/// content or capture through the article server instead).
+#[test]
+#[ignore = "AppState::handle_command ignores OpenItem and ReaderScrolled until Task 3 wires the reader"]
 fn stop_without_window_closing_flushes() {
     use lestuds_core::{Item, ItemId, Medium, NewItem};
     use lestuds_store::Store;

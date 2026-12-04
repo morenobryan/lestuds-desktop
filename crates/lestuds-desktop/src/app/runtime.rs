@@ -188,7 +188,9 @@ impl AppCore {
     /// Ask the core to flush and shut down, waiting at most [`STOP_GRACE`].
     ///
     /// After the grace the core is left to finish on its own and `stop` returns
-    /// without joining it; running jobs are never waited for.
+    /// without joining it; running jobs are never waited for. The core may then
+    /// still be inside its final flush (reader progress, API shutdown): if the
+    /// process exits before that completes, the flush is abandoned silently.
     pub fn stop(mut self) {
         self.finish();
     }

@@ -55,6 +55,9 @@ const unsafe fn c_bytes<'a>(ptr: *const c_char) -> Option<&'a [u8]> {
 
 /// Start the app core.
 ///
+/// A `fatal` push may arrive synchronously from inside this call, before the
+/// handle is returned.
+///
 /// # Safety
 ///
 /// `home` and `channel` must each be null or a valid NUL-terminated string.
@@ -118,6 +121,16 @@ pub unsafe extern "C" fn lestuds_app_send(app: *mut LestudsApp, command_json: *c
 }
 
 /// Flush and stop, consuming the handle. No callback begins after this returns.
+///
+/// Waits at most three seconds for the core's final flush (reader progress, API
+/// shutdown). If that grace runs out, `stop` returns anyway and the core keeps
+/// flushing on a detached thread; if the process exits first, the flush is
+/// abandoned without any report. Running jobs are never waited for.
+///
+/// Calling contract: `send` and `stop` must be serialised by the caller (a
+/// concurrent `send` and `stop`, or a second `stop`, is undefined). `stop` must
+/// never be called from inside the push callback: it would deadlock on the
+/// callback-target mutex.
 ///
 /// # Safety
 ///
