@@ -135,9 +135,13 @@ plutil -extract NSCalendarsFullAccessUsageDescription raw -o - "$plist" >/dev/nu
 plutil -extract NSCalendarsUsageDescription raw -o - "$plist" >/dev/null
 [[ -x "$app/Contents/MacOS/Lestuds" ]] || { echo "missing Contents/MacOS/Lestuds" >&2; exit 1; }
 [[ -x "$app/Contents/MacOS/lestuds-calendar-helper" ]] || { echo "missing calendar helper" >&2; exit 1; }
-# SwiftPM emits a macOS-style resource bundle: Contents/Resources/Fonts inside it.
-fonts="$app/Contents/Resources/Lestuds_LestudsKit.bundle/Contents/Resources/Fonts"
-[[ -d "$fonts" ]] || { echo "missing $fonts" >&2; exit 1; }
+# SwiftPM's resource bundle layout depends on the toolchain: newer Xcode emits a
+# macOS-style Contents/Resources/Fonts, older ones a flat Fonts. Accept either;
+# --check-fonts below proves the app's own accessor finds them.
+kit="$app/Contents/Resources/Lestuds_LestudsKit.bundle"
+fonts="$kit/Contents/Resources/Fonts"
+[[ -d "$fonts" ]] || fonts="$kit/Fonts"
+[[ -d "$fonts" ]] || { echo "missing Fonts in $kit (checked Contents/Resources/Fonts and Fonts)" >&2; exit 1; }
 font_count="$(find "$fonts" -name '*.ttf' | wc -l | tr -d ' ')"
 [[ "$font_count" == 9 ]] || { echo "expected 9 .ttf faces in $fonts, found $font_count" >&2; exit 1; }
 "$app/Contents/MacOS/Lestuds" --check-fonts || { echo "Lestuds --check-fonts failed" >&2; exit 1; }
