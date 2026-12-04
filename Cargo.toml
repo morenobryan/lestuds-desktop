@@ -8,6 +8,7 @@ members = [
     "crates/lestuds-extract",
     "crates/lestuds-mcp",
     "crates/lestuds-store",
+    "crates/lestuds-swift-bridge",
 ]
 
 [workspace.package]
