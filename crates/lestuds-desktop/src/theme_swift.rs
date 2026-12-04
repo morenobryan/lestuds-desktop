@@ -224,7 +224,51 @@ pub fn source() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::source;
+    use super::{source, SCALE, TRACKING};
+
+    #[test]
+    fn tracking_names_and_scale_agree() {
+        for (name, _) in TRACKING {
+            assert!(
+                SCALE.iter().any(|(scale, _)| *scale == name),
+                "TRACKING names {name}, which is not in the type scale"
+            );
+        }
+        // Every scale entry is emitted with an explicit tracking value, 0 when untracked.
+        let text = source();
+        for (name, _) in SCALE {
+            let line = text
+                .lines()
+                .find(|line| line.contains(&format!("static let {name} = TypeStyle(")))
+                .unwrap_or_else(|| panic!("{name} is not emitted"));
+            assert!(
+                line.contains("trackingEm: "),
+                "{name} has no tracking value"
+            );
+        }
+    }
+
+    #[test]
+    fn tracked_styles_carry_the_board_values() {
+        let text = source();
+        for (name, em) in [("display", "-0.02"), ("heading", "-0.01"), ("caps", "0.08")] {
+            let line = text
+                .lines()
+                .find(|line| line.contains(&format!("static let {name} = TypeStyle(")))
+                .unwrap_or_default();
+            assert!(
+                line.contains(&format!("trackingEm: {em})")),
+                "{name}: {line}"
+            );
+        }
+        for name in ["section", "title", "body", "label", "meta", "key"] {
+            let line = text
+                .lines()
+                .find(|line| line.contains(&format!("static let {name} = TypeStyle(")))
+                .unwrap_or_default();
+            assert!(line.ends_with("trackingEm: 0)"), "{name}: {line}");
+        }
+    }
 
     #[test]
     fn source_carries_every_token_group() {

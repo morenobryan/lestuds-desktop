@@ -26,7 +26,7 @@ struct TitleBar: View {
             SearchPill { store.send(.toggleSearch) }
             GearButton(active: state.view == .settings) { store.send(.navigate(.settings)) }
         }
-        .padding(.leading, fullscreen ? Chrome.fullscreenInset : Chrome.windowedInset)
+        .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
         .padding(.trailing, 20)
         .frame(height: Chrome.barHeight)
         // R3: the whole bar drags the window; a double-click follows the system setting.

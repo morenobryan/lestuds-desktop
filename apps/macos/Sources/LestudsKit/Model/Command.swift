@@ -224,11 +224,12 @@ extension Command: Encodable {
     }
 
     /// The compact JSON Rust parses. Keys are sorted so the text is deterministic.
-    var json: String {
+    func encoded() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // Encoding plain values cannot fail; an empty payload would be dropped by Rust.
-        guard let data = try? encoder.encode(self) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
     }
+
+    /// `encoded()` for callers that cannot fail (tests); an unencodable command yields "{}".
+    var json: String { (try? encoded()) ?? "{}" }
 }

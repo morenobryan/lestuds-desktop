@@ -82,17 +82,45 @@ private func makeStore(
         #expect(reported == ["boom"])
     }
 
-    @Test func receiveDecodesAndAppliesInOrder() throws {
-        let store = makeStore()
-        let bench = try String(
+    private func fixtureText(_ name: String) throws -> String {
+        try String(
             contentsOf: #require(
-                Bundle.module.url(forResource: "bench", withExtension: "json", subdirectory: "Fixtures")),
+                Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")),
             encoding: .utf8)
+    }
+
+    @Test func receiveAppliesValidPushesInOrderAndReportsTheDrop() throws {
+        let store = makeStore()
+        var seen: [Screen] = []
+        var drops: [String] = []
+        store.onPush = { if case .state(let state, _) = $0 { seen.append(state.view) } }
+        store.onDrop = { drops.append($0) }
+        store.receive([try fixtureText("bench"), "not json", try fixtureText("inbox")])
+        #expect(seen == [.bench, .inbox])
+        #expect(store.state?.view == .inbox)
+        #expect(store.droppedPushes == 1)
+        #expect(drops.count == 1)
+        // The reason names the failure, never the payload.
+        #expect(!drops[0].contains("not json"))
+    }
+
+    @Test func aDroppedPushNeverRunsItsEffects() throws {
         let closed = Box(0)
-        store.onClosed = { closed.value += 1 }
-        store.receive([bench, "not json"])
-        #expect(store.state?.view == .bench)
+        let store = makeStore(closed: closed)
+        store.receive([#"{"kind":"state","state":{},"effects":[{"type":"closed"}]}"#])
         #expect(closed.value == 0)
+        #expect(store.droppedPushes == 1)
+    }
+
+    @Test func anUnencodableCommandIsCountedNotSentAsEmptyJSON() {
+        let bridge = FakeBridge()
+        let store = makeStore(bridge: bridge)
+        var drops: [String] = []
+        store.onDrop = { drops.append($0) }
+        store.send(.readerScrolled(.nan))
+        #expect(bridge.sent.isEmpty)
+        #expect(store.droppedCommands == 1)
+        #expect(drops.count == 1)
     }
 
     @Test func commandVOutsideAFieldSendsPasteFromThePasteboard() {

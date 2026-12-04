@@ -149,3 +149,10 @@ extension EnvironmentValues {
         set { self[PaletteKey.self] = newValue }
     }
 }
+
+extension Chrome {
+    /// The bar's leading inset: it clears the traffic lights windowed, collapses in full screen.
+    static func leadingInset(fullscreen: Bool) -> CGFloat {
+        fullscreen ? fullscreenInset : windowedInset
+    }
+}

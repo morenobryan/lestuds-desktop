@@ -4,10 +4,12 @@ import SwiftUI
 
 struct WindowConfigurator: NSViewRepresentable {
     let title: String?
+    @Binding var fullscreen: Bool
 
     final class Probe: NSView {
         private var observers: [NSObjectProtocol] = []
         private var titlebarObservation: NSKeyValueObservation?
+        var onFullscreenChange: (Bool) -> Void = { _ in }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -17,6 +19,7 @@ struct WindowConfigurator: NSViewRepresentable {
             window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = false
             place(window)
+            onFullscreenChange(window.styleMask.contains(.fullScreen))
             // AppKit re-lays out the title bar on its own schedule, so the placement is
             // re-applied whenever the title-bar view's frame changes.
             if let titlebar = window.standardWindowButton(.closeButton)?.superview {
@@ -32,7 +35,12 @@ struct WindowConfigurator: NSViewRepresentable {
                 observers.append(
                     NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
                         [weak self] _ in
-                        MainActor.assumeIsolated { if let w = self?.window { self?.place(w) } }
+                        MainActor.assumeIsolated {
+                            if let w = self?.window {
+                                self?.place(w)
+                                self?.onFullscreenChange(w.styleMask.contains(.fullScreen))
+                            }
+                        }
                     })
             }
         }
@@ -61,7 +69,14 @@ struct WindowConfigurator: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        let binding = $fullscreen
+        probe.onFullscreenChange = { value in
+            if binding.wrappedValue != value { binding.wrappedValue = value }
+        }
+        return probe
+    }
 
     func updateNSView(_ nsView: Probe, context: Context) {
         if let title, nsView.window?.title != title { nsView.window?.title = title }
