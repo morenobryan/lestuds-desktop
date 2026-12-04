@@ -18,6 +18,7 @@ swift:
     cargo build -p lestuds-ffi
     rm -f apps/macos/.build/debug/Lestuds
     cd apps/macos && swift build && swift test
+    cargo test -p lestuds-desktop --test swift_generated
 
 # Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
 app:

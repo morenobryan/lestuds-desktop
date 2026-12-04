@@ -34,9 +34,16 @@ $ cargo install --locked --path crates/lestuds-cli
 
 ## Desktop app (macOS)
 
-The desktop app is a separate binary in the same workspace. It shares the CLI's
-`LESTUDS_HOME` and SQLite database, so capturing from either surface shows up on
-the other.
+The desktop app is a native SwiftUI app (`apps/macos`, macOS 26 or later, Xcode 26
+toolchain) over the Rust core. It shares the CLI's `LESTUDS_HOME` and SQLite database,
+so capturing from either surface shows up on the other.
+
+```console
+$ just swift        # build lestuds-ffi, then swift build and swift test
+$ LESTUDS_HOME="$(mktemp -d)" just app
+```
+
+The previous GPUI binary still builds until it is removed:
 
 ```console
 $ cargo run --locked -p lestuds-desktop
@@ -220,7 +227,10 @@ by side:
 | Default API port | 8765 | 8766 |
 
 The channel is fixed at build time by `LESTUDS_CHANNEL=dev|stable` (default `stable`);
-`LESTUDS_HOME` still overrides the data directory.
+`LESTUDS_HOME` still overrides the data directory. `scripts/bundle.sh` builds
+`lestuds-ffi`, then the SwiftUI package in release mode, and assembles the `.app`
+(executable `Lestuds`, the `lestuds-calendar-helper`, the font resource bundle, icons),
+ad-hoc signed; its validation block checks the plist, the layout and `--check-fonts`.
 
 ```sh
 just bundle        # build target/bundle/stable/Lestuds.app
