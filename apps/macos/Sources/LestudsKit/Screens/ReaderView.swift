@@ -1,0 +1,202 @@
+// The Reader: control row, progress bar, the sheet with optional side columns, scroll
+// reporting and restore. Mirrors crates/lestuds-desktop/src/reader.rs.
+import SwiftUI
+
+struct ReaderView: View {
+    let store: AppStore
+    let reader: ReaderState?
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        if let reader {
+            ReaderContent(store: store, reader: reader)
+        } else {
+            Text("No article is open.")
+                .ty(Ty.body)
+                .foregroundStyle(Color(hex: p.text))
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+private struct ReaderContent: View {
+    let store: AppStore
+    let reader: ReaderState
+    @Environment(\.palette) private var p
+    @State private var scroll = ReaderScroll()
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var throttle: FrameThrottle?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let sideColumns = geometry.size.width >= Layout.readerSideColumnsMin
+            VStack(spacing: 0) {
+                controls
+                Bar(width: nil, height: 3, fraction: reader.progress, track: p.inset0)
+                    .accessibilityIdentifier("reader-progress")
+                scrollBody(sideColumns: sideColumns)
+            }
+        }
+        .accessibilityIdentifier("screen-reader")
+        .onAppear {
+            if throttle == nil {
+                throttle = FrameThrottle { store.send(.readerScrolled($0)) }
+            }
+            apply(scroll.receiveAndUpdate(reader.restore))
+        }
+        .onDisappear { throttle?.flushNow() }
+        .onChange(of: reader.restore) { _, restore in
+            apply(scroll.receiveAndUpdate(restore))
+        }
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                back
+                Spacer(minLength: 12)
+                settings
+                Spacer(minLength: 12)
+                done
+            }
+            Wrap(spacing: 12, lineSpacing: 8) {
+                back
+                settings
+                done
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: p.ground))
+    }
+
+    private var back: some View {
+        PillButton(label: "← Bench", id: "close-reader") { store.send(.closeReader) }
+    }
+
+    private var done: some View {
+        PillButton(label: "Done", id: "reader-done") { store.send(.completeOpen) }
+    }
+
+    private var settings: some View {
+        HStack(spacing: 12) {
+            Caps(label: "TEXT", colour: Color(hex: p.muted))
+            SmallSegTrack {
+                ForEach(reader.fontOptions, id: \.value) { option in
+                    SmallSegment(label: option.label, active: option.active, id: "reader-font-\(option.value)") {
+                        if let size = ReaderFontSize(rawValue: option.value) { store.send(.setReaderFont(size)) }
+                    }
+                }
+            }
+            Caps(label: "WIDTH", colour: Color(hex: p.muted))
+            SmallSegTrack {
+                ForEach(reader.widthOptions, id: \.value) { option in
+                    SmallSegment(label: option.label, active: option.active, id: "reader-width-\(option.value)") {
+                        if let width = ReaderLineWidth(rawValue: option.value) { store.send(.setReaderWidth(width)) }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Sheet
+
+    private func scrollBody(sideColumns: Bool) -> some View {
+        let style = ReaderStyle(points: reader.fontPoints, line: reader.lineHeight)
+        return ScrollView(.vertical) {
+            HStack(alignment: .top, spacing: 32) {
+                if sideColumns { details.frame(width: 184, alignment: .topLeading) }
+                sheet(style: style, sideColumns: sideColumns)
+                if sideColumns { keys.frame(width: 184, alignment: .topLeading) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 40)
+            .padding(.vertical, 24)
+            .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                // R11: every link goes to Rust, which gates what may open.
+                store.send(.openLink(url.absoluteString))
+                return .handled
+            })
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+            ScrollMetrics(
+                offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                content: geometry.contentSize.height,
+                container: geometry.containerSize.height - geometry.contentInsets.top
+                    - geometry.contentInsets.bottom)
+        } action: { _, metrics in
+            apply(scroll.update(metrics))
+        }
+        .onScrollPhaseChange { _, phase in
+            if phase == .idle { throttle?.flushNow() }
+        }
+    }
+
+    private func sheet(style: ReaderStyle, sideColumns: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Caps(label: reader.metaCaps, colour: Color(hex: p.article))
+            Text(reader.title)
+                .ty(Ty.heading.with(size: 46, line: 50, weight: 600))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 20) {
+                if reader.blocks.isEmpty, let message = reader.emptyMessage {
+                    Text(message).ty(Ty.body)
+                        .foregroundStyle(Color(hex: p.muted))
+                        .padding(24)
+                } else {
+                    BlockStack(blocks: reader.blocks, style: style)
+                }
+            }
+            .frame(maxWidth: reader.columnWidth, alignment: .leading)
+        }
+        .tint(Color(hex: p.accent))
+        .foregroundStyle(Color(hex: p.text))
+        .padding(.horizontal, sideColumns ? 68 : 24)
+        .padding(.vertical, 48)
+        .frame(maxWidth: reader.columnWidth + 136, alignment: .leading)
+        .background(HeroBackground())
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps(label: "ON THE BENCH", colour: Color(hex: p.muted))
+            Text(reader.sideMeta).ty(Ty.body.with(size: 14, line: 20))
+                .foregroundStyle(Color(hex: p.muted))
+        }
+    }
+
+    private var keys: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps(label: "KEYS", colour: Color(hex: p.muted))
+            ForEach(reader.keyLines, id: \.self) { line in
+                Text(line).ty(Ty.body.with(size: 14, line: 20))
+                    .foregroundStyle(Color(hex: p.muted))
+            }
+        }
+    }
+
+    // MARK: Scroll actions
+
+    private func apply(_ action: ReaderScroll.Action?) {
+        switch action {
+        case .scrollTo(let y): position.scrollTo(y: y)
+        case .report(let fraction): throttle?.submit(fraction)
+        case nil: break
+        }
+    }
+}
+
+extension ReaderScroll {
+    /// Take a restore and apply it against geometry that may already be known.
+    mutating func receiveAndUpdate(_ restore: RestoreState?) -> Action? {
+        receive(restore)
+        guard isRestorePending, metrics.scrollable else { return nil }
+        return update(metrics)
+    }
+}

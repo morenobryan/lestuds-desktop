@@ -20,11 +20,20 @@ struct RootView: View {
                         if let bench = state.bench { BenchView(store: store, bench: bench) }
                     case .inbox:
                         if let inbox = state.inbox { InboxView(store: store, state: inbox) }
+                    case .reader:
+                        ReaderView(store: store, reader: state.reader)
+                    case .detail:
+                        DetailScreen(store: store, detail: state.detail)
+                    case .review:
+                        if let review = state.review { ReviewView(store: store, review: review) }
+                    case .settings:
+                        if let settings = state.settings { SettingsView(store: store, state: settings) }
                     default:
                         PlaceholderView(screen: state.view)
                     }
                 }
-                // Overlay slots: the palette (Task 12) and the pairing prompt (Task 14).
+                if let palette = state.palette { PaletteView(store: store, palette: palette) }
+                if let pairing = state.pairing { PairingView(store: store, pairing: pairing) }
             }
         }
         .ignoresSafeArea(.container, edges: .top)
