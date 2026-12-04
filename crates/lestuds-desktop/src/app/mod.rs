@@ -9,6 +9,7 @@
 
 pub mod command;
 pub mod event;
+mod flow_reader;
 pub mod job;
 pub mod runtime;
 pub mod text;
@@ -22,6 +23,7 @@ use time::OffsetDateTime;
 
 pub use command::{Command, FieldId, KeyInput};
 pub use event::{Done, Event, Tick};
+pub use flow_reader::Restore;
 pub use job::{Job, JobLabel};
 pub use runtime::AppCore;
 pub use view_state::{Effect, Push, ViewState};
@@ -109,6 +111,9 @@ pub struct AppState {
     calendar: Arc<dyn CalendarProvider>,
     text: TextEcho,
     closed: bool,
+    restore: Option<Restore>,
+    restore_token: u64,
+    scroll_generation: u64,
 }
 
 impl AppState {
@@ -161,6 +166,9 @@ impl AppState {
             calendar,
             text: TextEcho::default(),
             closed: false,
+            restore: None,
+            restore_token: 0,
+            scroll_generation: 0,
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -247,20 +255,9 @@ impl AppState {
                 self.controller.set_url_input(&text);
                 Output::changed()
             }
-            Command::Key(input) => {
-                // Task 2 routes the returned action; until then the controller
-                // only applies the edits the key itself makes.
-                let editing = self.controller.url_editing();
-                let _ = self.controller.handle_key(
-                    &input.key,
-                    editing,
-                    input.modifiers.into(),
-                    input.repeat,
-                );
-                Output::changed()
-            }
+            Command::Key(input) => self.reader_key(&input, now),
             // The remaining intents land with the flows that own them.
-            _ => Output::default(),
+            other => self.reader_command(other, now),
         }
     }
 
@@ -268,9 +265,8 @@ impl AppState {
         match tick {
             Tick::ChangePoll => self.change_poll(now),
             Tick::BackupProbe => self.backup_probe(),
-            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } | Tick::RunPoll { .. } => {
-                Output::default()
-            }
+            Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => self.reader_tick(tick, now),
+            Tick::RunPoll { .. } => Output::default(),
         }
     }
 
@@ -314,9 +310,13 @@ impl AppState {
             NavTarget::Review => View::Review,
             NavTarget::Settings => View::Settings,
         };
-        // Leaving the reader persists progress first; Task 3 owns that path.
-        if self.controller.view() != View::Reader {
-            self.controller.set_view(view);
+        // GPUI's tabs leave the reader through `exit_reader_async`; Review and
+        // Settings only do so when they are not already showing.
+        let already_there = matches!(target, NavTarget::Review | NavTarget::Settings)
+            && self.controller.view() == view;
+        if !already_there {
+            let exit = self.exit_reader(view, now);
+            output.jobs.extend(exit.jobs);
         }
         match target {
             NavTarget::Bench | NavTarget::Inbox => {}
