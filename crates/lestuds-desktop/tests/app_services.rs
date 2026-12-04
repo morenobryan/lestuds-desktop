@@ -967,13 +967,26 @@ fn post_pair_request(port: u16, origin: &str) -> String {
 }
 
 fn pairing_harness() -> (Harness, u16) {
-    let port = free_port();
-    let harness = harness_with(|home| {
-        let mut config = Config::load(home).unwrap();
-        config.port = port;
-        config.save(home).unwrap();
-    });
-    (harness, port)
+    // A free port can be taken by a parallel test between probing and binding;
+    // an occupied port shows as an API banner, so retry with a new one.
+    for _ in 0..5 {
+        let port = free_port();
+        let mut harness = harness_with(|home| {
+            let mut config = Config::load(home).unwrap();
+            config.port = port;
+            config.save(home).unwrap();
+        });
+        let unavailable = harness
+            .state
+            .view_state()
+            .banners
+            .iter()
+            .any(|banner| banner.text.contains("API unavailable"));
+        if !unavailable {
+            return (harness, port);
+        }
+    }
+    panic!("no free port for the pairing API");
 }
 
 fn wait_for_prompt(harness: &mut Harness) {
@@ -997,6 +1010,8 @@ fn pairing_allow_and_deny() {
     let origin_b = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let (mut harness, port) = pairing_harness();
     harness.settle();
+    // Pairing windows run on the API's wall clock, so decide at the real time.
+    harness.now = OffsetDateTime::now_utc();
 
     // With no prompt, both decisions are inert.
     assert!(harness
@@ -1019,7 +1034,11 @@ fn pairing_allow_and_deny() {
         "an allow in flight cannot be overwritten"
     );
     harness.settle();
-    assert!(harness.state.pairing_ui().visible().is_none());
+    assert!(
+        harness.state.pairing_ui().visible().is_none(),
+        "{:?}",
+        harness.state.pairing_ui().notice()
+    );
     assert!(Config::load(&harness.home)
         .unwrap()
         .paired_origins

@@ -188,7 +188,7 @@ pub fn harness_with_deps(setup: impl FnOnce(&Path), tweak: impl FnOnce(&mut AppD
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        self.state.shutdown(self.now);
+        let _ = self.state.shutdown(self.now);
     }
 }
 

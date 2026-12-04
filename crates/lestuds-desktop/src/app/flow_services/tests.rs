@@ -65,6 +65,7 @@ struct Fixture {
     state: AppState,
     video: ItemId,
     book: ItemId,
+    article: ItemId,
     opened: Arc<Mutex<Vec<String>>>,
     fail_open: Arc<Mutex<Option<String>>>,
     home: std::path::PathBuf,
@@ -90,8 +91,15 @@ fn fixture() -> Fixture {
     let mut video = item(Medium::Video, Some("https://example.test/v"), "A video");
     video.state = lestuds_core::ItemState::Queued;
     video.section_id = Some(lane.id);
+    let mut article = item(
+        Medium::Article,
+        Some("https://example.test/a"),
+        "An article",
+    );
+    article.state = lestuds_core::ItemState::Queued;
+    article.section_id = Some(lane.id);
     let book = item(Medium::Book, None, "A book");
-    for item in [&video, &book] {
+    for item in [&video, &book, &article] {
         store.insert_item(item).unwrap();
     }
     drop(store);
@@ -113,6 +121,7 @@ fn fixture() -> Fixture {
         state,
         video: video.id,
         book: book.id,
+        article: article.id,
         opened,
         fail_open,
         home,
@@ -154,7 +163,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.state.shutdown(now());
+        let _ = self.state.shutdown(now());
     }
 }
 
@@ -263,4 +272,70 @@ fn port_text_revision_moves_only_when_rust_filters_the_input() {
     let filtered = value(&mut fixture);
     assert_eq!(filtered.text, "8799");
     assert_eq!(filtered.revision, start.revision + 1);
+}
+
+#[test]
+fn shutdown_returns_the_flush_error_once() {
+    let mut fixture = fixture();
+    let (snapshot, refresh) = crate::background::open(
+        &crate::service::DesktopService::open(&fixture.home).unwrap(),
+        fixture.article,
+        &fixture.state.controller.moment(),
+        now(),
+    )
+    .unwrap();
+    fixture.state.controller.apply_open(snapshot, refresh);
+    fixture.state.controller.record_scroll(0.5, now()).unwrap();
+    // The item is completed behind the reader's back, so the final write is refused.
+    Store::open(&paths::database_path(&fixture.home))
+        .unwrap()
+        .complete_item(fixture.article, now())
+        .unwrap();
+    let error = fixture.state.shutdown(now()).unwrap_err();
+    assert!(!error.to_string().is_empty());
+    assert!(fixture.state.shutdown(now()).is_ok(), "idempotent");
+}
+
+#[test]
+fn shutdown_without_a_reader_is_ok() {
+    let mut fixture = fixture();
+    assert!(fixture.state.shutdown(now()).is_ok());
+}
+
+#[test]
+fn a_failed_snapshot_after_a_successful_daily_check_keeps_the_run_and_records_the_error() {
+    let mut fixture = fixture();
+    let run = fixture.state.backup_service().backup_now().unwrap();
+    let backup = run.backup.clone();
+    fixture.state.backup_ui.apply_started();
+    let io = || lestuds_store::StoreError::Io(std::io::Error::other("backups unreadable"));
+    fixture.state.apply_daily_backup(&Ok(Some(run)), Err(io()));
+    let card = fixture.state.backup_ui();
+    // finish_due applied the run first; the refresh failure only adds the error.
+    assert!(!card.running);
+    assert_eq!(card.last_backup.as_ref(), Some(&backup));
+    assert_eq!(card.error.as_deref(), Some("io: backups unreadable"));
+
+    // When the check itself failed, its error is kept, not replaced.
+    fixture.state.backup_ui.apply_started();
+    fixture.state.apply_daily_backup(
+        &Err(lestuds_store::StoreError::Io(std::io::Error::other(
+            "check failed",
+        ))),
+        Err(io()),
+    );
+    assert_eq!(
+        fixture.state.backup_ui().error.as_deref(),
+        Some("io: check failed")
+    );
+    assert!(!fixture.state.backup_ui().running);
+}
+
+#[test]
+fn copy_text_debug_never_prints_the_text() {
+    let effect = crate::app::Effect::CopyText {
+        text: "secret-token".to_owned(),
+    };
+    let printed = format!("{effect:?} {:?}", vec![effect.clone()]);
+    assert!(!printed.contains("secret-token"), "{printed}");
 }

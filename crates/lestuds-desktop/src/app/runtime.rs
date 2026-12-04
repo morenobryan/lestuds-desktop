@@ -243,7 +243,14 @@ fn core_main(
             last = Some(json);
         }
     }
-    state.shutdown(OffsetDateTime::now_utc());
+    if let Err(error) = state.shutdown(OffsetDateTime::now_utc()) {
+        // No frame is pushed once stopping, so stderr is the only sink that
+        // survives teardown. The message carries no token or push JSON.
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("lestuds: could not save reading progress on close: {error}");
+        }
+    }
     drop(jobs);
     drop(timers);
     for thread in threads {

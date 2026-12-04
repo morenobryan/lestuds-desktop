@@ -204,18 +204,23 @@ impl AppState {
     }
 
     /// Flush what must not be lost and stop the hosted API. Idempotent.
-    pub fn shutdown(&mut self, now: OffsetDateTime) {
+    ///
+    /// The hosted API is stopped even when the final reader flush fails; the
+    /// flush error is returned so the caller can report it somewhere that
+    /// survives teardown.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from the final reader progress write.
+    pub fn shutdown(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         if self.closed {
-            return;
+            return Ok(());
         }
         self.closed = true;
         // The single acknowledged synchronous teardown write, as in the GPUI shell.
-        if let Err(error) = self.controller.flush_reader_on_close(now) {
-            // GPUI dropped this error. Record it in the controller so a final
-            // frame, if one is still pushed, carries the banner.
-            self.controller.report_error(&error);
-        }
+        let flushed = self.controller.flush_reader_on_close(now);
         self.hosted.shutdown();
+        flushed
     }
 
     /// The session controller.
@@ -462,21 +467,33 @@ impl AppState {
             let check = service.daily_check();
             let snapshot = service.snapshot();
             Done::new(JobLabel::BackupDaily, move |state, _| {
-                state.backup_ui.finish_due(&check);
-                // Startup also fills the card when today's backup already existed.
-                // A failed check already recorded its own error; do not replace it.
-                match snapshot {
-                    Ok(snapshot) => {
-                        state.backup_ui.apply_refresh(&snapshot);
-                    }
-                    Err(error) if check.is_ok() => {
-                        state.backup_ui.apply_refresh_failure(error.to_string());
-                    }
-                    Err(_) => {}
-                }
+                state.apply_daily_backup(&check, snapshot);
                 Output::changed()
             })
         }))
+    }
+
+    /// Apply the startup check and the snapshot read right after it.
+    ///
+    /// `finish_due` applies the run (or the check's error) first. Startup also
+    /// fills the card when today's backup already existed. A snapshot failure
+    /// after a successful check keeps the applied run and sets only the card's
+    /// `error`; after a failed check the check's own error is kept.
+    fn apply_daily_backup(
+        &mut self,
+        check: &Result<Option<lestuds_store::BackupRun>, lestuds_store::StoreError>,
+        snapshot: Result<BackupState, lestuds_store::StoreError>,
+    ) {
+        self.backup_ui.finish_due(check);
+        match snapshot {
+            Ok(snapshot) => {
+                self.backup_ui.apply_refresh(&snapshot);
+            }
+            Err(error) if check.is_ok() => {
+                self.backup_ui.apply_refresh_failure(error.to_string());
+            }
+            Err(_) => {}
+        }
     }
 
     /// Reload the Backup card; refresh-only, so it never starts a backup.

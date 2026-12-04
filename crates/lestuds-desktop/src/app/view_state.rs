@@ -85,7 +85,7 @@ pub struct ViewState {
 }
 
 /// A one-shot platform action, never part of retained state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Effect {
     /// Put text on the clipboard.
@@ -100,6 +100,20 @@ pub enum Effect {
     },
     /// The final flush finished.
     Closed,
+}
+
+/// `Debug` redacts the clipboard text, so printing an `Output` never leaks the token.
+impl std::fmt::Debug for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CopyText { .. } => f
+                .debug_struct("CopyText")
+                .field("text", &"<redacted>")
+                .finish(),
+            Self::OpenUrl { url } => f.debug_struct("OpenUrl").field("url", url).finish(),
+            Self::Closed => f.write_str("Closed"),
+        }
+    }
 }
 
 /// What the callback receives.
