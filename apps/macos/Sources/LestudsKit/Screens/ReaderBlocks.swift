@@ -10,14 +10,6 @@ struct ReaderStyle {
 }
 
 enum ReaderInline {
-    /// Only absolute HTTP(S) links are activatable (R11).
-    static func safeURL(_ href: String) -> URL? {
-        guard let url = URL(string: href), let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https", url.host?.isEmpty == false
-        else { return nil }
-        return url
-    }
-
     static func attributed(_ inlines: [InlineState], style: ReaderStyle, palette p: Palette) -> AttributedString {
         var out = AttributedString()
         append(inlines, style: style, palette: p, bold: false, italic: false, link: nil, into: &out)
@@ -49,7 +41,7 @@ enum ReaderInline {
             case .link(let children, let href):
                 append(
                     children, style: style, palette: p, bold: bold, italic: italic,
-                    link: safeURL(href), into: &out)
+                    link: URL(string: href), into: &out)
             case .image(_, let alt):
                 var piece = run("[image: \(alt)]", style, p, bold, true, nil)
                 piece.foregroundColor = Color(hex: p.muted)

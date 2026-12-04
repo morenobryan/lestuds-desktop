@@ -23,36 +23,56 @@ import Testing
         #expect(scroll.update(metrics(0)) == .scrollTo(750))
         scroll.receive(RestoreState(token: 3, fraction: 0.5))
         #expect(!scroll.isRestorePending)
-        #expect(scroll.update(metrics(10)) == nil)
+        #expect(scroll.update(metrics(750)) == nil)
         scroll.receive(RestoreState(token: 4, fraction: 1))
         #expect(scroll.update(metrics(10)) == .scrollTo(1500))
     }
 
-    @Test func givesUpAfterTwoUnscrollablePasses() {
+    @Test func givesUpAfterTwoMeasuredUnscrollablePasses() {
         var scroll = ReaderScroll()
         scroll.receive(RestoreState(token: 1, fraction: 0.5))
-        #expect(scroll.update(.zero) == nil)
+        #expect(scroll.update(metrics(0, content: 100)) == nil)
         #expect(scroll.isRestorePending)
         #expect(scroll.update(metrics(0, content: 100)) == nil)
         #expect(!scroll.isRestorePending)
-        #expect(scroll.update(metrics(0)) == nil)
+        #expect(scroll.update(metrics(0)) == .report(0))
     }
 
-    @Test func reportsOnlyWhileUserDriven() {
+    @Test func reportsAnyNonRestoreGeometryChangeWithoutPhase() {
         var scroll = ReaderScroll()
-        #expect(scroll.update(metrics(500)) == nil)
-        #expect(scroll.phase(userDriven: true) == nil)
+        // Keyboard scrolling arrives as .animating: no phase gate, every change reports.
         #expect(scroll.update(metrics(750)) == .report(0.5))
-        #expect(scroll.phase(userDriven: false) == .report(0.5))
-        #expect(scroll.update(metrics(900)) == nil)
+        #expect(scroll.update(metrics(1500)) == .report(1))
+        #expect(scroll.update(metrics(0, content: 400)) == nil)
     }
 
-    @Test func linksAreAbsoluteHttpOnly() {
-        #expect(ReaderInline.safeURL("https://example.test/a") != nil)
-        #expect(ReaderInline.safeURL("HTTP://example.test") != nil)
-        #expect(ReaderInline.safeURL("javascript:alert(1)") == nil)
-        #expect(ReaderInline.safeURL("/relative") == nil)
-        #expect(ReaderInline.safeURL("file:///etc/passwd") == nil)
+    @Test func theRestoreItselfIsNotReported() {
+        var scroll = ReaderScroll()
+        scroll.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(scroll.update(metrics(0)) == .scrollTo(750))
+        #expect(scroll.update(metrics(750)) == nil)
+        #expect(scroll.update(metrics(800)) == .report(800.0 / 1500))
+    }
+
+    @Test func transitionalZeroSizeCallbacksDoNotAbandonTheRestore() {
+        var scroll = ReaderScroll()
+        scroll.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(scroll.update(.zero) == nil)
+        #expect(scroll.update(ScrollMetrics(offset: 0, content: 0, container: 500)) == nil)
+        #expect(scroll.update(.zero) == nil)
+        #expect(scroll.isRestorePending)
+        #expect(scroll.update(metrics(0)) == .scrollTo(750))
+    }
+
+    @MainActor @Test func throttleFlushesSynchronouslyOnTeardown() async throws {
+        var sent: [Double] = []
+        let throttle = FrameThrottle(delay: .milliseconds(30)) { sent.append($0) }
+        throttle.submit(0.4)
+        throttle.flushNow()
+        #expect(sent == [0.4])
+        throttle.flushNow()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(sent == [0.4])
     }
 
     @Test func inlineStylingAndLinks() throws {
@@ -64,8 +84,9 @@ import Testing
                 .link(children: [.text("bad")], href: "javascript:x"),
             ], style: style, palette: .light)
         #expect(String(text.characters) == "a emstcokbad")
+        // Every parseable href is forwarded to Rust, which decides what opens (R11).
         let links = text.runs.compactMap(\.link)
-        #expect(links == [URL(string: "https://x.test")!])
+        #expect(links == [URL(string: "https://x.test")!, URL(string: "javascript:x")!])
         #expect(text.runs.allSatisfy { $0.font != nil })
     }
 

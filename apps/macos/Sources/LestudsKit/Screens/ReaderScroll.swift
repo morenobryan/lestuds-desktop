@@ -29,10 +29,11 @@ struct ReaderScroll: Equatable {
     }
 
     private(set) var metrics = ScrollMetrics.zero
-    private(set) var userDriven = false
     private var handled: UInt64?
     private var pending: RestoreState?
     private var passes = 0
+    /// The offset our own restore scrolled to; the geometry change it causes is not reported.
+    private var restoredOffset: CGFloat?
 
     /// A restore request; each token is honoured once, however often it is pushed again.
     mutating func receive(_ restore: RestoreState?) {
@@ -44,29 +45,31 @@ struct ReaderScroll: Equatable {
 
     var isRestorePending: Bool { pending != nil }
 
-    /// New geometry. Restores once the content is scrollable (up to two layout passes, then
-    /// gives up); otherwise reports a user-driven position.
+    /// New geometry. A pending restore applies once the content is scrollable; it gives up
+    /// only after two measured (non-zero) layouts with no scroll range, so transitional
+    /// callbacks never abandon it. Any other change reports the position, whatever the
+    /// scroll phase (keyboard scrolling is `.animating`), except the restore's own landing.
     mutating func update(_ metrics: ScrollMetrics) -> Action? {
         self.metrics = metrics
         if let pending {
             guard metrics.scrollable else {
-                passes += 1
-                if passes >= 2 { self.pending = nil }
+                if metrics.container > 0, metrics.content > 0 {
+                    passes += 1
+                    if passes >= 2 { self.pending = nil }
+                }
                 return nil
             }
             self.pending = nil
             let fraction = pending.fraction.isFinite ? min(max(pending.fraction, 0), 1) : 0
-            return .scrollTo(CGFloat(fraction) * metrics.range)
+            let target = CGFloat(fraction) * metrics.range
+            restoredOffset = target
+            return .scrollTo(target)
         }
-        guard userDriven, let fraction = metrics.fraction else { return nil }
-        return .report(fraction)
-    }
-
-    /// The scroll phase changed. Settling after a user scroll reports the final position.
-    mutating func phase(userDriven now: Bool) -> Action? {
-        let was = userDriven
-        userDriven = now
-        guard was, !now, pending == nil, let fraction = metrics.fraction else { return nil }
+        if let restored = restoredOffset {
+            restoredOffset = nil
+            if abs(metrics.offset - restored) < 1 { return nil }
+        }
+        guard let fraction = metrics.fraction else { return nil }
         return .report(fraction)
     }
 }
@@ -95,10 +98,15 @@ final class FrameThrottle {
         }
     }
 
-    private func flush() {
-        scheduled = false
+    /// Send the pending value now (Reader teardown, scroll settling).
+    func flushNow() {
         guard let value = latest else { return }
         latest = nil
         send(value)
+    }
+
+    private func flush() {
+        scheduled = false
+        flushNow()
     }
 }

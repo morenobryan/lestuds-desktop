@@ -45,6 +45,7 @@ private struct ReaderContent: View {
             }
             apply(scroll.receiveAndUpdate(reader.restore))
         }
+        .onDisappear { throttle?.flushNow() }
         .onChange(of: reader.restore) { _, restore in
             apply(scroll.receiveAndUpdate(restore))
         }
@@ -117,7 +118,8 @@ private struct ReaderContent: View {
             .padding(.vertical, 24)
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                if ReaderInline.safeURL(url.absoluteString) != nil { store.send(.openLink(url.absoluteString)) }
+                // R11: every link goes to Rust, which gates what may open.
+                store.send(.openLink(url.absoluteString))
                 return .handled
             })
         }
@@ -132,8 +134,7 @@ private struct ReaderContent: View {
             apply(scroll.update(metrics))
         }
         .onScrollPhaseChange { _, phase in
-            let user = phase == .tracking || phase == .interacting || phase == .decelerating
-            apply(scroll.phase(userDriven: user))
+            if phase == .idle { throttle?.flushNow() }
         }
     }
 
