@@ -140,10 +140,7 @@ private struct DetailContent: View {
                 DetailFieldRow(store: store, field: field, focus: focus)
             }
             if let save = card.saveLabel {
-                HStack {
-                    PillButton(label: save, id: "detail-save") { store.send(.detailSave) }
-                    Spacer(minLength: 0)
-                }
+                PillButton(label: save, id: "detail-save", fill: true) { store.send(.detailSave) }
             } else if !card.fields.isEmpty {
                 // GPUI lays out an empty element where the Save button goes, so the card's
                 // last gap (12 pt) is there while the field is not being edited.
