@@ -2999,6 +2999,7 @@ dependencies = [
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
+ "rusqlite",
  "scraper",
  "serde",
  "serde_json",

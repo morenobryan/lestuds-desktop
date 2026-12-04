@@ -61,7 +61,7 @@ impl AppState {
                 Output::changed()
             }
             Command::WindowClosing => self.window_closing(now),
-            _ => Output::default(),
+            other => self.handle_service_command(other, now),
         }
     }
 
@@ -207,7 +207,13 @@ impl AppState {
         if self.closed {
             return Output::default();
         }
-        self.shutdown(now);
+        if let Err(error) = self.shutdown(now) {
+            // The window is closing, so stderr is the only sink left; no token or JSON.
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("lestuds: could not save reading progress on close: {error}");
+            }
+        }
         let mut output = Output::changed();
         output.effects.push(Effect::Closed);
         output

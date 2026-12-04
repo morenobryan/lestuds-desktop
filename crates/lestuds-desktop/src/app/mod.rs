@@ -11,6 +11,7 @@ pub mod command;
 pub mod event;
 mod flow_items;
 mod flow_reader;
+pub mod flow_services;
 pub mod job;
 mod keys;
 pub mod runtime;
@@ -26,6 +27,7 @@ use time::OffsetDateTime;
 pub use command::{Command, FieldId, KeyInput};
 pub use event::{Done, Event, Tick};
 pub use flow_items::Restore;
+pub use flow_services::Opener;
 pub use job::{Job, JobLabel};
 pub use runtime::AppCore;
 pub use view_state::{Effect, Push, ViewState};
@@ -52,6 +54,8 @@ pub struct AppDeps {
     pub calendar: Arc<dyn CalendarProvider>,
     /// The clock backup names and the daily check use.
     pub backup_clock: Arc<dyn BackupClock>,
+    /// Opens a validated URL for the Detail screen's "Open externally".
+    pub opener: Opener,
 }
 
 impl AppDeps {
@@ -62,6 +66,7 @@ impl AppDeps {
             home,
             calendar: Arc::new(HelperCalendar::discover()),
             backup_clock: Arc::new(SystemBackupClock),
+            opener: flow_services::system_opener(),
         }
     }
 }
@@ -111,6 +116,8 @@ pub struct AppState {
     backup_ui: BackupState,
     backup_clock: Arc<dyn BackupClock>,
     calendar: Arc<dyn CalendarProvider>,
+    opener: Opener,
+    calendar_saving: bool,
     text: TextEcho,
     restore: Option<Restore>,
     restore_token: u64,
@@ -132,6 +139,7 @@ impl AppState {
             home,
             calendar,
             backup_clock,
+            opener,
         } = deps;
         let mut controller = Controller::open(&home)?;
         // Host the API over the store the study loop already opened.
@@ -166,6 +174,8 @@ impl AppState {
             backup_ui: BackupState::default(),
             backup_clock,
             calendar,
+            opener,
+            calendar_saving: false,
             text: TextEcho::default(),
             restore: None,
             restore_token: 0,
@@ -204,14 +214,23 @@ impl AppState {
     }
 
     /// Flush what must not be lost and stop the hosted API. Idempotent.
-    pub fn shutdown(&mut self, now: OffsetDateTime) {
+    ///
+    /// The hosted API is stopped even when the final reader flush fails; the
+    /// flush error is returned so the caller can report it somewhere that
+    /// survives teardown.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from the final reader progress write.
+    pub fn shutdown(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
         if self.closed {
-            return;
+            return Ok(());
         }
         self.closed = true;
         // The single acknowledged synchronous teardown write, as in the GPUI shell.
-        let _ = self.controller.flush_reader_on_close(now);
+        let flushed = self.controller.flush_reader_on_close(now);
         self.hosted.shutdown();
+        flushed
     }
 
     /// The session controller.
@@ -224,6 +243,12 @@ impl AppState {
     #[must_use]
     pub const fn settings_ui(&self) -> &SettingsUi {
         &self.settings_ui
+    }
+
+    /// The pairing prompt's state.
+    #[must_use]
+    pub const fn pairing_ui(&self) -> &PairingUi {
+        &self.pairing_ui
     }
 
     /// The Backup card's state.
@@ -269,7 +294,7 @@ impl AppState {
             Tick::ChangePoll => self.change_poll(now),
             Tick::BackupProbe => self.backup_probe(),
             Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => self.reader_tick(tick, now),
-            Tick::RunPoll { .. } => Output::default(),
+            Tick::RunPoll { run_id, started } => self.run_poll(run_id, started, now),
         }
     }
 
@@ -446,14 +471,33 @@ impl AppState {
             let check = service.daily_check();
             let snapshot = service.snapshot();
             Done::new(JobLabel::BackupDaily, move |state, _| {
-                state.backup_ui.finish_due(&check);
-                // Startup also fills the card when today's backup already existed.
-                if let Ok(snapshot) = snapshot {
-                    state.backup_ui.apply_refresh(&snapshot);
-                }
+                state.apply_daily_backup(&check, snapshot);
                 Output::changed()
             })
         }))
+    }
+
+    /// Apply the startup check and the snapshot read right after it.
+    ///
+    /// `finish_due` applies the run (or the check's error) first. Startup also
+    /// fills the card when today's backup already existed. A snapshot failure
+    /// after a successful check keeps the applied run and sets only the card's
+    /// `error`; after a failed check the check's own error is kept.
+    fn apply_daily_backup(
+        &mut self,
+        check: &Result<Option<lestuds_store::BackupRun>, lestuds_store::StoreError>,
+        snapshot: Result<BackupState, lestuds_store::StoreError>,
+    ) {
+        self.backup_ui.finish_due(check);
+        match snapshot {
+            Ok(snapshot) => {
+                self.backup_ui.apply_refresh(&snapshot);
+            }
+            Err(error) if check.is_ok() => {
+                self.backup_ui.apply_refresh_failure(error.to_string());
+            }
+            Err(_) => {}
+        }
     }
 
     /// Reload the Backup card; refresh-only, so it never starts a backup.

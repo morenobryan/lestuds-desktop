@@ -493,3 +493,145 @@ fn keys_and_pointer_share_the_item_flows() {
         "snoozed rows leave the bench"
     );
 }
+
+#[test]
+fn the_settings_lane_star_toggles_focus_through_the_focus_path() {
+    let study = lane("Study", 0);
+    let read = lane("Read", 1);
+    let mut harness = seeded(vec![study.clone(), read.clone()], vec![]);
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "settings"})));
+    let star = |section: &Section| {
+        cmd(&json!({"type": "toggleSectionFocus", "section": section.id.to_string()}))
+    };
+
+    assert_eq!(harness.send(star(&study)), vec![JobLabel::SetFocus]);
+    harness.settle();
+    let focused: Vec<_> = harness
+        .state
+        .controller()
+        .sections()
+        .iter()
+        .filter(|section| section.is_focus)
+        .map(|section| section.id)
+        .collect();
+    assert_eq!(focused, vec![study.id]);
+
+    // Moving the star to another lane replaces the focus; pressing it again clears.
+    harness.send_and_settle(star(&read));
+    assert!(harness
+        .state
+        .controller()
+        .sections()
+        .iter()
+        .any(|section| section.id == read.id && section.is_focus));
+    harness.send_and_settle(star(&read));
+    assert!(harness
+        .state
+        .controller()
+        .sections()
+        .iter()
+        .all(|section| !section.is_focus));
+}
+
+#[test]
+fn detail_pointer_commands_run_the_detail_flows() {
+    let study = lane("Study", 0);
+    let mut video = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.test/video".to_owned()),
+            title: "video".to_owned(),
+            medium: Medium::Video,
+            section_id: Some(study.id),
+            est_minutes: Some(5),
+        },
+        fixed_now(),
+    )
+    .unwrap();
+    video.priority = 1.0;
+    let book = item("book", Medium::Project, Some(&study), 2.0);
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let fail = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let (log, failure) = (std::sync::Arc::clone(&opened), std::sync::Arc::clone(&fail));
+    let mut harness = {
+        let (sections, items) = (vec![study], vec![video.clone(), book.clone()]);
+        support::harness_with_deps(
+            move |home| {
+                let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+                store.migrate().unwrap();
+                for section in &sections {
+                    store.insert_section(section).unwrap();
+                }
+                for item in &items {
+                    store.insert_item(item).unwrap();
+                }
+            },
+            move |deps| {
+                deps.opener = std::sync::Arc::new(move |url: &str| {
+                    log.lock().unwrap().push(url.to_owned());
+                    failure.lock().unwrap().clone().map_or(Ok(()), Err)
+                });
+            },
+        )
+    };
+    harness.settle();
+    harness.send_and_settle(cmd(&json!({"type": "refresh"})));
+
+    // A project has no "mark consumed"; an inert detail save needs an active field.
+    harness.send_and_settle(cmd(&id_json("openItem", book.id)));
+    assert_eq!(harness.state.controller().view(), View::Detail);
+    assert!(harness
+        .send(cmd(&json!({"type": "detailMarkConsumed"})))
+        .is_empty());
+    assert!(harness.send(cmd(&json!({"type": "detailSave"}))).is_empty());
+    harness.send(cmd(&json!({"type": "detailBack"})));
+    assert_eq!(harness.state.controller().view(), View::Bench);
+
+    // A video: save the position hint once, mark consumed, open externally.
+    harness.send_and_settle(cmd(&id_json("openItem", video.id)));
+    let hint = json!({"type": "detail", "field": "positionHint"});
+    harness.send(cmd(&json!({"type": "beginEdit", "field": hint})));
+    harness.send(cmd(
+        &json!({"type": "setText", "field": hint, "text": "12:30"}),
+    ));
+    assert_eq!(
+        harness.send(cmd(&json!({"type": "detailSave"}))),
+        vec![JobLabel::DetailWrite]
+    );
+    assert!(
+        harness.send(cmd(&json!({"type": "detailSave"}))).is_empty(),
+        "one write per item at a time"
+    );
+    harness.settle();
+    assert_eq!(
+        harness
+            .state
+            .controller()
+            .detail()
+            .unwrap()
+            .item
+            .position_hint
+            .as_deref(),
+        Some("12:30")
+    );
+
+    assert_eq!(
+        harness.send(cmd(&json!({"type": "detailOpenExternal"}))),
+        vec![JobLabel::OpenExternal]
+    );
+    harness.settle();
+    assert_eq!(*opened.lock().unwrap(), ["https://example.test/video"]);
+    assert!(harness.state.controller().error().is_none());
+    *fail.lock().unwrap() = Some("no browser".to_owned());
+    harness.send_and_settle(cmd(&json!({"type": "detailOpenExternal"})));
+    assert_eq!(
+        harness.state.controller().error(),
+        Some("Could not open externally: no browser")
+    );
+
+    assert_eq!(
+        harness.send(cmd(&json!({"type": "detailMarkConsumed"}))),
+        vec![JobLabel::DetailMarkConsumed]
+    );
+    harness.settle();
+}

@@ -133,6 +133,7 @@ pub fn deps(home: &Path, calendar: Arc<FakeCalendar>) -> AppDeps {
         home: home.to_path_buf(),
         calendar,
         backup_clock: Arc::new(FixedClock(fixed_now())),
+        opener: Arc::new(|_| Ok(())),
     }
 }
 
@@ -154,6 +155,11 @@ pub fn harness() -> Harness {
 
 /// Like [`harness`], with `setup` run on the home before the app opens.
 pub fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
+    harness_with_deps(setup, |_| {})
+}
+
+/// Like [`harness_with`], also letting `tweak` replace injected dependencies.
+pub fn harness_with_deps(setup: impl FnOnce(&Path), tweak: impl FnOnce(&mut AppDeps)) -> Harness {
     let dir = tempfile::tempdir().expect("tempdir");
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).expect("home");
@@ -163,8 +169,9 @@ pub fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
     setup(&home);
     let calendar = Arc::new(FakeCalendar::new(CalendarAccess::Unavailable));
     let now = fixed_now();
-    let (state, output) =
-        AppState::open(deps(&home, Arc::clone(&calendar)), now).expect("app opens");
+    let mut app_deps = deps(&home, Arc::clone(&calendar));
+    tweak(&mut app_deps);
+    let (state, output) = AppState::open(app_deps, now).expect("app opens");
     let mut harness = Harness {
         state,
         pending: VecDeque::new(),
@@ -181,7 +188,7 @@ pub fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        self.state.shutdown(self.now);
+        let _ = self.state.shutdown(self.now);
     }
 }
 

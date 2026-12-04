@@ -307,7 +307,7 @@ fn core_main(
             sink,
             "could not start the background threads this app needs".to_owned(),
         );
-        state.shutdown(OffsetDateTime::now_utc());
+        let _ = state.shutdown(OffsetDateTime::now_utc());
         return;
     }
 
@@ -369,7 +369,14 @@ fn core_main(
             encode,
         );
     }
-    state.shutdown(OffsetDateTime::now_utc());
+    if let Err(error) = state.shutdown(OffsetDateTime::now_utc()) {
+        // No frame is pushed once stopping, so stderr is the only sink that
+        // survives teardown. The message carries no token or push JSON.
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("lestuds: could not save reading progress on close: {error}");
+        }
+    }
     // The flush is done: let `stop` return. Workers and timers are detached and
     // exit when their channels close; a worker in a long job is not waited for.
     drop(closed);
@@ -477,6 +484,7 @@ mod tests {
             home: home.to_path_buf(),
             calendar: Arc::new(NoCalendar),
             backup_clock: Arc::new(SystemBackupClock),
+            opener: crate::app::flow_services::system_opener(),
         }
     }
 
@@ -617,7 +625,7 @@ mod tests {
         let (mut state, _) =
             AppState::open(deps_in(dir.path()), OffsetDateTime::now_utc()).unwrap();
         let view = state.view_state();
-        state.shutdown(OffsetDateTime::now_utc());
+        let _ = state.shutdown(OffsetDateTime::now_utc());
         (dir, view)
     }
 

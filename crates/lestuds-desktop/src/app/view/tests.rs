@@ -83,6 +83,7 @@ fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
         home: home.clone(),
         calendar: Arc::new(NoCalendar),
         backup_clock: Arc::new(FixedClock(now)),
+        opener: crate::app::flow_services::system_opener(),
     };
     let (state, output) = AppState::open(deps, now).expect("app opens");
     Harness {
@@ -96,7 +97,7 @@ fn harness_with(setup: impl FnOnce(&Path)) -> Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        self.state.shutdown(self.now);
+        let _ = self.state.shutdown(self.now);
     }
 }
 

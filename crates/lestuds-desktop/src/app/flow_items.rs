@@ -13,8 +13,8 @@ use time::OffsetDateTime;
 use super::command::{Command, FieldId};
 use super::{AppState, Done, Job, JobLabel, Output};
 use crate::background;
-use crate::controller::{DetailWrite, View};
-use crate::service::{DesktopError, DesktopService};
+use crate::controller::View;
+use crate::service::DesktopService;
 use crate::{MAX_EXTRACTION_JOBS, SNOOZE_WINDOW};
 
 /// Where a freshly opened reader should scroll to, handed to the front end once.
@@ -59,14 +59,6 @@ impl AppState {
                 field: FieldId::Detail { field },
             } => {
                 self.controller.detail_begin_edit(field.into());
-                Output::changed()
-            }
-            // Port editing starts from the native field's focus; the rest of the
-            // Settings flow lands with Task 4.
-            Command::BeginEdit {
-                field: FieldId::Port,
-            } => {
-                self.settings_ui.begin_port_edit();
                 Output::changed()
             }
             Command::SetText {
@@ -133,6 +125,7 @@ impl AppState {
                 self.controller.close_lane_picker();
                 Output::changed()
             }
+            Command::ToggleSectionFocus { section } => self.toggle_section_focus(section, now),
             other => self.reader_command(other, now),
         }
     }
@@ -426,6 +419,14 @@ impl AppState {
         self.spawn_focus(next.value(), now)
     }
 
+    /// The Settings lane star: the same request/commit path as the `f` key.
+    fn toggle_section_focus(&mut self, section: SectionId, now: OffsetDateTime) -> Output {
+        let Some(next) = self.controller.focus_toggle_request(section) else {
+            return Output::default();
+        };
+        self.spawn_focus(next.value(), now)
+    }
+
     fn spawn_focus(&mut self, next: Option<SectionId>, now: OffsetDateTime) -> Output {
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
@@ -560,119 +561,6 @@ impl AppState {
                     }
                 }
                 state.controller.finish_item_action(id);
-                Output::changed()
-            })
-        }));
-        output
-    }
-
-    /// `detail_save_async`.
-    pub(super) fn detail_save(&mut self, now: OffsetDateTime) -> Output {
-        let Some(write) = self.controller.prepare_detail_write() else {
-            return Output::changed();
-        };
-        let id = write.id();
-        if !self.controller.begin_item_action(id) {
-            return Output::default();
-        }
-        let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
-        let moment = self.controller.moment();
-        self.detail_job(JobLabel::DetailWrite, id, generation, move || {
-            let service = DesktopService::open(&home)?;
-            match write {
-                DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
-                    &service,
-                    id,
-                    Some(hint.as_str()),
-                    &moment,
-                    now,
-                ),
-                DetailWrite::Pages { id, page, total } => {
-                    background::detail_set_pages(&service, id, page, total, &moment, now)
-                }
-                DetailWrite::Notes { id, notes } => {
-                    background::detail_set_notes(&service, id, Some(notes.as_str()), &moment, now)
-                }
-            }
-        })
-    }
-
-    /// `detail_mark_consumed_async`.
-    pub(super) fn detail_mark_consumed(&mut self, now: OffsetDateTime) -> Output {
-        let Some(id) = self.controller.detail_item() else {
-            return Output::default();
-        };
-        if !self.controller.can_mark_consumed() {
-            return Output::default();
-        }
-        if !self.controller.begin_item_action(id) {
-            return Output::default();
-        }
-        let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
-        let moment = self.controller.moment();
-        self.detail_job(JobLabel::DetailMarkConsumed, id, generation, move || {
-            let service = DesktopService::open(&home)?;
-            background::detail_mark_consumed(&service, id, &moment, now)
-        })
-    }
-
-    /// Shared shape of the two detail writes: run `work`, apply the committed snapshot.
-    #[allow(clippy::unused_self)]
-    fn detail_job(
-        &self,
-        label: JobLabel,
-        id: ItemId,
-        generation: crate::ActionTicket,
-        work: impl FnOnce() -> Result<(crate::DetailSnapshot, crate::Refresh), DesktopError>
-            + Send
-            + 'static,
-    ) -> Output {
-        let mut output = Output::changed();
-        output.jobs.push(Job::new(label, move || {
-            let result = work();
-            Done::new(label, move |state, _| {
-                match result {
-                    Ok((snapshot, refresh)) => {
-                        state
-                            .controller
-                            .apply_detail_write_commit(generation, snapshot, refresh);
-                    }
-                    Err(error) => state.controller.report_detail_error(&error),
-                }
-                state.controller.finish_item_action(id);
-                Output::changed()
-            })
-        }));
-        output
-    }
-
-    /// `detail_open_external`: the opener runs on a worker and is waited on there.
-    pub(super) fn detail_open_external(&mut self) -> Output {
-        let Some(url) = self.controller.detail_external_target() else {
-            return Output::changed();
-        };
-        let mut output = Output::changed();
-        output.jobs.push(Job::new(JobLabel::OpenExternal, move || {
-            let result = std::process::Command::new("open")
-                .arg(&url)
-                .status()
-                .map_err(|error| error.to_string())
-                .and_then(|status| {
-                    if status.success() {
-                        Ok(())
-                    } else {
-                        Err(format!("open exited with {status}"))
-                    }
-                });
-            Done::new(JobLabel::OpenExternal, move |state, _| {
-                match result {
-                    Ok(()) => state.controller.clear_error(),
-                    Err(error) => state
-                        .controller
-                        .report_message_error(format!("Could not open externally: {error}")),
-                }
                 Output::changed()
             })
         }));

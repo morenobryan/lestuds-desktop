@@ -482,6 +482,7 @@ fn stop_does_not_wait_for_a_running_job() {
                 home: home.clone(),
                 calendar,
                 backup_clock: std::sync::Arc::new(support::FixedClock(fixed_now())),
+                opener: lestuds_desktop::app::flow_services::system_opener(),
             })
         },
         Box::new(move |json| {

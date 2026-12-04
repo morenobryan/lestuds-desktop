@@ -75,7 +75,8 @@ pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
         return state.paste_search(text);
     }
     if state.controller.view() == View::Settings {
-        return Output::default();
+        // ⌘V on a section-command field (`settings_paste_command`).
+        return state.paste_settings_command(text);
     }
     if state.controller.detail_active().is_some() {
         state.controller.append_detail_text(text);
@@ -97,6 +98,11 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         }
         None => action,
     };
+    // Explicit arms, so a new `KeyAction` fails to compile here instead of going inert.
+    #[allow(
+        clippy::match_same_arms,
+        reason = "each inert action is named, with the reason it needs no work here"
+    )]
     let mut output = match action {
         KeyAction::RefreshMoment => {
             let mut output = Output::default();
@@ -117,8 +123,30 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         KeyAction::OpenDetailExternal => state.detail_open_external(),
         KeyAction::MarkDetailConsumed => state.detail_mark_consumed(now),
         KeyAction::SaveDetailField => state.detail_save(now),
-        // None, BeginUrlEdit (the front end focuses the field) and the review keys (Task 4).
-        _ => Output::default(),
+        KeyAction::ReviewAccept => {
+            let ticket = state.controller.prepare_review_accept();
+            state.review_decision_job(ticket, now)
+        }
+        KeyAction::ReviewReject => {
+            let ticket = state.controller.prepare_review_reject();
+            state.review_decision_job(ticket, now)
+        }
+        KeyAction::ReviewConfirmDelete => {
+            let ticket = state.controller.prepare_review_delete();
+            state.review_decision_job(ticket, now)
+        }
+        // The front end focuses the URL field itself.
+        KeyAction::None | KeyAction::BeginUrlEdit => Output::default(),
+        // Handled by `reader_action` above, which returns before this match.
+        KeyAction::CloseReader
+        | KeyAction::CloseReaderToInbox
+        | KeyAction::SearchPalette
+        | KeyAction::SearchActivate
+        | KeyAction::SearchComplete
+        | KeyAction::ReaderFontSmaller
+        | KeyAction::ReaderFontLarger
+        | KeyAction::ReaderWidthNarrower
+        | KeyAction::ReaderWidthWider => Output::default(),
     };
     // Every key may have edited controller state, as `cx.notify()` always followed.
     output.changed = true;
@@ -140,11 +168,5 @@ impl AppState {
         } else {
             self.pairing_ui.fail("could not deny pairing");
         }
-    }
-
-    /// The pairing prompt state, read-only.
-    #[must_use]
-    pub const fn pairing_ui(&self) -> &crate::pairing_ui::PairingUi {
-        &self.pairing_ui
     }
 }
