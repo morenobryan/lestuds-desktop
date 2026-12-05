@@ -454,3 +454,113 @@ fn opening_the_shortcut_sheet_closes_the_palette() {
     assert!(harness.state.view_state().palette.is_none());
     assert!(harness.state.view_state().shortcuts.is_some());
 }
+
+// ---- N6: undo for filing ---------------------------------------------------------
+
+#[test]
+fn filing_one_item_offers_undo_back_to_the_inbox() {
+    let read = lane("Read", 0);
+    let first = item("first", None, 1.0);
+    let mut harness = seeded(vec![read], vec![first.clone()]);
+
+    harness.send_and_settle(cmd(&json!({
+        "type": "triageItem", "id": first.id.to_string(), "section": "Read"
+    })));
+    assert_eq!(stored(&harness, first.id).state, ItemState::Queued);
+    let banners = harness.state.view_state().banners;
+    assert_eq!(banners[0].text, "Filed to Read");
+    assert_eq!(banners[0].action_label.as_deref(), Some("Undo ⌘Z"));
+
+    harness.send_and_settle(undo_key());
+    let back = stored(&harness, first.id);
+    assert_eq!(back.state, ItemState::Inbox);
+    assert_eq!(back.section_id, None);
+    assert_eq!(harness.state.controller().inbox().len(), 1);
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Back in your Inbox")
+    );
+
+    // Undo is single-shot.
+    let labels = harness.send(undo_key());
+    assert!(labels.is_empty(), "{labels:?}");
+}
+
+#[test]
+fn filing_a_batch_offers_one_undo_for_all_of_it() {
+    let read = lane("Read", 0);
+    let first = item("first", None, 1.0);
+    let second = item("second", None, 2.0);
+    let mut harness = seeded(vec![read], vec![first.clone(), second.clone()]);
+    harness.send(cmd(&id_json("toggleBatch", first.id)));
+    harness.send(cmd(&id_json("toggleBatch", second.id)));
+    harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Read"})));
+    assert_eq!(harness.state.controller().notice(), Some("Filed 2 to Read"));
+
+    harness.send_and_settle(undo_key());
+    for id in [first.id, second.id] {
+        assert_eq!(stored(&harness, id).state, ItemState::Inbox);
+    }
+    assert_eq!(harness.state.controller().inbox().len(), 2);
+}
+
+#[test]
+fn undo_of_filing_refuses_when_the_item_moved_on() {
+    let read = lane("Read", 0);
+    let first = item("first", None, 1.0);
+    let mut harness = seeded(vec![read], vec![first.clone()]);
+    harness.send_and_settle(cmd(&json!({
+        "type": "triageItem", "id": first.id.to_string(), "section": "Read"
+    })));
+    // Another handle finishes it before the undo lands.
+    Store::open_existing(&harness.home.join("lestuds.db"))
+        .unwrap()
+        .complete_item(first.id, fixed_now())
+        .unwrap();
+    harness.send_and_settle(undo_key());
+    assert_eq!(stored(&harness, first.id).state, ItemState::Done);
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Couldn't undo: that item changed since.")
+    );
+}
+
+#[test]
+fn a_partial_batch_undo_reports_how_many_came_back() {
+    let read = lane("Read", 0);
+    let first = item("first", None, 1.0);
+    let second = item("second", None, 2.0);
+    let mut harness = seeded(vec![read], vec![first.clone(), second.clone()]);
+    harness.send(cmd(&id_json("toggleBatch", first.id)));
+    harness.send(cmd(&id_json("toggleBatch", second.id)));
+    harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Read"})));
+    Store::open_existing(&harness.home.join("lestuds.db"))
+        .unwrap()
+        .complete_item(second.id, fixed_now())
+        .unwrap();
+
+    harness.send_and_settle(undo_key());
+    assert_eq!(stored(&harness, first.id).state, ItemState::Inbox);
+    assert_eq!(stored(&harness, second.id).state, ItemState::Done);
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("1 of 2 back in your Inbox")
+    );
+}
+
+#[test]
+fn an_undo_banner_expires_even_when_the_lane_name_says_failed() {
+    let failed = lane("Things that failed", 0);
+    let first = item("first", None, 1.0);
+    let mut harness = seeded(vec![failed], vec![first.clone()]);
+    harness.send_and_settle(cmd(&json!({
+        "type": "triageItem", "id": first.id.to_string(), "section": "Things that failed"
+    })));
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Filed to Things that failed")
+    );
+    let revision = *expire_ticks(&harness).last().expect("a timer is armed");
+    harness.fire(Tick::NoticeExpire { revision });
+    assert_eq!(harness.state.controller().notice(), None);
+}

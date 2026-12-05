@@ -9,7 +9,8 @@
       "doneLabel": "Done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
-      "footer": "0 excluded by place · 0 snoozed",
+      "footer": "",
+      "footerAction": null,
       "hero": {
         "canReorder": false,
         "fitFraction": 0.20000000298023224,
@@ -146,7 +147,7 @@
       "countLabel": "1 result",
       "doneLabel": "Done",
       "error": null,
-      "hints": "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close",
+      "hints": "↵ open · ⌘T file · ⌘X done · esc close",
       "message": null,
       "notice": null,
       "openLabel": "Open",

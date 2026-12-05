@@ -50,19 +50,40 @@ struct BenchView: View {
                 .frame(maxWidth: 880)
                 .padding(.horizontal, 24)
                 .padding(.top, 12)
-                .padding(.bottom, 12)
+                // Room for the last row to scroll fully clear of the pinned footer.
+                .padding(.bottom, 40)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.automatic)
+            // A short fade so rows dim into the footer instead of sliding under it.
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [Color(hex: p.ground).opacity(0), Color(hex: p.ground)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 20)
+                .allowsHitTesting(false)
+            }
             // The footer stays in view at every moment instead of scrolling away below the list.
             VStack(spacing: 0) {
                 HintLine(keys: bench.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
                     store.send(.toggleShortcuts)
                 })
-                Text(bench.footer).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                if !bench.footer.isEmpty || bench.footerAction != nil {
+                    HStack(spacing: 4) {
+                        Text(bench.footer).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                        if let action = bench.footerAction {
+                            TextButton(label: action.label, id: "bench-footer-show") {
+                                if let place = PlaceChoice(rawValue: action.place) { store.send(.setPlace(place)) }
+                            }
+                        }
+                    }
                     .padding(.bottom, 8)
+                }
             }
             .frame(maxWidth: .infinity)
+            .background(Color(hex: p.ground))
+            .overlay(alignment: .top) { Rectangle().fill(Color(hex: p.hairline)).frame(height: 1) }
         }
         .accessibilityIdentifier("screen-bench")
     }

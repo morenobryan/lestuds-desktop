@@ -366,8 +366,7 @@ pub enum SearchPalettePhase {
 }
 
 /// The palette key hints shown in the native card.
-pub const SEARCH_PALETTE_HINTS: &str =
-    "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close";
+pub const SEARCH_PALETTE_HINTS: &str = "↵ open · ⌘T file · ⌘X done · esc close";
 
 /// A human-readable medium label for palette and bench rows.
 #[must_use]
@@ -693,6 +692,8 @@ pub struct Controller {
     extraction_running: bool,
     notice: Option<String>,
     sticky_notice: Option<String>,
+    /// Text of a confirmation that always expires, whatever words it contains.
+    transient_notice: Option<String>,
     lane_picker_single: Option<ItemId>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
@@ -769,6 +770,7 @@ impl Controller {
             extraction_running: false,
             notice: None,
             sticky_notice: None,
+            transient_notice: None,
             lane_picker_single: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
@@ -1106,11 +1108,14 @@ impl Controller {
     pub fn set_sticky_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
         self.sticky_notice = Some(text.to_owned());
+        self.transient_notice = Some(text.to_owned());
     }
 
-    /// Replace the notice with plain text that clears on navigation.
-    pub fn set_notice_text(&mut self, text: &str) {
+    /// Replace the notice with a confirmation that clears on navigation and
+    /// always expires, even when a lane name in it reads like a failure.
+    pub fn set_transient_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
+        self.transient_notice = Some(text.to_owned());
     }
 
     /// Apply a reverted action's snapshot only if its ticket is still current.
@@ -1146,9 +1151,10 @@ impl Controller {
     /// reports a failure stays until the user dismisses it.
     #[must_use]
     pub fn notice_is_transient(&self) -> bool {
-        self.notice
-            .as_deref()
-            .is_some_and(|text| !text.ends_with('…') && !text.contains("failed"))
+        self.notice.as_deref().is_some_and(|text| {
+            self.transient_notice.as_deref() == Some(text)
+                || (!text.ends_with('…') && !text.contains("failed"))
+        })
     }
 
     /// Whether the current notice should outlive a change of screen.
@@ -2233,7 +2239,7 @@ impl Controller {
             return false;
         }
         let Some(first) = self.sections.first().map(|section| section.id) else {
-            self.notice = Some("Create a lane before batch triage.".to_owned());
+            self.notice = Some("Create a lane before filing.".to_owned());
             self.lane_picker = None;
             return false;
         };
@@ -2404,7 +2410,7 @@ impl Controller {
                 // the filed rows from everything the restore would bring back
                 // and let the shell request a normal refresh.
                 self.prune_committed_from_palette_triage(committed);
-                self.abort_palette_triage(Some("Triaged; refreshing.".to_owned()));
+                self.abort_palette_triage(Some("Filed; refreshing.".to_owned()));
                 self.release_palette_triage_guard_for(id);
             }
             return false;
@@ -3696,15 +3702,15 @@ impl Controller {
             return false;
         }
         let Some(id) = self.palette.selected else {
-            self.palette.notice = Some("Select a search result to triage.".to_owned());
+            self.palette.notice = Some("Select a search result to file.".to_owned());
             return false;
         };
         if !self.inbox.iter().any(|item| item.id == id) {
-            self.palette.notice = Some("Only inbox items can be triaged from search.".to_owned());
+            self.palette.notice = Some("Only inbox items can be filed from search.".to_owned());
             return false;
         }
         if self.palette_triage_guard.is_some() {
-            self.palette.notice = Some("Another triage is still being resolved.".to_owned());
+            self.palette.notice = Some("Another filing is still being resolved.".to_owned());
             return false;
         }
         if !self.begin_item_action(id) {
@@ -4682,14 +4688,15 @@ impl Controller {
                     .verdicts
                     .iter()
                     .find(|row| row.verdict.id == id)?;
-                if row.verdict.proposed_action == VerdictAction::Delete {
+                let action = row.verdict.proposed_action;
+                if matches!(action, VerdictAction::Delete | VerdictAction::Archive) {
                     if self.review.confirm_delete_for == Some(id) {
                         Some(self.reserve_review_decision(ReviewDecision::AcceptVerdict {
                             id,
-                            confirm_delete: true,
+                            confirm_delete: action == VerdictAction::Delete,
                         }))
                     } else {
-                        self.arm_delete_confirmation(id);
+                        self.arm_delete_confirmation(id, action);
                         None
                     }
                 } else {
@@ -4739,7 +4746,7 @@ impl Controller {
                 confirm_delete: true,
             }))
         } else {
-            self.arm_delete_confirmation(id);
+            self.arm_delete_confirmation(id, VerdictAction::Delete);
             None
         }
     }
@@ -5102,10 +5109,17 @@ impl Controller {
         }
     }
 
-    fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId) {
+    fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId, action: VerdictAction) {
         self.review.confirm_delete = true;
         self.review.confirm_delete_for = Some(id);
-        self.review.notice = Some("Press d or click Confirm delete again to confirm.".to_owned());
+        self.review.notice = Some(
+            if action == VerdictAction::Archive {
+                "Press a or click Confirm archive again to confirm."
+            } else {
+                "Press d or click Confirm delete again to confirm."
+            }
+            .to_owned(),
+        );
     }
 
     const fn clear_delete_confirmation(&mut self) {
@@ -5275,9 +5289,7 @@ impl Controller {
                 .lane_picker
                 .is_none_or(|id| !self.sections.iter().any(|section| section.id == id))
         {
-            self.abort_palette_triage(Some(
-                "The triage lane disappeared. Search restored.".to_owned(),
-            ));
+            self.abort_palette_triage(Some("The lane disappeared. Search restored.".to_owned()));
             return;
         }
         let Some(id) = self.lane_picker else {
@@ -5431,5 +5443,7 @@ fn empty_bench() -> BenchSnapshot {
             snoozed: 0,
         },
         rows: std::collections::HashMap::new(),
+        better_place: None,
+        place: Place::Desk,
     }
 }

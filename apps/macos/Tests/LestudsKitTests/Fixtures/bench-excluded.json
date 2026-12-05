@@ -1,0 +1,127 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "doneLabel": "Done",
+      "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
+      "focusButtonLabel": "Focus lane",
+      "footer": "1 not suited to desk",
+      "footerAction": {
+        "label": "Show on Phone",
+        "place": "phone"
+      },
+      "hero": null,
+      "hints": [
+        "↵ open",
+        "x done",
+        "s snooze",
+        "⌘K search"
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "count": 0,
+          "id": "00000000-0000-4000-8000-000000000007",
+          "isFocus": false,
+          "name": "Study"
+        }
+      ],
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentFromCalendar": false,
+      "momentKey": "1–4",
+      "momentLabel": "15 min",
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowOpenLabel": "Open",
+      "rows": [],
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze",
+      "thenLabel": "THEN",
+      "upNextLabel": "UP NEXT"
+    },
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 0,
+      "inboxLabel": "Inbox",
+      "reviewCount": 0,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

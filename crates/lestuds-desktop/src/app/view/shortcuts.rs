@@ -39,7 +39,7 @@ pub struct ShortcutsView {
 const ANYWHERE: &[(&str, &str)] = &[
     ("⌘K", "Search everything"),
     ("⌘,", "Settings"),
-    ("⌘Z", "Undo Done or Snooze"),
+    ("⌘Z", "Undo Done, Snooze or File"),
     ("?", "This list"),
 ];
 const BENCH: &[(&str, &str)] = &[
@@ -59,7 +59,7 @@ const INBOX: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
     ("space", "Select for a batch"),
     ("t", "File to a lane"),
-    ("↵", "Assign to the highlighted lane"),
+    ("↵", "File to the highlighted lane"),
     ("Esc", "Close the lane list"),
 ];
 const READER: &[(&str, &str)] = &[
@@ -148,7 +148,7 @@ mod tests {
             .iter()
             .map(|row| (row.keys.as_str(), row.action.as_str()))
             .collect();
-        assert_eq!(pairs.first(), Some(&("Enter", "open")));
-        assert_eq!(pairs.last(), Some(&("Esc", "close")));
+        assert_eq!(pairs.first(), Some(&("↵", "open")));
+        assert_eq!(pairs.last(), Some(&("esc", "close")));
     }
 }

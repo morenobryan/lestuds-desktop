@@ -31,7 +31,8 @@
       "doneLabel": "Done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
-      "footer": "0 excluded by place · 0 snoozed",
+      "footer": "",
+      "footerAction": null,
       "hero": {
         "canReorder": false,
         "fitFraction": 0.20000000298023224,

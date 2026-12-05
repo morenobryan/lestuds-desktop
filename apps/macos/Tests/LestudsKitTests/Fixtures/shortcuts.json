@@ -9,7 +9,8 @@
       "doneLabel": "Done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
-      "footer": "0 excluded by place · 0 snoozed",
+      "footer": "",
+      "footerAction": null,
       "hero": {
         "canReorder": false,
         "fitFraction": 0.20000000298023224,
@@ -169,7 +170,7 @@
               "keys": "⌘,"
             },
             {
-              "action": "Undo Done or Snooze",
+              "action": "Undo Done, Snooze or File",
               "keys": "⌘Z"
             },
             {
@@ -243,7 +244,7 @@
               "keys": "t"
             },
             {
-              "action": "Assign to the highlighted lane",
+              "action": "File to the highlighted lane",
               "keys": "↵"
             },
             {
@@ -344,19 +345,19 @@
           "rows": [
             {
               "action": "open",
-              "keys": "Enter"
+              "keys": "↵"
             },
             {
-              "action": "triage",
-              "keys": "Cmd/Ctrl+T"
+              "action": "file",
+              "keys": "⌘T"
             },
             {
               "action": "done",
-              "keys": "Cmd/Ctrl+X"
+              "keys": "⌘X"
             },
             {
               "action": "close",
-              "keys": "Esc"
+              "keys": "esc"
             }
           ],
           "title": "Search"

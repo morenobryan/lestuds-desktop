@@ -2924,7 +2924,7 @@ fn palette_triage_rejects_items_outside_the_inbox_with_a_notice() {
     assert!(!controller.lane_picker_open());
     assert_eq!(
         controller.search_palette().notice.as_deref(),
-        Some("Only inbox items can be triaged from search.")
+        Some("Only inbox items can be filed from search.")
     );
     assert_eq!(controller.notice(), None);
 }
@@ -3485,7 +3485,7 @@ fn palette_triage_without_a_lane_restores_the_palette_and_previous_view() {
     assert!(!controller.item_action_in_flight(capture.id));
     assert_eq!(
         controller.search_palette().notice.as_deref(),
-        Some("Create a lane before batch triage.")
+        Some("Create a lane before filing.")
     );
     assert_eq!(controller.search_palette().query, "rust");
     assert_eq!(controller.search_palette().rows.len(), 1);
@@ -3512,8 +3512,8 @@ fn palette_does_not_copy_an_unrelated_notice_and_hints_use_cmd() {
     assert!(controller.notice().is_some());
     controller.open_search();
     assert!(controller.search_palette().notice.is_none());
-    assert!(SEARCH_PALETTE_HINTS.contains("Cmd/Ctrl+T"));
-    assert!(SEARCH_PALETTE_HINTS.contains("Cmd/Ctrl+X"));
+    assert!(SEARCH_PALETTE_HINTS.contains("⌘T"));
+    assert!(SEARCH_PALETTE_HINTS.contains("⌘X"));
 }
 
 #[test]
@@ -3832,7 +3832,7 @@ fn a_second_palette_triage_cannot_orphan_the_first_guard() {
     assert!(!controller.search_triage_selected());
     assert_eq!(
         controller.search_palette().notice.as_deref(),
-        Some("Another triage is still being resolved.")
+        Some("Another filing is still being resolved.")
     );
     assert!(controller.item_action_in_flight(first.id));
     assert!(!controller.item_action_in_flight(second.id));
@@ -5402,7 +5402,7 @@ fn a_stale_palette_triage_commit_prunes_the_triaged_row_from_the_restored_state(
     assert_ne!(controller.search_palette().selected, Some(capture.id));
     assert_eq!(
         controller.search_palette().notice.as_deref(),
-        Some("Triaged; refreshing.")
+        Some("Filed; refreshing.")
     );
 }
 

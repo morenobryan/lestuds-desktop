@@ -25,21 +25,29 @@ const UNDO_STALE: &str = "Couldn't undo: that item changed since.";
 pub(super) struct UndoEntry {
     action: UndoAction,
     /// The notice text the offer is attached to.
-    notice: &'static str,
+    notice: String,
 }
 
 impl UndoAction {
-    const fn done_notice(&self) -> &'static str {
+    fn done_notice(&self) -> String {
         match self {
-            Self::Complete { .. } => "Marked done",
-            Self::Snooze { .. } => "Snoozed",
+            Self::Complete { .. } => "Marked done".to_owned(),
+            Self::Snooze { .. } => "Snoozed".to_owned(),
+            Self::File { lane, filed } if filed.len() > 1 => {
+                format!("Filed {} to {lane}", filed.len())
+            }
+            Self::File { lane, .. } => format!("Filed to {lane}"),
         }
     }
 
-    const fn undone_notice(&self) -> &'static str {
+    fn undone_notice(&self, restored: usize) -> String {
         match self {
-            Self::Complete { .. } => "Put back on your Bench",
-            Self::Snooze { .. } => "Snooze cancelled",
+            Self::Complete { .. } => "Put back on your Bench".to_owned(),
+            Self::Snooze { .. } => "Snooze cancelled".to_owned(),
+            Self::File { filed, .. } if restored < filed.len() => {
+                format!("{restored} of {} back in your Inbox", filed.len())
+            }
+            Self::File { .. } => "Back in your Inbox".to_owned(),
         }
     }
 }
@@ -73,7 +81,7 @@ impl AppState {
         if self
             .undo
             .as_ref()
-            .is_some_and(|undo| self.controller.notice() != Some(undo.notice))
+            .is_some_and(|undo| self.controller.notice() != Some(undo.notice.as_str()))
         {
             // The offer's confirmation was replaced or cleared: it is no longer
             // visible, so it must not stay armed for a later ⌘Z.
@@ -128,7 +136,7 @@ impl AppState {
     /// The action label for the notice banner, while its undo is still on offer.
     pub(super) fn notice_action_label(&self) -> Option<String> {
         let undo = self.undo.as_ref()?;
-        (self.controller.notice() == Some(undo.notice)).then(|| UNDO_LABEL.to_owned())
+        (self.controller.notice() == Some(undo.notice.as_str())).then(|| UNDO_LABEL.to_owned())
     }
 
     /// Offer an undo for an action that just committed.
@@ -137,7 +145,7 @@ impl AppState {
             return;
         };
         let notice = action.done_notice();
-        self.controller.set_sticky_notice(notice);
+        self.controller.set_sticky_notice(&notice);
         self.undo = Some(UndoEntry { action, notice });
         self.rearm_notice();
     }
@@ -147,7 +155,7 @@ impl AppState {
         let Some(entry) = self.undo.take() else {
             return Output::default();
         };
-        if self.controller.notice() != Some(entry.notice) {
+        if self.controller.notice() != Some(entry.notice.as_str()) {
             return Output::default();
         }
         let generation = self.controller.begin_action();
@@ -158,17 +166,17 @@ impl AppState {
         output.jobs.push(Job::new(JobLabel::Undo, move || {
             let result = DesktopService::open(&home)
                 .and_then(|service| background::undo(&service, &action, &moment, now))
-                .map(|refresh| (refresh, action.undone_notice()));
+                .map(|(refresh, restored)| (refresh, action.undone_notice(restored)));
             Done::new(JobLabel::Undo, move |state, _| {
                 match result {
                     Ok((refresh, notice)) => {
                         if state.controller.apply_undo_commit(generation, refresh) {
-                            state.controller.set_notice_text(notice);
+                            state.controller.set_transient_notice(&notice);
                             state.rearm_notice();
                         }
                     }
                     Err(DesktopError::Store(lestuds_store::StoreError::UndoUnavailable)) => {
-                        state.controller.set_notice_text(UNDO_STALE);
+                        state.controller.set_transient_notice(UNDO_STALE);
                         state.rearm_notice();
                     }
                     Err(error) => {

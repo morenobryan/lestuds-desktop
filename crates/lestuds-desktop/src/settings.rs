@@ -335,7 +335,7 @@ pub const fn offline_settings_warning(serving: bool) -> Option<&'static str> {
         None
     } else {
         Some(
-            "This app is not serving the API. Settings writes (port, auto-file, Rotate, Remove origin) only change this process's config; a separately running `lestuds serve` keeps its old token, origins and capture settings until it restarts. M3 assumes one process writes config.json.",
+            "This app is not serving the API. Settings writes (port, auto-file, Rotate, Remove browser) only change this process's config; a separately running `lestuds serve` keeps its old token, browsers and capture settings until it restarts. M3 assumes one process writes config.json.",
         )
     }
 }
@@ -355,10 +355,10 @@ pub const fn rotate_confirmation(serving: bool) -> &'static str {
 #[must_use]
 pub const fn remove_origin_help(serving: bool) -> &'static str {
     if serving {
-        "Remove an origin to revoke its access in this running app."
+        "Remove a browser to disconnect it."
     } else {
-        "Remove an origin here only changes the config on disk; a separate `lestuds serve` keeps \
-         its old origins until it restarts."
+        "Removing a browser here only changes the config on disk; a separate `lestuds serve` keeps \
+         its old browsers until it restarts."
     }
 }
 
@@ -379,7 +379,7 @@ pub const fn remove_origin_success_notice(serving: bool) -> &'static str {
     if serving {
         "Browser access removed from this running app."
     } else {
-        "Origin removed from the config. A separate `lestuds serve` keeps its old origins until \
+        "Browser removed from the config. A separate `lestuds serve` keeps its old browsers until \
          it restarts."
     }
 }

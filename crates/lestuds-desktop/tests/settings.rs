@@ -407,7 +407,7 @@ fn port_messaging_distinguishes_running_conflict_and_unavailable() {
     let warning = offline_settings_warning(false).expect("offline warning");
     assert!(warning.contains("lestuds serve"));
     assert!(warning.contains("token"));
-    assert!(warning.contains("origins"));
+    assert!(warning.contains("browsers"));
     assert!(warning.contains("config.json"));
 }
 
@@ -421,8 +421,8 @@ fn offline_copy_scopes_rotate_and_remove_to_this_process() {
     assert!(remove_origin_help(false).contains("restarts"));
     assert!(rotate_success_notice(false).contains("keeps its old token"));
     assert!(!rotate_success_notice(true).contains("keeps its old token"));
-    assert!(remove_origin_success_notice(false).contains("keeps its old origins"));
-    assert!(!remove_origin_success_notice(true).contains("keeps its old origins"));
+    assert!(remove_origin_success_notice(false).contains("keeps its old browsers"));
+    assert!(!remove_origin_success_notice(true).contains("keeps its old browsers"));
 }
 
 #[test]

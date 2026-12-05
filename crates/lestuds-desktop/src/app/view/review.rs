@@ -249,7 +249,7 @@ impl AppState {
                 let selected = state.selected_verdict == Some(id);
                 let action = row.verdict.proposed_action;
                 let confirm = selected
-                    && action == VerdictAction::Delete
+                    && matches!(action, VerdictAction::Delete | VerdictAction::Archive)
                     && state.confirm_delete_for == Some(id);
                 VerdictCard {
                     id: id.to_string(),
@@ -265,11 +265,20 @@ impl AppState {
                     body: row.verdict.reason.clone(),
                     links: verdict_links(row),
                     selected,
-                    accept_label: if confirm { "Confirm delete" } else { "Accept" }.to_owned(),
+                    accept_label: match (confirm, action) {
+                        (true, VerdictAction::Archive) => "Confirm archive",
+                        (true, _) => "Confirm delete",
+                        (false, _) => "Accept",
+                    }
+                    .to_owned(),
                     reject_label: "Dismiss".to_owned(),
                     confirm_line: confirm.then(|| {
-                        "Delete needs confirmation: press d or click Confirm delete again."
-                            .to_owned()
+                        if action == VerdictAction::Archive {
+                            "Archiving needs confirmation: press a or click Confirm archive again."
+                        } else {
+                            "Delete needs confirmation: press d or click Confirm delete again."
+                        }
+                        .to_owned()
                     }),
                 }
             })
@@ -305,9 +314,8 @@ impl AppState {
             trigger: controller.review_section().map(|section| ReviewTrigger {
                 caption: format!("Commands for {}", section.name),
             }),
-            choose_lane_caption:
-                "Pick a lane to look for new items or check its existing ones for outdated links."
-                    .to_owned(),
+            choose_lane_caption: "Pick a lane to refresh it or audit it for outdated links."
+                .to_owned(),
             error: controller.error().map(str::to_owned),
             notice: state.notice.clone(),
             run: state.run.as_ref().map(run_view),

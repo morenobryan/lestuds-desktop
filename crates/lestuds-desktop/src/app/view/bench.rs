@@ -88,6 +88,16 @@ pub struct BenchRowView {
     pub can_reorder: bool,
 }
 
+/// The footer's way to see the items the current place hides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FooterAction {
+    /// `"Show on Desk"`.
+    pub label: String,
+    /// The place `SetPlace` sends: `desk`, `phone` or `bed`.
+    pub place: String,
+}
+
 /// Everything the Bench screen draws.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,8 +130,10 @@ pub struct BenchView {
     pub rows: Vec<BenchRowView>,
     /// The "Other lanes" divider goes before this index of `rows`.
     pub other_lanes_before: Option<usize>,
-    /// `"{n} excluded by place · {m} snoozed"`.
+    /// `"{n} not suited to bed · {m} snoozed"`, zero counts dropped; empty when both are.
     pub footer: String,
+    /// Reveals the hidden items by switching to the place that suits most of them.
+    pub footer_action: Option<FooterAction>,
     /// The first lane tab.
     pub all_lanes_label: String,
     /// The hero caption.
@@ -144,6 +156,26 @@ pub struct BenchView {
     pub hints: Vec<String>,
     /// Shown when nothing is ranked.
     pub empty_message: Option<String>,
+}
+
+const fn place_words(place: Place) -> (&'static str, &'static str) {
+    match place {
+        Place::Desk => ("Desk", "desk"),
+        Place::Phone => ("Phone", "phone"),
+        Place::Bed => ("Bed", "bed"),
+    }
+}
+
+/// Plain footer words tied to the current place; zero counts are left out.
+fn footer_line(excluded: usize, snoozed: usize, place: Place) -> String {
+    let mut parts = Vec::new();
+    if excluded > 0 {
+        parts.push(format!("{excluded} not suited to {}", place_words(place).1));
+    }
+    if snoozed > 0 {
+        parts.push(format!("{snoozed} snoozed"));
+    }
+    parts.join(" · ")
 }
 
 /// The four keys worth a permanent footer; the rest live in the shortcut sheet.
@@ -335,14 +367,45 @@ impl AppState {
             row_open_label: "Open".to_owned(),
             move_up_label: "Move up".to_owned(),
             move_down_label: "Move down".to_owned(),
-            footer: format!(
-                "{} excluded by place · {} snoozed",
-                snapshot.bench.excluded_by_place, snapshot.bench.snoozed
+            footer: footer_line(
+                snapshot.bench.excluded_by_place,
+                snapshot.bench.snoozed,
+                snapshot.place,
             ),
+            // The counts describe the place the snapshot was composed for; once the
+            // moment has moved to the suggested place, offering it again is noise.
+            footer_action: (snapshot.bench.excluded_by_place > 0)
+                .then_some(snapshot.better_place)
+                .flatten()
+                .filter(|place| *place != moment.place)
+                .map(|place| {
+                    let (name, value) = place_words(place);
+                    FooterAction {
+                        label: format!("Show on {name}"),
+                        place: value.to_owned(),
+                    }
+                }),
             hints: HINTS.iter().map(|hint| (*hint).to_owned()).collect(),
             empty_message: empty.then(|| {
                 "Nothing matches this moment. Try a longer break or another place.".to_owned()
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod footer_tests {
+    use super::footer_line;
+    use lestuds_core::Place;
+
+    #[test]
+    fn the_footer_names_the_place_and_drops_zero_counts() {
+        assert_eq!(
+            footer_line(7, 2, Place::Bed),
+            "7 not suited to bed · 2 snoozed"
+        );
+        assert_eq!(footer_line(7, 0, Place::Desk), "7 not suited to desk");
+        assert_eq!(footer_line(0, 2, Place::Phone), "2 snoozed");
+        assert_eq!(footer_line(0, 0, Place::Phone), "");
     }
 }

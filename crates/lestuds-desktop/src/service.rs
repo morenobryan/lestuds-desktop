@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use lestuds_core::{
     canonicalize, compose, Bench, ExtractionStatus, Item, ItemError, ItemId, ItemState, Medium,
-    Moment, NewItem, PlacePolicy, Section, SectionId, UrlError, UuidGen,
+    Moment, NewItem, Place, PlacePolicy, Section, SectionId, UrlError, UuidGen,
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store, StoreError,
-    SuggestionId, VerdictId,
+    paths, FiledItem, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store,
+    StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -132,6 +132,11 @@ pub struct BenchSnapshot {
     pub bench: Bench,
     /// Display rows keyed by item id.
     pub rows: HashMap<ItemId, BenchRow>,
+    /// The other place that would hide the fewest items, when it beats the current
+    /// place; the bench footer offers to switch there to reveal the excluded items.
+    pub better_place: Option<Place>,
+    /// The place this snapshot was composed for; the counts above describe it.
+    pub place: Place,
 }
 
 impl BenchSnapshot {
@@ -496,7 +501,25 @@ impl DesktopService {
             })
             .collect();
 
-        Ok(BenchSnapshot { bench, rows })
+        let better_place = [Place::Desk, Place::Phone, Place::Bed]
+            .into_iter()
+            .filter(|place| *place != moment.place)
+            .map(|place| {
+                let other = Moment { place, ..*moment };
+                let excluded = compose(&items, &sections, &other, now, &PlacePolicy::default())
+                    .excluded_by_place;
+                (place, excluded)
+            })
+            .filter(|(_, excluded)| *excluded < bench.excluded_by_place)
+            .min_by_key(|(_, excluded)| *excluded)
+            .map(|(place, _)| place);
+
+        Ok(BenchSnapshot {
+            bench,
+            rows,
+            better_place,
+            place: moment.place,
+        })
     }
 
     /// Mark a queued or reading item complete.
@@ -811,6 +834,54 @@ impl DesktopService {
             self.store
                 .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
         Ok(section)
+    }
+
+    /// Like [`DesktopService::triage`], also returning what filing changed so
+    /// [`DesktopService::undo_triage`] can revert it.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::triage`].
+    pub fn triage_filed(
+        &self,
+        id: ItemId,
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(FiledItem, Section), DesktopError> {
+        Ok(self
+            .store
+            .triage_item_filed(&id.to_string(), section, estimate, &UuidGen, now)?)
+    }
+
+    /// Like [`DesktopService::triage_many`], also returning what filing changed.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::triage_many`].
+    pub fn triage_many_filed(
+        &self,
+        ids: &[ItemId],
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(Vec<FiledItem>, Section), DesktopError> {
+        Ok(self
+            .store
+            .triage_many_filed(ids, section, estimate, &UuidGen, now)?)
+    }
+
+    /// Return filed items to the inbox while they are still where filing left them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's `UndoUnavailable` when no item still matches.
+    pub fn undo_triage(
+        &self,
+        filed: &[FiledItem],
+        now: OffsetDateTime,
+    ) -> Result<usize, DesktopError> {
+        Ok(self.store.undo_triage(filed, now)?)
     }
 
     /// Set the single focus section, or clear it with `None`.

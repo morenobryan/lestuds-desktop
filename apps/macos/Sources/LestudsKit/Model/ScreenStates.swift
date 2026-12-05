@@ -83,8 +83,15 @@ struct BenchState: Codable, Hashable, Sendable {
     let rows: [BenchRowState]
     let otherLanesBefore: Int?
     let footer: String
+    let footerAction: BenchFooterActionState?
     let hints: [String]
     let emptyMessage: String?
+}
+
+/// The bench footer's "Show on Desk": `place` is what `setPlace` sends.
+struct BenchFooterActionState: Codable, Hashable, Sendable {
+    let label: String
+    let place: String
 }
 
 // MARK: Inbox

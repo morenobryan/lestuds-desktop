@@ -284,7 +284,8 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.rows[1].coverage, None);
     assert_eq!(bench.other_lanes_before, Some(1));
 
-    assert_eq!(bench.footer, "0 excluded by place · 0 snoozed");
+    assert_eq!(bench.footer, "");
+    assert_eq!(bench.footer_action, None);
     assert_eq!(
         (bench.move_up_label.as_str(), bench.move_down_label.as_str()),
         ("Move up", "Move down")
@@ -390,7 +391,7 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.empty_message, None);
     assert_eq!(
         inbox.hints,
-        ["j/k move", "space select", "t file to lane", "↵ assign"]
+        ["j/k move", "space select", "t file to lane", "↵ file"]
     );
     let first = inbox
         .rows
@@ -433,7 +434,7 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.file_label, "File to…");
     let picker = inbox.picker.expect("picker");
     assert_eq!(picker.empty_message, None);
-    assert_eq!(picker.title, "Triage 2 to…");
+    assert_eq!(picker.title, "File 2 to…");
     assert_eq!(picker.cancel_label, "Cancel");
     assert!(!picker.empty);
     assert_eq!(picker.lanes.len(), 1);
@@ -985,7 +986,7 @@ fn review_view_tabs_links_and_confirm() {
     assert!(review.trigger.is_none());
     assert_eq!(
         review.choose_lane_caption,
-        "Pick a lane to look for new items or check its existing ones for outdated links."
+        "Pick a lane to refresh it or audit it for outdated links."
     );
     assert_eq!(review.hint, "j/k move · a accept · r reject · Esc back");
     assert_eq!(review.suggestions.len(), 1);
@@ -1261,10 +1262,7 @@ fn palette_view_phases() {
         palette.message.as_deref(),
         Some("Type to search your saved items.")
     );
-    assert_eq!(
-        palette.hints,
-        "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close"
-    );
+    assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X done · esc close");
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
     assert_eq!(
@@ -1756,6 +1754,15 @@ fn view_state_fixtures_are_current() {
     loading.state.controller.set_view(View::Settings);
     let state = serde_json::to_value(loading.state.view_state()).unwrap();
     out.push(("settings-loading".to_owned(), envelope(state, vec![])));
+    // A bench with an item the place hides, so the footer carries its action.
+    let mut excluded = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(&store, "A book", Medium::Book, Some(&study), Some(10), None);
+    });
+    refreshed(&mut excluded);
+    let state = serde_json::to_value(excluded.state.view_state()).unwrap();
+    out.push(("bench-excluded".to_owned(), envelope(state, vec![])));
     let bless = std::env::var_os("LESTUDS_BLESS").is_some_and(|value| value == "1");
     let mut ids = std::collections::HashMap::new();
     for (name, value) in out {
@@ -1905,4 +1912,28 @@ fn bench_hero_and_rows_state_only_what_is_not_the_default() {
         .as_deref()
         .is_none_or(|line| !line.contains("queued")));
     assert!(bench.rows.iter().all(|row| row.status.is_none()));
+}
+
+#[test]
+fn bench_footer_words_follow_the_snapshot_not_the_live_place() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(&store, "A book", Medium::Book, Some(&study), Some(10), None);
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(bench.footer, "1 not suited to desk");
+    let action = bench.footer_action.expect("offers the better place");
+    assert_eq!(action.label, "Show on Phone");
+
+    // The place changed but the refresh has not landed yet: the words still
+    // describe the snapshot, and the offer to switch to where we already are goes.
+    harness
+        .state
+        .controller
+        .set_place(lestuds_core::Place::Phone);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(bench.footer, "1 not suited to desk");
+    assert_eq!(bench.footer_action, None);
 }
