@@ -366,8 +366,7 @@ pub enum SearchPalettePhase {
 }
 
 /// The palette key hints shown in the native card.
-pub const SEARCH_PALETTE_HINTS: &str =
-    "↵ open · ⌘T file · ⌘X done · esc close";
+pub const SEARCH_PALETTE_HINTS: &str = "↵ open · ⌘T file · ⌘X done · esc close";
 
 /// A human-readable medium label for palette and bench rows.
 #[must_use]
@@ -5275,9 +5274,7 @@ impl Controller {
                 .lane_picker
                 .is_none_or(|id| !self.sections.iter().any(|section| section.id == id))
         {
-            self.abort_palette_triage(Some(
-                "The lane disappeared. Search restored.".to_owned(),
-            ));
+            self.abort_palette_triage(Some("The lane disappeared. Search restored.".to_owned()));
             return;
         }
         let Some(id) = self.lane_picker else {
@@ -5431,5 +5428,6 @@ fn empty_bench() -> BenchSnapshot {
             snoozed: 0,
         },
         rows: std::collections::HashMap::new(),
+        better_place: None,
     }
 }

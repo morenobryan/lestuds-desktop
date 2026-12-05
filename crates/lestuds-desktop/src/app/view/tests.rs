@@ -284,7 +284,8 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.rows[1].coverage, None);
     assert_eq!(bench.other_lanes_before, Some(1));
 
-    assert_eq!(bench.footer, "0 excluded by place · 0 snoozed");
+    assert_eq!(bench.footer, "");
+    assert_eq!(bench.footer_action, None);
     assert_eq!(
         (bench.move_up_label.as_str(), bench.move_down_label.as_str()),
         ("Move up", "Move down")
@@ -1261,10 +1262,7 @@ fn palette_view_phases() {
         palette.message.as_deref(),
         Some("Type to search your saved items.")
     );
-    assert_eq!(
-        palette.hints,
-        "↵ open · ⌘T file · ⌘X done · esc close"
-    );
+    assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X done · esc close");
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
     assert_eq!(

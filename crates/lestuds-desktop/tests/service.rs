@@ -421,6 +421,11 @@ fn bench_ranks_across_all_store_pages() {
         Some(needle.id)
     );
     assert_eq!(snapshot.bench.excluded_by_place, 101);
+    assert_eq!(
+        snapshot.better_place,
+        Some(Place::Phone),
+        "books fit the phone, so it hides fewer items than the desk"
+    );
 }
 
 #[test]

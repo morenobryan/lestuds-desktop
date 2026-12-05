@@ -305,8 +305,8 @@ impl AppState {
             trigger: controller.review_section().map(|section| ReviewTrigger {
                 caption: format!("Commands for {}", section.name),
             }),
-            choose_lane_caption:
-                "Pick a lane to refresh it or audit it for outdated links.".to_owned(),
+            choose_lane_caption: "Pick a lane to refresh it or audit it for outdated links."
+                .to_owned(),
             error: controller.error().map(str::to_owned),
             notice: state.notice.clone(),
             run: state.run.as_ref().map(run_view),

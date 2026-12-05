@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use lestuds_core::{
     canonicalize, compose, Bench, ExtractionStatus, Item, ItemError, ItemId, ItemState, Medium,
-    Moment, NewItem, PlacePolicy, Section, SectionId, UrlError, UuidGen,
+    Moment, NewItem, Place, PlacePolicy, Section, SectionId, UrlError, UuidGen,
 };
 use lestuds_store::{
     config::{Config, ConfigError},
@@ -132,6 +132,9 @@ pub struct BenchSnapshot {
     pub bench: Bench,
     /// Display rows keyed by item id.
     pub rows: HashMap<ItemId, BenchRow>,
+    /// The other place that would hide the fewest items, when it beats the current
+    /// place; the bench footer offers to switch there to reveal the excluded items.
+    pub better_place: Option<Place>,
 }
 
 impl BenchSnapshot {
@@ -496,7 +499,24 @@ impl DesktopService {
             })
             .collect();
 
-        Ok(BenchSnapshot { bench, rows })
+        let better_place = [Place::Desk, Place::Phone, Place::Bed]
+            .into_iter()
+            .filter(|place| *place != moment.place)
+            .map(|place| {
+                let other = Moment { place, ..*moment };
+                let excluded = compose(&items, &sections, &other, now, &PlacePolicy::default())
+                    .excluded_by_place;
+                (place, excluded)
+            })
+            .filter(|(_, excluded)| *excluded < bench.excluded_by_place)
+            .min_by_key(|(_, excluded)| *excluded)
+            .map(|(place, _)| place);
+
+        Ok(BenchSnapshot {
+            bench,
+            rows,
+            better_place,
+        })
     }
 
     /// Mark a queued or reading item complete.
