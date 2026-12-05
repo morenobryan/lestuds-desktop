@@ -40,9 +40,18 @@ struct TextValue: Codable, Hashable, Sendable {
     let revision: UInt64
 }
 
+/// Which banner a dismiss applies to (mirrors Rust's `BannerKind`).
+enum BannerKind: String, Codable, Sendable { case api, error, notice }
+
 struct BannerState: Codable, Hashable, Sendable {
     let tone: Tone
     let text: String
+    /// Set on the chrome banners Rust builds; the Detail screen's own banners leave it nil.
+    var kind: BannerKind?
+    /// The close button's accessible name; nil when the banner cannot be dismissed.
+    var dismissLabel: String?
+    /// The banner's one action button (`Undo ⌘Z`).
+    var actionLabel: String?
 }
 
 struct Nav: Codable, Hashable, Sendable {

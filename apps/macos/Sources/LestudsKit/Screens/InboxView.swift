@@ -97,6 +97,19 @@ private struct InboxRow: View {
                 Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
                 Text(row.urlLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 Text(row.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                if let actions = row.actions {
+                    HStack(spacing: 8) {
+                        PillButton(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
+                            store.send(.retryExtraction(row.id))
+                        }
+                        if let openLink = actions.openLinkLabel {
+                            PillButton(label: openLink, id: "open-link-\(row.id.raw)") {
+                                store.send(.openInboxLink(row.id))
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
             }
             .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {

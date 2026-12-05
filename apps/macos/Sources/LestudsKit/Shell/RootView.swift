@@ -12,7 +12,7 @@ struct RootView: View {
             if let state = store.state {
                 VStack(spacing: 0) {
                     TitleBar(store: store, state: state, fullscreen: fullscreen)
-                    Banners(banners: state.banners)
+                    Banners(store: store, banners: state.banners)
                     // Rust gates the capture strip to Bench and Inbox.
                     if let capture = state.capture { CaptureStripView(store: store, strip: capture) }
                     switch state.view {

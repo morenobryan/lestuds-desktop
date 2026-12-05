@@ -87,6 +87,10 @@ enum Command: Equatable, Sendable {
     case closeLanePicker
     case closeReader
     case completeOpen
+    case dismissBanner(BannerKind)
+    case undo
+    case retryExtraction(ItemId)
+    case openInboxLink(ItemId)
     case setReaderFont(ReaderFontSize)
     case setReaderWidth(ReaderLineWidth)
     case readerScrolled(Double)
@@ -177,6 +181,10 @@ extension Command: Encodable {
         case .closeLanePicker: return ("closeLanePicker", [:])
         case .closeReader: return ("closeReader", [:])
         case .completeOpen: return ("completeOpen", [:])
+        case .dismissBanner(let kind): return ("dismissBanner", ["kind": Field(kind)])
+        case .undo: return ("undo", [:])
+        case .retryExtraction(let id): return ("retryExtraction", ["id": Field(id)])
+        case .openInboxLink(let id): return ("openInboxLink", ["id": Field(id)])
         case .setReaderFont(let size): return ("setReaderFont", ["size": Field(size)])
         case .setReaderWidth(let width): return ("setReaderWidth", ["width": Field(width)])
         case .readerScrolled(let fraction): return ("readerScrolled", ["fraction": Field(fraction)])

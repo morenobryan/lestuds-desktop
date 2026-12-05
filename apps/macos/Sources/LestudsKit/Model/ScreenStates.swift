@@ -94,6 +94,13 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let statusLine: String
     let selected: Bool
     let inBatch: Bool
+    /// Recovery actions, only on a row whose extraction failed or is retrying.
+    var actions: InboxRowActionsState?
+}
+
+struct InboxRowActionsState: Codable, Hashable, Sendable {
+    let retryLabel: String
+    let openLinkLabel: String?
 }
 
 struct PickerLaneState: Codable, Hashable, Sendable {

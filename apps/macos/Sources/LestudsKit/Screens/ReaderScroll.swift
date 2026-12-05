@@ -106,3 +106,52 @@ final class FrameThrottle {
         flushNow()
     }
 }
+
+/// A keyboard scroll in the Reader. The key monitor swallows every plain key for Rust's
+/// controller, which has no scroll position, so the Reader's scroll keys are claimed here
+/// before they are forwarded.
+enum ReaderScrollStep: Equatable, Sendable {
+    case line(down: Bool)
+    case page(down: Bool)
+    case edge(top: Bool)
+
+    /// The key names that page or jump; outside the Reader they are left to AppKit.
+    static let pagingKeys: Set<String> = ["pageup", "pagedown", "home", "end"]
+
+    /// Points per arrow-key step.
+    static let lineHeight: CGFloat = 56
+
+    /// The step a key asks for, or nil when it is not a scroll key (or carries a modifier
+    /// that gives it another meaning).
+    init?(_ key: KeyEventInfo) {
+        let m = key.modifiers
+        guard !m.command, !m.control, !m.alt else { return nil }
+        switch key.key {
+        case "down": self = .line(down: true)
+        case "up": self = .line(down: false)
+        case "pagedown": self = .page(down: true)
+        case "pageup": self = .page(down: false)
+        case " ": self = .page(down: !m.shift)
+        case "home": self = .edge(top: true)
+        case "end": self = .edge(top: false)
+        default: return nil
+        }
+    }
+
+    /// Where the scroll lands: a step from the current offset, clamped to the content.
+    func target(from metrics: ScrollMetrics) -> CGFloat {
+        let page = max(metrics.container * 0.9, Self.lineHeight)
+        let raw: CGFloat = switch self {
+        case .line(let down): metrics.offset + (down ? Self.lineHeight : -Self.lineHeight)
+        case .page(let down): metrics.offset + (down ? page : -page)
+        case .edge(let top): top ? 0 : metrics.range
+        }
+        return min(max(raw, 0), metrics.range)
+    }
+}
+
+/// One keyboard scroll request; the token makes two identical keys two requests.
+struct ReaderScrollRequest: Equatable, Sendable {
+    let step: ReaderScrollStep
+    let token: UInt64
+}

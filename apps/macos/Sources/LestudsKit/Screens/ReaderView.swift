@@ -52,6 +52,15 @@ private struct ReaderContent: View {
         .onChange(of: reader.restore) { _, restore in
             apply(scroll.receiveAndUpdate(restore))
         }
+        .onChange(of: store.readerScroll) { _, request in
+            guard let request else { return }
+            let target = request.step.target(from: scroll.metrics)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                position.scrollTo(y: target)
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) { position.scrollTo(y: target) }
+            }
+        }
     }
 
     // MARK: Controls

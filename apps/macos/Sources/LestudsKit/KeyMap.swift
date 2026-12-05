@@ -26,6 +26,10 @@ enum KeyMap {
         case 48: return "tab"
         case 126: return "up"
         case 125: return "down"
+        case 116: return "pageup"
+        case 121: return "pagedown"
+        case 115: return "home"
+        case 119: return "end"
         case 123: return "left"
         case 124: return "right"
         default: break
@@ -49,8 +53,12 @@ enum KeyMap {
         let command = key.modifiers.command
         if command, key.key == "k" || key.key == "," { return true }
         guard let editing else {
-            // Outside a field every key is Rust's, except ⌘-combinations other than ⌘V:
-            // ⌘Q, ⌘W, ⌘M and ⌘H stay native.
+            // Page and edge keys scroll; only the Reader claims them (AppStore.handle),
+            // anywhere else they stay native.
+            if ReaderScrollStep.pagingKeys.contains(key.key) { return false }
+            // Outside a field every key is Rust's, except ⌘-combinations other than ⌘V and
+            // ⌘Z (undo): ⌘Q, ⌘W, ⌘M and ⌘H stay native.
+            if command, key.key == "z" { return !key.modifiers.shift }
             return !command || key.key == "v"
         }
         if key.key == "escape" { return true }

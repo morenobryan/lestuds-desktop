@@ -1,19 +1,47 @@
 // The banners under the bar, in header order: API status, error, notice (as the core
-// orders them). Each is `Banner` from the kit.
+// orders them). Each is `Banner` from the kit; Rust says which can be dismissed and
+// which carries an action (Undo).
 import SwiftUI
 
 /// The banners under the bar: px 20, gap 6, pb 8.
 struct Banners: View {
+    let store: AppStore
     let banners: [BannerState]
     var body: some View {
         if !banners.isEmpty {
             VStack(spacing: 6) {
                 ForEach(Array(banners.enumerated()), id: \.offset) { _, banner in
-                    Banner(tone: banner.tone, text: banner.text)
+                    Banner(
+                        tone: banner.tone, text: banner.text,
+                        action: BannerStyle.action(banner, store: store),
+                        dismiss: BannerStyle.dismiss(banner, store: store))
                 }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
         }
+    }
+}
+
+/// What a banner's buttons send, kept pure so it is testable.
+enum BannerStyle {
+    /// The banner's action is Undo: the only action Rust offers.
+    static func actionCommand(_ banner: BannerState) -> Command? {
+        banner.actionLabel == nil ? nil : .undo
+    }
+
+    static func dismissCommand(_ banner: BannerState) -> Command? {
+        guard banner.dismissLabel != nil, let kind = banner.kind else { return nil }
+        return .dismissBanner(kind)
+    }
+
+    @MainActor static func action(_ banner: BannerState, store: AppStore) -> BannerButton? {
+        guard let label = banner.actionLabel, let command = actionCommand(banner) else { return nil }
+        return BannerButton(label: label) { store.send(command) }
+    }
+
+    @MainActor static func dismiss(_ banner: BannerState, store: AppStore) -> BannerButton? {
+        guard let label = banner.dismissLabel, let command = dismissCommand(banner) else { return nil }
+        return BannerButton(label: label) { store.send(command) }
     }
 }

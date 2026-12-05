@@ -408,24 +408,57 @@ struct FieldBox<Content: View>: View {
     }
 }
 
+/// A banner button: its label comes from Rust.
+struct BannerButton {
+    let label: String
+    let perform: () -> Void
+}
+
 /// `ui::banner`: a tinted rounded line, no border.
 struct Banner: View {
     let tone: Tone
     let text: String
     /// Settings' own banners are `px_3`/`py_2`/`text_sm` (12/8, 14 regular), not `ui::banner`.
     var settings = false
+    /// A text button at the trailing edge, such as Undo.
+    var action: BannerButton?
+    /// The drawn close button; nil for banners that cannot be dismissed.
+    var dismiss: BannerButton?
     @Environment(\.palette) private var p
     var body: some View {
         let (fill, ink): (UInt32, UInt32) = switch tone {
         case .info: (p.focusTint, p.starText)
         case .error: (p.inset1, p.danger)
         }
-        Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta)
-            .foregroundStyle(Color(hex: ink))
-            .padding(.horizontal, settings ? 12 : 14)
-            .padding(.vertical, settings ? 8 : 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: fill)))
+        HStack(spacing: 12) {
+            Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta)
+                .foregroundStyle(Color(hex: ink))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let action {
+                Pressable(id: "banner-action", action: action.perform) {
+                    Text(action.label).ty(Ty.label)
+                        .foregroundStyle(Color(hex: ink))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color(hex: p.inset0)))
+                }
+            }
+            if let dismiss {
+                Pressable(id: "banner-dismiss", action: dismiss.perform) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: ink))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(dismiss.label)
+            }
+        }
+        .padding(.leading, settings ? 12 : 14)
+        .padding(.trailing, (action ?? dismiss) == nil ? (settings ? 12 : 14) : 8)
+        .padding(.vertical, settings ? 8 : (action ?? dismiss) == nil ? 10 : 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: fill)))
     }
 }
 
