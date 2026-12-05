@@ -2267,3 +2267,98 @@ fn undo_snooze_restores_the_previous_value_only_while_it_is_unchanged() {
     let stored = store.get_item(item.id).expect("get").expect("item");
     assert_eq!(stored.snoozed_until, Some(other));
 }
+
+#[test]
+fn undo_triage_returns_items_to_the_inbox_and_keeps_the_new_lane() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let mut first = make_item(ItemId::new(), base);
+    first.est_minutes = Some(12);
+    first.priority = 7.0;
+    let second = make_item(ItemId::new(), base);
+    for item in [&first, &second] {
+        store.insert_item(item).expect("insert");
+    }
+
+    let (filed, section) = store
+        .triage_many_filed(
+            &[first.id, second.id],
+            "Fresh lane",
+            Some(20),
+            &UuidGen,
+            ts(1_700_000_600),
+        )
+        .expect("file");
+    assert_eq!(filed.len(), 2);
+    assert_eq!(read_item(&store, first.id).state, ItemState::Queued);
+
+    let undone = store.undo_triage(&filed, ts(1_700_000_700)).expect("undo");
+    assert_eq!(undone, 2);
+    for original in [&first, &second] {
+        let item = read_item(&store, original.id);
+        assert_eq!(item.state, ItemState::Inbox);
+        assert_eq!(item.section_id, None);
+        assert_eq!(item.est_minutes, original.est_minutes);
+        assert!((item.priority - original.priority).abs() < f64::EPSILON);
+    }
+    assert!(
+        store
+            .list_sections()
+            .expect("sections")
+            .iter()
+            .any(|s| s.id == section.id),
+        "the lane filing created stays"
+    );
+}
+
+#[test]
+fn undo_triage_skips_items_that_moved_on_and_fails_when_none_match() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let kept = make_item(ItemId::new(), base);
+    let moved = make_item(ItemId::new(), base);
+    for item in [&kept, &moved] {
+        store.insert_item(item).expect("insert");
+    }
+    let (filed, _) = store
+        .triage_many_filed(&[kept.id, moved.id], "Lane", None, &UuidGen, base)
+        .expect("file");
+    // Another handle finishes one of them after filing.
+    store
+        .complete_item(moved.id, ts(1_700_000_100))
+        .expect("done");
+
+    assert_eq!(
+        store.undo_triage(&filed, ts(1_700_000_200)).expect("undo"),
+        1
+    );
+    assert_eq!(read_item(&store, kept.id).state, ItemState::Inbox);
+    assert_eq!(read_item(&store, moved.id).state, ItemState::Done);
+
+    // Nothing left that still matches what filing left behind.
+    assert!(matches!(
+        store.undo_triage(&filed, ts(1_700_000_300)),
+        Err(StoreError::UndoUnavailable)
+    ));
+}
+
+#[test]
+fn undo_triage_leaves_an_item_that_was_moved_to_another_lane() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let item = make_item(ItemId::new(), base);
+    store.insert_item(&item).expect("insert");
+    let (filed, _) = store
+        .triage_many_filed(&[item.id], "Lane", None, &UuidGen, base)
+        .expect("file");
+    let other = SectionId::new();
+    insert_section(&store, other, "Elsewhere", 5);
+    let mut moved = read_item(&store, item.id);
+    moved.section_id = Some(other);
+    store.update_item(&moved).expect("move");
+    assert!(matches!(
+        store.undo_triage(&filed, ts(1_700_000_300)),
+        Err(StoreError::UndoUnavailable)
+    ));
+    assert_eq!(read_item(&store, item.id).section_id, Some(other));
+}

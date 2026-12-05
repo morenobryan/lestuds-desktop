@@ -45,6 +45,33 @@ pub enum InsertOutcome {
     Duplicate(ItemId),
 }
 
+/// What filing an inbox item changed, kept so the filing can be undone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FiledItem {
+    /// The item.
+    pub id: ItemId,
+    /// The lane it was filed into; the undo applies only while it is still there.
+    pub section_id: SectionId,
+    /// Its lane before filing (inbox items normally have none).
+    pub prior_section_id: Option<SectionId>,
+    /// Its estimate before filing.
+    pub prior_est_minutes: Option<u32>,
+    /// Its priority before filing.
+    pub prior_priority: f64,
+}
+
+impl FiledItem {
+    fn capture(item: &Item, section: SectionId) -> Self {
+        Self {
+            id: item.id,
+            section_id: section,
+            prior_section_id: item.section_id,
+            prior_est_minutes: item.est_minutes,
+            prior_priority: item.priority,
+        }
+    }
+}
+
 /// How an insert should treat duplicates, lane ordering and named sections.
 #[derive(Clone, Copy)]
 struct InsertOptions<'a> {
@@ -394,6 +421,25 @@ impl Store {
         ids: &dyn IdGen,
         now: OffsetDateTime,
     ) -> Result<(ItemId, Section), StoreError> {
+        let (filed, section) = self.triage_item_filed(id, section_name, est_minutes, ids, now)?;
+        Ok((filed.id, section))
+    }
+
+    /// Like [`Store::triage_item`], also returning what filing changed so it can be
+    /// undone with [`Store::undo_triage`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Store::triage_item`].
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn triage_item_filed(
+        &self,
+        id: &str,
+        section_name: &str,
+        est_minutes: Option<u32>,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(FiledItem, Section), StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = resolve_item_id_on(&tx, id)?;
@@ -406,13 +452,14 @@ impl Store {
             .into());
         }
         let section = ensure_section_on(&tx, section_name, ids)?;
+        let filed = FiledItem::capture(&item, section.id);
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
         item.priority = append_priority(&tx, section.id, item.est_minutes)?;
         update_item_on(&tx, &item)?;
         tx.commit()?;
-        Ok((id, section))
+        Ok((filed, section))
     }
 
     /// File several inbox items into one lane in a single transaction.
@@ -449,6 +496,26 @@ impl Store {
         ids: &dyn IdGen,
         now: OffsetDateTime,
     ) -> Result<(usize, Section), StoreError> {
+        let (filed, section) =
+            self.triage_many_filed(item_ids, section_name, est_minutes, ids, now)?;
+        Ok((filed.len(), section))
+    }
+
+    /// Like [`Store::triage_many`], also returning what filing changed on each item
+    /// so it can be undone with [`Store::undo_triage`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Store::triage_many`].
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn triage_many_filed(
+        &self,
+        item_ids: &[ItemId],
+        section_name: &str,
+        est_minutes: Option<u32>,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<(Vec<FiledItem>, Section), StoreError> {
         if item_ids.is_empty() {
             return Err(StoreError::EmptyBatch);
         }
@@ -457,6 +524,59 @@ impl Store {
         let result = triage_many_on(&tx, item_ids, section_name, est_minutes, ids, now)?;
         tx.commit()?;
         Ok(result)
+    }
+
+    /// Undo filing: return each item to the inbox, restoring the lane, estimate
+    /// and priority filing replaced. A lane that filing created is kept.
+    ///
+    /// The core `ToInbox` transition is the authority for the state change. An
+    /// item is restored only while it is still queued in the lane filing put it
+    /// in; one that was opened, finished, moved or snoozed-and-reopened since is
+    /// left alone. Only `state`, `section_id`, `est_minutes`, `priority`,
+    /// `snoozed_until` and `updated_at` are written, so concurrent edits to other
+    /// fields survive. Returns how many items were restored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UndoUnavailable`] if no item still matches, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn undo_triage(
+        &self,
+        filed: &[FiledItem],
+        now: OffsetDateTime,
+    ) -> Result<usize, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut restored = 0usize;
+        for entry in filed {
+            let Some(mut item) = get_item_on(&tx, entry.id)? else {
+                continue;
+            };
+            if item.state != ItemState::Queued || item.section_id != Some(entry.section_id) {
+                continue;
+            }
+            apply(&mut item, ItemEvent::ToInbox, now)?;
+            tx.execute(
+                "UPDATE items SET state = ?2, section_id = ?3, est_minutes = ?4, \
+                 priority = ?5, snoozed_until = NULL, updated_at = MAX(updated_at, ?6) \
+                 WHERE id = ?1",
+                params![
+                    entry.id.to_string(),
+                    state_str(item.state),
+                    entry.prior_section_id.map(|id| id.to_string()),
+                    entry.prior_est_minutes,
+                    entry.prior_priority,
+                    ts_to_text(now),
+                ],
+            )?;
+            restored += 1;
+        }
+        if restored == 0 {
+            return Err(StoreError::UndoUnavailable);
+        }
+        tx.commit()?;
+        Ok(restored)
     }
 
     /// Mark a queued or reading item complete using the core state rules.
@@ -1297,8 +1417,9 @@ fn triage_many_on(
     est_minutes: Option<u32>,
     ids: &dyn IdGen,
     now: OffsetDateTime,
-) -> Result<(usize, Section), StoreError> {
+) -> Result<(Vec<FiledItem>, Section), StoreError> {
     let section = ensure_section_on(conn, section_name, ids)?;
+    let mut filed = Vec::with_capacity(item_ids.len());
     for id in item_ids {
         // Read each item fresh: a repeated id is caught as non-inbox after its
         // first write in this transaction.
@@ -1310,13 +1431,14 @@ fn triage_many_on(
             }
             .into());
         }
+        filed.push(FiledItem::capture(&item, section.id));
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
         item.priority = append_priority(conn, section.id, item.est_minutes)?;
         update_item_on(conn, &item)?;
     }
-    Ok((item_ids.len(), section))
+    Ok((filed, section))
 }
 
 fn move_item_on(

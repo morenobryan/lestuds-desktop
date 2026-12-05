@@ -39,7 +39,7 @@ pub use freshness::{
     VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
 pub use items::{
-    Cursor, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Page,
+    Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Page,
 };
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
