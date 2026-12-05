@@ -265,6 +265,20 @@ fn undo_is_gone_once_another_write_happens() {
 }
 
 #[test]
+fn undo_is_gone_once_its_notice_is_replaced() {
+    let study = lane("Study", 0);
+    let first = item("first", Some(&study), 2.0);
+    let mut harness = seeded(vec![study], vec![first.clone()]);
+    harness.send_and_settle(cmd(&id_json("completeItem", first.id)));
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "inbox"})));
+    harness.key("t");
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "bench"})));
+    let labels = harness.send(undo_key());
+    assert!(labels.is_empty(), "{labels:?}");
+    assert_eq!(stored(&harness, first.id).state, ItemState::Done);
+}
+
+#[test]
 fn undo_does_not_fire_while_a_text_field_is_focused() {
     let study = lane("Study", 0);
     let first = item("first", Some(&study), 2.0);
@@ -313,6 +327,19 @@ fn t_with_no_batch_opens_the_picker_for_the_highlighted_row() {
 
     // Picking a lane files only the highlighted row.
     harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Study"})));
+    assert_eq!(stored(&harness, highlighted).state, ItemState::Queued);
+    assert_eq!(harness.state.controller().inbox().len(), 1);
+    assert_eq!(harness.state.controller().inbox_batch_count(), 0);
+}
+
+#[test]
+fn t_then_enter_files_the_highlighted_row() {
+    let (mut harness, _) = inbox_harness();
+    let highlighted = harness.state.controller().selected_inbox_id().unwrap();
+    harness.key("t");
+    assert!(harness.state.controller().lane_picker_open());
+    harness.key("enter");
+    harness.settle();
     assert_eq!(stored(&harness, highlighted).state, ItemState::Queued);
     assert_eq!(harness.state.controller().inbox().len(), 1);
     assert_eq!(harness.state.controller().inbox_batch_count(), 0);

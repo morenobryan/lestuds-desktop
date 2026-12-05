@@ -4260,6 +4260,8 @@ impl Controller {
                     return KeyAction::TriageBatch(target);
                 }
                 let target = self.lane_picker_section().map(|section| section.id);
+                // Committing: the single row must stay in the batch for the write.
+                self.lane_picker_single = None;
                 self.close_lane_picker();
                 target.map_or(KeyAction::None, KeyAction::TriageBatch)
             }

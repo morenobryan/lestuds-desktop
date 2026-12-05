@@ -70,6 +70,15 @@ impl AppState {
         if output.jobs.iter().any(|job| is_write(job.label)) {
             self.undo = None;
         }
+        if self
+            .undo
+            .as_ref()
+            .is_some_and(|undo| self.controller.notice() != Some(undo.notice))
+        {
+            // The offer's confirmation was replaced or cleared: it is no longer
+            // visible, so it must not stay armed for a later ⌘Z.
+            self.undo = None;
+        }
         let current = self.controller.notice().map(str::to_owned);
         if current != self.notice_seen || self.notice_rearm {
             self.notice_rearm = false;
@@ -138,6 +147,9 @@ impl AppState {
         let Some(entry) = self.undo.take() else {
             return Output::default();
         };
+        if self.controller.notice() != Some(entry.notice) {
+            return Output::default();
+        }
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
