@@ -248,11 +248,11 @@ impl SettingsLabels {
     pub(super) fn new() -> Self {
         Self {
             title: "Settings".to_owned(),
-            subtitle: "Connection and capture · Esc returns to the bench".to_owned(),
+            subtitle: "Connection, capture and reading preferences".to_owned(),
             connection: "Connection".to_owned(),
             api: "API".to_owned(),
             port: "Port".to_owned(),
-            loopback: "Loopback only (127.0.0.1).".to_owned(),
+            loopback: "Only this Mac can connect.".to_owned(),
             browser_token: "Browser token".to_owned(),
             token: "Token".to_owned(),
             token_help: "Copy only for a trusted paired extension or CLI client. The full token never appears here.".to_owned(),
@@ -270,7 +270,7 @@ impl SettingsLabels {
             text_size: "Text size".to_owned(),
             line_width: "Line width".to_owned(),
             section_focus: "Section focus".to_owned(),
-            focus_help: "Exactly one lane can be the focus; clicking the active star clears it.".to_owned(),
+            focus_help: "One lane can be the focus. Click its star again to clear it.".to_owned(),
             no_sections: "No sections yet.".to_owned(),
             focus_tag: "★ focus".to_owned(),
             backup: "Backup".to_owned(),
@@ -279,7 +279,7 @@ impl SettingsLabels {
             backup_help: "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.".to_owned(),
             section_commands: "Section commands".to_owned(),
             unsaved: "unsaved".to_owned(),
-            lossy_warning: "Stored argv contains whitespace or an empty value. Save without editing keeps it unchanged; editing replaces it.".to_owned(),
+            lossy_warning: "This command has spaces or an empty part that cannot be shown exactly. Saving without editing keeps it as is; editing replaces it.".to_owned(),
             save: "Save".to_owned(),
             cancel: "Cancel".to_owned(),
             edit: "Edit".to_owned(),
@@ -407,7 +407,7 @@ impl AppState {
         let bound_port = self.hosted.addr().map(|addr| addr.port());
         let serving = bound_port.is_some();
         let note = match port_note(state.port, bound_port) {
-            PortNote::RunningSame => "The running server already uses this port.",
+            PortNote::RunningSame => "",
             PortNote::RestartRequired => {
                 "Restart lestuds to apply the configured port; make sure it is free."
             }

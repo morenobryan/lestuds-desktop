@@ -850,15 +850,12 @@ fn detail_view_per_medium() {
         .iter()
         .map(|line| line.label.as_str())
         .collect();
-    assert_eq!(
-        labels,
-        ["Kind", "Lane", "Status", "Estimate", "Priority", "Progress"]
-    );
+    assert_eq!(labels, ["Kind", "Lane", "Status", "Estimate", "Progress"]);
     assert_eq!(detail.metadata[0].value, "Video");
     assert_eq!(detail.metadata[1].value, "Study");
     assert_eq!(detail.metadata[2].value, "Queued");
     assert_eq!(detail.metadata[3].value, "20 min");
-    assert_eq!(detail.metadata[5].value, "0%");
+    assert_eq!(detail.metadata[4].value, "0%");
     let card = detail.card.expect("card");
     assert_eq!(card.title, "Position");
     assert_eq!(
@@ -903,7 +900,7 @@ fn detail_view_per_medium() {
     assert_eq!(card.title, "Book progress");
     assert_eq!(card.help, None);
     let progress = card.progress.expect("progress");
-    assert_eq!(progress.label, "0% read · total — pages");
+    assert_eq!(progress.label, "0% read · page count not set");
     assert_eq!(card.fields.len(), 2);
     assert_eq!(card.fields[0].label, "Page");
     assert_eq!(card.fields[0].placeholder, "Current page");
@@ -995,21 +992,21 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.suggestions_tab_label, "Suggestions (1)");
     assert_eq!(review.verdicts_tab_label, "Verdicts (1)");
     assert_eq!(review.tab, ReviewTab::Suggestions);
-    assert_eq!(review.pending_line, "2 pending in this lane view");
+    assert_eq!(review.pending_line, "2 to review");
     assert_eq!(texts(&review.filters), [("All", true), ("AI", false)]);
     assert!(review.trigger.is_none());
     assert_eq!(
         review.choose_lane_caption,
-        "Choose a lane to refresh or audit its command."
+        "Pick a lane to look for new items or check its existing ones for outdated links."
     );
     assert_eq!(
         review.hint,
-        "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back"
+        "j/k move · a accept · r reject or dismiss · d confirm delete · Tab or 1/2 switch · Esc back"
     );
     assert_eq!(review.suggestions.len(), 1);
     let card = &review.suggestions[0];
     assert_eq!(card.title, "Proposal");
-    assert_eq!(card.meta, "AI · Article · 7 min · feed");
+    assert_eq!(card.meta, "AI · Article · 7 min · from feed");
     assert_eq!(card.body, "because");
     assert_eq!(card.links.len(), 1);
     assert_eq!(card.links[0].label, "Proposal");
@@ -1040,7 +1037,7 @@ fn review_view_tabs_links_and_confirm() {
     let review = harness.state.view_state().review.unwrap();
     let card = &review.verdicts[0];
     assert_eq!(card.title, "Audited");
-    assert_eq!(card.meta, "AI · Dated · proposed Delete");
+    assert_eq!(card.meta, "AI · Dated · suggests deleting");
     assert_eq!(card.body, "stale");
     assert_eq!(card.links[0].label, "Audited item");
     assert_eq!(card.accept_label, "Accept");
@@ -1155,7 +1152,7 @@ fn settings_view_cards() {
     ui.state.as_mut().unwrap().port = bound;
     ui.cancel_port_edit();
     let body = harness.state.view_state().settings.unwrap().body.unwrap();
-    assert_eq!(body.port.note, "The running server already uses this port.");
+    assert_eq!(body.port.note, "");
     assert_eq!(body.port.value.text, bound.to_string());
 
     // Backup running, default section naming a lane, lossy and dirty commands.

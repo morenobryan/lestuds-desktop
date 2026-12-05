@@ -164,7 +164,7 @@ private struct DetailContent: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: .infinity, minHeight: wide ? 340 : nil, maxHeight: wide ? 340 : nil, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: wide ? 200 : nil, maxHeight: wide ? 200 : nil, alignment: .topLeading)
             .background(HeroBackground())
             ForEach(Array(detail.metadata.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 16) {

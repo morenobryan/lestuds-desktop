@@ -33,7 +33,7 @@ import Testing
         #expect(l.confirmRotate == "Rotate token")
         #expect(l.focusTag == "★ focus")
         #expect(l.noSections == "No sections yet.")
-        #expect(l.lossyWarning.hasPrefix("Stored argv contains whitespace"))
+        #expect(l.lossyWarning.hasPrefix("This command has spaces"))
     }
 
     @Test func loadingHasNoBody() throws {
