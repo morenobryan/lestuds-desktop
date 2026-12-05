@@ -4681,14 +4681,15 @@ impl Controller {
                     .verdicts
                     .iter()
                     .find(|row| row.verdict.id == id)?;
-                if row.verdict.proposed_action == VerdictAction::Delete {
+                let action = row.verdict.proposed_action;
+                if matches!(action, VerdictAction::Delete | VerdictAction::Archive) {
                     if self.review.confirm_delete_for == Some(id) {
                         Some(self.reserve_review_decision(ReviewDecision::AcceptVerdict {
                             id,
-                            confirm_delete: true,
+                            confirm_delete: action == VerdictAction::Delete,
                         }))
                     } else {
-                        self.arm_delete_confirmation(id);
+                        self.arm_delete_confirmation(id, action);
                         None
                     }
                 } else {
@@ -4738,7 +4739,7 @@ impl Controller {
                 confirm_delete: true,
             }))
         } else {
-            self.arm_delete_confirmation(id);
+            self.arm_delete_confirmation(id, VerdictAction::Delete);
             None
         }
     }
@@ -5101,10 +5102,17 @@ impl Controller {
         }
     }
 
-    fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId) {
+    fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId, action: VerdictAction) {
         self.review.confirm_delete = true;
         self.review.confirm_delete_for = Some(id);
-        self.review.notice = Some("Press d or click Confirm delete again to confirm.".to_owned());
+        self.review.notice = Some(
+            if action == VerdictAction::Archive {
+                "Press a or click Confirm archive again to confirm."
+            } else {
+                "Press d or click Confirm delete again to confirm."
+            }
+            .to_owned(),
+        );
     }
 
     const fn clear_delete_confirmation(&mut self) {

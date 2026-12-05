@@ -367,6 +367,9 @@ fn accepting_an_archive_verdict_archives_the_item_and_removes_the_row() {
     press(&mut controller, "2");
     assert_eq!(press(&mut controller, "a"), KeyAction::ReviewAccept);
 
+    // Archiving is confirmed like deleting: the first accept only arms.
+    controller.accept_review_selected(NOW).expect("arm");
+    assert_eq!(controller.review().queue.verdicts.len(), 2);
     controller
         .accept_review_selected(NOW)
         .expect("accept verdict");
@@ -1217,4 +1220,36 @@ fn run_trigger_redacts_the_live_token_from_rendered_logs() {
     let redacted = trigger.redact(&format!("before {exposed} after"));
     assert!(!redacted.contains(&exposed));
     assert!(redacted.contains("[redacted]"), "{redacted}");
+}
+
+#[test]
+fn accepting_an_archive_verdict_asks_for_confirmation_first() {
+    let (_dir, mut controller, _section, _suggestions, _item, _verdicts) = seeded();
+    open_review(&mut controller);
+    press(&mut controller, "2");
+    let archive_id = controller
+        .review()
+        .selected_verdict
+        .expect("archive verdict selected first");
+
+    // The button path and the `a` key share one gate: the first press only arms.
+    controller.select_verdict(archive_id);
+    assert!(controller.prepare_review_accept().is_none());
+    assert_eq!(controller.review().confirm_delete_for, Some(archive_id));
+    assert_eq!(
+        controller.review().notice.as_deref(),
+        Some("Press a or click Confirm archive again to confirm.")
+    );
+
+    controller.select_verdict(archive_id);
+    let ticket = controller
+        .prepare_review_accept()
+        .expect("the second press applies the decision");
+    assert_eq!(
+        ticket.decision,
+        ReviewDecision::AcceptVerdict {
+            id: archive_id,
+            confirm_delete: false,
+        }
+    );
 }

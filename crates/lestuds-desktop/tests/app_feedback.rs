@@ -495,10 +495,7 @@ fn filing_a_batch_offers_one_undo_for_all_of_it() {
     harness.send(cmd(&id_json("toggleBatch", first.id)));
     harness.send(cmd(&id_json("toggleBatch", second.id)));
     harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Read"})));
-    assert_eq!(
-        harness.state.controller().notice(),
-        Some("Filed 2 to Read")
-    );
+    assert_eq!(harness.state.controller().notice(), Some("Filed 2 to Read"));
 
     harness.send_and_settle(undo_key());
     for id in [first.id, second.id] {

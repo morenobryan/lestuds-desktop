@@ -422,9 +422,8 @@ fn bench_ranks_across_all_store_pages() {
     );
     assert_eq!(snapshot.bench.excluded_by_place, 101);
     assert_eq!(
-        snapshot.better_place,
-        Some(Place::Phone),
-        "books fit the phone, so it hides fewer items than the desk"
+        snapshot.better_place, None,
+        "no other place hides fewer items than the desk does here"
     );
 }
 
@@ -980,4 +979,46 @@ fn successor(snapshot: &BenchSnapshot, index: usize) -> Option<ItemId> {
                 .and_then(|i| snapshot.bench.entries.get(i))
         })
         .map(|entry| entry.item_id)
+}
+
+#[test]
+fn bench_offers_the_place_that_hides_the_fewest_items() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    let cli = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let lane = create_section(&cli, "Study", 0);
+    let mut book = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "a book".to_owned(),
+            medium: Medium::Book,
+            section_id: Some(lane.id),
+            est_minutes: Some(10),
+        },
+        NOW,
+    )
+    .unwrap();
+    book.state = ItemState::Reading;
+    book.last_opened_at = Some(NOW);
+    cli.insert_item(&book).unwrap();
+
+    let at = |place| {
+        desktop
+            .bench(
+                &Moment {
+                    minutes: None,
+                    place,
+                    section: None,
+                },
+                NOW,
+            )
+            .unwrap()
+    };
+    let desk = at(Place::Desk);
+    assert_eq!(desk.bench.excluded_by_place, 1);
+    assert_eq!(desk.better_place, Some(Place::Phone));
+    let phone = at(Place::Phone);
+    assert_eq!(phone.bench.excluded_by_place, 0);
+    assert_eq!(phone.better_place, None);
 }

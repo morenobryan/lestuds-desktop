@@ -61,7 +61,7 @@ pub struct FiledItem {
 }
 
 impl FiledItem {
-    fn capture(item: &Item, section: SectionId) -> Self {
+    const fn capture(item: &Item, section: SectionId) -> Self {
         Self {
             id: item.id,
             section_id: section,
