@@ -73,7 +73,11 @@ pub async fn create(
     }
 }
 
-/// `GET /api/v1/pair/requests/{id}` — poll the decision from the creating origin.
+/// `POST` (or `GET`) `/api/v1/pair/requests/{id}` — poll the decision from the
+/// creating origin.
+///
+/// The extension polls with `POST` because Chrome omits the `Origin` header on an
+/// extension's `GET` to a host it has permission for; `GET` stays for other clients.
 pub async fn poll(
     State(state): State<AppState>,
     headers: HeaderMap,

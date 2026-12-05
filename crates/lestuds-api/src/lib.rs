@@ -91,7 +91,12 @@ fn router(state: state::AppState) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(routes::health::health))
         .route(PAIR_REQUESTS_PATH, post(routes::pair::create))
-        .route("/api/v1/pair/requests/{id}", get(routes::pair::poll))
+        // POST is what the extension uses: Chrome leaves `Origin` off an extension's
+        // GET to a permitted host, and the poll must see the creating origin.
+        .route(
+            "/api/v1/pair/requests/{id}",
+            get(routes::pair::poll).post(routes::pair::poll),
+        )
         .route(
             "/api/v1/sections",
             get(routes::sections::list).post(routes::sections::create),
