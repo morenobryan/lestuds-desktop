@@ -5444,5 +5444,6 @@ fn empty_bench() -> BenchSnapshot {
         },
         rows: std::collections::HashMap::new(),
         better_place: None,
+        place: Place::Desk,
     }
 }

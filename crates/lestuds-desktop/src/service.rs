@@ -135,6 +135,8 @@ pub struct BenchSnapshot {
     /// The other place that would hide the fewest items, when it beats the current
     /// place; the bench footer offers to switch there to reveal the excluded items.
     pub better_place: Option<Place>,
+    /// The place this snapshot was composed for; the counts above describe it.
+    pub place: Place,
 }
 
 impl BenchSnapshot {
@@ -516,6 +518,7 @@ impl DesktopService {
             bench,
             rows,
             better_place,
+            place: moment.place,
         })
     }
 

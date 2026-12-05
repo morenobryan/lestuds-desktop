@@ -422,7 +422,7 @@ fn offline_copy_scopes_rotate_and_remove_to_this_process() {
     assert!(rotate_success_notice(false).contains("keeps its old token"));
     assert!(!rotate_success_notice(true).contains("keeps its old token"));
     assert!(remove_origin_success_notice(false).contains("keeps its old browsers"));
-    assert!(!remove_origin_success_notice(true).contains("keeps its old origins"));
+    assert!(!remove_origin_success_notice(true).contains("keeps its old browsers"));
 }
 
 #[test]

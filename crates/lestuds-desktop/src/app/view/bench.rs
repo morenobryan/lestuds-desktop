@@ -370,11 +370,14 @@ impl AppState {
             footer: footer_line(
                 snapshot.bench.excluded_by_place,
                 snapshot.bench.snoozed,
-                moment.place,
+                snapshot.place,
             ),
+            // The counts describe the place the snapshot was composed for; once the
+            // moment has moved to the suggested place, offering it again is noise.
             footer_action: (snapshot.bench.excluded_by_place > 0)
                 .then_some(snapshot.better_place)
                 .flatten()
+                .filter(|place| *place != moment.place)
                 .map(|place| {
                     let (name, value) = place_words(place);
                     FooterAction {

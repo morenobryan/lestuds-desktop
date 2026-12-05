@@ -1904,3 +1904,24 @@ fn bench_hero_and_rows_state_only_what_is_not_the_default() {
         .is_none_or(|line| !line.contains("queued")));
     assert!(bench.rows.iter().all(|row| row.status.is_none()));
 }
+
+#[test]
+fn bench_footer_words_follow_the_snapshot_not_the_live_place() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(&store, "A book", Medium::Book, Some(&study), Some(10), None);
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(bench.footer, "1 not suited to desk");
+    let action = bench.footer_action.expect("offers the better place");
+    assert_eq!(action.label, "Show on Phone");
+
+    // The place changed but the refresh has not landed yet: the words still
+    // describe the snapshot, and the offer to switch to where we already are goes.
+    harness.state.controller.set_place(lestuds_core::Place::Phone);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(bench.footer, "1 not suited to desk");
+    assert_eq!(bench.footer_action, None);
+}
