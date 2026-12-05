@@ -108,6 +108,33 @@ import Testing
         #expect(bridge.sent.isEmpty, "scroll keys must not be swallowed into Rust's controller")
     }
 
+    /// The Reader fixture with one overlay's state copied in from its own fixture.
+    private func readerState(withOverlay name: String, from fixture: String) throws -> ViewState {
+        func object(_ fixture: String) throws -> [String: Any] {
+            let url = try #require(
+                Bundle.module.url(forResource: fixture, withExtension: "json", subdirectory: "Fixtures"))
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+            return try #require((json as? [String: Any])?["state"] as? [String: Any])
+        }
+        var reader = try object("reader")
+        let overlay = try object(fixture)[name]
+        #expect(overlay != nil && !(overlay is NSNull), "the \(fixture) fixture carries \(name)")
+        reader[name] = overlay
+        let data = try JSONSerialization.data(withJSONObject: reader)
+        return try JSONDecoder().decode(ViewState.self, from: data)
+    }
+
+    @Test func anOverlayKeepsTheReaderFromClaimingScrollKeys() throws {
+        for (name, fixture) in [("pairing", "pairing"), ("palette", "palette"), ("shortcuts", "shortcuts")] {
+            let bridge = FakeBridge()
+            let store = AppStore(bridge: bridge)
+            store.apply(.state(try readerState(withOverlay: name, from: fixture), effects: []))
+            #expect(store.handle(key: key("down"), editing: nil), "\(name)")
+            #expect(store.readerScroll == nil, "\(name) overlay must keep scroll keys for Rust")
+            #expect(bridge.sent.count == 1, "\(name)")
+        }
+    }
+
     @Test func outsideTheReaderTheSameKeysStillGoToRust() throws {
         let bridge = FakeBridge()
         let store = AppStore(bridge: bridge)

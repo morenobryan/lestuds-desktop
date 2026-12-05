@@ -156,7 +156,6 @@ private struct InboxRow: View {
         .fixedSize()
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .accessibilityHidden(!shown)
         .accessibilityIdentifier("file-menu-\(row.id.raw)")
     }
 }

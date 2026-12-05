@@ -1,8 +1,19 @@
+import Foundation
 import Testing
 
 @testable import LestudsKit
 
 @Suite struct InboxViewTests {
+    /// The per-row File menu hides visually until the row is selected or hovered, but
+    /// must stay in the accessibility tree so VoiceOver can reach triage on every row.
+    @Test func fileMenuStaysInTheAccessibilityTree() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/LestudsKit/Screens/InboxView.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        #expect(!text.contains("accessibilityHidden"))
+    }
+
     @Test func fixtureRowMapsToWhatIsDisplayed() throws {
         let (state, _) = try Fixture.state("inbox")
         let inbox = try #require(state.inbox)

@@ -117,7 +117,9 @@ final class AppStore {
     func handle(key: KeyEventInfo, editing: FieldId?) -> Bool {
         // The Reader's scroll keys. A selectable-text responder is not one of Rust's fields
         // (`focus` is nil), so it does not count as editing here.
+        // An overlay (pairing prompt, shortcut sheet, palette) owns the keys while it is up.
         if let step = ReaderScrollStep(key), state?.view == .reader, state?.reader != nil,
+            state?.pairing == nil, state?.shortcuts == nil, state?.palette == nil,
             editing == nil || state?.focus == nil
         {
             readerScrollToken += 1
