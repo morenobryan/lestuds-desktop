@@ -196,6 +196,23 @@ enum FixtureError: Error { case notState(String) }
         #expect(plan[0] == .divider)
     }
 
+    @Test func aHeroWithNothingAfterItHidesTheThenList() throws {
+        let (state, _) = try Fixture.state("bench")
+        let bench = try #require(state.bench)
+        #expect(BenchView.showsList(bench))
+        let json = try JSONEncoder().encode(bench)
+        var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        object["rows"] = [Any]()
+        object["emptyMessage"] = NSNull()
+        let heroOnly = try JSONDecoder().decode(
+            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(!BenchView.showsList(heroOnly))
+        object["emptyMessage"] = "Nothing matches this moment."
+        let empty = try JSONDecoder().decode(
+            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(BenchView.showsList(empty))
+    }
+
     @Test func labelsComeFromState() throws {
         let (state, _) = try Fixture.state("bench")
         let bench = try #require(state.bench)
