@@ -462,7 +462,7 @@ pub fn snooze(
 }
 
 /// What an undo restores, captured before the action wrote.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoAction {
     /// Put a completed item back as it was.
     Complete {
