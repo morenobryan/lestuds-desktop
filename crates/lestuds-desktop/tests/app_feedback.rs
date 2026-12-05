@@ -444,3 +444,13 @@ fn retry_ignores_an_item_that_is_not_in_the_inbox() {
     let labels = harness.send(cmd(&id_json("openInboxLink", queued.id)));
     assert!(labels.is_empty());
 }
+
+#[test]
+fn opening_the_shortcut_sheet_closes_the_palette() {
+    let (mut harness, _) = inbox_harness();
+    harness.send(cmd(&json!({"type": "toggleSearch"})));
+    assert!(harness.state.view_state().palette.is_some());
+    harness.send(cmd(&json!({"type": "toggleShortcuts"})));
+    assert!(harness.state.view_state().palette.is_none());
+    assert!(harness.state.view_state().shortcuts.is_some());
+}

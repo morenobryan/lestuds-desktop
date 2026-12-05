@@ -282,6 +282,12 @@ impl AppState {
             }
             Command::ToggleShortcuts => {
                 self.shortcuts_open = !self.shortcuts_open;
+                if self.shortcuts_open {
+                    // The sheet owns the keys: it must not stack over the palette
+                    // or a focused text field.
+                    self.controller.close_search();
+                    self.controller.cancel_url_edit();
+                }
                 Output::changed()
             }
             Command::DismissBanner { kind } => self.dismiss_banner(kind),
