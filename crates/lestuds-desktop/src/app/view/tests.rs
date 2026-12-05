@@ -1754,6 +1754,15 @@ fn view_state_fixtures_are_current() {
     loading.state.controller.set_view(View::Settings);
     let state = serde_json::to_value(loading.state.view_state()).unwrap();
     out.push(("settings-loading".to_owned(), envelope(state, vec![])));
+    // A bench with an item the place hides, so the footer carries its action.
+    let mut excluded = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(&store, "A book", Medium::Book, Some(&study), Some(10), None);
+    });
+    refreshed(&mut excluded);
+    let state = serde_json::to_value(excluded.state.view_state()).unwrap();
+    out.push(("bench-excluded".to_owned(), envelope(state, vec![])));
     let bless = std::env::var_os("LESTUDS_BLESS").is_some_and(|value| value == "1");
     let mut ids = std::collections::HashMap::new();
     for (name, value) in out {
@@ -1920,7 +1929,10 @@ fn bench_footer_words_follow_the_snapshot_not_the_live_place() {
 
     // The place changed but the refresh has not landed yet: the words still
     // describe the snapshot, and the offer to switch to where we already are goes.
-    harness.state.controller.set_place(lestuds_core::Place::Phone);
+    harness
+        .state
+        .controller
+        .set_place(lestuds_core::Place::Phone);
     let bench = harness.state.view_state().bench.expect("bench");
     assert_eq!(bench.footer, "1 not suited to desk");
     assert_eq!(bench.footer_action, None);

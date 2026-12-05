@@ -5,7 +5,7 @@ import Testing
 
 enum Fixture {
     static let names = [
-        "bench", "inbox", "reader", "detail", "review", "review-verdicts", "settings",
+        "bench", "bench-excluded", "inbox", "reader", "detail", "review", "review-verdicts", "settings",
         "settings-loading", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal",
     ]
 
@@ -51,6 +51,15 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.placeOptions.map(\.value) == ["desk", "phone", "bed"])
         #expect(bench.lanes.first?.name == "AI")
         #expect(bench.allLanesChosen)
+    }
+
+    @Test func benchFooterActionDecodesAndMapsToAPlace() throws {
+        let (state, _) = try Fixture.state("bench-excluded")
+        let bench = try #require(state.bench)
+        #expect(bench.footer == "1 not suited to desk")
+        let action = try #require(bench.footerAction)
+        #expect(action.label == "Show on Phone")
+        #expect(PlaceChoice(rawValue: action.place) == .phone)
     }
 
     @Test func bannersDecode() throws {
