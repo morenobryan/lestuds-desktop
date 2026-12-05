@@ -52,6 +52,9 @@ pub fn system_opener() -> Opener {
 
 const SETTINGS_UNAVAILABLE: &str = "settings are unavailable";
 
+/// Shown when remembering the dismissed Bench tip fails.
+const BENCH_GUIDE_SAVE_FAILED: &str = "Couldn't save that. The tip will show again next time.";
+
 impl AppState {
     /// Route the intents that belong to the service flows.
     pub(super) fn handle_service_command(
@@ -508,6 +511,9 @@ impl AppState {
     }
 
     /// `Got it` on the Bench explainer: hide it now, remember that in the config.
+    ///
+    /// Without a settings service (no hosted config) the dismissal stays
+    /// session-only and nothing is reported.
     pub(super) fn dismiss_bench_guide(&mut self) -> Output {
         self.controller.dismiss_bench_guide();
         let output = Output::changed();
@@ -520,8 +526,12 @@ impl AppState {
             .push(Job::with_runtime(JobLabel::BenchGuide, move |runtime| {
                 let result = runtime.block_on(async move { settings.set_bench_guide_seen().await });
                 Done::new(JobLabel::BenchGuide, move |state, _| {
-                    if let Err(error) = result {
-                        state.settings_ui.apply_failure(error.to_string());
+                    if result.is_err() {
+                        // The user is on the Bench, not Settings: say it in the
+                        // global banner. The tip is already hidden for this session.
+                        state
+                            .controller
+                            .set_transient_notice(BENCH_GUIDE_SAVE_FAILED);
                     }
                     Output::changed()
                 })

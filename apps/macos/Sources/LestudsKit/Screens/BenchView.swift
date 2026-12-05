@@ -167,6 +167,7 @@ struct BenchView: View {
         .padding(.trailing, 4)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bench-guide")
     }
 

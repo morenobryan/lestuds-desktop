@@ -104,7 +104,7 @@ pub struct InboxView {
 const PICKER_TITLE_CHARS: usize = 40;
 
 /// `File “Title” to…` for one row, `File 3 to…` for a batch.
-fn picker_title(batch_count: usize, single: Option<&str>) -> String {
+pub(super) fn picker_title(batch_count: usize, single: Option<&str>) -> String {
     let Some(title) = single else {
         return format!("File {batch_count} to…");
     };
@@ -112,8 +112,54 @@ fn picker_title(batch_count: usize, single: Option<&str>) -> String {
     if title.chars().count() <= PICKER_TITLE_CHARS {
         return format!("File “{title}” to…");
     }
-    let cut: String = title.chars().take(PICKER_TITLE_CHARS).collect();
-    format!("File “{}…” to…", cut.trim_end())
+    format!("File “{}…” to…", cut_at_grapheme(title, PICKER_TITLE_CHARS))
+}
+
+/// Characters that attach to the one before them.
+const fn joins_previous(c: char) -> bool {
+    matches!(c,
+        '\u{200D}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{1F3FB}'..='\u{1F3FF}'
+        | '\u{0300}'..='\u{036F}'
+        | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{20D0}'..='\u{20FF}'
+        | '\u{FE20}'..='\u{FE2F}')
+}
+
+const fn is_regional_indicator(c: char) -> bool {
+    matches!(c, '\u{1F1E6}'..='\u{1F1FF}')
+}
+
+/// The first `max` characters of `title`, without splitting a cluster (joined emoji,
+/// flags, skin tones, combining marks), trimmed of trailing space.
+fn cut_at_grapheme(title: &str, max: usize) -> String {
+    let chars: Vec<char> = title.chars().collect();
+    let mut end = max.min(chars.len());
+    // Back off while the next character attaches to the last kept one, or the last
+    // kept one is itself a joiner or mark (the sequence continues past the cut).
+    while end > 0
+        && (chars.get(end).is_some_and(|c| joins_previous(*c))
+            || chars.get(end - 1).is_some_and(|c| joins_previous(*c)))
+    {
+        end -= 1;
+    }
+    // Regional indicators pair up; do not leave half a flag.
+    let run = chars
+        .iter()
+        .take(end)
+        .rev()
+        .take_while(|c| is_regional_indicator(**c))
+        .count();
+    if run % 2 == 1 {
+        end -= 1;
+    }
+    chars
+        .iter()
+        .take(end)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
 }
 
 fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
@@ -157,7 +203,11 @@ impl AppState {
         let selected = controller.selected_inbox_id();
         // Filing one highlighted row borrows the batch while the picker is open; the
         // screen keeps showing it as a plain highlighted row, not a selection.
-        let single = controller.lane_picker_single();
+        // Single mode only while the batch is exactly that one row; any other batch
+        // is shown as the batch it is.
+        let single = controller
+            .lane_picker_single()
+            .filter(|id| controller.inbox_batch_ids() == [*id]);
         let batch_count = if single.is_some() {
             0
         } else {

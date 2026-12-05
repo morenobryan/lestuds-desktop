@@ -1999,6 +1999,128 @@ fn filing_one_highlighted_inbox_row_keeps_it_out_of_the_batch_view() {
     );
 }
 
+fn two_inbox_rows() -> Harness {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        lane(&store, "Reading");
+        item(&store, "Alpha", Medium::Article, None, None, None);
+        item(&store, "Beta", Medium::Article, None, None, None);
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_view(View::Inbox);
+    harness
+}
+
+fn inbox_id(harness: &Harness, title: &str) -> lestuds_core::ItemId {
+    harness
+        .state
+        .controller
+        .inbox()
+        .iter()
+        .find(|item| item.title == title)
+        .map(|item| item.id)
+        .expect("row")
+}
+
+#[test]
+fn toggling_another_row_while_the_single_picker_is_open_makes_it_a_batch() {
+    use crate::app::Command;
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    let beta = inbox_id(&harness, "Beta");
+    harness.state.controller.select_inbox(alpha);
+    assert!(harness.state.controller.open_lane_picker_for_key());
+    harness.send(Command::ToggleBatch { id: beta });
+
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.batch_count, 2);
+    assert!(inbox.rows.iter().all(|row| row.in_batch));
+    assert_eq!(inbox.picker.expect("picker").title, "File 2 to…");
+    assert_eq!(harness.state.controller.inbox_batch_ids().len(), 2);
+    assert_eq!(harness.state.controller.lane_picker_single(), None);
+}
+
+#[test]
+fn toggling_the_single_row_itself_closes_the_picker_with_no_stale_title() {
+    use crate::app::Command;
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    harness.state.controller.select_inbox(alpha);
+    assert!(harness.state.controller.open_lane_picker_for_key());
+    harness.send(Command::ToggleBatch { id: alpha });
+
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.batch_count, 0);
+    assert!(inbox.picker.is_none(), "an empty batch closes the picker");
+    assert!(inbox.rows.iter().all(|row| !row.in_batch));
+}
+
+#[test]
+fn the_single_picker_title_needs_the_batch_to_be_exactly_that_row() {
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    let beta = inbox_id(&harness, "Beta");
+    harness.state.controller.select_inbox(alpha);
+    assert!(harness.state.controller.open_lane_picker_for_key());
+    // Bypass the controller guard: a batch that is no longer just the one row.
+    harness.state.controller.force_batch_member_for_test(beta);
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.picker.expect("picker").title, "File 2 to…");
+}
+
+#[test]
+fn single_picker_titles_never_split_a_grapheme() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let long = format!("{}{family}tail and more", "a".repeat(38));
+    let title = super::inbox::picker_title(1, Some(&long));
+    assert_eq!(title, format!("File “{}…” to…", "a".repeat(38)));
+
+    let flags = format!("{}\u{1F1FA}\u{1F1F8}{}", "b".repeat(39), "c".repeat(10));
+    assert_eq!(
+        super::inbox::picker_title(1, Some(&flags)),
+        format!("File “{}…” to…", "b".repeat(39))
+    );
+
+    let accent = format!("{}e\u{301}{}", "d".repeat(39), "f".repeat(10));
+    assert_eq!(
+        super::inbox::picker_title(1, Some(&accent)),
+        format!("File “{}…” to…", "d".repeat(39))
+    );
+
+    // Whole clusters before the cut stay intact.
+    let whole = format!("{}{family}{}", "g".repeat(10), "h".repeat(40));
+    assert!(super::inbox::picker_title(1, Some(&whole)).contains(family));
+}
+
+#[test]
+fn a_failed_bench_guide_save_shows_on_the_global_notice_not_settings() {
+    use crate::app::Command;
+    use std::os::unix::fs::PermissionsExt;
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "An article",
+            Medium::Article,
+            Some(&study),
+            Some(5),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    let home = harness.home.clone();
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o500)).expect("lock");
+    harness.send(Command::DismissBenchGuide);
+    harness.settle();
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).expect("unlock");
+    assert_eq!(
+        harness.state.controller.notice(),
+        Some("Couldn't save that. The tip will show again next time.")
+    );
+    assert!(harness.state.settings_ui.error.is_none());
+}
+
 #[test]
 fn the_bench_explainer_shows_once_dismisses_and_persists() {
     use crate::app::Command;

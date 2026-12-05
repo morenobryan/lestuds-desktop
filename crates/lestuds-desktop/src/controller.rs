@@ -2195,6 +2195,21 @@ impl Controller {
         if !self.inbox_batch.remove(&id) {
             self.inbox_batch.insert(id);
         }
+        // A checkbox click while the one-row picker is open turns it into an ordinary
+        // batch picker; the row it was filing is then a plain member, so closing the
+        // picker no longer drops it. An emptied batch has nothing left to file.
+        if self.lane_picker.is_some()
+            && self.lane_picker_single.take().is_some()
+            && self.inbox_batch.is_empty()
+        {
+            self.close_lane_picker();
+        }
+    }
+
+    /// Test hook: add a batch member without the picker bookkeeping.
+    #[cfg(test)]
+    pub(crate) fn force_batch_member_for_test(&mut self, id: ItemId) {
+        self.inbox_batch.insert(id);
     }
 
     /// Toggle the selected inbox row's batch membership.
