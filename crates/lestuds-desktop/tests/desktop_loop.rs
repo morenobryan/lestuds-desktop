@@ -744,7 +744,7 @@ fn capture_guard_blocks_duplicates_and_success_clears_errors() {
     controller
         .capture("https://example.test/ok", now)
         .expect("duplicate capture");
-    assert_eq!(controller.notice(), Some("Already saved"));
+    assert_eq!(controller.notice(), Some("Already in your Inbox"));
 }
 
 #[test]
@@ -1389,7 +1389,9 @@ fn a_fresh_extraction_snapshot_wins_over_an_event_refresh_begun_mid_pass() {
         Some(ExtractionStatus::Ok)
     );
     assert!(
-        controller.notice().is_none(),
+        !controller
+            .notice()
+            .is_some_and(|notice| notice.contains("extraction")),
         "the successful pass must not leave a stale extraction notice"
     );
     stop_server(&server, handle);
@@ -6114,4 +6116,142 @@ fn an_older_result_cannot_overwrite_a_newer_access_state() {
     controller.apply_calendar_outcome(older, &denied);
     assert_eq!(controller.calendar_access(), Some(CalendarAccess::Granted));
     assert_eq!(controller.calendar_status(), "Allowed");
+}
+
+/// Capture through the background path and commit it, as the app does.
+fn capture_and_commit(
+    controller: &mut Controller,
+    service: &DesktopService,
+    url: &str,
+    now: OffsetDateTime,
+) {
+    // The app captures what the URL field holds and commits with it still there.
+    controller.set_url_input(url);
+    let action = controller.begin_action();
+    let (outcome, refresh) = background::capture(service, url, &controller.moment(), now).unwrap();
+    assert!(controller.apply_capture_commit(action, outcome, refresh));
+}
+
+#[test]
+fn a_clean_extraction_pass_keeps_the_capture_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+
+    capture_and_commit(&mut controller, &service, "https://example.test/kept", now);
+    assert_eq!(controller.notice(), Some("Saved to Inbox"));
+
+    // The app starts an extraction pass right after every capture commit.
+    let extraction = controller.begin_extraction();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    assert!(controller.apply_extraction_result(
+        extraction,
+        &Ok(WorkerReport::default()),
+        Ok(snapshot),
+    ));
+    assert_eq!(
+        controller.notice(),
+        Some("Saved to Inbox"),
+        "an extraction pass must not wipe the capture confirmation"
+    );
+}
+
+#[test]
+fn a_retrying_extraction_keeps_the_capture_notice_alongside_its_own() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+
+    capture_and_commit(&mut controller, &service, "https://example.test/retry", now);
+    let extraction = controller.begin_extraction();
+    let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+    let report = Ok(WorkerReport {
+        processed: 1,
+        retried: 1,
+        ..WorkerReport::default()
+    });
+    assert!(controller.apply_extraction_result(extraction, &report, Ok(snapshot)));
+    assert_eq!(
+        controller.notice(),
+        Some("Saved to Inbox · extraction retrying")
+    );
+}
+
+#[test]
+fn a_clean_extraction_pass_still_clears_its_own_old_notice() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+
+    for report in [
+        WorkerReport {
+            processed: 1,
+            retried: 1,
+            ..WorkerReport::default()
+        },
+        WorkerReport::default(),
+    ] {
+        let extraction = controller.begin_extraction();
+        let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
+        assert!(controller.apply_extraction_result(extraction, &Ok(report), Ok(snapshot)));
+    }
+    assert_eq!(controller.notice(), None);
+}
+
+#[test]
+fn a_duplicate_capture_says_where_the_item_already_is() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+
+    capture_and_commit(&mut controller, &service, "https://example.test/twice", now);
+    capture_and_commit(&mut controller, &service, "https://example.test/twice", now);
+    assert_eq!(controller.notice(), Some("Already in your Inbox"));
+}
+
+#[test]
+fn a_duplicate_of_a_finished_item_points_at_search() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let mut done = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: Some("https://example.test/finished".to_owned()),
+            title: "finished".to_owned(),
+            medium: Medium::Article,
+            section_id: Some(lane.id),
+            est_minutes: Some(5),
+        },
+        now,
+    )
+    .unwrap();
+    done.state = ItemState::Done;
+    store.insert_item(&done).unwrap();
+    drop(store);
+
+    let service = DesktopService::open(&home).unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    capture_and_commit(
+        &mut controller,
+        &service,
+        "https://example.test/finished",
+        now,
+    );
+    assert_eq!(
+        controller.notice(),
+        Some("Already saved, and not on the Bench or in the Inbox. Press ⌘K to find it.")
+    );
 }

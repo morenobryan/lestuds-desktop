@@ -390,6 +390,22 @@ pub enum SearchActivation {
     Detail(ItemId),
 }
 
+/// Capture confirmations. An extraction pass appends its own outcome to these
+/// instead of replacing them.
+const CAPTURE_SAVED: &str = "Saved";
+const CAPTURE_SAVED_TO_INBOX: &str = "Saved to Inbox";
+const CAPTURE_ALREADY_IN_INBOX: &str = "Already in your Inbox";
+const CAPTURE_ALREADY_ON_BENCH: &str = "Already on your Bench";
+const CAPTURE_ALREADY_ELSEWHERE: &str =
+    "Already saved, and not on the Bench or in the Inbox. Press ⌘K to find it.";
+const CAPTURE_NOTICES: [&str; 5] = [
+    CAPTURE_SAVED_TO_INBOX,
+    CAPTURE_SAVED,
+    CAPTURE_ALREADY_IN_INBOX,
+    CAPTURE_ALREADY_ON_BENCH,
+    CAPTURE_ALREADY_ELSEWHERE,
+];
+
 /// A consistent read of every collection the session displays.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refresh {
@@ -1291,14 +1307,63 @@ impl Controller {
         if !current {
             return false;
         }
+        self.notice = Some(self.capture_notice(outcome));
         self.url_input.clear();
         self.url_editing = false;
-        self.notice = Some(match outcome {
-            InsertOutcome::Created => "Saved".to_owned(),
-            InsertOutcome::Duplicate(_) => "Already saved".to_owned(),
-        });
         self.error = None;
         true
+    }
+
+    /// Say where a capture landed, since a new item is usually in the Inbox, out
+    /// of sight of the Bench, and a duplicate may be done, snoozed or filed away.
+    fn capture_notice(&self, outcome: InsertOutcome) -> String {
+        let in_inbox = |id: ItemId| self.inbox.iter().any(|item| item.id == id);
+        let notice = match outcome {
+            InsertOutcome::Created => {
+                let key = lestuds_core::canonicalize(self.url_input.trim())
+                    .ok()
+                    .map(|url| url.key);
+                let landed_in_inbox = key.is_some_and(|key| {
+                    self.inbox.iter().any(|item| {
+                        item.url
+                            .as_deref()
+                            .and_then(|url| lestuds_core::canonicalize(url).ok())
+                            .is_some_and(|url| url.key == key)
+                    })
+                });
+                if landed_in_inbox {
+                    CAPTURE_SAVED_TO_INBOX
+                } else {
+                    CAPTURE_SAVED
+                }
+            }
+            InsertOutcome::Duplicate(id) if in_inbox(id) => CAPTURE_ALREADY_IN_INBOX,
+            InsertOutcome::Duplicate(id) if self.bench.row(id).is_some() => {
+                CAPTURE_ALREADY_ON_BENCH
+            }
+            InsertOutcome::Duplicate(_) => CAPTURE_ALREADY_ELSEWHERE,
+        };
+        notice.to_owned()
+    }
+
+    /// The capture confirmation the current notice starts with, if any.
+    ///
+    /// An extraction pass keeps it and only swaps its own ` · extraction …` suffix.
+    fn capture_confirmation(&self) -> Option<&'static str> {
+        let notice = self.notice.as_deref()?;
+        let head = notice.split(" · ").next().unwrap_or(notice);
+        CAPTURE_NOTICES
+            .iter()
+            .copied()
+            .find(|capture| *capture == head)
+    }
+
+    /// Show an extraction outcome without hiding a capture confirmation.
+    fn set_extraction_notice(&mut self, extraction: &str) {
+        self.notice = Some(self.capture_confirmation().map_or_else(
+            || extraction.to_owned(),
+            |capture| format!("{capture} · {extraction}"),
+        ));
     }
 
     /// Record a failed capture and recompute extraction flags.
@@ -1376,11 +1441,12 @@ impl Controller {
         match report {
             Ok(report) => {
                 if report.dead > 0 {
-                    self.notice = Some("extraction failed".to_owned());
+                    self.set_extraction_notice("extraction failed");
                 } else if report.retried > 0 {
-                    self.notice = Some("extraction retrying".to_owned());
+                    self.set_extraction_notice("extraction retrying");
                 } else {
-                    self.notice = None;
+                    // A clean pass drops its own suffix but keeps a confirmation.
+                    self.notice = self.capture_confirmation().map(str::to_owned);
                 }
                 if !refresh_failed {
                     self.error = None;
