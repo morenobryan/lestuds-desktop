@@ -58,6 +58,12 @@ pub struct FiledItem {
     pub prior_est_minutes: Option<u32>,
     /// Its priority before filing.
     pub prior_priority: f64,
+    /// The estimate filing left; the undo restores the prior one only if unchanged.
+    pub filed_est_minutes: Option<u32>,
+    /// The priority filing left; the undo restores the prior one only if unchanged.
+    pub filed_priority: f64,
+    /// Its last-opened instant when filed; an item opened since is left alone.
+    pub filed_last_opened_at: Option<OffsetDateTime>,
 }
 
 impl FiledItem {
@@ -68,7 +74,17 @@ impl FiledItem {
             prior_section_id: item.section_id,
             prior_est_minutes: item.est_minutes,
             prior_priority: item.priority,
+            filed_est_minutes: item.est_minutes,
+            filed_priority: item.priority,
+            filed_last_opened_at: item.last_opened_at,
         }
+    }
+
+    /// Record the estimate and priority filing wrote.
+    const fn filed_as(mut self, item: &Item) -> Self {
+        self.filed_est_minutes = item.est_minutes;
+        self.filed_priority = item.priority;
+        self
     }
 }
 
@@ -458,6 +474,7 @@ impl Store {
         apply(&mut item, ItemEvent::Triage, now)?;
         item.priority = append_priority(&tx, section.id, item.est_minutes)?;
         update_item_on(&tx, &item)?;
+        let filed = filed.filed_as(&item);
         tx.commit()?;
         Ok((filed, section))
     }
@@ -531,10 +548,15 @@ impl Store {
     ///
     /// The core `ToInbox` transition is the authority for the state change. An
     /// item is restored only while it is still queued in the lane filing put it
-    /// in; one that was opened, finished, moved or snoozed-and-reopened since is
-    /// left alone. Only `state`, `section_id`, `est_minutes`, `priority`,
-    /// `snoozed_until` and `updated_at` are written, so concurrent edits to other
-    /// fields survive. Returns how many items were restored.
+    /// in, is not snoozed, and has not been opened since; one that was opened,
+    /// finished, moved or snoozed since is left alone. The estimate and priority
+    /// are put back only while they still hold the values filing wrote, so an
+    /// estimate from extraction or a reorder made since survives. The prior
+    /// section is restored as captured (the exact pre-filing row, normally none)
+    /// rather than cleared as `ToInbox` alone would; that is intended. Only
+    /// `state`, `section_id`, `est_minutes`, `priority`, `snoozed_until` and
+    /// `updated_at` are written, so concurrent edits to other fields survive.
+    /// Returns how many items were restored.
     ///
     /// # Errors
     ///
@@ -553,9 +575,23 @@ impl Store {
             let Some(mut item) = get_item_on(&tx, entry.id)? else {
                 continue;
             };
-            if item.state != ItemState::Queued || item.section_id != Some(entry.section_id) {
+            if item.state != ItemState::Queued
+                || item.section_id != Some(entry.section_id)
+                || item.snoozed_until.is_some()
+                || item.last_opened_at.map(ts_to_text) != entry.filed_last_opened_at.map(ts_to_text)
+            {
                 continue;
             }
+            let est = if item.est_minutes == entry.filed_est_minutes {
+                entry.prior_est_minutes
+            } else {
+                item.est_minutes
+            };
+            let priority = if item.priority.to_bits() == entry.filed_priority.to_bits() {
+                entry.prior_priority
+            } else {
+                item.priority
+            };
             apply(&mut item, ItemEvent::ToInbox, now)?;
             tx.execute(
                 "UPDATE items SET state = ?2, section_id = ?3, est_minutes = ?4, \
@@ -565,8 +601,8 @@ impl Store {
                     entry.id.to_string(),
                     state_str(item.state),
                     entry.prior_section_id.map(|id| id.to_string()),
-                    entry.prior_est_minutes,
-                    entry.prior_priority,
+                    est,
+                    priority,
                     ts_to_text(now),
                 ],
             )?;
@@ -1431,12 +1467,13 @@ fn triage_many_on(
             }
             .into());
         }
-        filed.push(FiledItem::capture(&item, section.id));
+        let entry = FiledItem::capture(&item, section.id);
         item.section_id = Some(section.id);
         item.est_minutes = est_minutes.or(item.est_minutes);
         apply(&mut item, ItemEvent::Triage, now)?;
         item.priority = append_priority(conn, section.id, item.est_minutes)?;
         update_item_on(conn, &item)?;
+        filed.push(entry.filed_as(&item));
     }
     Ok((filed, section))
 }

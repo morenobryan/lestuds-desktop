@@ -2362,3 +2362,59 @@ fn undo_triage_leaves_an_item_that_was_moved_to_another_lane() {
     ));
     assert_eq!(read_item(&store, item.id).section_id, Some(other));
 }
+
+#[test]
+fn undo_triage_keeps_an_estimate_and_priority_changed_after_filing() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let item = make_item(ItemId::new(), base);
+    store.insert_item(&item).expect("insert");
+    let (filed, _) = store
+        .triage_many_filed(&[item.id], "Lane", None, &UuidGen, base)
+        .expect("file");
+    // Extraction or the API sets an estimate and a new priority after filing.
+    let mut changed = read_item(&store, item.id);
+    changed.est_minutes = Some(9);
+    changed.priority = 42.5;
+    store.update_item(&changed).expect("update");
+
+    assert_eq!(
+        store.undo_triage(&filed, ts(1_700_000_300)).expect("undo"),
+        1
+    );
+    let stored = read_item(&store, item.id);
+    assert_eq!(stored.state, ItemState::Inbox);
+    assert_eq!(stored.section_id, None);
+    assert_eq!(stored.est_minutes, Some(9));
+    assert!((stored.priority - 42.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn undo_triage_leaves_snoozed_and_reopened_items_alone() {
+    let (_dir, store) = migrated_store();
+    let base = ts(1_700_000_000);
+    let snoozed = make_item(ItemId::new(), base);
+    let opened = make_item(ItemId::new(), base);
+    for item in [&snoozed, &opened] {
+        store.insert_item(item).expect("insert");
+    }
+    let (filed, _) = store
+        .triage_many_filed(&[snoozed.id, opened.id], "Lane", None, &UuidGen, base)
+        .expect("file");
+    let until = ts(1_700_086_400);
+    store
+        .snooze_item(snoozed.id, until, ts(1_700_000_050))
+        .expect("snooze");
+    // Opened, then put back as queued in the same lane.
+    store.open_item(opened.id, ts(1_700_000_060)).expect("open");
+    let mut back = read_item(&store, opened.id);
+    back.state = ItemState::Queued;
+    store.update_item(&back).expect("requeue");
+
+    assert!(matches!(
+        store.undo_triage(&filed, ts(1_700_000_300)),
+        Err(StoreError::UndoUnavailable)
+    ));
+    assert_eq!(read_item(&store, snoozed.id).snoozed_until, Some(until));
+    assert_eq!(read_item(&store, opened.id).state, ItemState::Queued);
+}
