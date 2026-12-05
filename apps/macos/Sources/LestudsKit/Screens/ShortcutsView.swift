@@ -47,7 +47,7 @@ struct ShortcutsView: View {
     }
 
     /// Two columns of near-equal height: each group goes to the shorter column in turn.
-    static func columns(_ groups: [ShortcutGroupState]) -> [[ShortcutGroupState]] {
+    nonisolated static func columns(_ groups: [ShortcutGroupState]) -> [[ShortcutGroupState]] {
         var columns: [[ShortcutGroupState]] = [[], []]
         var heights = [0, 0]
         for group in groups {

@@ -227,7 +227,7 @@ struct BenchView: View {
     // MARK: List
 
     /// Whether the "Then" list has anything to show: rows, or the empty-moment message.
-    static func showsList(_ bench: BenchState) -> Bool {
+    nonisolated static func showsList(_ bench: BenchState) -> Bool {
         bench.emptyMessage != nil || !BenchEntry.plan(bench).isEmpty
     }
 
