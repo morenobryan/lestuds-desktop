@@ -507,6 +507,28 @@ impl AppState {
         output
     }
 
+    /// `Got it` on the Bench explainer: hide it now, remember that in the config.
+    pub(super) fn dismiss_bench_guide(&mut self) -> Output {
+        self.controller.dismiss_bench_guide();
+        let output = Output::changed();
+        let Some(settings) = self.hosted.settings().cloned() else {
+            return output;
+        };
+        let mut output = output;
+        output
+            .jobs
+            .push(Job::with_runtime(JobLabel::BenchGuide, move |runtime| {
+                let result = runtime.block_on(async move { settings.set_bench_guide_seen().await });
+                Done::new(JobLabel::BenchGuide, move |state, _| {
+                    if let Err(error) = result {
+                        state.settings_ui.apply_failure(error.to_string());
+                    }
+                    Output::changed()
+                })
+            }));
+        output
+    }
+
     // --- calendar ----------------------------------------------------------
 
     /// `settings_toggle_calendar`.

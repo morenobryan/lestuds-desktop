@@ -58,7 +58,13 @@ struct BenchRowState: Codable, Hashable, Sendable {
     let canReorder: Bool
 }
 
+struct BenchGuideState: Codable, Hashable, Sendable {
+    let text: String
+    let dismissLabel: String
+}
+
 struct BenchState: Codable, Hashable, Sendable {
+    let guide: BenchGuideState?
     let sentenceLead: String
     let sentencePlace: String
     let momentLabel: String

@@ -53,6 +53,15 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.allLanesChosen)
     }
 
+    @Test func benchGuideDecodesWhenShownAndIsAbsentOtherwise() throws {
+        let shown = try #require(try Fixture.state("bench").0.bench?.guide)
+        #expect(shown.dismissLabel == "Got it")
+        #expect(shown.text.hasPrefix("Choose how much time you have"))
+        #expect(try Fixture.state("bench-excluded").0.bench?.guide == nil)
+        #expect(Command.dismissBenchGuide.json == #"{"type":"dismissBenchGuide"}"#)
+        #expect(Command.showBenchGuide.json == #"{"type":"showBenchGuide"}"#)
+    }
+
     @Test func benchFooterActionDecodesAndMapsToAPlace() throws {
         let (state, _) = try Fixture.state("bench-excluded")
         let bench = try #require(state.bench)

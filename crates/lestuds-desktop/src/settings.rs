@@ -1067,6 +1067,20 @@ impl SettingsService {
         Ok(self.snapshot().await)
     }
 
+    /// Persist that the Bench explainer was dismissed, under the shared config lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Save`] when the config cannot be written.
+    pub async fn set_bench_guide_seen(&self) -> Result<SettingsState, SettingsError> {
+        update_config(&self.home, &self.config, &self.config_lock, |config| {
+            config.bench_guide_seen = true;
+        })
+        .await
+        .map_err(SettingsError::Save)?;
+        Ok(self.snapshot().await)
+    }
+
     /// Remember `section` as the last-used lane after a successful triage.
     ///
     /// # Errors

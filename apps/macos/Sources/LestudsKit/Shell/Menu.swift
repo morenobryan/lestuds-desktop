@@ -37,6 +37,7 @@ enum MainMenu {
         let shortcuts = item("Keyboard Shortcuts", #selector(AppDelegate.openShortcuts), "/", target: target)
         shortcuts.keyEquivalentModifierMask = [.command]
         help.addItem(shortcuts)
+        help.addItem(item("How the Bench Works", #selector(AppDelegate.openBenchGuide), "", target: target))
         NSApp.helpMenu = help
         return main
     }

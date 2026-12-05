@@ -93,6 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.send(.toggleShortcuts)
     }
 
+    @objc func openBenchGuide() {
+        store.send(.showBenchGuide)
+    }
+
     @objc func openSearch() {
         store.send(.key(KeyInput(key: "k", modifiers: Modifiers(command: true))))
     }

@@ -36,6 +36,12 @@
     "type": "toggleShortcuts"
   },
   {
+    "type": "dismissBenchGuide"
+  },
+  {
+    "type": "showBenchGuide"
+  },
+  {
     "field": {
       "type": "url"
     },

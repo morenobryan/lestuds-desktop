@@ -18,6 +18,8 @@ import Testing
         .navigate(.settings),
         .toggleSearch,
         .toggleShortcuts,
+        .dismissBenchGuide,
+        .showBenchGuide,
         .beginEdit(.url),
         .setText(field: .search, text: "query"),
         .submit(.port),

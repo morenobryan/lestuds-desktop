@@ -36,6 +36,7 @@ pub enum JobLabel {
     CalendarPrefill,
     CalendarOptIn,
     CalendarSave,
+    BenchGuide,
     BackupDaily,
     BackupDue,
     BackupCheck,

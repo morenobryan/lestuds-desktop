@@ -67,6 +67,8 @@ mod commands {
             Command::Navigate { .. } => "navigate",
             Command::ToggleSearch => "toggleSearch",
             Command::ToggleShortcuts => "toggleShortcuts",
+            Command::DismissBenchGuide => "dismissBenchGuide",
+            Command::ShowBenchGuide => "showBenchGuide",
             Command::BeginEdit { .. } => "beginEdit",
             Command::SetText { .. } => "setText",
             Command::Submit { .. } => "submit",
@@ -159,6 +161,8 @@ mod commands {
             },
             Command::ToggleSearch,
             Command::ToggleShortcuts,
+            Command::DismissBenchGuide,
+            Command::ShowBenchGuide,
             Command::BeginEdit {
                 field: FieldId::Url,
             },

@@ -104,6 +104,7 @@ fn config_round_trips_through_disk() {
         reader_font_size: ReaderFontSize::Large,
         reader_line_width: ReaderLineWidth::Wide,
         calendar_awareness: true,
+        bench_guide_seen: true,
     };
     config.save(home).expect("save");
 
@@ -538,6 +539,7 @@ fn calendar_awareness_defaults_off_and_round_trips() {
     fs::write(Config::path(home), r#"{"port":7000}"#).expect("write old config");
     let loaded = Config::load(home).expect("load old config");
     assert!(!loaded.calendar_awareness);
+    assert!(!loaded.bench_guide_seen, "an old config shows the guide");
 
     let enabled = Config {
         calendar_awareness: true,

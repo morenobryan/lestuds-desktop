@@ -892,9 +892,9 @@ fn detail_view_per_medium() {
     assert_eq!(progress.label, "0% read · page count not set");
     assert_eq!(card.fields.len(), 2);
     assert_eq!(card.fields[0].label, "Page");
-    assert_eq!(card.fields[0].placeholder, "Current page");
+    assert_eq!(card.fields[0].placeholder, "e.g. 42");
     assert_eq!(card.fields[1].label, "Total pages");
-    assert_eq!(card.fields[1].placeholder, "Total pages");
+    assert_eq!(card.fields[1].placeholder, "e.g. 320");
     harness
         .state
         .controller
@@ -986,7 +986,7 @@ fn review_view_tabs_links_and_confirm() {
     assert!(review.trigger.is_none());
     assert_eq!(
         review.choose_lane_caption,
-        "Pick a lane to refresh it or audit it for outdated links."
+        "Pick a lane to look for new items or check for outdated ones."
     );
     assert_eq!(review.hint, "j/k move · a accept · r reject · Esc back");
     assert_eq!(review.suggestions.len(), 1);
@@ -1334,11 +1334,14 @@ fn palette_view_searching_results_and_no_more() {
     done.state = lestuds_core::ItemState::Done;
     let mut archived = row("Four", "", None, None);
     archived.state = lestuds_core::ItemState::Archived;
+    let mut captured = row("Five", "", Some(3), None);
+    captured.state = lestuds_core::ItemState::Inbox;
     let rows = vec![
         row("One", "a snippet", Some(5), Some("Study")),
         row("Two", "", None, None),
         done,
         archived,
+        captured,
     ];
     let first = rows[0].item_id;
     harness
@@ -1346,13 +1349,14 @@ fn palette_view_searching_results_and_no_more() {
         .controller
         .apply_search_results(revision, rows);
     let palette = harness.state.view_state().palette.unwrap();
-    assert_eq!(palette.count_label, "4 results");
+    assert_eq!(palette.count_label, "5 results");
     assert_eq!(palette.message, None);
     assert_eq!(palette.rows[0].meta, "Study · Article · 5 min");
     assert_eq!(palette.rows[2].meta, "Done · Study · Article · 5 min");
-    assert_eq!(palette.rows[3].meta, "Archived · — · Article · —");
+    assert_eq!(palette.rows[3].meta, "Archived · — · Article");
     assert_eq!(palette.rows[0].snippet, "a snippet");
-    assert_eq!(palette.rows[1].meta, "— · Article · —");
+    assert_eq!(palette.rows[1].meta, "— · Article");
+    assert_eq!(palette.rows[4].meta, "Inbox · Article · 3 min");
     assert_eq!(palette.rows[1].snippet, "Two", "falls back to the title");
     assert_eq!(palette.rows[0].id, first.to_string());
 
@@ -1936,4 +1940,142 @@ fn bench_footer_words_follow_the_snapshot_not_the_live_place() {
     let bench = harness.state.view_state().bench.expect("bench");
     assert_eq!(bench.footer, "1 not suited to desk");
     assert_eq!(bench.footer_action, None);
+}
+
+#[test]
+fn filing_one_highlighted_inbox_row_keeps_it_out_of_the_batch_view() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        lane(&store, "Reading");
+        item(&store, "Captured", Medium::Article, None, None, None);
+        item(
+            &store,
+            "A very long title that goes on and on well past forty characters",
+            Medium::Article,
+            None,
+            None,
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_view(View::Inbox);
+    let find = |harness: &Harness, title: &str| {
+        harness
+            .state
+            .controller
+            .inbox()
+            .iter()
+            .find(|item| item.title.starts_with(title))
+            .map(|item| item.id)
+            .expect("row")
+    };
+    let id = find(&harness, "Captured");
+    harness.state.controller.select_inbox(id);
+    assert!(harness.state.controller.open_lane_picker_for_key());
+
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.heading, "Inbox");
+    assert_eq!(inbox.batch_count, 0);
+    assert!(inbox.rows.iter().all(|row| !row.in_batch));
+    let row = inbox.rows.iter().find(|row| row.id == id.to_string());
+    assert!(row.is_some_and(|row| row.selected), "keeps its highlight");
+    let picker = inbox.picker.expect("picker");
+    assert_eq!(picker.title, "File “Captured” to…");
+
+    // A long title is cut sensibly.
+    harness.state.controller.close_lane_picker();
+    let long = find(&harness, "A very long");
+    harness.state.controller.select_inbox(long);
+    assert!(harness.state.controller.open_lane_picker_for_key());
+    let picker = harness
+        .state
+        .view_state()
+        .inbox
+        .and_then(|inbox| inbox.picker)
+        .expect("picker");
+    assert_eq!(
+        picker.title,
+        "File “A very long title that goes on and on we…” to…"
+    );
+}
+
+#[test]
+fn the_bench_explainer_shows_once_dismisses_and_persists() {
+    use crate::app::Command;
+    let mut harness = harness_with(|_| {});
+    assert!(
+        harness
+            .state
+            .view_state()
+            .bench
+            .expect("bench")
+            .guide
+            .is_none(),
+        "nothing to explain on an empty bench"
+    );
+    drop(harness);
+
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "An article",
+            Medium::Article,
+            Some(&study),
+            Some(5),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    let guide = harness
+        .state
+        .view_state()
+        .bench
+        .expect("bench")
+        .guide
+        .expect("first time with items");
+    assert_eq!(
+        guide.text,
+        "Choose how much time you have and where you are, and the Bench picks what fits. \
+         Lanes group your items by topic."
+    );
+    assert_eq!(guide.dismiss_label, "Got it");
+
+    harness.send(Command::DismissBenchGuide);
+    assert!(harness.state.view_state().bench.unwrap().guide.is_none());
+    harness.settle();
+    let config = lestuds_store::config::Config::load(&harness.home).expect("config");
+    assert!(config.bench_guide_seen, "dismissal is saved");
+
+    // The Help entry brings it back for this session, from any screen.
+    harness.state.controller.set_view(View::Inbox);
+    harness.send(Command::ShowBenchGuide);
+    let view = harness.state.view_state();
+    assert_eq!(view.view, View::Bench);
+    assert!(view.bench.unwrap().guide.is_some());
+    harness.send(Command::DismissBenchGuide);
+    assert!(harness.state.view_state().bench.unwrap().guide.is_none());
+    harness.settle();
+}
+
+#[test]
+fn a_saved_dismissal_keeps_the_explainer_away_on_the_next_launch() {
+    let mut harness = harness_with(|home| {
+        let mut config = lestuds_store::config::Config::load(home).expect("config");
+        config.bench_guide_seen = true;
+        config.save(home).expect("save");
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "An article",
+            Medium::Article,
+            Some(&study),
+            Some(5),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    assert!(harness.state.view_state().bench.unwrap().guide.is_none());
 }

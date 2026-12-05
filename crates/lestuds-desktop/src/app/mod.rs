@@ -290,6 +290,12 @@ impl AppState {
                 }
                 Output::changed()
             }
+            Command::DismissBenchGuide => self.dismiss_bench_guide(),
+            Command::ShowBenchGuide => {
+                self.shortcuts_open = false;
+                self.controller.pin_bench_guide();
+                self.navigate(NavTarget::Bench, now)
+            }
             Command::DismissBanner { kind } => self.dismiss_banner(kind),
             Command::Undo => self.undo_last(now),
             Command::Refresh => {

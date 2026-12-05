@@ -695,6 +695,10 @@ pub struct Controller {
     /// Text of a confirmation that always expires, whatever words it contains.
     transient_notice: Option<String>,
     lane_picker_single: Option<ItemId>,
+    /// The Bench explainer was dismissed before (from the saved config).
+    bench_guide_seen: bool,
+    /// The Help menu asked for the explainer again this session.
+    bench_guide_pinned: bool,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
     filter_generation: u64,
@@ -772,6 +776,8 @@ impl Controller {
             sticky_notice: None,
             transient_notice: None,
             lane_picker_single: None,
+            bench_guide_seen: config.bench_guide_seen,
+            bench_guide_pinned: false,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
             filter_generation: 0,
@@ -2273,6 +2279,30 @@ impl Controller {
             }
             false
         }
+    }
+
+    /// Whether the Bench explainer shows: the first time there is anything on the
+    /// Bench, or whenever the Help menu asked for it.
+    #[must_use]
+    pub const fn bench_guide_visible(&self, bench_has_items: bool) -> bool {
+        self.bench_guide_pinned || (!self.bench_guide_seen && bench_has_items)
+    }
+
+    /// Hide the explainer for good.
+    pub const fn dismiss_bench_guide(&mut self) {
+        self.bench_guide_seen = true;
+        self.bench_guide_pinned = false;
+    }
+
+    /// Show the explainer again until it is dismissed.
+    pub const fn pin_bench_guide(&mut self) {
+        self.bench_guide_pinned = true;
+    }
+
+    /// The single Inbox row the open picker is filing, when it was opened with no batch.
+    #[must_use]
+    pub const fn lane_picker_single(&self) -> Option<ItemId> {
+        self.lane_picker_single
     }
 
     /// Close the picker, restoring any one-off palette batch that displaced it.

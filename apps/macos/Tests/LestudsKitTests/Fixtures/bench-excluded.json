@@ -14,6 +14,7 @@
         "label": "Show on Phone",
         "place": "phone"
       },
+      "guide": null,
       "hero": null,
       "hints": [
         "↵ open",

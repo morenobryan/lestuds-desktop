@@ -100,10 +100,26 @@ pub struct InboxView {
     pub empty_message: Option<String>,
 }
 
-fn build_picker(batch_count: usize, lanes: Vec<PickerLane>) -> LanePicker {
+/// Longest title shown in the picker heading before it is cut with an ellipsis.
+const PICKER_TITLE_CHARS: usize = 40;
+
+/// `File “Title” to…` for one row, `File 3 to…` for a batch.
+fn picker_title(batch_count: usize, single: Option<&str>) -> String {
+    let Some(title) = single else {
+        return format!("File {batch_count} to…");
+    };
+    let title = title.trim();
+    if title.chars().count() <= PICKER_TITLE_CHARS {
+        return format!("File “{title}” to…");
+    }
+    let cut: String = title.chars().take(PICKER_TITLE_CHARS).collect();
+    format!("File “{}…” to…", cut.trim_end())
+}
+
+fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
     let empty = lanes.is_empty();
     LanePicker {
-        title: format!("File {batch_count} to…"),
+        title,
         lanes,
         empty,
         empty_message: empty.then(|| "No lanes yet.".to_owned()),
@@ -111,23 +127,26 @@ fn build_picker(batch_count: usize, lanes: Vec<PickerLane>) -> LanePicker {
     }
 }
 
+const RETRYING: &str = "couldn't fetch the page yet · retrying";
+const FAILED: &str = "couldn't fetch the page";
+
 const fn extraction_word(status: Option<(ExtractionStatus, bool)>) -> &'static str {
     match status {
-        Some((ExtractionStatus::Pending, true)) => "retrying",
+        Some((ExtractionStatus::Pending, true)) => RETRYING,
         Some((ExtractionStatus::Pending, false)) => "extracting",
-        Some((ExtractionStatus::Failed, _)) => "failed",
+        Some((ExtractionStatus::Failed, _)) => FAILED,
         Some((ExtractionStatus::Manual, _)) => "manual",
         Some((ExtractionStatus::Ok, _)) => "ok",
         None => "unknown",
     }
 }
 
-/// `"extracting · no estimate"`, `"ok · 9 min"`, or just `"failed"` / `"retrying"` when
+/// `"extracting · no estimate"`, `"ok · 9 min"`, or just the plain failure words when
 /// extraction has not produced an estimate (a missing estimate there is noise).
 fn status_line(status: &'static str, minutes: Option<u32>) -> String {
     match (minutes, status) {
         (Some(minutes), _) => format!("{status} · {minutes} min"),
-        (None, "failed" | "retrying") => status.to_owned(),
+        (None, RETRYING | FAILED) => status.to_owned(),
         (None, _) => format!("{status} · no estimate"),
     }
 }
@@ -136,13 +155,20 @@ impl AppState {
     pub(super) fn inbox_view(&self) -> InboxView {
         let controller = &self.controller;
         let selected = controller.selected_inbox_id();
-        let batch_count = controller.inbox_batch_count();
+        // Filing one highlighted row borrows the batch while the picker is open; the
+        // screen keeps showing it as a plain highlighted row, not a selection.
+        let single = controller.lane_picker_single();
+        let batch_count = if single.is_some() {
+            0
+        } else {
+            controller.inbox_batch_count()
+        };
         let lanes = controller.sections();
         let rows: Vec<InboxRow> = controller
             .inbox()
             .iter()
             .map(|item| {
-                let in_batch = controller.inbox_batch_contains(item.id);
+                let in_batch = single != Some(item.id) && controller.inbox_batch_contains(item.id);
                 let status = extraction_word(
                     controller
                         .inbox_extraction(item.id)
@@ -177,7 +203,14 @@ impl AppState {
                     highlighted: index == Some(position),
                 })
                 .collect();
-            build_picker(batch_count, picker_lanes)
+            let single_title = single.and_then(|id| {
+                controller
+                    .inbox()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|item| item.title.as_str())
+            });
+            build_picker(picker_title(batch_count, single_title), picker_lanes)
         });
         let names: Vec<String> = if lanes.is_empty() {
             vec!["Study".to_owned()]
@@ -215,19 +248,25 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_picker, status_line};
+    use super::{build_picker, picker_title, status_line, FAILED, RETRYING};
 
     #[test]
     fn failed_and_retrying_rows_drop_the_missing_estimate() {
-        assert_eq!(status_line("failed", None), "failed");
-        assert_eq!(status_line("retrying", None), "retrying");
+        assert_eq!(status_line(FAILED, None), "couldn't fetch the page");
+        assert_eq!(
+            status_line(RETRYING, None),
+            "couldn't fetch the page yet · retrying"
+        );
         assert_eq!(status_line("extracting", None), "extracting · no estimate");
-        assert_eq!(status_line("failed", Some(4)), "failed · 4 min");
+        assert_eq!(
+            status_line(FAILED, Some(4)),
+            "couldn't fetch the page · 4 min"
+        );
     }
 
     #[test]
     fn a_picker_without_lanes_carries_its_copy() {
-        let picker = build_picker(2, Vec::new());
+        let picker = build_picker(picker_title(2, None), Vec::new());
         assert!(picker.empty);
         assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
         assert_eq!(picker.title, "File 2 to…");

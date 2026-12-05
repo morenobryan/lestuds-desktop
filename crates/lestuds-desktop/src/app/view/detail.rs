@@ -187,12 +187,8 @@ impl AppState {
                     help: None,
                     progress: Some(CardProgress { fraction, label }),
                     fields: vec![
-                        self.detail_field(ControllerField::Page, "Page", "Current page"),
-                        self.detail_field(
-                            ControllerField::TotalPages,
-                            "Total pages",
-                            "Total pages",
-                        ),
+                        self.detail_field(ControllerField::Page, "Page", "e.g. 42"),
+                        self.detail_field(ControllerField::TotalPages, "Total pages", "e.g. 320"),
                     ],
                     save_label: save("Save pages"),
                 })

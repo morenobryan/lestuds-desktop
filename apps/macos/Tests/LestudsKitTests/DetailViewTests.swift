@@ -11,6 +11,10 @@ import Testing
         #expect(DetailLayout.horizontalPadding(wide: true) == 40)
     }
 
+    @Test func theArtlessCoverIsAShortBand() {
+        #expect(DetailLayout.coverHeight <= 64)
+    }
+
     @Test func fixtureHasNoBannersAndOneActiveField() throws {
         let detail = try #require(try Fixture.state("detail").0.detail)
         #expect(DetailLayout.banners(detail).isEmpty)
