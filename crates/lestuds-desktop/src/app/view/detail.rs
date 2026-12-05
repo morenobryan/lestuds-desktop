@@ -175,18 +175,17 @@ impl AppState {
                 save_label: save("Save"),
             }),
             Medium::Book => {
-                let total = item
-                    .total_pages
-                    .map_or_else(|| "—".to_owned(), |total| total.to_string());
+                let read = format!("{:.0}% read", item.progress * 100.0);
+                let label = item.total_pages.map_or_else(
+                    || format!("{read} · page count not set"),
+                    |total| format!("{read} · total {total} pages"),
+                );
                 #[allow(clippy::cast_possible_truncation)] // A share in 0..=1.
                 let fraction = item.progress as f32;
                 Some(DetailCard {
                     title: "Book progress".to_owned(),
                     help: None,
-                    progress: Some(CardProgress {
-                        fraction,
-                        label: format!("{:.0}% read · total {total} pages", item.progress * 100.0),
-                    }),
+                    progress: Some(CardProgress { fraction, label }),
                     fields: vec![
                         self.detail_field(ControllerField::Page, "Page", "Current page"),
                         self.detail_field(
@@ -225,7 +224,6 @@ impl AppState {
                 line("Lane", section.to_owned()),
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
-                line("Priority", format!("{:.2}", item.priority)),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),
             ],
             cover_caps: medium_caps(item.medium),

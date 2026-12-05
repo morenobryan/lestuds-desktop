@@ -1,6 +1,6 @@
 //! The Review screen.
 
-use lestuds_store::VerdictAction;
+use lestuds_store::{VerdictAction, VerdictGrade};
 use serde::Serialize;
 
 use super::Segment;
@@ -231,8 +231,8 @@ impl AppState {
                         .map_or_else(|| "—".to_owned(), |minutes| minutes.to_string()),
                     row.suggestion
                         .source
-                        .clone()
-                        .unwrap_or_else(|| "no source".to_owned()),
+                        .as_deref()
+                        .map_or_else(|| "no source".to_owned(), |source| format!("from {source}")),
                 ),
                 body: row.suggestion.rationale.clone(),
                 links: suggestion_links(row),
@@ -255,12 +255,12 @@ impl AppState {
                     id: id.to_string(),
                     title: row.item_title.clone(),
                     meta: format!(
-                        "{} · {:?} · proposed {:?}",
+                        "{} · {} · {}",
                         row.section_name
                             .clone()
                             .unwrap_or_else(|| "unknown section".to_owned()),
-                        row.verdict.grade,
-                        action
+                        grade_label(row.verdict.grade),
+                        action_label(action)
                     ),
                     body: row.verdict.reason.clone(),
                     links: verdict_links(row),
@@ -300,25 +300,44 @@ impl AppState {
             ),
             verdicts_tab_label: format!("Verdicts ({})", controller.review_verdict_count()),
             tab: state.tab,
-            pending_line: format!(
-                "{} pending in this lane view",
-                controller.review_pending_count()
-            ),
+            pending_line: format!("{} to review", controller.review_pending_count()),
             filters,
             trigger: controller.review_section().map(|section| ReviewTrigger {
                 caption: format!("Commands for {}", section.name),
             }),
-            choose_lane_caption: "Choose a lane to refresh or audit its command.".to_owned(),
+            choose_lane_caption:
+                "Pick a lane to look for new items or check its existing ones for outdated links."
+                    .to_owned(),
             error: controller.error().map(str::to_owned),
             notice: state.notice.clone(),
             run: state.run.as_ref().map(run_view),
             suggestions: suggestion_cards,
             verdicts: verdict_cards,
             empty_message,
-            hint: "j/k move · a accept · r reject/dismiss · d delete confirmation · \
+            hint: "j/k move · a accept · r reject or dismiss · d confirm delete · \
                    Tab or 1/2 switch · Esc back"
                 .to_owned(),
         }
+    }
+}
+
+/// Plain wording for how current an audit found an item.
+const fn grade_label(grade: VerdictGrade) -> &'static str {
+    match grade {
+        VerdictGrade::Fresh => "Up to date",
+        VerdictGrade::Dated => "Dated",
+        VerdictGrade::Superseded => "Outdated",
+        VerdictGrade::Broken => "Broken",
+    }
+}
+
+/// Plain wording for what accepting a verdict would do.
+const fn action_label(action: VerdictAction) -> &'static str {
+    match action {
+        VerdictAction::None => "suggests keeping it",
+        VerdictAction::Archive => "suggests archiving",
+        VerdictAction::Delete => "suggests deleting",
+        VerdictAction::Replace => "suggests replacing",
     }
 }
 

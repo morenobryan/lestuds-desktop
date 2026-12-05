@@ -191,7 +191,7 @@ struct SettingsContent: View {
                 }
             }
             muted(s.labels.loopback)
-            Text(s.port.note).copy(p.starText)
+            if !s.port.note.isEmpty { Text(s.port.note).copy(p.starText) }
         }
     }
 
