@@ -524,3 +524,43 @@ fn undo_of_filing_refuses_when_the_item_moved_on() {
         Some("Couldn't undo: that item changed since.")
     );
 }
+
+#[test]
+fn a_partial_batch_undo_reports_how_many_came_back() {
+    let read = lane("Read", 0);
+    let first = item("first", None, 1.0);
+    let second = item("second", None, 2.0);
+    let mut harness = seeded(vec![read], vec![first.clone(), second.clone()]);
+    harness.send(cmd(&id_json("toggleBatch", first.id)));
+    harness.send(cmd(&id_json("toggleBatch", second.id)));
+    harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Read"})));
+    Store::open_existing(&harness.home.join("lestuds.db"))
+        .unwrap()
+        .complete_item(second.id, fixed_now())
+        .unwrap();
+
+    harness.send_and_settle(undo_key());
+    assert_eq!(stored(&harness, first.id).state, ItemState::Inbox);
+    assert_eq!(stored(&harness, second.id).state, ItemState::Done);
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("1 of 2 back in your Inbox")
+    );
+}
+
+#[test]
+fn an_undo_banner_expires_even_when_the_lane_name_says_failed() {
+    let failed = lane("Things that failed", 0);
+    let first = item("first", None, 1.0);
+    let mut harness = seeded(vec![failed], vec![first.clone()]);
+    harness.send_and_settle(cmd(&json!({
+        "type": "triageItem", "id": first.id.to_string(), "section": "Things that failed"
+    })));
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Filed to Things that failed")
+    );
+    let revision = *expire_ticks(&harness).last().expect("a timer is armed");
+    harness.fire(Tick::NoticeExpire { revision });
+    assert_eq!(harness.state.controller().notice(), None);
+}

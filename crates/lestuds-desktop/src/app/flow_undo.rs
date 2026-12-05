@@ -40,11 +40,14 @@ impl UndoAction {
         }
     }
 
-    const fn undone_notice(&self) -> &'static str {
+    fn undone_notice(&self, restored: usize) -> String {
         match self {
-            Self::Complete { .. } => "Put back on your Bench",
-            Self::Snooze { .. } => "Snooze cancelled",
-            Self::File { .. } => "Back in your Inbox",
+            Self::Complete { .. } => "Put back on your Bench".to_owned(),
+            Self::Snooze { .. } => "Snooze cancelled".to_owned(),
+            Self::File { filed, .. } if restored < filed.len() => {
+                format!("{restored} of {} back in your Inbox", filed.len())
+            }
+            Self::File { .. } => "Back in your Inbox".to_owned(),
         }
     }
 }
@@ -163,17 +166,17 @@ impl AppState {
         output.jobs.push(Job::new(JobLabel::Undo, move || {
             let result = DesktopService::open(&home)
                 .and_then(|service| background::undo(&service, &action, &moment, now))
-                .map(|refresh| (refresh, action.undone_notice()));
+                .map(|(refresh, restored)| (refresh, action.undone_notice(restored)));
             Done::new(JobLabel::Undo, move |state, _| {
                 match result {
                     Ok((refresh, notice)) => {
                         if state.controller.apply_undo_commit(generation, refresh) {
-                            state.controller.set_notice_text(notice);
+                            state.controller.set_transient_notice(&notice);
                             state.rearm_notice();
                         }
                     }
                     Err(DesktopError::Store(lestuds_store::StoreError::UndoUnavailable)) => {
-                        state.controller.set_notice_text(UNDO_STALE);
+                        state.controller.set_transient_notice(UNDO_STALE);
                         state.rearm_notice();
                     }
                     Err(error) => {

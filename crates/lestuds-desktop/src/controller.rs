@@ -692,6 +692,8 @@ pub struct Controller {
     extraction_running: bool,
     notice: Option<String>,
     sticky_notice: Option<String>,
+    /// Text of a confirmation that always expires, whatever words it contains.
+    transient_notice: Option<String>,
     lane_picker_single: Option<ItemId>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
@@ -768,6 +770,7 @@ impl Controller {
             extraction_running: false,
             notice: None,
             sticky_notice: None,
+            transient_notice: None,
             lane_picker_single: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
@@ -1105,11 +1108,14 @@ impl Controller {
     pub fn set_sticky_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
         self.sticky_notice = Some(text.to_owned());
+        self.transient_notice = Some(text.to_owned());
     }
 
-    /// Replace the notice with plain text that clears on navigation.
-    pub fn set_notice_text(&mut self, text: &str) {
+    /// Replace the notice with a confirmation that clears on navigation and
+    /// always expires, even when a lane name in it reads like a failure.
+    pub fn set_transient_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
+        self.transient_notice = Some(text.to_owned());
     }
 
     /// Apply a reverted action's snapshot only if its ticket is still current.
@@ -1145,9 +1151,10 @@ impl Controller {
     /// reports a failure stays until the user dismisses it.
     #[must_use]
     pub fn notice_is_transient(&self) -> bool {
-        self.notice
-            .as_deref()
-            .is_some_and(|text| !text.ends_with('…') && !text.contains("failed"))
+        self.notice.as_deref().is_some_and(|text| {
+            self.transient_notice.as_deref() == Some(text)
+                || (!text.ends_with('…') && !text.contains("failed"))
+        })
     }
 
     /// Whether the current notice should outlive a change of screen.

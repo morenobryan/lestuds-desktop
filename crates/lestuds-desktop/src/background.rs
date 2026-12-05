@@ -578,6 +578,9 @@ pub fn snooze_undoable(
 
 /// Revert the most recent undoable action, then read the refreshed collections.
 ///
+/// Also returns how many items came back (one for Done and Snooze), so a batch
+/// undo that only partly applied is not reported as complete.
+///
 /// # Errors
 ///
 /// Returns the store's error when the item changed since, or a read error.
@@ -586,23 +589,27 @@ pub fn undo(
     action: &UndoAction,
     moment: &Moment,
     now: OffsetDateTime,
-) -> Result<Refresh, DesktopError> {
-    match action {
-        UndoAction::File { filed, .. } => {
-            service.undo_triage(filed, now)?;
-        }
+) -> Result<(Refresh, usize), DesktopError> {
+    let restored = match action {
+        UndoAction::File { filed, .. } => service.undo_triage(filed, now)?,
         UndoAction::Complete {
             id,
             was_reading,
             finished_at,
-        } => service.undo_complete(*id, *was_reading, *finished_at, now)?,
+        } => {
+            service.undo_complete(*id, *was_reading, *finished_at, now)?;
+            1
+        }
         UndoAction::Snooze {
             id,
             previous,
             until,
-        } => service.undo_snooze(*id, *previous, *until, now)?,
-    }
-    collect(service, moment, now)
+        } => {
+            service.undo_snooze(*id, *previous, *until, now)?;
+            1
+        }
+    };
+    Ok((collect(service, moment, now)?, restored))
 }
 
 /// Retry one inbox item's extraction now, run a pass and re-read the collections.
