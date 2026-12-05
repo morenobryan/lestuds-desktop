@@ -243,7 +243,7 @@
               "keys": "t"
             },
             {
-              "action": "Assign to the highlighted lane",
+              "action": "File to the highlighted lane",
               "keys": "↵"
             },
             {
@@ -344,19 +344,19 @@
           "rows": [
             {
               "action": "open",
-              "keys": "Enter"
+              "keys": "↵"
             },
             {
-              "action": "triage",
-              "keys": "Cmd/Ctrl+T"
+              "action": "file",
+              "keys": "⌘T"
             },
             {
               "action": "done",
-              "keys": "Cmd/Ctrl+X"
+              "keys": "⌘X"
             },
             {
               "action": "close",
-              "keys": "Esc"
+              "keys": "esc"
             }
           ],
           "title": "Search"

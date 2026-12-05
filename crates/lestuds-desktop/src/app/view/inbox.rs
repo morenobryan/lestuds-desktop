@@ -56,7 +56,7 @@ pub struct PickerLane {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanePicker {
-    /// `"Triage 2 to…"`.
+    /// `"File 2 to…"`.
     pub title: String,
     /// The lanes to choose from.
     pub lanes: Vec<PickerLane>,
@@ -103,7 +103,7 @@ pub struct InboxView {
 fn build_picker(batch_count: usize, lanes: Vec<PickerLane>) -> LanePicker {
     let empty = lanes.is_empty();
     LanePicker {
-        title: format!("Triage {batch_count} to…"),
+        title: format!("File {batch_count} to…"),
         lanes,
         empty,
         empty_message: empty.then(|| "No lanes yet.".to_owned()),
@@ -122,6 +122,16 @@ const fn extraction_word(status: Option<(ExtractionStatus, bool)>) -> &'static s
     }
 }
 
+/// `"extracting · no estimate"`, `"ok · 9 min"`, or just `"failed"` / `"retrying"` when
+/// extraction has not produced an estimate (a missing estimate there is noise).
+fn status_line(status: &'static str, minutes: Option<u32>) -> String {
+    match (minutes, status) {
+        (Some(minutes), _) => format!("{status} · {minutes} min"),
+        (None, "failed" | "retrying") => status.to_owned(),
+        (None, _) => format!("{status} · no estimate"),
+    }
+}
+
 impl AppState {
     pub(super) fn inbox_view(&self) -> InboxView {
         let controller = &self.controller;
@@ -133,10 +143,6 @@ impl AppState {
             .iter()
             .map(|item| {
                 let in_batch = controller.inbox_batch_contains(item.id);
-                let estimate = item.est_minutes.map_or_else(
-                    || "no estimate".to_owned(),
-                    |minutes| format!("{minutes} min"),
-                );
                 let status = extraction_word(
                     controller
                         .inbox_extraction(item.id)
@@ -148,7 +154,7 @@ impl AppState {
                     medium: item.medium,
                     medium_caps: medium_caps(item.medium),
                     url_line: item.url.clone().unwrap_or_else(|| "no URL".to_owned()),
-                    status_line: format!("{status} · {estimate}"),
+                    status_line: status_line(status, item.est_minutes),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,
                     actions: controller.inbox_row_needs_recovery(item.id).then(|| {
@@ -199,7 +205,7 @@ impl AppState {
             triage_lanes,
             file_label: "File to…".to_owned(),
             picker,
-            hints: ["j/k move", "space select", "t file to lane", "↵ assign"]
+            hints: ["j/k move", "space select", "t file to lane", "↵ file"]
                 .iter()
                 .map(|hint| (*hint).to_owned())
                 .collect(),
@@ -209,13 +215,21 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::build_picker;
+    use super::{build_picker, status_line};
+
+    #[test]
+    fn failed_and_retrying_rows_drop_the_missing_estimate() {
+        assert_eq!(status_line("failed", None), "failed");
+        assert_eq!(status_line("retrying", None), "retrying");
+        assert_eq!(status_line("extracting", None), "extracting · no estimate");
+        assert_eq!(status_line("failed", Some(4)), "failed · 4 min");
+    }
 
     #[test]
     fn a_picker_without_lanes_carries_its_copy() {
         let picker = build_picker(2, Vec::new());
         assert!(picker.empty);
         assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
-        assert_eq!(picker.title, "Triage 2 to…");
+        assert_eq!(picker.title, "File 2 to…");
     }
 }

@@ -367,7 +367,7 @@ pub enum SearchPalettePhase {
 
 /// The palette key hints shown in the native card.
 pub const SEARCH_PALETTE_HINTS: &str =
-    "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close";
+    "↵ open · ⌘T file · ⌘X done · esc close";
 
 /// A human-readable medium label for palette and bench rows.
 #[must_use]
@@ -2233,7 +2233,7 @@ impl Controller {
             return false;
         }
         let Some(first) = self.sections.first().map(|section| section.id) else {
-            self.notice = Some("Create a lane before batch triage.".to_owned());
+            self.notice = Some("Create a lane before filing.".to_owned());
             self.lane_picker = None;
             return false;
         };
@@ -2404,7 +2404,7 @@ impl Controller {
                 // the filed rows from everything the restore would bring back
                 // and let the shell request a normal refresh.
                 self.prune_committed_from_palette_triage(committed);
-                self.abort_palette_triage(Some("Triaged; refreshing.".to_owned()));
+                self.abort_palette_triage(Some("Filed; refreshing.".to_owned()));
                 self.release_palette_triage_guard_for(id);
             }
             return false;
@@ -3696,15 +3696,15 @@ impl Controller {
             return false;
         }
         let Some(id) = self.palette.selected else {
-            self.palette.notice = Some("Select a search result to triage.".to_owned());
+            self.palette.notice = Some("Select a search result to file.".to_owned());
             return false;
         };
         if !self.inbox.iter().any(|item| item.id == id) {
-            self.palette.notice = Some("Only inbox items can be triaged from search.".to_owned());
+            self.palette.notice = Some("Only inbox items can be filed from search.".to_owned());
             return false;
         }
         if self.palette_triage_guard.is_some() {
-            self.palette.notice = Some("Another triage is still being resolved.".to_owned());
+            self.palette.notice = Some("Another filing is still being resolved.".to_owned());
             return false;
         }
         if !self.begin_item_action(id) {
@@ -5276,7 +5276,7 @@ impl Controller {
                 .is_none_or(|id| !self.sections.iter().any(|section| section.id == id))
         {
             self.abort_palette_triage(Some(
-                "The triage lane disappeared. Search restored.".to_owned(),
+                "The lane disappeared. Search restored.".to_owned(),
             ));
             return;
         }

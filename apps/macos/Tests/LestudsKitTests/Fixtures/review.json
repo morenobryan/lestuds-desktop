@@ -25,7 +25,7 @@
     "readerEmpty": null,
     "review": {
       "auditLabel": "Audit",
-      "chooseLaneCaption": "Pick a lane to look for new items or check its existing ones for outdated links.",
+      "chooseLaneCaption": "Pick a lane to refresh it or audit it for outdated links.",
       "emptyMessage": null,
       "error": null,
       "filters": [

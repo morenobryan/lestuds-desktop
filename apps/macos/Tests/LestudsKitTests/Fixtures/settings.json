@@ -155,7 +155,7 @@
       "loading": null,
       "notice": null,
       "origins": [],
-      "originsHelp": "Remove an origin to revoke its access in this running app.",
+      "originsHelp": "Remove a browser to disconnect it.",
       "port": {
         "editing": false,
         "note": "Restart lestuds to apply the configured port; make sure it is free.",

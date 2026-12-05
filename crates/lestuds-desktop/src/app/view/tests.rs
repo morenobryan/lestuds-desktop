@@ -390,7 +390,7 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.empty_message, None);
     assert_eq!(
         inbox.hints,
-        ["j/k move", "space select", "t file to lane", "↵ assign"]
+        ["j/k move", "space select", "t file to lane", "↵ file"]
     );
     let first = inbox
         .rows
@@ -433,7 +433,7 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.file_label, "File to…");
     let picker = inbox.picker.expect("picker");
     assert_eq!(picker.empty_message, None);
-    assert_eq!(picker.title, "Triage 2 to…");
+    assert_eq!(picker.title, "File 2 to…");
     assert_eq!(picker.cancel_label, "Cancel");
     assert!(!picker.empty);
     assert_eq!(picker.lanes.len(), 1);
@@ -985,7 +985,7 @@ fn review_view_tabs_links_and_confirm() {
     assert!(review.trigger.is_none());
     assert_eq!(
         review.choose_lane_caption,
-        "Pick a lane to look for new items or check its existing ones for outdated links."
+        "Pick a lane to refresh it or audit it for outdated links."
     );
     assert_eq!(review.hint, "j/k move · a accept · r reject · Esc back");
     assert_eq!(review.suggestions.len(), 1);
@@ -1263,7 +1263,7 @@ fn palette_view_phases() {
     );
     assert_eq!(
         palette.hints,
-        "Enter open · Cmd/Ctrl+T triage · Cmd/Ctrl+X done · Esc close"
+        "↵ open · ⌘T file · ⌘X done · esc close"
     );
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
