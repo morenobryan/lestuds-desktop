@@ -46,7 +46,7 @@ const BENCH: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
     ("⇧J / ⇧K", "Reorder the selected item"),
     ("↵", "Open"),
-    ("x", "Done"),
+    ("x", "Mark done"),
     ("s", "Snooze"),
     ("f", "Focus or unfocus the lane"),
     ("/", "Next lane"),
@@ -63,7 +63,7 @@ const INBOX: &[(&str, &str)] = &[
     ("Esc", "Close the lane list"),
 ];
 const READER: &[(&str, &str)] = &[
-    ("x", "Done"),
+    ("x", "Mark done"),
     ("s", "Snooze"),
     ("- / +", "Smaller or larger text"),
     ("[ / ]", "Narrower or wider column"),
@@ -83,7 +83,7 @@ const DETAIL: &[(&str, &str)] = &[
     ("h", "Edit the position hint"),
     ("g", "Edit pages (Tab switches page and total)"),
     ("n", "Edit notes"),
-    ("x", "Done"),
+    ("x", "Mark done"),
     ("Esc", "Back"),
 ];
 
@@ -108,11 +108,19 @@ fn search_group() -> ShortcutGroup {
             .split(" · ")
             .filter_map(|part| part.split_once(' '))
             .map(|(keys, action)| ShortcutRow {
-                keys: keys.to_owned(),
-                action: action.to_owned(),
+                keys: sentence_case(keys),
+                action: sentence_case(action),
             })
             .collect(),
     }
+}
+
+/// Capitalise the first letter: the palette's hint line is lower case, the sheet is not.
+fn sentence_case(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 pub(super) fn shortcuts_view() -> ShortcutsView {
@@ -148,7 +156,15 @@ mod tests {
             .iter()
             .map(|row| (row.keys.as_str(), row.action.as_str()))
             .collect();
-        assert_eq!(pairs.first(), Some(&("↵", "open")));
-        assert_eq!(pairs.last(), Some(&("esc", "close")));
+        // Sentence case like every other group, and the Esc key spelled like the others.
+        assert_eq!(pairs.first(), Some(&("↵", "Open")));
+        assert_eq!(pairs.last(), Some(&("Esc", "Close")));
+        // `x` reads the same everywhere it appears, matching the Reader's "Mark done".
+        assert!(view
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .filter(|row| row.keys == "x")
+            .all(|row| row.action == "Mark done"));
     }
 }

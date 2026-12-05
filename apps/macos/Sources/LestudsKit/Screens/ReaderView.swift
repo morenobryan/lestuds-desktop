@@ -91,7 +91,7 @@ private struct ReaderContent: View {
     }
 
     private var done: some View {
-        TextButton(label: reader.doneLabel, tone: .text, id: "reader-done") { store.send(.completeOpen) }
+        TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-done") { store.send(.completeOpen) }
     }
 
     private var settings: some View {
@@ -99,7 +99,7 @@ private struct ReaderContent: View {
             Caps(label: reader.textCaps, colour: Color(hex: p.muted))
             SegTrack(size: .small) {
                 ForEach(reader.fontOptions, id: \.value) { option in
-                    Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)") {
+                    Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)", help: option.help) {
                         if let size = ReaderFontSize(rawValue: option.value) { store.send(.setReaderFont(size)) }
                     }
                 }
@@ -107,7 +107,7 @@ private struct ReaderContent: View {
             Caps(label: reader.widthCaps, colour: Color(hex: p.muted))
             SegTrack(size: .small) {
                 ForEach(reader.widthOptions, id: \.value) { option in
-                    Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)") {
+                    Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)", help: option.help) {
                         if let width = ReaderLineWidth(rawValue: option.value) { store.send(.setReaderWidth(width)) }
                     }
                 }

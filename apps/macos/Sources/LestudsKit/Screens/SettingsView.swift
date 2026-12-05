@@ -1,5 +1,6 @@
-// Settings: connection, token, paired browsers, capture, calendar, reader, section focus,
-// backup and section commands. Mirrors crates/lestuds-desktop/src/settings_view.rs; every
+// Settings: everyday panels (reader, capture, calendar, lane focus, backup), then an
+// Advanced group (connection, token, paired browsers, lane commands). Mirrors
+// crates/lestuds-desktop/src/app/view/settings.rs; every
 // dynamic string comes from `SettingsBodyState`. Escape (cancel an edit, then return to
 // the Bench) is Rust's, through the root key monitor.
 import SwiftUI
@@ -140,22 +141,45 @@ struct SettingsContent: View {
     let store: AppStore
     let s: SettingsBodyState
     @Environment(\.palette) private var p
+    /// The technical detail behind `How commands run` starts collapsed.
+    @State private var showHow = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             header
             if let warning = s.warning { Banner(tone: .info, text: warning, settings: true) }
-            connection
-            token
-            origins
-            capture
-            calendar
-            reader
-            focus
-            backup
-            commands
+            ForEach(Self.everydayPanels, id: \.self) { panel(panel: $0) }
+            Text(s.labels.advanced).ty(Ty.heading.with(size: 22, line: 28))
+                .padding(.top, 12)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(Self.advancedPanels, id: \.self) { panel(panel: $0) }
             if let error = s.error { Banner(tone: .error, text: error, settings: true) }
             if let notice = s.notice { Banner(tone: .info, text: notice, settings: true) }
+        }
+    }
+
+    /// A panel of the Settings scroll.
+    enum Panel: Hashable, Sendable {
+        case reader, capture, calendar, focus, backup
+        case connection, token, origins, commands
+    }
+
+    /// The panels people reach for every day, in reading order.
+    nonisolated static let everydayPanels: [Panel] = [.reader, .capture, .calendar, .focus, .backup]
+    /// The panels behind the Advanced heading.
+    nonisolated static let advancedPanels: [Panel] = [.connection, .token, .origins, .commands]
+
+    @ViewBuilder private func panel(panel: Panel) -> some View {
+        switch panel {
+        case .reader: reader
+        case .capture: capture
+        case .calendar: calendar
+        case .focus: focus
+        case .backup: backup
+        case .connection: connection
+        case .token: token
+        case .origins: origins
+        case .commands: commands
         }
     }
 
@@ -275,7 +299,7 @@ struct SettingsContent: View {
             settingRow(s.labels.textSize) {
                 SegTrack(onCard: true, size: .small) {
                     ForEach(s.reader.fontOptions, id: \.value) { option in
-                        Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)") {
+                        Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)", help: option.help) {
                             if let command = SettingsCommands.readerFont(option) { store.send(command) }
                         }
                     }
@@ -284,7 +308,7 @@ struct SettingsContent: View {
             settingRow(s.labels.lineWidth) {
                 SegTrack(onCard: true, size: .small) {
                     ForEach(s.reader.widthOptions, id: \.value) { option in
-                        Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)") {
+                        Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)", help: option.help) {
                             if let command = SettingsCommands.readerWidth(option) { store.send(command) }
                         }
                     }
@@ -345,17 +369,21 @@ struct SettingsContent: View {
 
     private var commands: some View {
         SettingsCard(title: s.labels.sectionCommands) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in muted(line) }
+            muted(s.labels.commandsSummary)
+            DisclosureGroup(isExpanded: $showHow) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in muted(line) }
+                }
+                .padding(.top, 6)
+            } label: {
+                Text(s.labels.commandsHow).ty(Ty.label.with(weight: 600))
+                    .foregroundStyle(Color(hex: p.accent))
             }
+            .accessibilityIdentifier("commands-how")
             if s.commandRows.isEmpty { muted(s.labels.noSections) }
             ForEach(s.commandRows, id: \.section) { row in
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(row.name).copy(p.text)
-                        Spacer()
-                        muted(row.idText)
-                    }
+                    Text(row.name).copy(p.text)
                     editor(row.refresh, slug: "\(row.section.raw)-refresh")
                     editor(row.audit, slug: "\(row.section.raw)-audit")
                     if let error = row.error { Text(error).copy(p.danger) }

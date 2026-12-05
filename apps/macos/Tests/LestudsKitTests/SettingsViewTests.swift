@@ -32,7 +32,7 @@ import Testing
         #expect(l.rotate == "Rotate token…")
         #expect(l.confirmRotate == "Rotate token")
         #expect(l.focusTag == "★ focus")
-        #expect(l.noSections == "No sections yet.")
+        #expect(l.noSections == "No lanes yet.")
         #expect(l.lossyWarning.hasPrefix("This command has spaces"))
     }
 
@@ -47,5 +47,33 @@ import Testing
         let row = try #require(s.commandRows.first)
         #expect(Command.saveCommand(row.refresh.field).json.contains(#""kind":"refresh""#))
         #expect(Command.beginEdit(.port).json == #"{"field":{"type":"port"},"type":"beginEdit"}"#)
+    }
+
+    @Test func everydayPanelsComeBeforeTheAdvancedOnes() {
+        #expect(SettingsContent.everydayPanels == [.reader, .capture, .calendar, .focus, .backup])
+        #expect(SettingsContent.advancedPanels == [.connection, .token, .origins, .commands])
+        let all = SettingsContent.everydayPanels + SettingsContent.advancedPanels
+        #expect(Set(all).count == 9)
+    }
+
+    @Test func laneCommandsReadPlainlyAndKeepTheDetailBehindADisclosure() throws {
+        let s = try body()
+        #expect(s.labels.sectionCommands == "Lane commands")
+        #expect(s.labels.defaultSection == "Default lane")
+        #expect(s.labels.advanced == "Advanced")
+        #expect(s.labels.commandsHow == "How commands run")
+        #expect(s.labels.commandsSummary.hasSuffix("in each lane."))
+        #expect(!s.commandsHelp.isEmpty)
+        #expect(s.labels.retention == "Keeps")
+    }
+
+    @Test func compactSegmentsCarryTheirFullNames() throws {
+        let s = try body()
+        #expect(s.reader.fontOptions.map(\.help) == ["Small text", "Medium text", "Large text"])
+        #expect(s.reader.widthOptions.map(\.help) == ["Narrow column", "Medium column", "Wide column"])
+        let (state, _) = try Fixture.state("reader")
+        let reader = try #require(state.reader)
+        #expect(reader.doneLabel == "Mark done")
+        #expect(reader.widthOptions.map(\.help) == ["Narrow column", "Medium column", "Wide column"])
     }
 }

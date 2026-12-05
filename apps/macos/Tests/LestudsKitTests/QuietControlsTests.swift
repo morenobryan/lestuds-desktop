@@ -32,11 +32,34 @@ import Testing
     @Test func shortcutColumnsBalanceAndKeepEveryGroup() throws {
         let (state, _) = try Fixture.state("shortcuts")
         let sheet = try #require(state.shortcuts)
-        let columns = ShortcutsView.columns(sheet.groups)
-        #expect(columns.count == 2)
-        #expect(columns.flatMap { $0 }.map(\.title).sorted() == sheet.groups.map(\.title).sorted())
-        let rows = columns.map { $0.reduce(0) { $0 + $1.rows.count } }
-        #expect(abs(rows[0] - rows[1]) <= 12)
+        for count in [2, 3] {
+            let columns = ShortcutsView.columns(sheet.groups, count: count)
+            #expect(columns.count == count)
+            #expect(columns.flatMap { $0 }.map(\.title).sorted() == sheet.groups.map(\.title).sorted())
+            let heights = columns.map { $0.reduce(0) { $0 + ShortcutsView.weight($1) } }
+            let total = sheet.groups.reduce(0) { $0 + ShortcutsView.weight($1) }
+            let tallestGroup = sheet.groups.map(ShortcutsView.weight).max() ?? 0
+            #expect((heights.max() ?? 0) <= (total + count - 1) / count + tallestGroup / 2)
+        }
+    }
+
+    @Test func theLastGroupLandsInAShortColumn() throws {
+        func group(_ title: String, _ rows: Int) -> ShortcutGroupState {
+            ShortcutGroupState(
+                title: title, rows: (0..<rows).map { ShortcutRowState(keys: "\($0)", action: "a") })
+        }
+        // The real shape: 4, 11, 5, 5, 6, 7 and 4 rows, Detail being the 7.
+        let groups = [
+            group("Anywhere", 4), group("Bench", 11), group("Inbox", 5), group("Reader", 5),
+            group("Review", 6), group("Detail", 7), group("Search", 4),
+        ]
+        let columns = ShortcutsView.columns(groups, count: 3)
+        let heights = columns.map { $0.reduce(0) { $0 + ShortcutsView.weight($1) } }
+        #expect(heights.max() == 20)
+        let detail = try #require(columns.firstIndex { $0.contains { $0.title == "Detail" } })
+        #expect(heights[detail] < (heights.max() ?? 0) || heights.filter { $0 == heights.max() }.count > 1)
+        #expect(ShortcutsView.columnCount(forWidth: 850) == 3)
+        #expect(ShortcutsView.columnCount(forWidth: 600) == 2)
     }
 
     @Test func theSheetCommandIsToggleShortcuts() {

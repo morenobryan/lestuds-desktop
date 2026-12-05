@@ -344,10 +344,18 @@ struct Segment: View {
     let active: Bool
     var size = SegSize.regular
     var id: String?
+    /// The full name behind a compact label: the tooltip and the VoiceOver name.
+    var help: String?
     let action: () -> Void
 
     var body: some View {
-        Pressable(id: id, action: action) { SegmentFace(label: label, active: active, size: size) }
+        let face = Pressable(id: id, action: action) {
+            SegmentFace(label: label, active: active, size: size)
+        }
+        .accessibilityLabel(help ?? label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        // A tooltip only where Rust gave a fuller name than the visible label.
+        if let help { face.help(help) } else { face }
     }
 }
 

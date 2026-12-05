@@ -14,6 +14,8 @@ struct SegmentState: Codable, Hashable, Sendable {
     let label: String
     let active: Bool
     let value: String
+    /// The full name behind a compact label, for the tooltip and VoiceOver.
+    var help: String? = nil
 }
 
 // MARK: Bench
@@ -510,7 +512,6 @@ struct CommandEditorState: Codable, Hashable, Sendable {
 struct CommandRowState: Codable, Hashable, Sendable {
     let section: SectionId
     let name: String
-    let idText: String
     let refresh: CommandEditorState
     let audit: CommandEditorState
     let error: String?
@@ -549,6 +550,9 @@ struct SettingsLabelsState: Codable, Hashable, Sendable {
     let retention: String
     let backupHelp: String
     let sectionCommands: String
+    let commandsSummary: String
+    let commandsHow: String
+    let advanced: String
     let unsaved: String
     let lossyWarning: String
     let save: String

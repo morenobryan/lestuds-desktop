@@ -49,6 +49,10 @@ pub struct Segment {
     /// What the front end sends back for this choice: decimal minutes (empty for
     /// 60+), a place, a lane id (empty for all lanes) or a typography step name.
     pub value: String,
+    /// The full name, for the tooltip and the accessibility label, when the visible
+    /// label is a compact letter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
 }
 
 impl Segment {
@@ -57,7 +61,13 @@ impl Segment {
             label: label.into(),
             active,
             value: value.into(),
+            help: None,
         }
+    }
+
+    pub(crate) fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
     }
 }
 

@@ -54,7 +54,7 @@ pub struct ReaderView {
     pub key_lines: Vec<String>,
     /// `"← Bench"`.
     pub back_label: String,
-    /// `"Done"`.
+    /// `"Mark done"`.
     pub done_label: String,
     /// `"TEXT"`, over the size segments.
     pub text_caps: String,
@@ -70,6 +70,14 @@ pub struct ReaderView {
     pub image_suffix: String,
 }
 
+const fn font_name(size: ReaderFontSize) -> &'static str {
+    match size {
+        ReaderFontSize::Small => "Small",
+        ReaderFontSize::Medium => "Medium",
+        ReaderFontSize::Large => "Large",
+    }
+}
+
 pub(super) fn font_segments(current: ReaderFontSize) -> Vec<Segment> {
     ReaderFontSize::ALL
         .into_iter()
@@ -80,6 +88,7 @@ pub(super) fn font_segments(current: ReaderFontSize) -> Vec<Segment> {
                 ReaderFontSize::Large => "l",
             };
             Segment::new(size.label(), size == current, value)
+                .with_help(format!("{} text", font_name(size)))
         })
         .collect()
 }
@@ -99,6 +108,7 @@ pub(super) fn width_segments(current: ReaderLineWidth, short_labels: bool) -> Ve
                 width.label().to_owned()
             };
             Segment::new(label, width == current, value)
+                .with_help(format!("{} column", width.label()))
         })
         .collect()
 }
@@ -144,7 +154,7 @@ impl AppState {
                 .map(|line| (*line).to_owned())
                 .collect(),
             back_label: "← Bench".to_owned(),
-            done_label: "Done".to_owned(),
+            done_label: "Mark done".to_owned(),
             text_caps: "TEXT".to_owned(),
             width_caps: "WIDTH".to_owned(),
             side_caps: "ON THE BENCH".to_owned(),

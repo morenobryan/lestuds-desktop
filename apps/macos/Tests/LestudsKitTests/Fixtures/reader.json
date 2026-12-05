@@ -45,21 +45,24 @@
         }
       ],
       "columnWidth": 680.0,
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "emptyMessage": null,
       "fontOptions": [
         {
           "active": false,
+          "help": "Small text",
           "label": "S",
           "value": "s"
         },
         {
           "active": true,
+          "help": "Medium text",
           "label": "M",
           "value": "m"
         },
         {
           "active": false,
+          "help": "Large text",
           "label": "L",
           "value": "l"
         }
@@ -86,16 +89,19 @@
       "widthOptions": [
         {
           "active": false,
+          "help": "Narrow column",
           "label": "N",
           "value": "narrow"
         },
         {
           "active": true,
+          "help": "Medium column",
           "label": "M",
           "value": "medium"
         },
         {
           "active": false,
+          "help": "Wide column",
           "label": "W",
           "value": "wide"
         }
