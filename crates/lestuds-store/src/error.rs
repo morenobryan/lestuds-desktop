@@ -96,6 +96,10 @@ pub enum StoreError {
     #[error("item transition: {0}")]
     Transition(#[from] lestuds_core::TransitionError),
 
+    /// An undo no longer applies because the item changed since the action.
+    #[error("the item changed since that action, so it cannot be undone")]
+    UndoUnavailable,
+
     /// The item cannot be snoozed in its current state.
     #[error("cannot snooze an item in the {0:?} state")]
     SnoozeNotAllowed(ItemState),

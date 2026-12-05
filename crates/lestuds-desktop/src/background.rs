@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, Moment, Section, SectionId, SystemClock};
+use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
@@ -459,6 +459,127 @@ pub fn snooze(
     save_progress(service, write)?;
     service.snooze(id, until, now)?;
     collect(service, moment, now)
+}
+
+/// What an undo restores, captured before the action wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndoAction {
+    /// Put a completed item back as it was.
+    Complete {
+        /// The item.
+        id: ItemId,
+        /// Whether it was being read when completed.
+        was_reading: bool,
+        /// The `finished_at` the completion wrote; the undo applies only while it holds.
+        finished_at: OffsetDateTime,
+    },
+    /// Cancel a snooze.
+    Snooze {
+        /// The item.
+        id: ItemId,
+        /// Its `snoozed_until` before the snooze.
+        previous: Option<OffsetDateTime>,
+        /// The value the snooze wrote; the undo applies only while it still holds.
+        until: OffsetDateTime,
+    },
+}
+
+/// Like [`complete`], also returning the item as it was just before the write.
+///
+/// # Errors
+///
+/// Returns a progress, completion or read error.
+pub fn complete_undoable(
+    service: &DesktopService,
+    id: ItemId,
+    write: Option<ProgressWrite>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(Refresh, Option<UndoAction>), DesktopError> {
+    save_progress(service, write)?;
+    let prior = service.complete_returning_state(id, now)?;
+    let undo = Some(UndoAction::Complete {
+        id,
+        was_reading: prior == ItemState::Reading,
+        finished_at: now,
+    });
+    Ok((collect(service, moment, now)?, undo))
+}
+
+/// Like [`snooze`], also returning the undo that cancels it.
+///
+/// # Errors
+///
+/// Returns a progress, snooze or read error.
+pub fn snooze_undoable(
+    service: &DesktopService,
+    id: ItemId,
+    until: OffsetDateTime,
+    write: Option<ProgressWrite>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(Refresh, Option<UndoAction>), DesktopError> {
+    save_progress(service, write)?;
+    let previous = service.snooze_returning_previous(id, until, now)?;
+    let undo = Some(UndoAction::Snooze {
+        id,
+        previous,
+        until,
+    });
+    Ok((collect(service, moment, now)?, undo))
+}
+
+/// Revert the most recent undoable action, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns the store's error when the item changed since, or a read error.
+pub fn undo(
+    service: &DesktopService,
+    action: &UndoAction,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    match action {
+        UndoAction::Complete {
+            id,
+            was_reading,
+            finished_at,
+        } => service.undo_complete(*id, *was_reading, *finished_at, now)?,
+        UndoAction::Snooze {
+            id,
+            previous,
+            until,
+        } => service.undo_snooze(*id, *previous, *until, now)?,
+    }
+    collect(service, moment, now)
+}
+
+/// Retry one inbox item's extraction now, run a pass and re-read the collections.
+///
+/// The retry and the pass share the extraction gate, so the server loop cannot
+/// slip a second pass between them.
+pub fn retry_extraction_and_refresh_gated(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+    max_jobs: usize,
+    gate: &ExtractionGate,
+) -> (
+    Result<WorkerReport, DesktopError>,
+    Result<Refresh, DesktopError>,
+) {
+    let report = {
+        let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
+        service
+            .store()
+            .retry_extraction(id, now)
+            .map_err(DesktopError::from)
+            .and_then(|_| extract_worker(service, max_jobs))
+    };
+    let refresh = collect(service, moment, now);
+    (report, refresh)
 }
 
 /// Persist one prepared progress write, if present.

@@ -26,6 +26,18 @@ pub struct InboxRow {
     pub selected: bool,
     /// Whether the row is in the triage batch.
     pub in_batch: bool,
+    /// Recovery actions, only on a row whose extraction failed or is retrying.
+    pub actions: Option<InboxRowActions>,
+}
+
+/// What a row whose extraction did not succeed can do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxRowActions {
+    /// `"Retry"`.
+    pub retry_label: String,
+    /// `"Open link"`, absent when the item has no URL.
+    pub open_link_label: Option<String>,
 }
 
 /// One lane in the picker.
@@ -62,7 +74,7 @@ pub struct LanePicker {
 pub struct TriageLane {
     /// The lane name sent with `triageItem`.
     pub name: String,
-    /// `"Triage → Study"`.
+    /// The lane's name as a menu item.
     pub label: String,
 }
 
@@ -76,8 +88,10 @@ pub struct InboxView {
     pub batch_count: usize,
     /// The captured items.
     pub rows: Vec<InboxRow>,
-    /// Lane names for the per-row triage buttons.
+    /// Lane names for the per-row "File to…" menu.
     pub triage_lanes: Vec<TriageLane>,
+    /// The per-row menu button, `"File to…"`.
+    pub file_label: String,
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
@@ -137,6 +151,12 @@ impl AppState {
                     status_line: format!("{status} · {estimate}"),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,
+                    actions: controller.inbox_row_needs_recovery(item.id).then(|| {
+                        InboxRowActions {
+                            retry_label: "Retry".to_owned(),
+                            open_link_label: item.url.is_some().then(|| "Open link".to_owned()),
+                        }
+                    }),
                 }
             })
             .collect();
@@ -161,7 +181,7 @@ impl AppState {
         let triage_lanes = names
             .into_iter()
             .map(|name| TriageLane {
-                label: format!("Triage → {name}"),
+                label: name.clone(),
                 name,
             })
             .collect();
@@ -177,17 +197,12 @@ impl AppState {
                 .then(|| "Inbox empty. Add a URL above to capture an article.".to_owned()),
             rows,
             triage_lanes,
+            file_label: "File to…".to_owned(),
             picker,
-            hints: [
-                "j/k move",
-                "space select",
-                "t lane picker",
-                "↵ assign",
-                "esc close",
-            ]
-            .iter()
-            .map(|hint| (*hint).to_owned())
-            .collect(),
+            hints: ["j/k move", "space select", "t file to lane", "↵ assign"]
+                .iter()
+                .map(|hint| (*hint).to_owned())
+                .collect(),
         }
     }
 }

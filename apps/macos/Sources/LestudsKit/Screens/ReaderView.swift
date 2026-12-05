@@ -52,6 +52,15 @@ private struct ReaderContent: View {
         .onChange(of: reader.restore) { _, restore in
             apply(scroll.receiveAndUpdate(restore))
         }
+        .onChange(of: store.readerScroll) { _, request in
+            guard let request else { return }
+            let target = request.step.target(from: scroll.metrics)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                position.scrollTo(y: target)
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) { position.scrollTo(y: target) }
+            }
+        }
     }
 
     // MARK: Controls
@@ -78,11 +87,11 @@ private struct ReaderContent: View {
     }
 
     private var back: some View {
-        PillButton(label: reader.backLabel, id: "close-reader") { store.send(.closeReader) }
+        TextButton(label: reader.backLabel, tone: .muted, id: "close-reader") { store.send(.closeReader) }
     }
 
     private var done: some View {
-        PillButton(label: reader.doneLabel, id: "reader-done") { store.send(.completeOpen) }
+        TextButton(label: reader.doneLabel, tone: .text, id: "reader-done") { store.send(.completeOpen) }
     }
 
     private var settings: some View {

@@ -25,21 +25,13 @@
         "openLabel": "Open in Reader",
         "sectionTag": "AI",
         "spareLabel": "12 min to spare",
-        "statusLine": "reading · extracting · 0%",
+        "statusLine": "reading · extracting",
         "title": "Read me"
       },
       "hints": [
-        "j/k move",
-        "⇧J/K reorder",
         "↵ open",
         "x done",
         "s snooze",
-        "f focus lane",
-        "/ lanes",
-        "1–4 time",
-        "d p b place",
-        "i inbox",
-        "u add URL",
         "⌘K search"
       ],
       "lanes": [
@@ -76,6 +68,8 @@
       "momentFromCalendar": false,
       "momentKey": "1–4",
       "momentLabel": "15 min",
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
       "nextLaneLabel": "Next lane",
       "otherLanesBefore": null,
       "otherLanesLabel": "OTHER LANES",
@@ -101,6 +95,7 @@
         {
           "canReorder": true,
           "coverage": 1.0,
+          "coverageHelp": "Fits in your 15 min",
           "estimate": "9 min",
           "id": "00000000-0000-4000-8000-000000000003",
           "medium": "video",
@@ -108,7 +103,7 @@
           "reading": false,
           "section": "AI",
           "selected": false,
-          "status": "queued",
+          "status": null,
           "title": "Watch me"
         }
       ],
@@ -116,16 +111,17 @@
       "sentencePlace": "desk",
       "snoozeLabel": "Snooze",
       "thenLabel": "THEN",
-      "thenNote": "bar = what 15 min covers",
       "upNextLabel": "UP NEXT"
     },
     "capture": {
       "addLabel": "Add",
       "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",
       "extracting": false,
       "extractingLabel": "extracting…",
       "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
       "refreshLabel": "Refresh",
       "url": {
         "revision": 0,
@@ -143,7 +139,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": {
       "allowLabel": "Allow",
@@ -161,6 +158,7 @@
     "readerEmpty": null,
     "review": null,
     "settings": null,
+    "shortcuts": null,
     "view": "bench",
     "windowTitle": "Lestuds"
   }

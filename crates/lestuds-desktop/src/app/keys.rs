@@ -26,8 +26,28 @@ pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTi
         }
         return Output::changed();
     }
+    // The shortcut sheet owns the keyboard: `?` and Escape close it, other plain keys do nothing.
+    if state.shortcuts_open {
+        if !modifiers.command {
+            if is_escape || key == "?" {
+                state.shortcuts_open = false;
+            }
+            return Output::changed();
+        }
+        state.shortcuts_open = false;
+    } else if key == "?" && !modifiers.command && state.focus().is_none() {
+        state.shortcuts_open = true;
+        return Output::changed();
+    }
     if modifiers.command && key == "," {
         return state.navigate(NavTarget::Settings, now);
+    }
+    // ⌘Z is undo for Done and Snooze, but a focused text field keeps its own undo.
+    if modifiers.command && !modifiers.shift && key.eq_ignore_ascii_case("z") {
+        if state.focus().is_some() {
+            return Output::default();
+        }
+        return state.undo_last(now);
     }
     if modifiers.command && key.eq_ignore_ascii_case("k") {
         state.controller.toggle_search();

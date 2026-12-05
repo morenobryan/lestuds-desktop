@@ -33,7 +33,8 @@ struct BenchHeroState: Codable, Hashable, Sendable {
     let mediumCaps: String
     let sectionTag: String
     let inFocus: Bool
-    let statusLine: String
+    /// Only what is not the default; nil for a queued item with no progress.
+    let statusLine: String?
     let openLabel: String
     let fitLabel: String?
     let fitFraction: Double?
@@ -47,10 +48,12 @@ struct BenchRowState: Codable, Hashable, Sendable {
     let medium: Medium
     let mediumCaps: String
     let section: String
-    let status: String
+    /// The lifecycle word, only when it is not `queued`.
+    let status: String?
     let reading: Bool
     let estimate: String
     let coverage: Double?
+    let coverageHelp: String?
     let selected: Bool
     let canReorder: Bool
 }
@@ -72,12 +75,13 @@ struct BenchState: Codable, Hashable, Sendable {
     let doneLabel: String
     let snoozeLabel: String
     let rowOpenLabel: String
+    let moveUpLabel: String
+    let moveDownLabel: String
     let nextLaneLabel: String
     let focusButtonLabel: String
     let hero: BenchHeroState?
     let rows: [BenchRowState]
     let otherLanesBefore: Int?
-    let thenNote: String
     let footer: String
     let hints: [String]
     let emptyMessage: String?
@@ -94,6 +98,13 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let statusLine: String
     let selected: Bool
     let inBatch: Bool
+    /// Recovery actions, only on a row whose extraction failed or is retrying.
+    var actions: InboxRowActionsState?
+}
+
+struct InboxRowActionsState: Codable, Hashable, Sendable {
+    let retryLabel: String
+    let openLinkLabel: String?
 }
 
 struct PickerLaneState: Codable, Hashable, Sendable {
@@ -120,6 +131,7 @@ struct InboxState: Codable, Hashable, Sendable {
     let batchCount: Int
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
+    let fileLabel: String
     let picker: LanePickerState?
     let hints: [String]
     let emptyMessage: String?
@@ -624,4 +636,23 @@ struct PairingState: Codable, Hashable, Sendable {
     let waitingLabel: String
     let denyLabel: String
     let allowLabel: String
+}
+
+// MARK: Shortcuts
+
+struct ShortcutRowState: Codable, Hashable, Sendable {
+    let keys: String
+    let action: String
+}
+
+struct ShortcutGroupState: Codable, Hashable, Sendable {
+    let title: String
+    let rows: [ShortcutRowState]
+}
+
+struct ShortcutsState: Codable, Hashable, Sendable {
+    let title: String
+    let closeLabel: String
+    let footer: String
+    let groups: [ShortcutGroupState]
 }

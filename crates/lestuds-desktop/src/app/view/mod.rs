@@ -12,6 +12,7 @@ mod palette;
 mod reader;
 mod review;
 mod settings;
+mod shortcuts;
 
 use serde::Serialize;
 
@@ -19,7 +20,7 @@ pub use bench::{BenchHero, BenchRowView, BenchView, LaneTab};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
-pub use inbox::{InboxRow, InboxView, LanePicker, PickerLane, TriageLane};
+pub use inbox::{InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane, TriageLane};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};
@@ -31,6 +32,7 @@ pub use settings::{
     AutoFileView, BackupView, CalendarView, CommandEditor, CommandRowView, ConnectionView,
     FocusRow, OriginRow, PortView, ReaderSettingsView, RotateView, SettingsBody, SettingsView,
 };
+pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsView};
 
 use lestuds_core::{ItemState, Medium};
 
@@ -110,6 +112,7 @@ impl AppState {
         }
         state.palette = self.palette_view();
         state.pairing = self.pairing_view();
+        state.shortcuts = self.shortcuts_open.then(shortcuts::shortcuts_view);
         state
     }
 }

@@ -40,9 +40,18 @@ struct TextValue: Codable, Hashable, Sendable {
     let revision: UInt64
 }
 
+/// Which banner a dismiss applies to (mirrors Rust's `BannerKind`).
+enum BannerKind: String, Codable, Sendable { case api, error, notice }
+
 struct BannerState: Codable, Hashable, Sendable {
     let tone: Tone
     let text: String
+    /// Set on the chrome banners Rust builds; the Detail screen's own banners leave it nil.
+    var kind: BannerKind?
+    /// The close button's accessible name; nil when the banner cannot be dismissed.
+    var dismissLabel: String?
+    /// The banner's one action button (`Undo ⌘Z`).
+    var actionLabel: String?
 }
 
 struct Nav: Codable, Hashable, Sendable {
@@ -53,6 +62,7 @@ struct Nav: Codable, Hashable, Sendable {
     let reviewLabel: String
     let searchLabel: String
     let settingsLabel: String
+    let shortcutsLabel: String
 }
 
 struct CaptureStripState: Codable, Hashable, Sendable {
@@ -63,6 +73,8 @@ struct CaptureStripState: Codable, Hashable, Sendable {
     let addLabel: String
     let extractLabel: String
     let refreshLabel: String
+    let extractHelp: String
+    let refreshHelp: String
     let extractingLabel: String
 }
 
@@ -137,6 +149,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let settings: SettingsState?
     let palette: PaletteState?
     let pairing: PairingState?
+    let shortcuts: ShortcutsState?
     let focus: FieldId?
 }
 

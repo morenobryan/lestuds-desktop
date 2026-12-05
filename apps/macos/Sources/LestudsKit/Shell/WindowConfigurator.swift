@@ -26,6 +26,9 @@ struct WindowConfigurator: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = false
+            // Narrow enough to sit beside another window, wide enough that the nav labels,
+            // the headline and the pickers all fit without truncating.
+            window.contentMinSize = NSSize(width: Chrome.minWindowWidth, height: Chrome.minWindowHeight)
             place(window)
             onFullscreenChange(window.styleMask.contains(.fullScreen))
             // AppKit re-lays out the title bar on its own schedule, so the placement is

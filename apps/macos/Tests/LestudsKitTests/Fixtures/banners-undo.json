@@ -1,0 +1,173 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [
+      {
+        "actionLabel": null,
+        "dismissLabel": null,
+        "kind": "api",
+        "text": "API unavailable: port 8765 is in use",
+        "tone": "info"
+      },
+      {
+        "actionLabel": null,
+        "dismissLabel": "Dismiss",
+        "kind": "error",
+        "text": "Could not open the link",
+        "tone": "error"
+      },
+      {
+        "actionLabel": "Undo ⌘Z",
+        "dismissLabel": "Dismiss",
+        "kind": "notice",
+        "text": "Snoozed",
+        "tone": "info"
+      }
+    ],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "doneLabel": "Done",
+      "emptyMessage": null,
+      "focusButtonLabel": "Focus lane",
+      "footer": "0 excluded by place · 0 snoozed",
+      "hero": {
+        "canReorder": false,
+        "fitFraction": 0.20000000298023224,
+        "fitLabel": "3 of your 15 min",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "inFocus": false,
+        "medium": "article",
+        "mediumCaps": "ARTICLE",
+        "openLabel": "Open in Reader",
+        "sectionTag": "AI",
+        "spareLabel": "12 min to spare",
+        "statusLine": "reading · extracting",
+        "title": "Read me"
+      },
+      "hints": [
+        "↵ open",
+        "x done",
+        "s snooze",
+        "⌘K search"
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "count": 2,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "isFocus": false,
+          "name": "AI"
+        }
+      ],
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentFromCalendar": false,
+      "momentKey": "1–4",
+      "momentLabel": "15 min",
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowOpenLabel": "Open",
+      "rows": [
+        {
+          "canReorder": true,
+          "coverage": 1.0,
+          "coverageHelp": "Fits in your 15 min",
+          "estimate": "9 min",
+          "id": "00000000-0000-4000-8000-000000000003",
+          "medium": "video",
+          "mediumCaps": "VIDEO",
+          "reading": false,
+          "section": "AI",
+          "selected": false,
+          "status": null,
+          "title": "Watch me"
+        }
+      ],
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze",
+      "thenLabel": "THEN",
+      "upNextLabel": "UP NEXT"
+    },
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

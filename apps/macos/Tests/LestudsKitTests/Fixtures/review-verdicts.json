@@ -16,7 +16,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -24,7 +25,7 @@
     "readerEmpty": null,
     "review": {
       "auditLabel": "Audit",
-      "chooseLaneCaption": "Choose a lane to refresh or audit its command.",
+      "chooseLaneCaption": "Pick a lane to look for new items or check its existing ones for outdated links.",
       "emptyMessage": null,
       "error": null,
       "filters": [
@@ -40,11 +41,11 @@
         }
       ],
       "heading": "Review",
-      "hint": "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back",
+      "hint": "j/k move · a accept · r reject · Esc back",
       "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",
       "openLabel": "Open",
-      "pendingLine": "2 pending in this lane view",
+      "pendingLine": "2 to review",
       "refreshLabel": "Refresh",
       "run": null,
       "suggestions": [
@@ -82,7 +83,7 @@
               "url": "https://example.test/Watch-me"
             }
           ],
-          "meta": "AI · Dated · proposed Delete",
+          "meta": "AI · Dated · suggests deleting",
           "rejectLabel": "Dismiss",
           "selected": true,
           "title": "Watch me"
@@ -91,6 +92,7 @@
       "verdictsTabLabel": "Verdicts (1)"
     },
     "settings": null,
+    "shortcuts": null,
     "view": "review",
     "windowTitle": "Lestuds"
   }

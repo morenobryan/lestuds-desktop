@@ -38,7 +38,7 @@
       "doneLabel": "Done",
       "error": null,
       "globalError": null,
-      "hint": "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench",
+      "hint": "o open externally · x done · Esc back",
       "markConsumedLabel": "Mark watched/read",
       "medium": "video",
       "metadata": [
@@ -57,10 +57,6 @@
         {
           "label": "Estimate",
           "value": "9 min"
-        },
-        {
-          "label": "Priority",
-          "value": "0.00"
         },
         {
           "label": "Progress",
@@ -84,7 +80,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -92,6 +89,7 @@
     "readerEmpty": null,
     "review": null,
     "settings": null,
+    "shortcuts": null,
     "view": "detail",
     "windowTitle": "Lestuds"
   }

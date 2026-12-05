@@ -144,6 +144,43 @@ impl Store {
         Ok(changed != 0)
     }
 
+    /// Retry one inbox item's extraction now.
+    ///
+    /// A delayed retry is pulled forward to `now`; a failed or dead extraction is
+    /// re-armed with a fresh job. Returns whether anything was queued or moved;
+    /// an extraction that is already due or leased is left alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn retry_extraction(
+        &self,
+        item_id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let pulled = tx.execute(
+            "UPDATE jobs SET run_after = ?2 WHERE item_id = ?1 AND kind = 'extract' \
+             AND run_after > ?2 AND run_after != ?3 AND lease_until IS NULL \
+             AND EXISTS (SELECT 1 FROM items WHERE id = ?1 AND state = 'inbox')",
+            params![item_id.to_string(), ts_to_text(now), DEAD_RUN_AFTER],
+        )?;
+        let rearmed = tx.execute(
+            "UPDATE items SET extraction_status = 'pending', updated_at = MAX(updated_at, ?2) \
+             WHERE id = ?1 AND state = 'inbox' AND extraction_status IN ('failed', 'pending') \
+             AND NOT EXISTS (SELECT 1 FROM jobs WHERE item_id = ?1 AND kind = 'extract' \
+                             AND run_after != ?3)",
+            params![item_id.to_string(), ts_to_text(now), DEAD_RUN_AFTER],
+        )?;
+        if rearmed != 0 {
+            enqueue_job_on(&tx, JobKind::Extract, item_id, now)?;
+        }
+        tx.commit()?;
+        Ok(pulled != 0 || rearmed != 0)
+    }
+
     /// Claim the earliest due, unleased job, leasing it for [`LEASE`].
     ///
     /// The read-then-update happens inside a single `BEGIN IMMEDIATE`

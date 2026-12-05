@@ -184,14 +184,14 @@ struct SettingsContent: View {
                     store: store, field: .port, value: s.port.value, placeholder: "",
                     active: s.port.editing, fitsText: true, id: "settings-port")
                 if s.port.editing {
-                    PillButton(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
-                    PillButton(label: s.labels.cancel, id: "cancel-port") { store.send(.cancelEdit(.port)) }
+                    TextButton(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
+                    TextButton(label: s.labels.cancel, tone: .muted, id: "cancel-port") { store.send(.cancelEdit(.port)) }
                 } else {
-                    PillButton(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
+                    TextButton(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
                 }
             }
             muted(s.labels.loopback)
-            Text(s.port.note).copy(p.starText)
+            if !s.port.note.isEmpty { Text(s.port.note).copy(p.starText) }
         }
     }
 
@@ -200,7 +200,7 @@ struct SettingsContent: View {
             LabelRow {
                 muted(s.labels.token)
                 Text(Self.tokenText(s)).copy(p.text)
-                PillButton(label: s.labels.copy, id: "copy-token") { store.send(.copyToken) }
+                TextButton(label: s.labels.copy, id: "copy-token") { store.send(.copyToken) }
             }
             muted(
                 s.labels.tokenHelp)
@@ -209,14 +209,14 @@ struct SettingsContent: View {
                     Text(s.rotate.confirmation).copy(p.danger)
                     HStack(spacing: 8) {
                         Spacer()
-                        PillButton(label: s.labels.cancel, id: "cancel-rotate") { store.send(.cancelRotate) }
-                        PillButton(label: s.labels.confirmRotate, id: "confirm-rotate") { store.send(.confirmRotate) }
+                        TextButton(label: s.labels.cancel, tone: .muted, id: "cancel-rotate") { store.send(.cancelRotate) }
+                        TextButton(label: s.labels.confirmRotate, id: "confirm-rotate") { store.send(.confirmRotate) }
                     }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
             } else {
-                HStack { PillButton(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) } }
+                HStack { TextButton(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) } }.padding(.leading, -10)
             }
         }
     }
@@ -230,7 +230,7 @@ struct SettingsContent: View {
                     HStack(spacing: 12) {
                         Text(row.origin).copy(p.starText)
                         Spacer()
-                        PillButton(label: s.labels.remove, id: "remove-origin-\(row.target)") {
+                        TextButton(label: s.labels.remove, tone: .muted, id: "remove-origin-\(row.target)") {
                             store.send(.removeOrigin(row.target))
                         }
                     }
@@ -247,7 +247,7 @@ struct SettingsContent: View {
             LabelRow {
                 muted(s.labels.autoFile)
                 Text(s.autoFile.label).copy(s.autoFile.on ? p.success : p.muted)
-                PillButton(label: s.autoFile.buttonLabel, id: "toggle-auto-file") { store.send(.toggleAutoFile) }
+                TextButton(label: s.autoFile.buttonLabel, id: "toggle-auto-file") { store.send(.toggleAutoFile) }
             }
             LabelRow {
                 muted(s.labels.defaultSection)
@@ -262,7 +262,7 @@ struct SettingsContent: View {
             LabelRow {
                 muted(s.labels.calendarLabel)
                 Text(s.calendar.status).copy(s.calendar.enabled ? p.success : p.muted)
-                PillButton(label: s.calendar.buttonLabel, id: "toggle-calendar") { store.send(.toggleCalendar) }
+                TextButton(label: s.calendar.buttonLabel, id: "toggle-calendar") { store.send(.toggleCalendar) }
             }
             muted(s.labels.calendarHelp)
         }
@@ -312,7 +312,7 @@ struct SettingsContent: View {
                         Text(row.name).copy(p.text)
                         if row.focused { Text(s.labels.focusTag).copy(p.success) }
                         Spacer()
-                        PillButton(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
+                        TextButton(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
                             store.send(.toggleSectionFocus(row.section))
                         }
                     }
@@ -339,7 +339,7 @@ struct SettingsContent: View {
             )
             if let warning = s.backup.warning { Text(warning).copy(p.starText) }
             if let error = s.backup.error { Text(error).copy(p.danger) }
-            PillButton(label: s.backup.buttonLabel, id: "backup-now", fill: true) { store.send(.backupNow) }
+            HStack { PillButton(label: s.backup.buttonLabel, id: "backup-now") { store.send(.backupNow) }; Spacer(minLength: 0) }
         }
     }
 
@@ -373,8 +373,8 @@ struct SettingsContent: View {
                 muted(e.label)
                 if e.dirty { Text(s.labels.unsaved).copy(p.starText) }
                 Spacer()
-                PillButton(label: s.labels.save, id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
-                PillButton(label: s.labels.clear, id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
+                TextButton(label: s.labels.save, id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
+                TextButton(label: s.labels.clear, tone: .muted, id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
             }
             NativeField(
                 store: store, field: e.field, value: e.value, placeholder: e.placeholder,

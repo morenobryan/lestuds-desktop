@@ -472,11 +472,26 @@ impl Store {
     /// current state, or [`StoreError::Sqlite`] if the transaction fails.
     #[allow(clippy::significant_drop_tightening)]
     pub fn complete_item(&self, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+        self.complete_item_prior(id, now).map(|_| ())
+    }
+
+    /// Like [`Store::complete_item`], also returning the state the item had inside
+    /// the same transaction, so an undo needs no separate (racy) read.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Store::complete_item`].
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn complete_item_prior(
+        &self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<ItemState, StoreError> {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        complete_item_on(&tx, id, now)?;
+        let prior = complete_item_on(&tx, id, now)?;
         tx.commit()?;
-        Ok(())
+        Ok(prior)
     }
 
     /// Bring a done or archived item back to the inbox, as re-adding its URL asks.
@@ -529,6 +544,98 @@ impl Store {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         snooze_item_on(&tx, id, until, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Like [`Store::snooze_item`], also returning the `snoozed_until` the item
+    /// held inside the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Store::snooze_item`].
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn snooze_item_prior(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let prior = snooze_item_on(&tx, id, until, now)?;
+        tx.commit()?;
+        Ok(prior)
+    }
+
+    /// Undo a completion: put a done item back where it was.
+    ///
+    /// The core `Reopen` transition (and `Open` when the item `was_reading`) is
+    /// the authority for the state change. Only `state`, `finished_at` and
+    /// `updated_at` are written: completion never touched `snoozed_until`,
+    /// `last_opened_at` or `started_at`, so neither does its undo, and concurrent
+    /// edits survive. The undo applies only while `finished_at` still holds the
+    /// `expected` value the completion wrote.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::UndoUnavailable`] if it is no longer done or was completed
+    /// again since, or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn undo_complete(
+        &self,
+        id: ItemId,
+        was_reading: bool,
+        expected: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if item.state != ItemState::Done || item.finished_at != Some(expected) {
+            return Err(StoreError::UndoUnavailable);
+        }
+        apply(&mut item, ItemEvent::Reopen, now)?;
+        if was_reading {
+            apply(&mut item, ItemEvent::Open, now)?;
+        }
+        tx.execute(
+            "UPDATE items SET state = ?2, finished_at = NULL, \
+             updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+            params![id.to_string(), state_str(item.state), ts_to_text(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Undo a snooze: set `snoozed_until` back to `previous`, but only while it
+    /// still holds the `expected` value the snooze wrote.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::UndoUnavailable`] if its snooze changed since, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn undo_snooze(
+        &self,
+        id: ItemId,
+        previous: Option<OffsetDateTime>,
+        expected: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if item.snoozed_until.map(ts_to_text) != Some(ts_to_text(expected)) {
+            return Err(StoreError::UndoUnavailable);
+        }
+        tx.execute(
+            "UPDATE items SET snoozed_until = ?2, updated_at = MAX(updated_at, ?3) \
+             WHERE id = ?1",
+            params![id.to_string(), previous.map(ts_to_text), ts_to_text(now)],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1084,8 +1191,13 @@ fn update_item_on(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn complete_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<(), StoreError> {
+fn complete_item_on(
+    conn: &Connection,
+    id: ItemId,
+    now: OffsetDateTime,
+) -> Result<ItemState, StoreError> {
     let mut item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
+    let prior = item.state;
     apply(&mut item, ItemEvent::Complete, now)?;
 
     let changed = conn.execute(
@@ -1096,7 +1208,7 @@ fn complete_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Resul
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
-    Ok(())
+    Ok(prior)
 }
 
 fn snooze_item_on(
@@ -1104,7 +1216,7 @@ fn snooze_item_on(
     id: ItemId,
     until: OffsetDateTime,
     now: OffsetDateTime,
-) -> Result<(), StoreError> {
+) -> Result<Option<OffsetDateTime>, StoreError> {
     let item = get_item_on(conn, id)?.ok_or(StoreError::NotFound)?;
     if !matches!(item.state, ItemState::Queued | ItemState::Reading) {
         return Err(StoreError::SnoozeNotAllowed(item.state));
@@ -1117,7 +1229,7 @@ fn snooze_item_on(
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
-    Ok(())
+    Ok(item.snoozed_until)
 }
 
 fn open_item_on(conn: &Connection, id: ItemId, now: OffsetDateTime) -> Result<Item, StoreError> {

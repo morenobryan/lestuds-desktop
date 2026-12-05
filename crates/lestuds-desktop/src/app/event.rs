@@ -29,6 +29,11 @@ pub enum Tick {
         /// The palette revision the timer was armed for.
         revision: u64,
     },
+    /// A confirmation has been visible long enough to clear.
+    NoticeExpire {
+        /// The notice revision the timer was armed for.
+        revision: u64,
+    },
     /// The reader scroll position has been quiet long enough to persist.
     ScrollTick {
         /// The scroll generation the timer was armed for.

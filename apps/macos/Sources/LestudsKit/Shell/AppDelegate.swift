@@ -89,6 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.send(.key(KeyInput(key: ",", modifiers: Modifiers(command: true))))
     }
 
+    @objc func openShortcuts() {
+        store.send(.toggleShortcuts)
+    }
+
     @objc func openSearch() {
         store.send(.key(KeyInput(key: "k", modifiers: Modifiers(command: true))))
     }

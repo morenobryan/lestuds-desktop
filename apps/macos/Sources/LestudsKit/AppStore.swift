@@ -12,6 +12,9 @@ final class AppStore {
     /// quit can be told apart from a quiet core.
     private(set) var droppedPushes = 0
     private(set) var droppedCommands = 0
+    /// The newest keyboard scroll the Reader should perform.
+    private(set) var readerScroll: ReaderScrollRequest?
+    @ObservationIgnored private var readerScrollToken: UInt64 = 0
 
     /// Called once when Rust reports the final flush done (the termination reply hook).
     @ObservationIgnored var onClosed: () -> Void = {}
@@ -112,6 +115,17 @@ final class AppStore {
     /// F4: outside a field ⌘V reads the pasteboard and sends `paste`; in a field the
     /// native paste applies.
     func handle(key: KeyEventInfo, editing: FieldId?) -> Bool {
+        // The Reader's scroll keys. A selectable-text responder is not one of Rust's fields
+        // (`focus` is nil), so it does not count as editing here.
+        // An overlay (pairing prompt, shortcut sheet, palette) owns the keys while it is up.
+        if let step = ReaderScrollStep(key), state?.view == .reader, state?.reader != nil,
+            state?.pairing == nil, state?.shortcuts == nil, state?.palette == nil,
+            editing == nil || state?.focus == nil
+        {
+            readerScrollToken += 1
+            readerScroll = ReaderScrollRequest(step: step, token: readerScrollToken)
+            return true
+        }
         guard KeyMap.forward(key, editing: editing) else { return false }
         if editing == nil, key.modifiers.command, key.key == "v" {
             if let text = pasteboard.string(forType: .string), !text.isEmpty {

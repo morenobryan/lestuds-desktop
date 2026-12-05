@@ -12,10 +12,12 @@
     "capture": {
       "addLabel": "Add",
       "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",
       "extracting": false,
       "extractingLabel": "extracting…",
       "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
       "refreshLabel": "Refresh",
       "url": {
         "revision": 0,
@@ -28,17 +30,18 @@
     "inbox": {
       "batchCount": 0,
       "emptyMessage": null,
+      "fileLabel": "File to…",
       "heading": "Inbox",
       "hints": [
         "j/k move",
         "space select",
-        "t lane picker",
-        "↵ assign",
-        "esc close"
+        "t file to lane",
+        "↵ assign"
       ],
       "picker": null,
       "rows": [
         {
+          "actions": null,
           "id": "00000000-0000-4000-8000-000000000004",
           "inBatch": false,
           "medium": "project",
@@ -51,7 +54,7 @@
       ],
       "triageLanes": [
         {
-          "label": "Triage → AI",
+          "label": "AI",
           "name": "AI"
         }
       ]
@@ -63,7 +66,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -71,6 +75,7 @@
     "readerEmpty": null,
     "review": null,
     "settings": null,
+    "shortcuts": null,
     "view": "inbox",
     "windowTitle": "Lestuds"
   }

@@ -253,3 +253,41 @@ fn drain_all(store: &Store, now: OffsetDateTime) -> Vec<JobId> {
     }
     ids
 }
+
+#[test]
+fn retry_extraction_pulls_a_delayed_retry_forward() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_item(&store, now);
+    store
+        .enqueue_job(JobKind::Extract, item.id, now)
+        .expect("enqueue");
+    let job = store.claim_job(now).expect("claim").expect("due");
+    store.fail_job(job.id, "boom", now, 5).expect("fail");
+    assert!(store.claim_job(now).expect("claim").is_none());
+
+    assert!(store.retry_extraction(item.id, now).expect("retry"));
+    let claimed = store.claim_job(now).expect("claim").expect("due again");
+    assert_eq!(claimed.item_id, Some(item.id));
+}
+
+#[test]
+fn retry_extraction_rearms_a_dead_extraction() {
+    let (_dir, store) = migrated_store();
+    let now = ts(1_700_000_000);
+    let item = insert_item(&store, now);
+    store
+        .enqueue_job(JobKind::Extract, item.id, now)
+        .expect("enqueue");
+    let job = store.claim_job(now).expect("claim").expect("due");
+    store.fail_job(job.id, "boom", now, 1).expect("dead");
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.extraction_status, ExtractionStatus::Failed);
+
+    assert!(store.retry_extraction(item.id, now).expect("retry"));
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.extraction_status, ExtractionStatus::Pending);
+    assert!(store.claim_job(now).expect("claim").is_some());
+    // Nothing left to retry while a job is live.
+    assert!(!store.retry_extraction(item.id, now).expect("retry"));
+}

@@ -254,7 +254,11 @@ fn bench_view_matches_the_gpui_labels() {
     let hero = bench.hero.expect("hero");
     assert_eq!(hero.title, "Alpha");
     assert_eq!(hero.open_label, "Open in Reader");
-    assert_eq!(hero.status_line, "queued · extracting · 0%");
+    assert_eq!(
+        hero.status_line.as_deref(),
+        Some("extracting"),
+        "queued and 0% are the defaults and stay unsaid"
+    );
     assert_eq!(hero.section_tag, "★ STUDY");
     assert!(hero.in_focus);
     assert_eq!(hero.fit_label.as_deref(), Some("5 of your 15 min"));
@@ -268,7 +272,11 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.rows[0].title, "Beta");
     assert_eq!(bench.rows[0].section, "Study");
     assert_eq!(bench.rows[0].estimate, "12 min");
-    assert_eq!(bench.rows[0].status, "queued");
+    assert_eq!(bench.rows[0].status, None, "queued is the default");
+    assert_eq!(
+        bench.rows[0].coverage_help.as_deref(),
+        Some("Fits in your 15 min")
+    );
     assert!(!bench.rows[0].reading);
     assert!((bench.rows[0].coverage.unwrap() - 1.0).abs() < 1e-6);
     assert_eq!(bench.rows[1].title, "Gamma");
@@ -276,29 +284,16 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.rows[1].coverage, None);
     assert_eq!(bench.other_lanes_before, Some(1));
 
-    assert_eq!(bench.then_note, "bar = what 15 min covers");
     assert_eq!(bench.footer, "0 excluded by place · 0 snoozed");
+    assert_eq!(
+        (bench.move_up_label.as_str(), bench.move_down_label.as_str()),
+        ("Move up", "Move down")
+    );
     assert_eq!(
         bench.focus_button_label, "Unfocus lane",
         "the selected row sits in the focus lane"
     );
-    assert_eq!(
-        bench.hints,
-        [
-            "j/k move",
-            "⇧J/K reorder",
-            "↵ open",
-            "x done",
-            "s snooze",
-            "f focus lane",
-            "/ lanes",
-            "1–4 time",
-            "d p b place",
-            "i inbox",
-            "u add URL",
-            "⌘K search"
-        ]
-    );
+    assert_eq!(bench.hints, ["↵ open", "x done", "s snooze", "⌘K search"]);
     assert_eq!(bench.empty_message, None);
 }
 
@@ -321,7 +316,7 @@ fn bench_view_other_forms() {
     controller.set_minutes_manual(None);
     refreshed(&mut harness);
     let bench = harness.state.view_state().bench.expect("bench");
-    assert_eq!(bench.then_note, "bar = coverage for this moment");
+    assert!(bench.rows.iter().all(|row| row.coverage_help.is_none()));
     let hero = bench.hero.expect("hero");
     assert_eq!(
         hero.open_label, "Open",
@@ -389,19 +384,13 @@ fn inbox_view_labels_and_picker() {
             .iter()
             .map(|lane| (lane.name.as_str(), lane.label.as_str()))
             .collect::<Vec<_>>(),
-        [("Study", "Triage → Study")],
+        [("Study", "Study")],
         "no lanes falls back to Study"
     );
     assert_eq!(inbox.empty_message, None);
     assert_eq!(
         inbox.hints,
-        [
-            "j/k move",
-            "space select",
-            "t lane picker",
-            "↵ assign",
-            "esc close"
-        ]
+        ["j/k move", "space select", "t file to lane", "↵ assign"]
     );
     let first = inbox
         .rows
@@ -440,7 +429,8 @@ fn inbox_view_labels_and_picker() {
     assert!(harness.state.controller.open_lane_picker());
     let inbox = harness.state.view_state().inbox.expect("inbox");
     assert_eq!(inbox.triage_lanes[0].name, "Reading");
-    assert_eq!(inbox.triage_lanes[0].label, "Triage → Reading");
+    assert_eq!(inbox.triage_lanes[0].label, "Reading");
+    assert_eq!(inbox.file_label, "File to…");
     let picker = inbox.picker.expect("picker");
     assert_eq!(picker.empty_message, None);
     assert_eq!(picker.title, "Triage 2 to…");
@@ -850,15 +840,12 @@ fn detail_view_per_medium() {
         .iter()
         .map(|line| line.label.as_str())
         .collect();
-    assert_eq!(
-        labels,
-        ["Kind", "Lane", "Status", "Estimate", "Priority", "Progress"]
-    );
+    assert_eq!(labels, ["Kind", "Lane", "Status", "Estimate", "Progress"]);
     assert_eq!(detail.metadata[0].value, "Video");
     assert_eq!(detail.metadata[1].value, "Study");
     assert_eq!(detail.metadata[2].value, "Queued");
     assert_eq!(detail.metadata[3].value, "20 min");
-    assert_eq!(detail.metadata[5].value, "0%");
+    assert_eq!(detail.metadata[4].value, "0%");
     let card = detail.card.expect("card");
     assert_eq!(card.title, "Position");
     assert_eq!(
@@ -879,9 +866,7 @@ fn detail_view_per_medium() {
         card.save_label, None,
         "Save shows only while a field is active"
     );
-    assert!(detail
-        .hint
-        .starts_with("o open externally · w watched/read"));
+    assert!(detail.hint.starts_with("o open externally"));
 
     // Active field reveals Save.
     harness
@@ -903,7 +888,7 @@ fn detail_view_per_medium() {
     assert_eq!(card.title, "Book progress");
     assert_eq!(card.help, None);
     let progress = card.progress.expect("progress");
-    assert_eq!(progress.label, "0% read · total — pages");
+    assert_eq!(progress.label, "0% read · page count not set");
     assert_eq!(card.fields.len(), 2);
     assert_eq!(card.fields[0].label, "Page");
     assert_eq!(card.fields[0].placeholder, "Current page");
@@ -995,21 +980,18 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.suggestions_tab_label, "Suggestions (1)");
     assert_eq!(review.verdicts_tab_label, "Verdicts (1)");
     assert_eq!(review.tab, ReviewTab::Suggestions);
-    assert_eq!(review.pending_line, "2 pending in this lane view");
+    assert_eq!(review.pending_line, "2 to review");
     assert_eq!(texts(&review.filters), [("All", true), ("AI", false)]);
     assert!(review.trigger.is_none());
     assert_eq!(
         review.choose_lane_caption,
-        "Choose a lane to refresh or audit its command."
+        "Pick a lane to look for new items or check its existing ones for outdated links."
     );
-    assert_eq!(
-        review.hint,
-        "j/k move · a accept · r reject/dismiss · d delete confirmation · Tab or 1/2 switch · Esc back"
-    );
+    assert_eq!(review.hint, "j/k move · a accept · r reject · Esc back");
     assert_eq!(review.suggestions.len(), 1);
     let card = &review.suggestions[0];
     assert_eq!(card.title, "Proposal");
-    assert_eq!(card.meta, "AI · Article · 7 min · feed");
+    assert_eq!(card.meta, "AI · Article · 7 min · from feed");
     assert_eq!(card.body, "because");
     assert_eq!(card.links.len(), 1);
     assert_eq!(card.links[0].label, "Proposal");
@@ -1040,7 +1022,7 @@ fn review_view_tabs_links_and_confirm() {
     let review = harness.state.view_state().review.unwrap();
     let card = &review.verdicts[0];
     assert_eq!(card.title, "Audited");
-    assert_eq!(card.meta, "AI · Dated · proposed Delete");
+    assert_eq!(card.meta, "AI · Dated · suggests deleting");
     assert_eq!(card.body, "stale");
     assert_eq!(card.links[0].label, "Audited item");
     assert_eq!(card.accept_label, "Accept");
@@ -1155,7 +1137,7 @@ fn settings_view_cards() {
     ui.state.as_mut().unwrap().port = bound;
     ui.cancel_port_edit();
     let body = harness.state.view_state().settings.unwrap().body.unwrap();
-    assert_eq!(body.port.note, "The running server already uses this port.");
+    assert_eq!(body.port.note, "");
     assert_eq!(body.port.value.text, bound.to_string());
 
     // Backup running, default section naming a lane, lossy and dirty commands.
@@ -1669,6 +1651,16 @@ fn scenario() -> Scenario {
         .controller
         .open_link_target("ftp://example.test");
     snap(&mut frames, "banners", &mut harness);
+    // A confirmation that offers an undo.
+    harness
+        .state
+        .offer_undo(Some(crate::background::UndoAction::Snooze {
+            id: ItemId::new(),
+            previous: None,
+            until: now,
+        }));
+    snap(&mut frames, "banners-undo", &mut harness);
+    harness.state.undo = None;
     harness.state.api_unavailable = None;
     harness.state.controller.clear_error();
     harness.state.controller.clear_notice();
@@ -1691,6 +1683,10 @@ fn scenario() -> Scenario {
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
     }]);
+
+    harness.state.shortcuts_open = true;
+    snap(&mut frames, "shortcuts", &mut harness);
+    harness.state.shortcuts_open = false;
 
     Scenario {
         harness,
@@ -1835,4 +1831,78 @@ fn stable_ids(text: &str, ids: &mut std::collections::HashMap<String, String>) -
         }
     }
     out
+}
+
+#[test]
+fn the_shortcut_sheet_opens_on_question_mark_and_closes_on_escape() {
+    use crate::app::command::{KeyInput, Modifiers};
+    let key = |text: &str| {
+        crate::app::Command::Key(KeyInput {
+            key: text.to_owned(),
+            modifiers: Modifiers::default(),
+            repeat: false,
+        })
+    };
+    let mut harness = harness_with(|home| {
+        migrated(home);
+    });
+    harness.settle();
+    assert!(harness.state.view_state().shortcuts.is_none());
+
+    harness.send(key("?"));
+    let sheet = harness.state.view_state().shortcuts.expect("sheet is open");
+    assert_eq!(sheet.title, "Keyboard shortcuts");
+    assert!(sheet.groups.iter().any(|group| group.title == "Bench"));
+
+    // Other plain keys are inert while it is open.
+    harness.send(key("i"));
+    let view = harness.state.view_state();
+    assert!(view.shortcuts.is_some());
+    assert_eq!(view.view, View::Bench);
+
+    harness.send(key("escape"));
+    assert!(harness.state.view_state().shortcuts.is_none());
+
+    // The footer link and the Help menu send the command; it toggles.
+    harness.send(crate::app::Command::ToggleShortcuts);
+    assert!(harness.state.view_state().shortcuts.is_some());
+    harness.send(crate::app::Command::ToggleShortcuts);
+    assert!(harness.state.view_state().shortcuts.is_none());
+
+    // While a native field is being edited, `?` is a character, not a shortcut.
+    harness.state.controller.begin_url_edit();
+    harness.send(key("?"));
+    assert!(harness.state.view_state().shortcuts.is_none());
+}
+
+#[test]
+fn bench_hero_and_rows_state_only_what_is_not_the_default() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "Queued one",
+            Medium::Article,
+            Some(&study),
+            Some(10),
+            None,
+        );
+        item(
+            &store,
+            "Queued two",
+            Medium::Article,
+            Some(&study),
+            Some(10),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let hero = bench.hero.expect("hero");
+    assert!(hero
+        .status_line
+        .as_deref()
+        .is_none_or(|line| !line.contains("queued")));
+    assert!(bench.rows.iter().all(|row| row.status.is_none()));
 }

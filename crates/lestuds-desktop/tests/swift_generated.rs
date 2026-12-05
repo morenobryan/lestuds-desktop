@@ -44,7 +44,7 @@ fn theme_swift_is_current() {
 mod commands {
     use super::{check_or_bless, macos_root};
     use lestuds_desktop::app::command::{
-        CommandKind, DetailFieldId, Direction, FieldId, KeyInput, Modifiers, NavTarget,
+        BannerKind, CommandKind, DetailFieldId, Direction, FieldId, KeyInput, Modifiers, NavTarget,
         PlaceChoice, ReviewTarget,
     };
     use lestuds_desktop::app::Command;
@@ -66,6 +66,7 @@ mod commands {
             Command::Paste { .. } => "paste",
             Command::Navigate { .. } => "navigate",
             Command::ToggleSearch => "toggleSearch",
+            Command::ToggleShortcuts => "toggleShortcuts",
             Command::BeginEdit { .. } => "beginEdit",
             Command::SetText { .. } => "setText",
             Command::Submit { .. } => "submit",
@@ -90,6 +91,10 @@ mod commands {
             Command::CloseLanePicker => "closeLanePicker",
             Command::CloseReader => "closeReader",
             Command::CompleteOpen => "completeOpen",
+            Command::DismissBanner { .. } => "dismissBanner",
+            Command::Undo => "undo",
+            Command::RetryExtraction { .. } => "retryExtraction",
+            Command::OpenInboxLink { .. } => "openInboxLink",
             Command::SetReaderFont { .. } => "setReaderFont",
             Command::SetReaderWidth { .. } => "setReaderWidth",
             Command::ReaderScrolled { .. } => "readerScrolled",
@@ -153,6 +158,7 @@ mod commands {
                 view: NavTarget::Settings,
             },
             Command::ToggleSearch,
+            Command::ToggleShortcuts,
             Command::BeginEdit {
                 field: FieldId::Url,
             },
@@ -203,6 +209,12 @@ mod commands {
             Command::CloseLanePicker,
             Command::CloseReader,
             Command::CompleteOpen,
+            Command::DismissBanner {
+                kind: BannerKind::Notice,
+            },
+            Command::Undo,
+            Command::RetryExtraction { id: id(A) },
+            Command::OpenInboxLink { id: id(B) },
             Command::SetReaderFont {
                 size: ReaderFontSize::Large,
             },

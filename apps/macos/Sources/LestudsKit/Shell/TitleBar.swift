@@ -9,6 +9,20 @@ struct TitleBar: View {
     @Environment(\.palette) private var p
 
     var body: some View {
+        // The search field gives way to a magnifier before any nav label could truncate.
+        ViewThatFits(in: .horizontal) {
+            bar(compactSearch: false)
+            bar(compactSearch: true)
+        }
+        .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
+        .padding(.trailing, 20)
+        .frame(height: Chrome.barHeight)
+        // R3: the whole bar drags the window; a double-click follows the system setting.
+        .background(Color(hex: p.ground).gesture(WindowDragGesture()))
+        .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
+    }
+
+    private func bar(compactSearch: Bool) -> some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 8, height: 1)
             NavTab(label: state.nav.benchLabel, active: state.view == .bench, id: "nav-bench") {
@@ -20,18 +34,16 @@ struct TitleBar: View {
             NavTab(label: state.nav.reviewLabel, count: state.nav.reviewCount, active: state.view == .review, id: "nav-review") {
                 store.send(.navigate(.review))
             }
-            Color.clear
-                .contentShape(Rectangle())
-                .accessibilityHidden(true)
-            SearchPill(label: state.nav.searchLabel) { store.send(.toggleSearch) }
+            Spacer(minLength: 8)
+            if compactSearch {
+                IconButton(symbol: "magnifyingglass", label: state.nav.searchLabel, id: "search-pill") {
+                    store.send(.toggleSearch)
+                }
+            } else {
+                SearchPill(label: state.nav.searchLabel) { store.send(.toggleSearch) }
+            }
             GearButton(label: state.nav.settingsLabel, active: state.view == .settings) { store.send(.navigate(.settings)) }
         }
-        .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
-        .padding(.trailing, 20)
-        .frame(height: Chrome.barHeight)
-        // R3: the whole bar drags the window; a double-click follows the system setting.
-        .background(Color(hex: p.ground).gesture(WindowDragGesture()))
-        .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
     }
 }
 
@@ -54,13 +66,14 @@ private struct SearchPill: View {
     var body: some View {
         Pressable(id: "search-pill", action: action) {
             HStack(spacing: 8) {
-                Text(label).ty(Ty.meta)
+                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
+                Text(label).ty(Ty.meta).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 KeyChip(label: "⌘K", kind: .filled)
             }
             .foregroundStyle(Color(hex: p.muted))
             .padding(.leading, 12).padding(.trailing, 6)
-            .frame(width: 220, height: 32)
+            .frame(width: 236, height: 32)
             .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.inset0)))
             .contentShape(Rectangle())
         }
@@ -83,16 +96,14 @@ private struct GearFace: View {
     @Environment(\.pressed) private var pressed
     @State private var hover = false
     var body: some View {
-        Text("⚙").ty(Ty.label)
-            .foregroundStyle(Color(hex: active ? p.text : p.muted))
+        Image(systemName: "gearshape")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color(hex: active || hover ? p.text : p.muted))
             .frame(width: 32, height: 32)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Radius.sm)
                 if active {
-                    ZStack {
-                        ShadowStack(elevation: .ep, corner: Radius.sm)
-                        shape.fill(Color(hex: p.raised))
-                    }
+                    shape.fill(Color(hex: p.inset1))
                 } else if pressed {
                     shape.fill(Color(hex: p.pressed(.l0)))
                 } else if hover {

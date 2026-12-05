@@ -526,6 +526,75 @@ impl DesktopService {
         Ok(())
     }
 
+    /// Read one item as stored, for an undo snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item cannot be read.
+    pub fn item(&self, id: ItemId) -> Result<Option<Item>, DesktopError> {
+        Ok(self.store.get_item(id)?)
+    }
+
+    /// Complete an item, returning the state it had inside the write.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::complete`].
+    pub fn complete_returning_state(
+        &self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<ItemState, DesktopError> {
+        Ok(self.store.complete_item_prior(id, now)?)
+    }
+
+    /// Snooze an item, returning the `snoozed_until` it had inside the write.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::snooze`].
+    pub fn snooze_returning_previous(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, DesktopError> {
+        Ok(self.store.snooze_item_prior(id, until, now)?)
+    }
+
+    /// Undo a completion that wrote `finished_at`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item changed since or cannot be written.
+    pub fn undo_complete(
+        &self,
+        id: ItemId,
+        was_reading: bool,
+        finished_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store
+            .undo_complete(id, was_reading, finished_at, now)?;
+        Ok(())
+    }
+
+    /// Undo a snooze, restoring `previous`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the snooze changed since or cannot be written.
+    pub fn undo_snooze(
+        &self,
+        id: ItemId,
+        previous: Option<OffsetDateTime>,
+        expected: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.undo_snooze(id, previous, expected, now)?;
+        Ok(())
+    }
+
     /// Open a saved article for offline reading.
     ///
     /// Opening a queued article moves it to reading through the core state

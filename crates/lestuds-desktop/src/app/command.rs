@@ -225,6 +225,18 @@ pub enum ReviewTarget {
     Verdict(VerdictId),
 }
 
+/// Which banner a dismiss applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BannerKind {
+    /// The API status line; it cannot be dismissed.
+    Api,
+    /// The latest error.
+    Error,
+    /// The latest confirmation or hint.
+    Notice,
+}
+
 /// Everything the front end can ask for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -241,6 +253,8 @@ pub enum Command {
     Navigate { view: NavTarget },
     /// Toggle the ⌘K palette.
     ToggleSearch,
+    /// Open or close the keyboard shortcut sheet.
+    ToggleShortcuts,
     /// A native field gained focus.
     BeginEdit { field: FieldId },
     /// A native field's text changed.
@@ -289,6 +303,14 @@ pub enum Command {
     CloseReader,
     /// Complete the open reader or detail item.
     CompleteOpen,
+    /// Close a banner.
+    DismissBanner { kind: BannerKind },
+    /// Revert the most recent Done or Snooze.
+    Undo,
+    /// Retry extraction for one inbox row.
+    RetryExtraction { id: ItemId },
+    /// Open one inbox row's link in the default browser.
+    OpenInboxLink { id: ItemId },
     /// Pick a reader font size.
     SetReaderFont { size: ReaderFontSize },
     /// Pick a reader line width.

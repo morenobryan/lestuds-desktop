@@ -52,17 +52,18 @@ private struct DetailContent: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        PillButton(label: detail.backLabel, id: "detail-back") { store.send(.detailBack) }
+                        TextButton(label: detail.backLabel, tone: .muted, id: "detail-back") { store.send(.detailBack) }
+                            .padding(.leading, -10)
                         Spacer(minLength: 0)
                     }
                     layout(wide: wide)
                     ForEach(Array(DetailLayout.banners(detail).enumerated()), id: \.offset) { _, banner in
                         Banner(tone: banner.tone, text: banner.text)
                     }
-                    Text(detail.hint)
-                        .ty(Ty.body.with(size: 14, line: 20))
-                        .foregroundStyle(Color(hex: p.muted))
-                        .accessibilityIdentifier("detail-hint")
+                    HintLine(keys: [detail.hint], more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                        store.send(.toggleShortcuts)
+                    })
+                    .accessibilityIdentifier("detail-hint")
                 }
                 .padding(.horizontal, DetailLayout.horizontalPadding(wide: wide))
                 .padding(.vertical, 24)
@@ -106,19 +107,20 @@ private struct DetailContent: View {
                     Text(byline).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 if detail.actions.openExternal {
-                    PillButton(label: detail.openExternalLabel, id: "detail-open-external") {
+                    TextButton(label: detail.openExternalLabel, id: "detail-open-external") {
                         store.send(.detailOpenExternal)
                     }
                 }
                 if detail.actions.markConsumed {
-                    PillButton(label: detail.markConsumedLabel, id: "detail-mark-consumed") {
+                    TextButton(label: detail.markConsumedLabel, id: "detail-mark-consumed") {
                         store.send(.detailMarkConsumed)
                     }
                 }
-                PillButton(label: detail.doneLabel, id: "detail-done") { store.send(.completeOpen) }
+                TextButton(label: detail.doneLabel, tone: .text, key: "x", id: "detail-done") { store.send(.completeOpen) }
             }
+            .padding(.leading, -10)
             if let card = detail.card { cardView(card) }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -164,7 +166,7 @@ private struct DetailContent: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: .infinity, minHeight: wide ? 340 : nil, maxHeight: wide ? 340 : nil, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: wide ? 200 : nil, maxHeight: wide ? 200 : nil, alignment: .topLeading)
             .background(HeroBackground())
             ForEach(Array(detail.metadata.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 16) {

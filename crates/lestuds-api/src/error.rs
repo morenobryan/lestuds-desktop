@@ -170,6 +170,10 @@ impl ApiError {
                 Self::conflict("duplicate", "an item with this URL already exists")
             }
             StoreError::Transition(error) => Self::conflict("conflict", error.to_string()),
+            StoreError::UndoUnavailable => Self::conflict(
+                "undo_unavailable",
+                "the item changed since that action, so it cannot be undone",
+            ),
             StoreError::SnoozeNotAllowed(state) => Self::conflict(
                 "snooze_not_allowed",
                 format!("cannot snooze an item in the {state:?} state"),

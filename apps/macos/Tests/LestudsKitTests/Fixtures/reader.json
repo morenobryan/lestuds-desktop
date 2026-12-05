@@ -16,7 +16,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -103,6 +104,7 @@
     "readerEmpty": null,
     "review": null,
     "settings": null,
+    "shortcuts": null,
     "view": "reader",
     "windowTitle": "Lestuds"
   }

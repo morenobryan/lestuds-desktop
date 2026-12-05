@@ -164,9 +164,9 @@ struct PaletteFooter: View {
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                PillButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
-                PillButton(label: palette.doneLabel, id: "search-done") { store.send(.searchDone) }
-                PillButton(label: palette.closeLabel, id: "search-close") { store.send(.searchClose) }
+                TextButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
+                TextButton(label: palette.doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                TextButton(label: palette.closeLabel, tone: .muted, id: "search-close") { store.send(.searchClose) }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
