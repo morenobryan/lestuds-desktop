@@ -147,7 +147,18 @@ fn create_pair(handle: &ApiHandle, origin: &str, client_name: &str) -> serde_jso
     read_json(response)
 }
 
+/// Poll the way the extension does: Chrome omits `Origin` on an extension's GET to
+/// a host it has permission for, but always sends it on POST.
 fn poll_pair(handle: &ApiHandle, origin: &str, id: &str) -> ureq::http::Response<ureq::Body> {
+    agent()
+        .post(format!("http://{}{PAIR_REQUESTS}/{id}", handle.addr))
+        .header("Origin", origin)
+        .header("Content-Type", "application/json")
+        .send("{}")
+        .expect("pair poll")
+}
+
+fn poll_pair_get(handle: &ApiHandle, origin: &str, id: &str) -> ureq::http::Response<ureq::Body> {
     agent()
         .get(format!("http://{}{PAIR_REQUESTS}/{id}", handle.addr))
         .header("Origin", origin)
@@ -209,6 +220,34 @@ fn extension_origin_requests_pairing_and_polls_pending() {
         read_json(response),
         serde_json::json!({ "status": "pending" })
     );
+}
+
+#[test]
+fn the_get_poll_still_answers_for_existing_clients() {
+    let api = start_api(ApiMode::Desktop);
+    let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
+    let id = created["id"].as_str().expect("request id");
+
+    let response = poll_pair_get(&api.handle, EXTENSION_A, id);
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        read_json(response),
+        serde_json::json!({ "status": "pending" })
+    );
+}
+
+#[test]
+fn a_poll_without_an_origin_is_rejected() {
+    let api = start_api(ApiMode::Desktop);
+    let created = create_pair(&api.handle, EXTENSION_A, CLIENT_NAME);
+    let id = created["id"].as_str().expect("request id");
+
+    let response = agent()
+        .post(format!("http://{}{PAIR_REQUESTS}/{id}", api.handle.addr))
+        .header("Content-Type", "application/json")
+        .send("{}")
+        .expect("pair poll");
+    assert_eq!(response.status().as_u16(), 403);
 }
 
 #[test]

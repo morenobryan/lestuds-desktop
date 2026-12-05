@@ -147,6 +147,22 @@ test("pair polling returns approved credentials and maps 410 to pair_expired", a
   });
 });
 
+test("pair polling uses POST so Chrome sends the extension Origin", async () => {
+  const calls = [];
+  const client = createClient({
+    baseUrl: "http://127.0.0.1:8765",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return jsonResponse(200, { status: "pending" });
+    },
+  });
+  await client.pair.poll("req 1");
+  assert.equal(calls[0].url, "http://127.0.0.1:8765/api/v1/pair/requests/req%201");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.equal(calls[0].init.headers.Authorization, undefined);
+});
+
 test("save returns created items and surfaces duplicate details", async () => {
   const calls = [];
   const replies = [

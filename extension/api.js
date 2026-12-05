@@ -243,7 +243,11 @@ export function createClient({
         }).then(ensureOk);
       },
       poll(id) {
+        // POST, not GET: Chrome omits `Origin` on an extension's GET to a permitted
+        // host, and the app only answers a poll from the origin that created it.
         return send(`/api/v1/pair/requests/${encodeURIComponent(id)}`, {
+          method: "POST",
+          body: {},
           auth: false,
         }).then(ensureOk);
       },
