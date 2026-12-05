@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::command::FieldId;
+use super::command::{BannerKind, FieldId};
 use super::text::TextValue;
 use super::view::{
     BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView, ReaderView,
@@ -22,11 +22,18 @@ pub enum Tone {
 
 /// One line under the title bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Banner {
+    /// Which banner this is, for dismissing it.
+    pub kind: BannerKind,
     /// Colouring.
     pub tone: Tone,
     /// The message.
     pub text: String,
+    /// The close button's accessible name; `None` when the banner cannot be dismissed.
+    pub dismiss_label: Option<String>,
+    /// The banner's one action button, such as `"Undo ⌘Z"`.
+    pub action_label: Option<String>,
 }
 
 /// Counts shown on the nav tabs.

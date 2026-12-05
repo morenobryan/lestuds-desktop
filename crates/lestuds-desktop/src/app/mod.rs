@@ -12,6 +12,7 @@ pub mod event;
 mod flow_items;
 mod flow_reader;
 pub mod flow_services;
+mod flow_undo;
 pub mod job;
 mod keys;
 pub mod runtime;
@@ -123,6 +124,10 @@ pub struct AppState {
     restore_token: u64,
     closed: bool,
     scroll_generation: u64,
+    undo: Option<flow_undo::UndoEntry>,
+    notice_seen: Option<String>,
+    notice_revision: u64,
+    notice_rearm: bool,
 }
 
 impl AppState {
@@ -181,6 +186,10 @@ impl AppState {
             restore_token: 0,
             closed: false,
             scroll_generation: 0,
+            undo: None,
+            notice_seen: None,
+            notice_revision: 0,
+            notice_rearm: false,
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -201,11 +210,13 @@ impl AppState {
 
     /// Apply one event and say what to do next.
     pub fn handle(&mut self, event: Event, now: OffsetDateTime) -> Output {
-        match event {
+        let mut output = match event {
             Event::Command(command) => self.handle_command(command, now),
             Event::Done(done) => done.apply(self, now),
             Event::Tick(tick) => self.handle_tick(tick, now),
-        }
+        };
+        self.after_event(&mut output);
+        output
     }
 
     /// The frame to render now. `&mut` because text revisions advance (R9).
@@ -260,6 +271,8 @@ impl AppState {
     fn handle_command(&mut self, command: Command, now: OffsetDateTime) -> Output {
         match command {
             Command::Navigate { view } => self.navigate(view, now),
+            Command::DismissBanner { kind } => self.dismiss_banner(kind),
+            Command::Undo => self.undo_last(now),
             Command::Refresh => {
                 let mut output = Output::changed();
                 output.jobs.push(self.refresh_job(now));
@@ -293,6 +306,7 @@ impl AppState {
         match tick {
             Tick::ChangePoll => self.change_poll(now),
             Tick::BackupProbe => self.backup_probe(),
+            Tick::NoticeExpire { revision } => self.notice_expired(revision),
             Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => self.reader_tick(tick, now),
             Tick::RunPoll { run_id, started } => self.run_poll(run_id, started, now),
         }

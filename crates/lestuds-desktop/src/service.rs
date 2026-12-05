@@ -526,6 +526,46 @@ impl DesktopService {
         Ok(())
     }
 
+    /// Read one item as stored, for an undo snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item cannot be read.
+    pub fn item(&self, id: ItemId) -> Result<Option<Item>, DesktopError> {
+        Ok(self.store.get_item(id)?)
+    }
+
+    /// Undo a completion, restoring `previous`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item changed since or cannot be written.
+    pub fn undo_complete(
+        &self,
+        id: ItemId,
+        previous: &Item,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.undo_complete(id, previous, now)?;
+        Ok(())
+    }
+
+    /// Undo a snooze, restoring `previous`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the snooze changed since or cannot be written.
+    pub fn undo_snooze(
+        &self,
+        id: ItemId,
+        previous: Option<OffsetDateTime>,
+        expected: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store.undo_snooze(id, previous, expected, now)?;
+        Ok(())
+    }
+
     /// Open a saved article for offline reading.
     ///
     /// Opening a queued article moves it to reading through the core state

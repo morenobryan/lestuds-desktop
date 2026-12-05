@@ -111,6 +111,8 @@ impl AppState {
                 self.refreshed(now)
             }
             Command::ToggleFocus => self.toggle_focus(now),
+            Command::RetryExtraction { id } => self.retry_extraction(id, now),
+            Command::OpenInboxLink { id } => self.open_inbox_link(id),
             Command::SelectInbox { id } => {
                 self.controller.select_inbox(id);
                 Output::changed()
@@ -199,6 +201,7 @@ impl AppState {
                     state
                         .controller
                         .apply_capture_commit(generation, outcome, refresh);
+                    state.rearm_notice();
                     let mut output = Output::changed();
                     output.jobs.push(state.extract_job(now));
                     output
@@ -209,6 +212,53 @@ impl AppState {
                 }
             })
         }));
+        output
+    }
+
+    /// Retry one inbox row's extraction: re-queue it and run a pass.
+    fn retry_extraction(&mut self, id: ItemId, now: OffsetDateTime) -> Output {
+        if !self.controller.inbox_row_needs_recovery(id) {
+            return Output::default();
+        }
+        let generation = self.controller.begin_extraction();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let gate = self.controller.extraction_gate();
+        let mut output = Output::changed();
+        output.jobs.push(Job::new(JobLabel::Extract, move || {
+            let result = DesktopService::open(&home).map(|service| {
+                background::retry_extraction_and_refresh_gated(
+                    &service,
+                    id,
+                    &moment,
+                    now,
+                    MAX_EXTRACTION_JOBS,
+                    &gate,
+                )
+            });
+            Done::new(JobLabel::Extract, move |state, _| {
+                match result {
+                    Ok((report, refresh)) => {
+                        state
+                            .controller
+                            .apply_extraction_result(generation, &report, refresh);
+                    }
+                    Err(error) => {
+                        state.controller.report_extraction_error(generation, &error);
+                    }
+                }
+                Output::changed()
+            })
+        }));
+        output
+    }
+
+    /// Open one inbox row's link in the default browser.
+    fn open_inbox_link(&mut self, id: ItemId) -> Output {
+        let mut output = Output::changed();
+        if let Some(url) = self.controller.inbox_link_target(id) {
+            output.effects.push(super::Effect::OpenUrl { url });
+        }
         output
     }
 
@@ -591,11 +641,12 @@ impl AppState {
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Complete, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::complete(&service, id, write, &moment, now));
+            let result = DesktopService::open(&home).and_then(|service| {
+                background::complete_undoable(&service, id, write, &moment, now)
+            });
             Done::new(JobLabel::Complete, move |state, _| {
                 match result {
-                    Ok(refresh) => {
+                    Ok((refresh, undo)) => {
                         if state
                             .controller
                             .apply_complete_commit(generation, refresh, old_index)
@@ -604,6 +655,7 @@ impl AppState {
                                 state.controller.close_detail();
                             }
                             state.restore = None;
+                            state.offer_undo(undo);
                         }
                     }
                     Err(error) => {
@@ -641,16 +693,18 @@ impl AppState {
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Snooze, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::snooze(&service, id, until, write, &moment, now));
+            let result = DesktopService::open(&home).and_then(|service| {
+                background::snooze_undoable(&service, id, until, write, &moment, now)
+            });
             Done::new(JobLabel::Snooze, move |state, _| {
                 match result {
-                    Ok(refresh) => {
+                    Ok((refresh, undo)) => {
                         if state
                             .controller
                             .apply_snooze_commit(generation, refresh, old_index)
                         {
                             state.restore = None;
+                            state.offer_undo(undo);
                         }
                     }
                     Err(error) => {

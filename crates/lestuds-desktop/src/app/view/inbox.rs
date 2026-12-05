@@ -26,6 +26,18 @@ pub struct InboxRow {
     pub selected: bool,
     /// Whether the row is in the triage batch.
     pub in_batch: bool,
+    /// Recovery actions, only on a row whose extraction failed or is retrying.
+    pub actions: Option<InboxRowActions>,
+}
+
+/// What a row whose extraction did not succeed can do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxRowActions {
+    /// `"Retry"`.
+    pub retry_label: String,
+    /// `"Open link"`, absent when the item has no URL.
+    pub open_link_label: Option<String>,
 }
 
 /// One lane in the picker.
@@ -137,6 +149,12 @@ impl AppState {
                     status_line: format!("{status} · {estimate}"),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,
+                    actions: controller.inbox_row_needs_recovery(item.id).then(|| {
+                        InboxRowActions {
+                            retry_label: "Retry".to_owned(),
+                            open_link_label: item.url.is_some().then(|| "Open link".to_owned()),
+                        }
+                    }),
                 }
             })
             .collect();

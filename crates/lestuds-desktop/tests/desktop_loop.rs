@@ -2658,7 +2658,7 @@ fn lane_picker_clamps_by_section_id_across_inserts_and_removals() {
 }
 
 #[test]
-fn t_with_an_empty_batch_and_picker_clicks_share_the_same_notice() {
+fn t_with_an_empty_batch_files_the_highlighted_row_and_picker_clicks_share_the_notice() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
@@ -2671,11 +2671,14 @@ fn t_with_an_empty_batch_and_picker_clicks_share_the_same_notice() {
 
     let mut controller = Controller::open(&home).unwrap();
     controller.set_view(View::Inbox);
+    // With nothing selected, `t` opens the picker for the highlighted row, and
+    // closing it leaves no selection behind.
     assert_eq!(press(&mut controller, "t", false), KeyAction::None);
-    assert!(!controller.lane_picker_open());
-    assert!(controller
-        .notice()
-        .is_some_and(|notice| notice.contains("Space")));
+    assert!(controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 1);
+    controller.close_lane_picker();
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert!(controller.notice().is_none());
     assert!(!controller.require_inbox_batch());
     assert!(controller
         .notice()

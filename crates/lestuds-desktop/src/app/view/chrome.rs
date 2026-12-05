@@ -2,7 +2,7 @@
 
 use lestuds_store::config::Channel;
 
-use crate::app::command::FieldId;
+use crate::app::command::{BannerKind, FieldId};
 use crate::app::view_state::{Banner, CaptureStrip, Nav, Tone, ViewState};
 use crate::app::AppState;
 use crate::controller::View;
@@ -11,21 +11,31 @@ impl AppState {
     /// The nav counts, banners, capture strip and focus around the active screen.
     pub(crate) fn chrome(&mut self) -> ViewState {
         let view = self.controller.view();
+        let dismiss = || Some("Dismiss".to_owned());
         let banners = self
             .api_unavailable
             .iter()
-            .map(|status| (Tone::Info, status.clone()))
-            .chain(
-                self.controller
-                    .error()
-                    .map(|text| (Tone::Error, text.to_owned())),
-            )
-            .chain(
-                self.controller
-                    .notice()
-                    .map(|text| (Tone::Info, text.to_owned())),
-            )
-            .map(|(tone, text)| Banner { tone, text })
+            .map(|status| Banner {
+                kind: BannerKind::Api,
+                tone: Tone::Info,
+                text: status.clone(),
+                dismiss_label: None,
+                action_label: None,
+            })
+            .chain(self.controller.error().map(|text| Banner {
+                kind: BannerKind::Error,
+                tone: Tone::Error,
+                text: text.to_owned(),
+                dismiss_label: dismiss(),
+                action_label: None,
+            }))
+            .chain(self.controller.notice().map(|text| Banner {
+                kind: BannerKind::Notice,
+                tone: Tone::Info,
+                text: text.to_owned(),
+                dismiss_label: dismiss(),
+                action_label: self.notice_action_label(),
+            }))
             .collect();
         let capture = matches!(view, View::Bench | View::Inbox).then(|| CaptureStrip {
             url: self.text.value(FieldId::Url, self.controller.url_input()),
@@ -66,7 +76,7 @@ impl AppState {
     }
 
     /// Which native field should hold focus.
-    fn focus(&self) -> Option<FieldId> {
+    pub(crate) fn focus(&self) -> Option<FieldId> {
         if self.controller.search_palette_open() {
             return Some(FieldId::Search);
         }

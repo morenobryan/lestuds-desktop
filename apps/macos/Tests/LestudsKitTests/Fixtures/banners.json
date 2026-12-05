@@ -4,14 +4,23 @@
   "state": {
     "banners": [
       {
+        "actionLabel": null,
+        "dismissLabel": null,
+        "kind": "api",
         "text": "API unavailable: port 8765 is in use",
         "tone": "info"
       },
       {
+        "actionLabel": null,
+        "dismissLabel": "Dismiss",
+        "kind": "error",
         "text": "Could not open the link",
         "tone": "error"
       },
       {
+        "actionLabel": null,
+        "dismissLabel": "Dismiss",
+        "kind": "notice",
         "text": "Only http and https links can be opened externally.",
         "tone": "info"
       }

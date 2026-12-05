@@ -29,6 +29,13 @@ pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTi
     if modifiers.command && key == "," {
         return state.navigate(NavTarget::Settings, now);
     }
+    // ⌘Z is undo for Done and Snooze, but a focused text field keeps its own undo.
+    if modifiers.command && !modifiers.shift && key.eq_ignore_ascii_case("z") {
+        if state.focus().is_some() {
+            return Output::default();
+        }
+        return state.undo_last(now);
+    }
     if modifiers.command && key.eq_ignore_ascii_case("k") {
         state.controller.toggle_search();
         return Output::changed();

@@ -19,7 +19,7 @@ pub use bench::{BenchHero, BenchRowView, BenchView, LaneTab};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
-pub use inbox::{InboxRow, InboxView, LanePicker, PickerLane, TriageLane};
+pub use inbox::{InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane, TriageLane};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};

@@ -692,6 +692,8 @@ pub struct Controller {
     capture_in_flight: bool,
     extraction_running: bool,
     notice: Option<String>,
+    sticky_notice: Option<String>,
+    lane_picker_single: Option<ItemId>,
     in_flight_items: HashSet<ItemId>,
     refresh_generation: u64,
     filter_generation: u64,
@@ -766,6 +768,8 @@ impl Controller {
             capture_in_flight: false,
             extraction_running: false,
             notice: None,
+            sticky_notice: None,
+            lane_picker_single: None,
             in_flight_items: HashSet::new(),
             refresh_generation: 0,
             filter_generation: 0,
@@ -1093,6 +1097,66 @@ impl Controller {
     /// Clear the hint banner.
     pub fn clear_notice(&mut self) {
         self.notice = None;
+    }
+
+    /// Show a confirmation that stays visible across the next navigation.
+    ///
+    /// Undo confirmations use this: the action may itself move the user to another
+    /// screen, and the offer to undo has to follow them.
+    pub fn set_sticky_notice(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
+        self.sticky_notice = Some(text.to_owned());
+    }
+
+    /// Replace the notice with plain text that clears on navigation.
+    pub fn set_notice_text(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
+    }
+
+    /// Apply a reverted action's snapshot only if its ticket is still current.
+    pub fn apply_undo_commit(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        self.ensure_selections();
+        self.error = None;
+        true
+    }
+
+    /// Whether an inbox row's extraction failed or is retrying, so it can be retried.
+    #[must_use]
+    pub fn inbox_row_needs_recovery(&self, id: ItemId) -> bool {
+        self.inbox.iter().any(|item| item.id == id)
+            && self.inbox_extraction(id).is_some_and(|view| {
+                view.status == lestuds_core::ExtractionStatus::Failed
+                    || (view.status == lestuds_core::ExtractionStatus::Pending && view.retrying)
+            })
+    }
+
+    /// The validated URL for an inbox row's "Open link", or `None` (with a notice
+    /// when the link is not `http` or `https`).
+    pub fn inbox_link_target(&mut self, id: ItemId) -> Option<String> {
+        let url = self.inbox.iter().find(|item| item.id == id)?.url.clone()?;
+        self.open_link_target(&url)
+    }
+
+    /// Whether the current notice is a hint the screen's own timer may clear.
+    ///
+    /// Progress lines (`capturing…`) are replaced by their result, and anything that
+    /// reports a failure stays until the user dismisses it.
+    #[must_use]
+    pub fn notice_is_transient(&self) -> bool {
+        self.notice
+            .as_deref()
+            .is_some_and(|text| !text.ends_with('…') && !text.contains("failed"))
+    }
+
+    /// Whether the current notice should outlive a change of screen.
+    fn notice_survives_navigation(&self) -> bool {
+        let Some(text) = self.notice.as_deref() else {
+            return false;
+        };
+        self.capture_confirmation().is_some() || self.sticky_notice.as_deref() == Some(text)
     }
 
     /// Record an error for display.
@@ -2179,10 +2243,39 @@ impl Controller {
         true
     }
 
+    /// Open the lane picker from `t`: for the batch, or for the highlighted row
+    /// when nothing is selected.
+    ///
+    /// The row joins the batch only while the picker is open, so closing the picker
+    /// leaves no selection behind.
+    pub fn open_lane_picker_for_key(&mut self) -> bool {
+        let single = if self.inbox_batch.is_empty() {
+            self.inbox_selection
+                .filter(|id| self.inbox.iter().any(|item| item.id == *id))
+        } else {
+            None
+        };
+        if let Some(id) = single {
+            self.inbox_batch.insert(id);
+        }
+        if self.open_lane_picker() {
+            self.lane_picker_single = single;
+            true
+        } else {
+            if let Some(id) = single {
+                self.inbox_batch.remove(&id);
+            }
+            false
+        }
+    }
+
     /// Close the picker, restoring any one-off palette batch that displaced it.
     pub fn close_lane_picker(&mut self) {
         self.lane_picker = None;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
+        if let Some(id) = self.lane_picker_single.take() {
+            self.inbox_batch.remove(&id);
+        }
         let Some(pending) = self.palette_triage.take() else {
             return;
         };
@@ -3286,6 +3379,10 @@ impl Controller {
 
     /// Switch screens without touching the database.
     pub fn set_view(&mut self, view: View) {
+        // A hint belongs to the screen that raised it.
+        if view != self.view && !self.notice_survives_navigation() {
+            self.notice = None;
+        }
         if view != View::Inbox {
             self.close_lane_picker();
         }
@@ -4239,7 +4336,7 @@ impl Controller {
             }
             "t" => {
                 if self.view == View::Inbox {
-                    self.open_lane_picker();
+                    self.open_lane_picker_for_key();
                 }
                 KeyAction::None
             }

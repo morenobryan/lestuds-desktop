@@ -1669,6 +1669,16 @@ fn scenario() -> Scenario {
         .controller
         .open_link_target("ftp://example.test");
     snap(&mut frames, "banners", &mut harness);
+    // A confirmation that offers an undo.
+    harness
+        .state
+        .offer_undo(Some(crate::background::UndoAction::Snooze {
+            id: ItemId::new(),
+            previous: None,
+            until: now,
+        }));
+    snap(&mut frames, "banners-undo", &mut harness);
+    harness.state.undo = None;
     harness.state.api_unavailable = None;
     harness.state.controller.clear_error();
     harness.state.controller.clear_notice();
