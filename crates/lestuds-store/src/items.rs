@@ -533,6 +533,84 @@ impl Store {
         Ok(())
     }
 
+    /// Undo a completion: put a done item back as it was before `previous`.
+    ///
+    /// The core `Reopen` transition (and `Open` when the item was being read) is
+    /// the authority for the state change. Only `state`, `finished_at`,
+    /// `snoozed_until`, `last_opened_at`, `started_at` and `updated_at` are
+    /// written, so concurrent edits to other fields survive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::UndoUnavailable`] if it is no longer done (it changed since),
+    /// or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn undo_complete(
+        &self,
+        id: ItemId,
+        previous: &Item,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if item.state != ItemState::Done {
+            return Err(StoreError::UndoUnavailable);
+        }
+        apply(&mut item, ItemEvent::Reopen, now)?;
+        if previous.state == ItemState::Reading {
+            apply(&mut item, ItemEvent::Open, now)?;
+        }
+        tx.execute(
+            "UPDATE items SET state = ?2, finished_at = ?3, snoozed_until = ?4, \
+             last_opened_at = ?5, started_at = ?6, updated_at = MAX(updated_at, ?7) \
+             WHERE id = ?1",
+            params![
+                id.to_string(),
+                state_str(item.state),
+                previous.finished_at.map(ts_to_text),
+                previous.snoozed_until.map(ts_to_text),
+                previous.last_opened_at.map(ts_to_text),
+                previous.started_at.map(ts_to_text),
+                ts_to_text(now),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Undo a snooze: set `snoozed_until` back to `previous`, but only while it
+    /// still holds the `expected` value the snooze wrote.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::UndoUnavailable`] if its snooze changed since, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn undo_snooze(
+        &self,
+        id: ItemId,
+        previous: Option<OffsetDateTime>,
+        expected: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if item.snoozed_until.map(ts_to_text) != Some(ts_to_text(expected)) {
+            return Err(StoreError::UndoUnavailable);
+        }
+        tx.execute(
+            "UPDATE items SET snoozed_until = ?2, updated_at = MAX(updated_at, ?3) \
+             WHERE id = ?1",
+            params![id.to_string(), previous.map(ts_to_text), ts_to_text(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Open an article for reading using the core state rules.
     ///
     /// A queued item becomes reading with `last_opened_at` and, on its first

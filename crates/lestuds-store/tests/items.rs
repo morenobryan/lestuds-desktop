@@ -2078,3 +2078,113 @@ fn bring_back_leaves_an_active_item_alone() {
     assert_eq!(stored.state, ItemState::Queued);
     assert_eq!(stored.section_id, Some(sec));
 }
+
+#[test]
+fn undo_complete_restores_a_queued_item_exactly() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.priority = 3.5;
+    store.insert_item(&item).expect("insert");
+    let before = store.get_item(item.id).expect("get").expect("item");
+
+    store
+        .complete_item(item.id, ts(1_700_000_100))
+        .expect("complete");
+    store
+        .undo_complete(item.id, &before, ts(1_700_000_200))
+        .expect("undo");
+
+    let after = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(after.state, ItemState::Queued);
+    assert_eq!(after.finished_at, None);
+    assert_eq!(after.section_id, Some(sec));
+    assert_eq!(after.priority, 3.5);
+    assert_eq!(after.updated_at, ts(1_700_000_200));
+}
+
+#[test]
+fn undo_complete_restores_a_reading_item_and_its_history() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+    store.open_item(item.id, ts(1_700_000_050)).expect("open");
+    let before = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(before.state, ItemState::Reading);
+
+    store
+        .complete_item(item.id, ts(1_700_000_100))
+        .expect("complete");
+    store
+        .undo_complete(item.id, &before, ts(1_700_000_200))
+        .expect("undo");
+
+    let after = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(after.state, ItemState::Reading);
+    assert_eq!(after.finished_at, None);
+    assert_eq!(after.last_opened_at, before.last_opened_at);
+    assert_eq!(after.started_at, before.started_at);
+}
+
+#[test]
+fn undo_complete_refuses_an_item_that_is_no_longer_done() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+    let before = store.get_item(item.id).expect("get").expect("item");
+
+    // Still queued: nothing was completed, so there is nothing to undo.
+    assert!(matches!(
+        store.undo_complete(item.id, &before, base),
+        Err(StoreError::UndoUnavailable)
+    ));
+    assert!(matches!(
+        store.undo_complete(ItemId::new(), &before, base),
+        Err(StoreError::NotFound)
+    ));
+}
+
+#[test]
+fn undo_snooze_restores_the_previous_value_only_while_it_is_unchanged() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let until = ts(1_700_086_400);
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+
+    store.snooze_item(item.id, until, base).expect("snooze");
+    store
+        .undo_snooze(item.id, None, until, ts(1_700_000_100))
+        .expect("undo");
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.snoozed_until, None);
+
+    // A different snooze was set in the meantime: undo must not clobber it.
+    store.snooze_item(item.id, until, base).expect("snooze");
+    let other = ts(1_700_172_800);
+    store.snooze_item(item.id, other, base).expect("resnooze");
+    assert!(matches!(
+        store.undo_snooze(item.id, None, until, base),
+        Err(StoreError::UndoUnavailable)
+    ));
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.snoozed_until, Some(other));
+}
