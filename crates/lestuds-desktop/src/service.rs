@@ -9,8 +9,8 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store, StoreError,
-    SuggestionId, VerdictId,
+    paths, FiledItem, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store,
+    StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -831,6 +831,54 @@ impl DesktopService {
             self.store
                 .triage_item(&id.to_string(), section, estimate, &UuidGen, now)?;
         Ok(section)
+    }
+
+    /// Like [`DesktopService::triage`], also returning what filing changed so
+    /// [`DesktopService::undo_triage`] can revert it.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::triage`].
+    pub fn triage_filed(
+        &self,
+        id: ItemId,
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(FiledItem, Section), DesktopError> {
+        Ok(self
+            .store
+            .triage_item_filed(&id.to_string(), section, estimate, &UuidGen, now)?)
+    }
+
+    /// Like [`DesktopService::triage_many`], also returning what filing changed.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::triage_many`].
+    pub fn triage_many_filed(
+        &self,
+        ids: &[ItemId],
+        section: &str,
+        estimate: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<(Vec<FiledItem>, Section), DesktopError> {
+        Ok(self
+            .store
+            .triage_many_filed(ids, section, estimate, &UuidGen, now)?)
+    }
+
+    /// Return filed items to the inbox while they are still where filing left them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's `UndoUnavailable` when no item still matches.
+    pub fn undo_triage(
+        &self,
+        filed: &[FiledItem],
+        now: OffsetDateTime,
+    ) -> Result<usize, DesktopError> {
+        Ok(self.store.undo_triage(filed, now)?)
     }
 
     /// Set the single focus section, or clear it with `None`.

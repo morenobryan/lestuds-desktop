@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 
 use super::command::{Command, FieldId};
 use super::{AppState, Done, Job, JobLabel, Output};
-use crate::background;
+use crate::background::{self, UndoAction};
 use crate::controller::View;
 use crate::service::DesktopService;
 use crate::{MAX_EXTRACTION_JOBS, SNOOZE_WINDOW};
@@ -326,21 +326,24 @@ impl AppState {
             .jobs
             .push(Job::with_runtime(JobLabel::Triage, move |runtime| {
                 let result = DesktopService::open(&home).and_then(|service| {
-                    background::triage(&service, id, &section, estimate, &moment, now)
+                    background::triage_undoable(&service, id, &section, estimate, &moment, now)
                 });
-                let result = result.map(|(section, refresh)| {
+                let result = result.map(|(section, refresh, undo)| {
                     if let Some(settings) = settings {
                         // Remembering the default is best effort, as in the shell.
                         let _ = runtime.block_on(settings.remember_default_section(section.id));
                     }
-                    refresh
+                    (refresh, undo)
                 });
                 Done::new(JobLabel::Triage, move |state, _| {
                     match result {
-                        Ok(refresh) => {
-                            state
+                        Ok((refresh, undo)) => {
+                            if state
                                 .controller
-                                .apply_triage_commit(generation, refresh, id);
+                                .apply_triage_commit(generation, refresh, id)
+                            {
+                                state.offer_undo(Some(undo));
+                            }
                         }
                         Err(error) => {
                             state.controller.report_error_generation(generation, &error);
@@ -417,7 +420,7 @@ impl AppState {
             .jobs
             .push(Job::with_runtime(JobLabel::TriageMany, move |runtime| {
                 let result = DesktopService::open(&home).and_then(|service| {
-                    runtime.block_on(background::triage_many(
+                    runtime.block_on(background::triage_many_filed(
                         &service,
                         &ids,
                         &name,
@@ -430,7 +433,7 @@ impl AppState {
                 Done::new(JobLabel::TriageMany, move |state, now| {
                     let mut output = Output::changed();
                     match result {
-                        Ok((_, _, refresh)) => {
+                        Ok((filed, section, refresh)) => {
                             let applied = state.controller.apply_triage_many_commit(
                                 generation,
                                 refresh,
@@ -439,7 +442,12 @@ impl AppState {
                                 old_index,
                                 request_picker_generation,
                             );
-                            if !applied {
+                            if applied {
+                                state.offer_undo(Some(UndoAction::File {
+                                    lane: section.name,
+                                    filed,
+                                }));
+                            } else {
                                 // The write landed but a newer action superseded this
                                 // snapshot; reload the normal collections.
                                 output.jobs.push(state.refresh_job(now));

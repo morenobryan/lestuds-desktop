@@ -9,7 +9,7 @@ use std::sync::PoisonError;
 use lestuds_api::ExtractionGate;
 use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
+use lestuds_store::{FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
 
 use crate::calendar::{
@@ -223,6 +223,27 @@ pub fn triage(
     Ok((section, collect(service, moment, now)?))
 }
 
+/// Like [`triage`], also returning the undo that sends the item back to the inbox.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub fn triage_undoable(
+    service: &DesktopService,
+    id: ItemId,
+    section: &str,
+    estimate: Option<u32>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(Section, Refresh, UndoAction), DesktopError> {
+    let (filed, section) = service.triage_filed(id, section, estimate, now)?;
+    let undo = UndoAction::File {
+        lane: section.name.clone(),
+        filed: vec![filed],
+    };
+    Ok((section, collect(service, moment, now)?, undo))
+}
+
 /// File a batch of inbox items, then read the refreshed collections.
 ///
 /// The returned lane is recorded as the last-used default by awaiting
@@ -241,11 +262,30 @@ pub async fn triage_many(
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<(usize, Section, Refresh), DesktopError> {
-    let (count, section) = service.triage_many(ids, section, estimate, now)?;
+    let (filed, section, refresh) =
+        triage_many_filed(service, ids, section, estimate, settings, moment, now).await?;
+    Ok((filed.len(), section, refresh))
+}
+
+/// Like [`triage_many`], also returning what filing changed on each item.
+///
+/// # Errors
+///
+/// Returns a triage or read error.
+pub async fn triage_many_filed(
+    service: &DesktopService,
+    ids: &[ItemId],
+    section: &str,
+    estimate: Option<u32>,
+    settings: Option<&SettingsService>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(Vec<FiledItem>, Section, Refresh), DesktopError> {
+    let (filed, section) = service.triage_many_filed(ids, section, estimate, now)?;
     if let Some(settings) = settings {
         let _ = settings.remember_default_section(section.id).await;
     }
-    Ok((count, section, collect(service, moment, now)?))
+    Ok((filed, section, collect(service, moment, now)?))
 }
 
 /// Synchronous batch triage for the controller's test path.
@@ -462,8 +502,15 @@ pub fn snooze(
 }
 
 /// What an undo restores, captured before the action wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UndoAction {
+    /// Return filed inbox items to the inbox.
+    File {
+        /// The lane they were filed into, for the confirmation copy.
+        lane: String,
+        /// What filing changed on each item.
+        filed: Vec<FiledItem>,
+    },
     /// Put a completed item back as it was.
     Complete {
         /// The item.
@@ -541,6 +588,9 @@ pub fn undo(
     now: OffsetDateTime,
 ) -> Result<Refresh, DesktopError> {
     match action {
+        UndoAction::File { filed, .. } => {
+            service.undo_triage(filed, now)?;
+        }
         UndoAction::Complete {
             id,
             was_reading,

@@ -39,7 +39,7 @@ pub struct ShortcutsView {
 const ANYWHERE: &[(&str, &str)] = &[
     ("⌘K", "Search everything"),
     ("⌘,", "Settings"),
-    ("⌘Z", "Undo Done or Snooze"),
+    ("⌘Z", "Undo Done, Snooze or File"),
     ("?", "This list"),
 ];
 const BENCH: &[(&str, &str)] = &[

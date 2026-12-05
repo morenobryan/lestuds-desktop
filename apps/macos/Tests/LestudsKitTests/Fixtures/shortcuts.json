@@ -170,7 +170,7 @@
               "keys": "⌘,"
             },
             {
-              "action": "Undo Done or Snooze",
+              "action": "Undo Done, Snooze or File",
               "keys": "⌘Z"
             },
             {

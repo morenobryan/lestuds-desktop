@@ -25,14 +25,18 @@ const UNDO_STALE: &str = "Couldn't undo: that item changed since.";
 pub(super) struct UndoEntry {
     action: UndoAction,
     /// The notice text the offer is attached to.
-    notice: &'static str,
+    notice: String,
 }
 
 impl UndoAction {
-    const fn done_notice(&self) -> &'static str {
+    fn done_notice(&self) -> String {
         match self {
-            Self::Complete { .. } => "Marked done",
-            Self::Snooze { .. } => "Snoozed",
+            Self::Complete { .. } => "Marked done".to_owned(),
+            Self::Snooze { .. } => "Snoozed".to_owned(),
+            Self::File { lane, filed } if filed.len() > 1 => {
+                format!("Filed {} to {lane}", filed.len())
+            }
+            Self::File { lane, .. } => format!("Filed to {lane}"),
         }
     }
 
@@ -40,6 +44,7 @@ impl UndoAction {
         match self {
             Self::Complete { .. } => "Put back on your Bench",
             Self::Snooze { .. } => "Snooze cancelled",
+            Self::File { .. } => "Back in your Inbox",
         }
     }
 }
@@ -73,7 +78,7 @@ impl AppState {
         if self
             .undo
             .as_ref()
-            .is_some_and(|undo| self.controller.notice() != Some(undo.notice))
+            .is_some_and(|undo| self.controller.notice() != Some(undo.notice.as_str()))
         {
             // The offer's confirmation was replaced or cleared: it is no longer
             // visible, so it must not stay armed for a later ⌘Z.
@@ -128,7 +133,7 @@ impl AppState {
     /// The action label for the notice banner, while its undo is still on offer.
     pub(super) fn notice_action_label(&self) -> Option<String> {
         let undo = self.undo.as_ref()?;
-        (self.controller.notice() == Some(undo.notice)).then(|| UNDO_LABEL.to_owned())
+        (self.controller.notice() == Some(undo.notice.as_str())).then(|| UNDO_LABEL.to_owned())
     }
 
     /// Offer an undo for an action that just committed.
@@ -137,7 +142,7 @@ impl AppState {
             return;
         };
         let notice = action.done_notice();
-        self.controller.set_sticky_notice(notice);
+        self.controller.set_sticky_notice(&notice);
         self.undo = Some(UndoEntry { action, notice });
         self.rearm_notice();
     }
@@ -147,7 +152,7 @@ impl AppState {
         let Some(entry) = self.undo.take() else {
             return Output::default();
         };
-        if self.controller.notice() != Some(entry.notice) {
+        if self.controller.notice() != Some(entry.notice.as_str()) {
             return Output::default();
         }
         let generation = self.controller.begin_action();
