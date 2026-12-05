@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{Item, ItemId, Moment, Section, SectionId, SystemClock};
+use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
@@ -466,8 +466,12 @@ pub fn snooze(
 pub enum UndoAction {
     /// Put a completed item back as it was.
     Complete {
-        /// The item as it was before completion.
-        previous: Box<Item>,
+        /// The item.
+        id: ItemId,
+        /// Whether it was being read when completed.
+        was_reading: bool,
+        /// The `finished_at` the completion wrote; the undo applies only while it holds.
+        finished_at: OffsetDateTime,
     },
     /// Cancel a snooze.
     Snooze {
@@ -493,10 +497,11 @@ pub fn complete_undoable(
     now: OffsetDateTime,
 ) -> Result<(Refresh, Option<UndoAction>), DesktopError> {
     save_progress(service, write)?;
-    let previous = service.item(id)?;
-    service.complete(id, now)?;
-    let undo = previous.map(|previous| UndoAction::Complete {
-        previous: Box::new(previous),
+    let prior = service.complete_returning_state(id, now)?;
+    let undo = Some(UndoAction::Complete {
+        id,
+        was_reading: prior == ItemState::Reading,
+        finished_at: now,
     });
     Ok((collect(service, moment, now)?, undo))
 }
@@ -515,11 +520,10 @@ pub fn snooze_undoable(
     now: OffsetDateTime,
 ) -> Result<(Refresh, Option<UndoAction>), DesktopError> {
     save_progress(service, write)?;
-    let previous = service.item(id)?;
-    service.snooze(id, until, now)?;
-    let undo = previous.map(|previous| UndoAction::Snooze {
+    let previous = service.snooze_returning_previous(id, until, now)?;
+    let undo = Some(UndoAction::Snooze {
         id,
-        previous: previous.snoozed_until,
+        previous,
         until,
     });
     Ok((collect(service, moment, now)?, undo))
@@ -537,7 +541,11 @@ pub fn undo(
     now: OffsetDateTime,
 ) -> Result<Refresh, DesktopError> {
     match action {
-        UndoAction::Complete { previous } => service.undo_complete(previous.id, previous, now)?,
+        UndoAction::Complete {
+            id,
+            was_reading,
+            finished_at,
+        } => service.undo_complete(*id, *was_reading, *finished_at, now)?,
         UndoAction::Snooze {
             id,
             previous,

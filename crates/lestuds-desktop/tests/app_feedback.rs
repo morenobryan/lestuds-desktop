@@ -222,6 +222,23 @@ fn undo_brings_back_a_done_item() {
 }
 
 #[test]
+fn undo_of_done_does_not_rewrite_fields_completion_never_changed() {
+    let study = lane("Study", 0);
+    let mut first = item("first", Some(&study), 2.0);
+    first.state = ItemState::Queued;
+    let mut harness = seeded(vec![study], vec![first.clone()]);
+    harness.send_and_settle(cmd(&id_json("completeItem", first.id)));
+    let before = stored(&harness, first.id);
+    assert_eq!(before.state, ItemState::Done);
+    harness.send_and_settle(undo_key());
+    let after = stored(&harness, first.id);
+    assert_eq!(after.state, ItemState::Queued);
+    assert_eq!(after.snoozed_until, before.snoozed_until);
+    assert_eq!(after.last_opened_at, before.last_opened_at);
+    assert_eq!(after.started_at, before.started_at);
+}
+
+#[test]
 fn undo_through_the_banner_command_matches_the_key() {
     let study = lane("Study", 0);
     let first = item("first", Some(&study), 2.0);

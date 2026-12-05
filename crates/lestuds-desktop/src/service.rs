@@ -535,7 +535,34 @@ impl DesktopService {
         Ok(self.store.get_item(id)?)
     }
 
-    /// Undo a completion, restoring `previous`.
+    /// Complete an item, returning the state it had inside the write.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::complete`].
+    pub fn complete_returning_state(
+        &self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<ItemState, DesktopError> {
+        Ok(self.store.complete_item_prior(id, now)?)
+    }
+
+    /// Snooze an item, returning the `snoozed_until` it had inside the write.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`DesktopService::snooze`].
+    pub fn snooze_returning_previous(
+        &self,
+        id: ItemId,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, DesktopError> {
+        Ok(self.store.snooze_item_prior(id, until, now)?)
+    }
+
+    /// Undo a completion that wrote `finished_at`.
     ///
     /// # Errors
     ///
@@ -543,10 +570,12 @@ impl DesktopService {
     pub fn undo_complete(
         &self,
         id: ItemId,
-        previous: &Item,
+        was_reading: bool,
+        finished_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
-        self.store.undo_complete(id, previous, now)?;
+        self.store
+            .undo_complete(id, was_reading, finished_at, now)?;
         Ok(())
     }
 
