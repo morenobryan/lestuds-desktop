@@ -17,6 +17,7 @@ import Testing
         .paste("pasted"),
         .navigate(.settings),
         .toggleSearch,
+        .toggleShortcuts,
         .beginEdit(.url),
         .setText(field: .search, text: "query"),
         .submit(.port),

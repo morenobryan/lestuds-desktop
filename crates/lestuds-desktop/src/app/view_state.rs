@@ -6,7 +6,7 @@ use super::command::{BannerKind, FieldId};
 use super::text::TextValue;
 use super::view::{
     BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView, ReaderView,
-    ReviewView, SettingsView,
+    ReviewView, SettingsView, ShortcutsView,
 };
 use crate::controller::View;
 
@@ -54,6 +54,8 @@ pub struct Nav {
     pub search_label: String,
     /// The gear button's accessible name, `"Settings"`.
     pub settings_label: String,
+    /// The footer link that opens the shortcut sheet, `"? All shortcuts"`.
+    pub shortcuts_label: String,
 }
 
 /// The capture strip under the title bar on Bench and Inbox.
@@ -74,6 +76,10 @@ pub struct CaptureStrip {
     pub extract_label: String,
     /// The refresh button.
     pub refresh_label: String,
+    /// The extract button's tooltip.
+    pub extract_help: String,
+    /// The refresh button's tooltip.
+    pub refresh_help: String,
     /// Shown while an extraction pass runs.
     pub extracting_label: String,
 }
@@ -112,6 +118,8 @@ pub struct ViewState {
     pub palette: Option<PaletteView>,
     /// Pairing prompt data.
     pub pairing: Option<PairingView>,
+    /// The keyboard shortcut sheet, while open.
+    pub shortcuts: Option<ShortcutsView>,
     /// The native field that should hold focus.
     pub focus: Option<FieldId>,
 }

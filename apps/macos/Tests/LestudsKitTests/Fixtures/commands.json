@@ -33,6 +33,9 @@
     "type": "toggleSearch"
   },
   {
+    "type": "toggleShortcuts"
+  },
+  {
     "field": {
       "type": "url"
     },

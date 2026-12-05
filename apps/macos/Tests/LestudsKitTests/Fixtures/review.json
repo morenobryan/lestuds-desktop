@@ -16,7 +16,8 @@
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -40,7 +41,7 @@
         }
       ],
       "heading": "Review",
-      "hint": "j/k move · a accept · r reject or dismiss · d confirm delete · Tab or 1/2 switch · Esc back",
+      "hint": "j/k move · a accept · r reject · Esc back",
       "laneCaps": "LANE",
       "notice": null,
       "openLabel": "Open",
@@ -91,6 +92,7 @@
       "verdictsTabLabel": "Verdicts (1)"
     },
     "settings": null,
+    "shortcuts": null,
     "view": "review",
     "windowTitle": "Lestuds"
   }

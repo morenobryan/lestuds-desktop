@@ -66,6 +66,7 @@ mod commands {
             Command::Paste { .. } => "paste",
             Command::Navigate { .. } => "navigate",
             Command::ToggleSearch => "toggleSearch",
+            Command::ToggleShortcuts => "toggleShortcuts",
             Command::BeginEdit { .. } => "beginEdit",
             Command::SetText { .. } => "setText",
             Command::Submit { .. } => "submit",
@@ -157,6 +158,7 @@ mod commands {
                 view: NavTarget::Settings,
             },
             Command::ToggleSearch,
+            Command::ToggleShortcuts,
             Command::BeginEdit {
                 field: FieldId::Url,
             },

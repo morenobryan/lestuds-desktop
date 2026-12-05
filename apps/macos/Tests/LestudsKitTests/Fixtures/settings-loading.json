@@ -16,7 +16,8 @@
       "reviewCount": 0,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
-      "settingsLabel": "Settings"
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
     },
     "pairing": null,
     "palette": null,
@@ -26,6 +27,7 @@
     "settings": {
       "loading": "Loading settings…"
     },
+    "shortcuts": null,
     "view": "settings",
     "windowTitle": "Lestuds"
   }

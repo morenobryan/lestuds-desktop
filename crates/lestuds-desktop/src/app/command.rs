@@ -253,6 +253,8 @@ pub enum Command {
     Navigate { view: NavTarget },
     /// Toggle the ⌘K palette.
     ToggleSearch,
+    /// Open or close the keyboard shortcut sheet.
+    ToggleShortcuts,
     /// A native field gained focus.
     BeginEdit { field: FieldId },
     /// A native field's text changed.

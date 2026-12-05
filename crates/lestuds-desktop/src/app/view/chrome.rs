@@ -45,6 +45,8 @@ impl AppState {
             add_label: "Add".to_owned(),
             extract_label: "Extract".to_owned(),
             refresh_label: "Refresh".to_owned(),
+            extract_help: "Fetch the article text for captured links".to_owned(),
+            refresh_help: "Refresh the bench and your calendar".to_owned(),
             extracting_label: "extracting…".to_owned(),
         });
         ViewState {
@@ -58,6 +60,7 @@ impl AppState {
                 review_label: "Review".to_owned(),
                 search_label: "Search everything".to_owned(),
                 settings_label: "Settings".to_owned(),
+                shortcuts_label: "? All shortcuts".to_owned(),
             },
             banners,
             capture,
@@ -71,6 +74,7 @@ impl AppState {
             settings: None,
             palette: None,
             pairing: None,
+            shortcuts: None,
             focus: self.focus(),
         }
     }

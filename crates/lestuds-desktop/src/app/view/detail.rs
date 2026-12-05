@@ -124,7 +124,7 @@ pub struct DetailView {
     pub hint: String,
 }
 
-const HINT: &str = "o open externally · w watched/read · h hint (video/paper) · g pages (book, Tab switches page/total) · n notes (project) · x done · Esc bench";
+const HINT: &str = "o open externally · x done · Esc back";
 
 fn line(label: &str, value: String) -> MetadataLine {
     MetadataLine {

@@ -43,8 +43,9 @@ pub struct BenchHero {
     pub section_tag: String,
     /// Whether the item is in the focus lane.
     pub in_focus: bool,
-    /// `"queued · extracting · 0%"`.
-    pub status_line: String,
+    /// Only what is not the default: `"reading · 35%"`, `"extracting"`. `None` for a
+    /// queued item with no progress.
+    pub status_line: Option<String>,
     /// `Open in Reader` for an article, otherwise `Open`.
     pub open_label: String,
     /// `"12 of your 15 min"`.
@@ -71,14 +72,16 @@ pub struct BenchRowView {
     pub medium_caps: String,
     /// The lane name, or an em dash.
     pub section: String,
-    /// The lifecycle word.
-    pub status: String,
+    /// The lifecycle word, only when it is not the default `queued`.
+    pub status: Option<String>,
     /// Whether the status chip uses the reading style.
     pub reading: bool,
     /// `"12 min"` or an em dash.
     pub estimate: String,
     /// How much of the estimate the moment covers.
     pub coverage: Option<f32>,
+    /// What the coverage bar means, for its tooltip: `"Fits in your 15 min"`.
+    pub coverage_help: Option<String>,
     /// Whether the row is selected (and so shows its controls).
     pub selected: bool,
     /// Whether the reorder buttons show.
@@ -117,8 +120,6 @@ pub struct BenchView {
     pub rows: Vec<BenchRowView>,
     /// The "Other lanes" divider goes before this index of `rows`.
     pub other_lanes_before: Option<usize>,
-    /// The caption under THEN.
-    pub then_note: String,
     /// `"{n} excluded by place · {m} snoozed"`.
     pub footer: String,
     /// The first lane tab.
@@ -141,28 +142,42 @@ pub struct BenchView {
     pub empty_message: Option<String>,
 }
 
-const HINTS: [&str; 12] = [
-    "j/k move",
-    "⇧J/K reorder",
-    "↵ open",
-    "x done",
-    "s snooze",
-    "f focus lane",
-    "/ lanes",
-    "1–4 time",
-    "d p b place",
-    "i inbox",
-    "u add URL",
-    "⌘K search",
-];
+/// The four keys worth a permanent footer; the rest live in the shortcut sheet.
+const HINTS: [&str; 4] = ["↵ open", "x done", "s snooze", "⌘K search"];
 
-const fn extraction_suffix(row: &BenchRow) -> &'static str {
+const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
-        (ExtractionStatus::Pending, true) => " · retrying",
-        (ExtractionStatus::Pending, false) => " · extracting",
-        (ExtractionStatus::Failed, _) => " · failed",
-        _ => "",
+        (ExtractionStatus::Pending, true) => Some("retrying"),
+        (ExtractionStatus::Pending, false) => Some("extracting"),
+        (ExtractionStatus::Failed, _) => Some("failed"),
+        _ => None,
     }
+}
+
+/// The hero's status words: only what differs from "queued, untouched".
+fn hero_status_line(row: &BenchRow) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if row.state != ItemState::Queued {
+        parts.push(status_word(row.state).to_owned());
+    }
+    if let Some(word) = extraction_word(row) {
+        parts.push(word.to_owned());
+    }
+    let percent = (row.progress * 100.0).round();
+    if percent > 0.0 {
+        parts.push(format!("{percent:.0}%"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// What the row's bar says about the moment.
+fn coverage_help(minutes: Option<u32>, coverage: Option<f32>) -> Option<String> {
+    let (minutes, coverage) = (minutes?, coverage?);
+    Some(if coverage >= 1.0 {
+        format!("Fits in your {minutes} min")
+    } else {
+        format!("{:.0}% of it fits in your {minutes} min", coverage * 100.0)
+    })
 }
 
 fn estimate_label(row: &BenchRow) -> String {
@@ -198,7 +213,6 @@ impl AppState {
         let mut rows = Vec::new();
         for (index, (id, row)) in ranked.iter().enumerate() {
             let section = row.section_name.clone().unwrap_or_else(|| "—".to_owned());
-            let progress = format!("{:.0}%", row.progress * 100.0);
             let can_reorder = controller.can_reorder(*id);
             if index == 0 {
                 let fit = hero_fit(moment.minutes, row.est_minutes);
@@ -215,11 +229,7 @@ impl AppState {
                     medium_caps: medium_caps(row.medium),
                     section_tag,
                     in_focus,
-                    status_line: format!(
-                        "{}{} · {progress}",
-                        status_word(row.state),
-                        extraction_suffix(row)
-                    ),
+                    status_line: hero_status_line(row),
                     open_label: if row.medium == Medium::Article {
                         "Open in Reader"
                     } else {
@@ -241,10 +251,14 @@ impl AppState {
                 medium: row.medium,
                 medium_caps: medium_caps(row.medium),
                 section,
-                status: status_word(row.state).to_owned(),
+                status: (row.state != ItemState::Queued).then(|| status_word(row.state).to_owned()),
                 reading: row.state == ItemState::Reading,
                 estimate: estimate_label(row),
                 coverage: row_coverage(moment.minutes, row.est_minutes),
+                coverage_help: coverage_help(
+                    moment.minutes,
+                    row_coverage(moment.minutes, row.est_minutes),
+                ),
                 selected: Some(*id) == selected,
                 can_reorder,
             });
@@ -315,10 +329,6 @@ impl AppState {
             done_label: "Done".to_owned(),
             snooze_label: "Snooze".to_owned(),
             row_open_label: "Open".to_owned(),
-            then_note: moment.minutes.map_or_else(
-                || "bar = coverage for this moment".to_owned(),
-                |minutes| format!("bar = what {minutes} min covers"),
-            ),
             footer: format!(
                 "{} excluded by place · {} snoozed",
                 snapshot.bench.excluded_by_place, snapshot.bench.snoozed

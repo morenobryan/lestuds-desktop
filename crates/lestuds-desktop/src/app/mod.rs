@@ -106,6 +106,10 @@ impl Output {
 }
 
 /// The session: controller, hosted API and the bookkeeping the shell kept beside them.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent session flags, each with its own owner"
+)]
 pub struct AppState {
     controller: Controller,
     hosted: HostedApi,
@@ -128,6 +132,7 @@ pub struct AppState {
     notice_seen: Option<String>,
     notice_revision: u64,
     notice_rearm: bool,
+    shortcuts_open: bool,
 }
 
 impl AppState {
@@ -190,6 +195,7 @@ impl AppState {
             notice_seen: None,
             notice_revision: 0,
             notice_rearm: false,
+            shortcuts_open: false,
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -270,7 +276,14 @@ impl AppState {
 
     fn handle_command(&mut self, command: Command, now: OffsetDateTime) -> Output {
         match command {
-            Command::Navigate { view } => self.navigate(view, now),
+            Command::Navigate { view } => {
+                self.shortcuts_open = false;
+                self.navigate(view, now)
+            }
+            Command::ToggleShortcuts => {
+                self.shortcuts_open = !self.shortcuts_open;
+                Output::changed()
+            }
             Command::DismissBanner { kind } => self.dismiss_banner(kind),
             Command::Undo => self.undo_last(now),
             Command::Refresh => {

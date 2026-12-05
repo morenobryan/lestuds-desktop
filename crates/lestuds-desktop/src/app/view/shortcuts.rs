@@ -1,0 +1,154 @@
+//! The keyboard shortcut sheet: every key the app answers, grouped by screen.
+
+use serde::Serialize;
+
+use crate::controller::SEARCH_PALETTE_HINTS;
+
+/// One key and what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShortcutRow {
+    /// The key or keys, as printed on a chip.
+    pub keys: String,
+    /// What the key does.
+    pub action: String,
+}
+
+/// The shortcuts of one screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShortcutGroup {
+    /// The screen's name.
+    pub title: String,
+    /// Its shortcuts.
+    pub rows: Vec<ShortcutRow>,
+}
+
+/// The sheet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutsView {
+    /// `"Keyboard shortcuts"`.
+    pub title: String,
+    /// The close button, `"Close"`.
+    pub close_label: String,
+    /// `"Esc to close"`.
+    pub footer: String,
+    /// One group per screen.
+    pub groups: Vec<ShortcutGroup>,
+}
+
+const ANYWHERE: &[(&str, &str)] = &[
+    ("⌘K", "Search everything"),
+    ("⌘,", "Settings"),
+    ("⌘Z", "Undo Done or Snooze"),
+    ("?", "This list"),
+];
+const BENCH: &[(&str, &str)] = &[
+    ("j / k", "Move down or up"),
+    ("⇧J / ⇧K", "Reorder the selected item"),
+    ("↵", "Open"),
+    ("x", "Done"),
+    ("s", "Snooze"),
+    ("f", "Focus or unfocus the lane"),
+    ("/", "Next lane"),
+    ("1 2 3 4", "5, 15, 30 or 60+ minutes"),
+    ("d p b", "Desk, phone or bed"),
+    ("i", "Inbox"),
+    ("u", "Add a URL"),
+];
+const INBOX: &[(&str, &str)] = &[
+    ("j / k", "Move down or up"),
+    ("space", "Select for a batch"),
+    ("t", "File to a lane"),
+    ("↵", "Assign to the highlighted lane"),
+    ("Esc", "Close the lane list"),
+];
+const READER: &[(&str, &str)] = &[
+    ("x", "Done"),
+    ("s", "Snooze"),
+    ("- / +", "Smaller or larger text"),
+    ("[ / ]", "Narrower or wider column"),
+    ("Esc", "Back"),
+];
+const REVIEW: &[(&str, &str)] = &[
+    ("j / k", "Move down or up"),
+    ("a", "Accept"),
+    ("r", "Reject or dismiss"),
+    ("d", "Confirm delete"),
+    ("Tab or 1 / 2", "Switch tab"),
+    ("Esc", "Back"),
+];
+const DETAIL: &[(&str, &str)] = &[
+    ("o", "Open externally"),
+    ("w", "Mark watched or read"),
+    ("h", "Edit the position hint"),
+    ("g", "Edit pages (Tab switches page and total)"),
+    ("n", "Edit notes"),
+    ("x", "Done"),
+    ("Esc", "Back"),
+];
+
+fn group(title: &str, rows: &[(&str, &str)]) -> ShortcutGroup {
+    ShortcutGroup {
+        title: title.to_owned(),
+        rows: rows
+            .iter()
+            .map(|(keys, action)| ShortcutRow {
+                keys: (*keys).to_owned(),
+                action: (*action).to_owned(),
+            })
+            .collect(),
+    }
+}
+
+/// The search palette's rows, mined from its hint line (`"Enter open · Esc close"`).
+fn search_group() -> ShortcutGroup {
+    ShortcutGroup {
+        title: "Search".to_owned(),
+        rows: SEARCH_PALETTE_HINTS
+            .split(" · ")
+            .filter_map(|part| part.split_once(' '))
+            .map(|(keys, action)| ShortcutRow {
+                keys: keys.to_owned(),
+                action: action.to_owned(),
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn shortcuts_view() -> ShortcutsView {
+    ShortcutsView {
+        title: "Keyboard shortcuts".to_owned(),
+        close_label: "Close".to_owned(),
+        footer: "Esc to close".to_owned(),
+        groups: vec![
+            group("Anywhere", ANYWHERE),
+            group("Bench", BENCH),
+            group("Inbox", INBOX),
+            group("Reader", READER),
+            group("Review", REVIEW),
+            group("Detail", DETAIL),
+            search_group(),
+        ],
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::shortcuts_view;
+
+    #[test]
+    fn every_group_has_rows_and_search_rows_come_from_its_hints() {
+        let view = shortcuts_view();
+        assert!(view.groups.iter().all(|group| !group.rows.is_empty()));
+        let search = view.groups.last().expect("groups");
+        assert_eq!(search.title, "Search");
+        let pairs: Vec<(&str, &str)> = search
+            .rows
+            .iter()
+            .map(|row| (row.keys.as_str(), row.action.as_str()))
+            .collect();
+        assert_eq!(pairs.first(), Some(&("Enter", "open")));
+        assert_eq!(pairs.last(), Some(&("Esc", "close")));
+    }
+}

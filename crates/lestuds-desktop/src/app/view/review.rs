@@ -314,9 +314,7 @@ impl AppState {
             suggestions: suggestion_cards,
             verdicts: verdict_cards,
             empty_message,
-            hint: "j/k move · a accept · r reject or dismiss · d confirm delete · \
-                   Tab or 1/2 switch · Esc back"
-                .to_owned(),
+            hint: "j/k move · a accept · r reject · Esc back".to_owned(),
         }
     }
 }
