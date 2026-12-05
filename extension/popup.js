@@ -8,6 +8,11 @@ import {
 } from "./capture.js";
 import { createPairing } from "./pairing.js";
 import {
+  PAIR_REQUEST_KEY,
+  createTokenStore,
+  pairingRemainingMs,
+} from "./pairing_watch.js";
+import {
   PRIMARY_SAVE_LABEL,
   SAVING_LABEL,
   connectedViewState,
@@ -20,23 +25,7 @@ import {
 } from "./ui.js";
 
 const ORIGIN = chrome.runtime.getURL("").replace(/\/$/, "");
-const PAIR_REQUEST_KEY = "pair_request";
-const PAIR_WINDOW_MS = 120_000;
-
-const tokenStore = {
-  async get() {
-    const { token, api_url } = await chrome.storage.local.get(["token", "api_url"]);
-    return token && api_url ? { token, apiUrl: api_url } : null;
-  },
-  async setApproved({ token, apiUrl }) {
-    await chrome.storage.local.set({ token, api_url: apiUrl });
-    await chrome.storage.local.remove("needs_repair");
-  },
-  async clear() {
-    await chrome.storage.local.remove(["token", "api_url"]);
-    await chrome.storage.local.set({ needs_repair: true });
-  },
-};
+const tokenStore = createTokenStore(chrome.storage.local);
 
 const el = {
   subtitle: document.getElementById("subtitle"),
@@ -88,9 +77,34 @@ function resetSections() {
   el.sectionSelect.disabled = true;
 }
 
+let countdownTimer = null;
+
+function pairingRemaining(state) {
+  if (state.status !== "pending" || !pairCreatedAt) return null;
+  return pairingRemainingMs(
+    { id: state.requestId ?? "", apiUrl: pairBaseUrl, createdAt: pairCreatedAt },
+    Date.now(),
+  );
+}
+
+/** Re-render the pending label every second while a request is waiting. */
+function syncCountdown(state) {
+  const waiting = state.status === "pending" && pairCreatedAt;
+  if (waiting && countdownTimer === null) {
+    countdownTimer = setInterval(() => {
+      const current = pairing?.getState();
+      if (current?.status === "pending") renderPairing(current);
+    }, 1000);
+  } else if (!waiting && countdownTimer !== null) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+
 function renderPairing(state) {
   setView("pairing");
-  const view = pairingViewState(state);
+  syncCountdown(state);
+  const view = pairingViewState(state, { remainingMs: pairingRemaining(state) });
   el.pairingTitle.textContent = view.copy.title;
   el.pairingDetail.textContent = view.copy.detail;
   el.pairingError.hidden = true;
@@ -167,7 +181,7 @@ function isFreshPairRequest(request) {
       typeof request.id === "string" &&
       typeof request.apiUrl === "string" &&
       Number.isFinite(request.createdAt) &&
-      Date.now() - request.createdAt < PAIR_WINDOW_MS,
+      pairingRemainingMs(request, Date.now()) > 0,
   );
 }
 

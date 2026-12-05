@@ -253,13 +253,16 @@ Install it unpacked:
 
 Pair and save:
 
-1. Start the desktop app (`cargo run --locked -p lestuds-desktop`) so its local
-   API and approval prompt are running. Pairing is only available while the app
-   is open; headless `lestuds serve` serves existing clients but cannot approve a
-   new one.
+1. Open the desktop app (`Lestuds.app`, or `LESTUDS_HOME=<dir> just app` from a
+   checkout) so its local API and approval prompt are running. Pairing is only
+   available while the app is open; headless `lestuds serve` serves existing
+   clients but cannot approve a new one.
 2. Click the lestuds toolbar button, leave the port at `8765` unless you changed
    it in the app's Settings, and choose **Connect**.
-3. Approve the exact `chrome-extension://…` origin in the app prompt.
+3. Approve the exact `chrome-extension://…` origin in the app prompt within two
+   minutes. Chrome closes the popup when you switch to the app; that is fine. The
+   extension keeps waiting in the background and counts down on its toolbar icon,
+   which turns into ✓ once the approval arrives.
 4. On a page, use **Save page**, pick a section in the dropdown to file
    directly, or press `Cmd+Shift+L` on macOS (`Ctrl+Shift+L` elsewhere) without
    opening the popup. Right-click a link and choose **Save link to lestuds** to
