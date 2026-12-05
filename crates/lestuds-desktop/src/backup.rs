@@ -37,6 +37,23 @@ impl BackupClock for SystemBackupClock {
     }
 }
 
+const fn month_abbreviation(month: time::Month) -> &'static str {
+    match month {
+        time::Month::January => "Jan",
+        time::Month::February => "Feb",
+        time::Month::March => "Mar",
+        time::Month::April => "Apr",
+        time::Month::May => "May",
+        time::Month::June => "Jun",
+        time::Month::July => "Jul",
+        time::Month::August => "Aug",
+        time::Month::September => "Sep",
+        time::Month::October => "Oct",
+        time::Month::November => "Nov",
+        time::Month::December => "Dec",
+    }
+}
+
 /// The Backup card's state, independent of GPUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupState {
@@ -67,34 +84,38 @@ impl Default for BackupState {
 }
 
 impl BackupState {
-    /// The label for the newest backup.
+    /// The friendly label for the newest backup, read at `now`.
     ///
-    /// A date-only name shows only the date; only a `-HHMMSS` name shows a real
-    /// time. The midnight value encoded in a date-only name is not a real time.
+    /// `Today`, `Yesterday` or a short date (`5 Dec`, with the year when it is
+    /// not this one). A date-only name shows no time; only a `-HHMMSS` name adds
+    /// `at 09:15`, because the midnight value encoded in a date-only name is not
+    /// a real time. Days are compared on the calendar, never as elapsed hours.
     #[must_use]
-    pub fn last_backup_label(&self) -> String {
+    pub fn last_backup_label(&self, now: OffsetDateTime) -> String {
         self.last_backup.as_ref().map_or_else(
             || "No backup yet".to_owned(),
             |backup| {
                 let date = backup.created_at.date();
-                let time = backup.created_at.time();
-                if backup.has_time {
-                    format!(
-                        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                        date.year(),
-                        u8::from(date.month()),
-                        date.day(),
-                        time.hour(),
-                        time.minute(),
-                        time.second()
-                    )
+                let today = now.date();
+                let day = if date == today {
+                    "Today".to_owned()
+                } else if today.previous_day() == Some(date) {
+                    "Yesterday".to_owned()
+                } else if date.year() == today.year() {
+                    format!("{} {}", date.day(), month_abbreviation(date.month()))
                 } else {
                     format!(
-                        "{:04}-{:02}-{:02}",
-                        date.year(),
-                        u8::from(date.month()),
-                        date.day()
+                        "{} {} {}",
+                        date.day(),
+                        month_abbreviation(date.month()),
+                        date.year()
                     )
+                };
+                if backup.has_time {
+                    let time = backup.created_at.time();
+                    format!("{day} at {:02}:{:02}", time.hour(), time.minute())
+                } else {
+                    day
                 }
             },
         )

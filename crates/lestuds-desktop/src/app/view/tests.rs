@@ -473,7 +473,27 @@ fn reader_copy_matches_gpui_text() {
     assert!(state.reader_empty.is_none());
     let reader = state.reader.expect("reader");
     assert_eq!(reader.back_label, "← Bench");
-    assert_eq!(reader.done_label, "Done");
+    assert_eq!(reader.done_label, "Mark done");
+    assert_eq!(
+        reader
+            .font_options
+            .iter()
+            .map(|segment| segment.help.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("Small text"), Some("Medium text"), Some("Large text")]
+    );
+    assert_eq!(
+        reader
+            .width_options
+            .iter()
+            .map(|segment| segment.help.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("Narrow column"),
+            Some("Medium column"),
+            Some("Wide column")
+        ]
+    );
     assert_eq!(reader.text_caps, "TEXT");
     assert_eq!(reader.width_caps, "WIDTH");
     assert_eq!(reader.side_caps, "ON THE BENCH");
@@ -1104,6 +1124,35 @@ fn settings_view_cards() {
     assert_eq!(body.focus_rows[0].button_label, "Focus");
     assert_eq!(body.command_rows.len(), 2);
     assert_eq!(body.commands_help.len(), 4);
+    let labels = &body.labels;
+    assert_eq!(labels.section_commands, "Lane commands");
+    assert_eq!(labels.default_section, "Default lane");
+    assert_eq!(labels.section_focus, "Lane focus");
+    assert_eq!(labels.no_sections, "No lanes yet.");
+    assert_eq!(labels.advanced, "Advanced");
+    assert_eq!(labels.commands_how, "How commands run");
+    assert_eq!(
+        labels.commands_summary,
+        "Commands that look for new items or check for outdated ones in each lane."
+    );
+    assert_eq!(
+        labels.token_help,
+        "Copy this only into a browser extension or command-line tool you trust. The full token is never shown here."
+    );
+    assert_eq!(labels.last_backup, "Last backup");
+    assert_eq!(labels.retention, "Keeps");
+    assert_eq!(
+        labels.backup_help,
+        "Lestuds backs up your library once a day to its data folder."
+    );
+    assert_eq!(
+        body.backup.last, "Today",
+        "the harness backs up on its fixed clock"
+    );
+    assert!(
+        body.backup.retention.starts_with("the ")
+            && body.backup.retention.ends_with(" most recent")
+    );
     assert!(body.token_display.starts_with("•••• "));
     assert_eq!(body.token_display, format!("•••• {}", body.token_tail));
     assert_eq!(body.token_tail.chars().count(), 4);
@@ -1174,7 +1223,7 @@ fn settings_labels_are_all_present() {
     // and by being non-empty.
     let labels = serde_json::to_value(super::settings::SettingsLabels::new()).unwrap();
     let map = labels.as_object().unwrap();
-    assert_eq!(map.len(), 41);
+    assert_eq!(map.len(), 44);
     for (name, value) in map {
         assert!(
             !value.as_str().unwrap().is_empty(),
@@ -1205,7 +1254,6 @@ fn settings_commands_report_dirty_lossy_and_active() {
     let body = harness.state.view_state().settings.unwrap().body.unwrap();
     let row = &body.command_rows[0];
     assert_eq!(row.name, "Study");
-    assert_eq!(row.id_text, section.to_string());
     assert_eq!(row.refresh.label, "Refresh");
     assert_eq!(row.audit.label, "Audit");
     assert_eq!(row.refresh.placeholder, "No command");

@@ -44,6 +44,60 @@ fn local_instant(year: i32, month: Month, day: u8, hour: u8, minute: u8) -> Offs
     PrimitiveDateTime::new(date, time).assume_offset(offset)
 }
 
+/// The instant the friendly labels are read at: noon on the backups' local day.
+fn label_now() -> OffsetDateTime {
+    local_instant(2026, Month::December, 1, 12, 0)
+}
+
+fn info_at(year: i32, month: Month, day: u8, time: Option<(u8, u8)>) -> BackupInfo {
+    let (hour, minute) = time.unwrap_or((0, 0));
+    BackupInfo {
+        path: PathBuf::from("lestuds.db"),
+        created_at: local_instant(year, month, day, hour, minute),
+        size_bytes: 1,
+        has_time: time.is_some(),
+        sequence: 0,
+    }
+}
+
+#[test]
+fn friendly_labels_say_today_yesterday_or_the_date() {
+    let now = local_instant(2026, Month::December, 5, 10, 0);
+    let label = |info: BackupInfo| {
+        BackupState {
+            last_backup: Some(info),
+            ..BackupState::default()
+        }
+        .last_backup_label(now)
+    };
+    assert_eq!(label(info_at(2026, Month::December, 5, None)), "Today");
+    assert_eq!(
+        label(info_at(2026, Month::December, 5, Some((0, 0)))),
+        "Today at 00:00"
+    );
+    assert_eq!(label(info_at(2026, Month::December, 4, None)), "Yesterday");
+    assert_eq!(
+        label(info_at(2026, Month::December, 4, Some((23, 5)))),
+        "Yesterday at 23:05"
+    );
+    assert_eq!(label(info_at(2026, Month::November, 28, None)), "28 Nov");
+    assert_eq!(
+        label(info_at(2026, Month::March, 2, Some((9, 15)))),
+        "2 Mar at 09:15"
+    );
+    assert_eq!(
+        label(info_at(2025, Month::December, 30, None)),
+        "30 Dec 2025"
+    );
+    // Across a year boundary, yesterday is still yesterday.
+    let new_year = local_instant(2027, Month::January, 1, 8, 0);
+    let state = BackupState {
+        last_backup: Some(info_at(2026, Month::December, 31, None)),
+        ..BackupState::default()
+    };
+    assert_eq!(state.last_backup_label(new_year), "Yesterday");
+}
+
 fn service(home: &Path, now: OffsetDateTime) -> (BackupService, Arc<ManualClock>) {
     let mut store = Store::open(&paths::database_path(home)).expect("open store");
     store.migrate().expect("migrate store");
@@ -167,7 +221,7 @@ fn manual_backup_updates_state_and_shows_time_only_when_real() {
     assert_eq!(initial.retention, DEFAULT_BACKUP_RETENTION);
     assert!(!initial.running);
     assert!(initial.error.is_none());
-    assert_eq!(initial.last_backup_label(), "No backup yet");
+    assert_eq!(initial.last_backup_label(label_now()), "No backup yet");
 
     let first = service.backup_now().expect("first manual backup");
     assert!(!first.backup.has_time);
@@ -177,14 +231,14 @@ fn manual_backup_updates_state_and_shows_time_only_when_real() {
     assert_eq!(last.path, first.backup.path);
     assert!(!last.has_time, "the stored name is date-only");
     assert_eq!(state.retention, DEFAULT_BACKUP_RETENTION);
-    assert_eq!(state.last_backup_label(), "2026-12-01");
+    assert_eq!(state.last_backup_label(label_now()), "Today");
 
     // A second manual backup on the same day gets a real time suffix, and only
     // that name may show a time in Settings.
     let second = service.backup_now().expect("second manual backup");
     assert!(second.backup.has_time);
     let state = service.snapshot().expect("snapshot");
-    assert_eq!(state.last_backup_label(), "2026-12-01 09:15:00");
+    assert_eq!(state.last_backup_label(label_now()), "Today at 09:15");
     assert_eq!(service.backup_dir(), home.path().join("backups"));
 }
 
@@ -302,7 +356,7 @@ fn a_per_minute_probe_runs_once_per_day_and_respects_the_running_flag() {
         .expect("a backup is due on the first probe");
     assert_eq!(file_name(&first.backup.path), "lestuds-2026-12-01.db");
     assert!(!state.running);
-    assert_eq!(state.last_backup_label(), "2026-12-01");
+    assert_eq!(state.last_backup_label(label_now()), "Today");
 
     assert!(
         service
@@ -392,7 +446,7 @@ fn a_prune_warning_is_shown_without_losing_the_backup() {
         .warning
         .as_deref()
         .is_some_and(|warning| warning.contains("prune failed")));
-    assert_eq!(state.last_backup_label(), "2026-12-01");
+    assert_eq!(state.last_backup_label(label_now()), "Today");
 }
 
 #[test]
@@ -417,7 +471,7 @@ fn a_due_run_marks_running_before_the_backup_and_finish_merges_it() {
     state.finish_due(&result);
 
     assert!(!state.running);
-    assert_eq!(state.last_backup_label(), "2026-12-01");
+    assert_eq!(state.last_backup_label(label_now()), "Today");
     assert!(state.error.is_none());
     assert!(state.warning.is_none());
 }

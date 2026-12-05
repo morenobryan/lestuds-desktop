@@ -38,8 +38,8 @@
       "backup": {
         "buttonLabel": "Back up now",
         "error": null,
-        "last": "2026-12-04",
-        "retention": "Newest 14 backups",
+        "last": "Today",
+        "retention": "the 14 most recent",
         "running": false,
         "warning": null
       },
@@ -67,7 +67,6 @@
             }
           },
           "error": null,
-          "idText": "00000000-0000-4000-8000-000000000002",
           "name": "AI",
           "notice": null,
           "refresh": {
@@ -93,7 +92,7 @@
         "Commands run directly as argv, with no shell. Each field splits on whitespace only: quotes are literal and there is no quoting or escaping.",
         "A bare executable name is resolved through PATH; absolute paths are allowed, and a relative path containing a separator is rejected. Saving an empty field clears that command.",
         "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
-        "Section commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts."
+        "Lane commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts."
       ],
       "connection": {
         "running": true,
@@ -110,10 +109,11 @@
         }
       ],
       "labels": {
+        "advanced": "Advanced",
         "api": "API",
         "autoFile": "Auto-file captures",
         "backup": "Backup",
-        "backupHelp": "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.",
+        "backupHelp": "Lestuds backs up your library once a day to its data folder.",
         "browserToken": "Browser token",
         "calendar": "Calendar",
         "calendarHelp": "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.",
@@ -122,10 +122,12 @@
         "capture": "Capture",
         "captureHelp": "Auto-file sends captures to the last used lane; with it off they land in the inbox.",
         "clear": "Clear",
+        "commandsHow": "How commands run",
+        "commandsSummary": "Commands that look for new items or check for outdated ones in each lane.",
         "confirmRotate": "Rotate token",
         "connection": "Connection",
         "copy": "Copy",
-        "defaultSection": "Default section",
+        "defaultSection": "Default lane",
         "edit": "Edit",
         "focusHelp": "One lane can be the focus. Click its star again to clear it.",
         "focusTag": "★ focus",
@@ -134,22 +136,22 @@
         "loopback": "Only this Mac can connect.",
         "lossyWarning": "This command has spaces or an empty part that cannot be shown exactly. Saving without editing keeps it as is; editing replaces it.",
         "noOrigins": "No browser extensions are paired.",
-        "noSections": "No sections yet.",
+        "noSections": "No lanes yet.",
         "pairedBrowsers": "Paired browsers",
         "port": "Port",
         "reader": "Reader",
         "readerHelp": "Typography applies immediately and is kept across items and restarts.",
         "remove": "Remove",
-        "retention": "Retention",
+        "retention": "Keeps",
         "rotate": "Rotate token…",
         "save": "Save",
-        "sectionCommands": "Section commands",
-        "sectionFocus": "Section focus",
+        "sectionCommands": "Lane commands",
+        "sectionFocus": "Lane focus",
         "subtitle": "Connection, capture and reading preferences",
         "textSize": "Text size",
         "title": "Settings",
         "token": "Token",
-        "tokenHelp": "Copy only for a trusted paired extension or CLI client. The full token never appears here.",
+        "tokenHelp": "Copy this only into a browser extension or command-line tool you trust. The full token is never shown here.",
         "unsaved": "unsaved"
       },
       "loading": null,
@@ -168,16 +170,19 @@
         "fontOptions": [
           {
             "active": false,
+            "help": "Small text",
             "label": "S",
             "value": "s"
           },
           {
             "active": true,
+            "help": "Medium text",
             "label": "M",
             "value": "m"
           },
           {
             "active": false,
+            "help": "Large text",
             "label": "L",
             "value": "l"
           }
@@ -185,16 +190,19 @@
         "widthOptions": [
           {
             "active": false,
+            "help": "Narrow column",
             "label": "Narrow",
             "value": "narrow"
           },
           {
             "active": true,
+            "help": "Medium column",
             "label": "Medium",
             "value": "medium"
           },
           {
             "active": false,
+            "help": "Wide column",
             "label": "Wide",
             "value": "wide"
           }

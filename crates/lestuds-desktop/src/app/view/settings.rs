@@ -105,7 +105,7 @@ pub struct FocusRow {
 pub struct BackupView {
     /// The newest backup's label.
     pub last: String,
-    /// `Newest 7 backups`.
+    /// `the 7 most recent`.
     pub retention: String,
     /// A retention prune warning.
     pub warning: Option<String>,
@@ -144,8 +144,6 @@ pub struct CommandRowView {
     pub section: String,
     /// The lane's name.
     pub name: String,
-    /// The lane's id as text.
-    pub id_text: String,
     /// The refresh command.
     pub refresh: CommandEditor,
     /// The audit command.
@@ -186,7 +184,7 @@ pub struct SettingsLabels {
     pub capture: String,
     /// `Auto-file captures`
     pub auto_file: String,
-    /// `Default section`
+    /// `Default lane`
     pub default_section: String,
     /// `Auto-file sends captures to the last use`
     pub capture_help: String,
@@ -204,11 +202,11 @@ pub struct SettingsLabels {
     pub text_size: String,
     /// `Line width`
     pub line_width: String,
-    /// `Section focus`
+    /// `Lane focus`
     pub section_focus: String,
     /// `Exactly one lane can be the focus; click`
     pub focus_help: String,
-    /// `No sections yet.`
+    /// `No lanes yet.`
     pub no_sections: String,
     /// `★ focus`
     pub focus_tag: String,
@@ -216,12 +214,18 @@ pub struct SettingsLabels {
     pub backup: String,
     /// `Last backup`
     pub last_backup: String,
-    /// `Retention`
+    /// `Keeps`
     pub retention: String,
     /// `A verified copy is written to the data f`
     pub backup_help: String,
-    /// `Section commands`
+    /// `Lane commands`
     pub section_commands: String,
+    /// The one plain sentence under `Lane commands`.
+    pub commands_summary: String,
+    /// `How commands run`, the label of the technical disclosure.
+    pub commands_how: String,
+    /// `Advanced`, the heading over the connection and command panels.
+    pub advanced: String,
     /// `unsaved`
     pub unsaved: String,
     /// `Stored argv contains whitespace or an em`
@@ -255,12 +259,12 @@ impl SettingsLabels {
             loopback: "Only this Mac can connect.".to_owned(),
             browser_token: "Browser token".to_owned(),
             token: "Token".to_owned(),
-            token_help: "Copy only for a trusted paired extension or CLI client. The full token never appears here.".to_owned(),
+            token_help: "Copy this only into a browser extension or command-line tool you trust. The full token is never shown here.".to_owned(),
             paired_browsers: "Paired browsers".to_owned(),
             no_origins: "No browser extensions are paired.".to_owned(),
             capture: "Capture".to_owned(),
             auto_file: "Auto-file captures".to_owned(),
-            default_section: "Default section".to_owned(),
+            default_section: "Default lane".to_owned(),
             capture_help: "Auto-file sends captures to the last used lane; with it off they land in the inbox.".to_owned(),
             calendar: "Calendar".to_owned(),
             calendar_label: "Use calendar free/busy to suggest the moment".to_owned(),
@@ -269,15 +273,18 @@ impl SettingsLabels {
             reader_help: "Typography applies immediately and is kept across items and restarts.".to_owned(),
             text_size: "Text size".to_owned(),
             line_width: "Line width".to_owned(),
-            section_focus: "Section focus".to_owned(),
+            section_focus: "Lane focus".to_owned(),
             focus_help: "One lane can be the focus. Click its star again to clear it.".to_owned(),
-            no_sections: "No sections yet.".to_owned(),
+            no_sections: "No lanes yet.".to_owned(),
             focus_tag: "★ focus".to_owned(),
             backup: "Backup".to_owned(),
             last_backup: "Last backup".to_owned(),
-            retention: "Retention".to_owned(),
-            backup_help: "A verified copy is written to the data folder's backups directory. The app checks on start and once a day while running; opening Settings only reloads this list. Failures appear here and never block the rest of the app.".to_owned(),
-            section_commands: "Section commands".to_owned(),
+            retention: "Keeps".to_owned(),
+            backup_help: "Lestuds backs up your library once a day to its data folder.".to_owned(),
+            section_commands: "Lane commands".to_owned(),
+            commands_summary: "Commands that look for new items or check for outdated ones in each lane.".to_owned(),
+            commands_how: "How commands run".to_owned(),
+            advanced: "Advanced".to_owned(),
             unsaved: "unsaved".to_owned(),
             lossy_warning: "This command has spaces or an empty part that cannot be shown exactly. Saving without editing keeps it as is; editing replaces it.".to_owned(),
             save: "Save".to_owned(),
@@ -326,7 +333,7 @@ pub struct SettingsBody {
     pub focus_rows: Vec<FocusRow>,
     /// The Backup card.
     pub backup: BackupView,
-    /// The command card's explanation paragraphs.
+    /// The technical detail behind `How commands run`.
     pub commands_help: Vec<String>,
     /// The command editors, one row per lane.
     pub command_rows: Vec<CommandRowView>,
@@ -353,7 +360,7 @@ const COMMANDS_HELP: [&str; 4] = [
     "Commands run directly as argv, with no shell. Each field splits on whitespace only: quotes are literal and there is no quoting or escaping.",
     "A bare executable name is resolved through PATH; absolute paths are allowed, and a relative path containing a separator is rejected. Saving an empty field clears that command.",
     "Each run receives LESTUDS_API_URL, LESTUDS_TOKEN, LESTUDS_RUN_ID, LESTUDS_SECTION and LESTUDS_SECTION_KIND.",
-    "Section commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts.",
+    "Lane commands share config.json with pairing and serve settings; lestuds assumes one process writes it. A separately running `lestuds serve` keeps its old snapshot until it restarts.",
 ];
 
 const fn on_off_button(on: bool) -> &'static str {
@@ -463,8 +470,12 @@ impl AppState {
             })
             .collect();
         let backup = BackupView {
-            last: self.backup_ui.last_backup_label(),
-            retention: format!("Newest {} backups", self.backup_ui.retention),
+            last: self.backup_ui.last_backup_label(self.backup_clock.now()),
+            retention: if self.backup_ui.retention == 1 {
+                "the most recent".to_owned()
+            } else {
+                format!("the {} most recent", self.backup_ui.retention)
+            },
             warning: self.backup_ui.warning.clone(),
             error: self.backup_ui.error.clone(),
             running: self.backup_ui.running,
@@ -489,7 +500,6 @@ impl AppState {
             command_rows.push(CommandRowView {
                 section: row.section.to_string(),
                 name: row.name.clone(),
-                id_text: row.section.to_string(),
                 refresh,
                 audit,
                 error: row.error.clone(),

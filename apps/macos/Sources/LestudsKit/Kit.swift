@@ -344,10 +344,14 @@ struct Segment: View {
     let active: Bool
     var size = SegSize.regular
     var id: String?
+    /// The full name behind a compact label: the tooltip and the VoiceOver name.
+    var help: String?
     let action: () -> Void
 
     var body: some View {
         Pressable(id: id, action: action) { SegmentFace(label: label, active: active, size: size) }
+            .help(help ?? "")
+            .accessibilityLabel(help ?? label)
     }
 }
 
