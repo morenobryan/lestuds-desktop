@@ -813,7 +813,7 @@ fn desktop_search_is_empty_for_blank_queries_and_honors_the_limit() {
 }
 
 #[test]
-fn desktop_search_hides_done_and_archived_items() {
+fn desktop_search_lists_done_and_archived_items_after_live_ones() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();
     let store = Store::open(&home.path().join("lestuds.db")).unwrap();
@@ -829,8 +829,30 @@ fn desktop_search_hides_done_and_archived_items() {
     }
 
     let rows = desktop.search("rust", 20).unwrap();
-    assert_eq!(rows.len(), 1, "only live rows: {rows:?}");
-    assert_eq!(rows.first().map(|row| row.item_id), Some(live.id));
+    assert_eq!(rows.len(), 3, "every match: {rows:?}");
+    let first = rows.first().expect("a live row");
+    assert_eq!(first.item_id, live.id, "live rows lead");
+    assert_eq!(first.state, ItemState::Queued);
+    let finished: Vec<_> = rows
+        .iter()
+        .skip(1)
+        .map(|row| (row.item_id, row.state))
+        .collect();
+    assert!(
+        finished.contains(&(done.id, ItemState::Done)),
+        "{finished:?}"
+    );
+    assert!(
+        finished.contains(&(archived.id, ItemState::Archived)),
+        "{finished:?}"
+    );
+
+    let first_only = desktop.search("rust", 1).unwrap();
+    assert_eq!(
+        first_only.iter().map(|row| row.item_id).collect::<Vec<_>>(),
+        vec![live.id],
+        "the limit keeps the live rows first"
+    );
 }
 
 #[test]

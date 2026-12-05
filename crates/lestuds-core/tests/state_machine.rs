@@ -179,6 +179,24 @@ fn to_inbox_clears_section() {
 }
 
 #[test]
+fn a_done_item_returns_to_the_inbox_unfinished() {
+    let mut item = make_item(Some(SectionId::new()));
+    let now = fixed_now();
+    item.state = ItemState::Done;
+    item.finished_at = Some(now);
+    item.progress = 1.0;
+
+    apply(&mut item, ItemEvent::ToInbox, now).unwrap();
+    assert_eq!(item.state, ItemState::Inbox);
+    assert!(item.section_id.is_none());
+    assert!(item.finished_at.is_none());
+    assert!(
+        (item.progress - 1.0).abs() < f64::EPSILON,
+        "reading history is kept"
+    );
+}
+
+#[test]
 fn archive_from_reading_succeeds() {
     let section = SectionId::new();
     let mut item = make_item(Some(section));
@@ -267,7 +285,7 @@ fn full_transition_matrix_and_metadata() {
                 Some(Archived),
                 None,
                 Some(Queued),
-                None,
+                Some(Inbox),
             ],
         ),
         (
@@ -333,6 +351,7 @@ fn expected_transition(
             ItemEvent::ToInbox => {
                 expected.section_id = None;
                 expected.snoozed_until = None;
+                expected.finished_at = None;
             }
             _ => {}
         }

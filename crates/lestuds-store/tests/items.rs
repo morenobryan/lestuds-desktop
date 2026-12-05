@@ -2031,3 +2031,50 @@ fn mark_consumed_rejects_other_states_without_writing_anything() {
         .expect_err("missing item");
     assert!(matches!(err, StoreError::NotFound));
 }
+
+#[test]
+fn bring_back_returns_a_done_item_to_the_inbox_and_keeps_its_notes() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+    let later = ts(1_700_003_600);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    item.notes = Some("keep these notes".to_string());
+    store.insert_item(&item).expect("insert");
+    store.complete_item(item.id, base).expect("complete");
+
+    assert!(store
+        .bring_back_to_inbox(item.id, later)
+        .expect("bring back"));
+
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Inbox);
+    assert_eq!(stored.section_id, None);
+    assert_eq!(stored.finished_at, None);
+    assert_eq!(stored.updated_at, later);
+    assert_eq!(stored.notes.as_deref(), Some("keep these notes"));
+}
+
+#[test]
+fn bring_back_leaves_an_active_item_alone() {
+    let (_dir, store) = migrated_store();
+    let sec = SectionId::new();
+    insert_section(&store, sec, "Lane", 0);
+    let base = ts(1_700_000_000);
+
+    let mut item = make_item(ItemId::new(), base);
+    item.section_id = Some(sec);
+    item.state = ItemState::Queued;
+    store.insert_item(&item).expect("insert");
+
+    assert!(!store
+        .bring_back_to_inbox(item.id, ts(1_700_003_600))
+        .expect("bring back"));
+    let stored = store.get_item(item.id).expect("get").expect("item");
+    assert_eq!(stored.state, ItemState::Queued);
+    assert_eq!(stored.section_id, Some(sec));
+}

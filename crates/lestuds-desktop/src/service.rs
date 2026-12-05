@@ -168,6 +168,8 @@ pub struct SearchRow {
     pub snippet: String,
     /// Relevance score; higher is a better match.
     pub score: f64,
+    /// The item's state; done and archived rows follow the live ones.
+    pub state: ItemState,
 }
 
 /// The desktop interface to the shared SQLite store.
@@ -222,7 +224,12 @@ impl DesktopService {
             },
             now,
         )?;
-        Ok(self.store.insert_capture(&item, true)?)
+        let outcome = self.store.insert_capture(&item, true)?;
+        if let InsertOutcome::Duplicate(existing) = outcome {
+            // Re-adding a finished item's URL means "I want this again".
+            self.bring_back_to_inbox(existing, now)?;
+        }
+        Ok(outcome)
     }
 
     /// List inbox items, newest update first.
@@ -381,7 +388,9 @@ impl DesktopService {
             .into_iter()
             .map(|section| (section.id, section.name))
             .collect();
+        // Live rows first, then finished ones, each in relevance order.
         let mut rows = Vec::with_capacity(wanted.min(hits.len()));
+        let mut finished = Vec::new();
         for hit in hits {
             if rows.len() >= wanted {
                 break;
@@ -389,10 +398,12 @@ impl DesktopService {
             let Some(item) = self.store.get_item(hit.item_id)? else {
                 continue;
             };
-            if matches!(item.state, ItemState::Done | ItemState::Archived) {
-                continue;
-            }
-            rows.push(SearchRow {
+            let target = if matches!(item.state, ItemState::Done | ItemState::Archived) {
+                &mut finished
+            } else {
+                &mut rows
+            };
+            target.push(SearchRow {
                 item_id: hit.item_id,
                 title: hit.title,
                 section: item.section_id.and_then(|id| sections.get(&id).cloned()),
@@ -400,9 +411,31 @@ impl DesktopService {
                 est_minutes: item.est_minutes,
                 snippet: hit.snippet,
                 score: hit.score,
+                state: item.state,
             });
         }
+        let room = wanted.saturating_sub(rows.len());
+        rows.extend(finished.into_iter().take(room));
         Ok(rows)
+    }
+
+    /// Bring a done or archived item back to the inbox; see
+    /// [`Store::bring_back_to_inbox`]. Returns whether it moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item is missing or the write fails.
+    pub fn bring_back_to_inbox(
+        &self,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<bool, DesktopError> {
+        self.store
+            .bring_back_to_inbox(id, now)
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                other => DesktopError::Store(other),
+            })
     }
 
     /// Compose the bench for `moment` from every queued and reading item.

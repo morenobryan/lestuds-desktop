@@ -485,6 +485,47 @@ fn search_activate_routes_by_medium() {
     let _ = seeded.video;
 }
 
+/// Mark an item done straight in the store, as an earlier session would have.
+fn mark_done(h: &Harness, id: lestuds_core::ItemId) {
+    let store = Store::open(&h.home.join("lestuds.db")).unwrap();
+    store
+        .complete_item(id, time::OffsetDateTime::now_utc())
+        .unwrap();
+}
+
+#[test]
+fn enter_on_a_done_result_brings_it_back_to_the_inbox() {
+    let (mut h, seeded) = reader_harness();
+    mark_done(&h, seeded.article.id);
+    h.send(Command::ToggleSearch);
+    type_search(&mut h, "zebrafish");
+    assert_eq!(h.state.controller().search_palette().rows.len(), 1);
+
+    h.send_and_settle(Command::SearchOpen);
+    assert!(!h.state.controller().search_palette_open());
+    assert_eq!(h.state.controller().view(), View::Inbox);
+    assert_eq!(h.state.controller().notice(), Some("Brought back to Inbox"));
+    let stored = Store::open(&h.home.join("lestuds.db"))
+        .unwrap()
+        .get_item(seeded.article.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, lestuds_core::ItemState::Inbox);
+}
+
+#[test]
+fn done_on_a_done_result_only_says_so() {
+    let (mut h, seeded) = reader_harness();
+    mark_done(&h, seeded.article.id);
+    h.send(Command::ToggleSearch);
+    type_search(&mut h, "zebrafish");
+    assert!(h.send(Command::SearchDone).is_empty(), "no write job");
+    assert_eq!(
+        h.state.controller().search_palette().notice.as_deref(),
+        Some("This item is already done. Press Enter to bring it back.")
+    );
+}
+
 #[test]
 fn search_done_removes_the_row() {
     let (mut h, seeded) = reader_harness();

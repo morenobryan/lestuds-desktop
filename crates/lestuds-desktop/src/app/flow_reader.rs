@@ -341,6 +341,34 @@ impl AppState {
     fn search_activate(&mut self, now: OffsetDateTime) -> Output {
         match self.controller.prepare_search_activation() {
             None => Output::changed(),
+            Some(SearchActivation::BringBack(id)) => {
+                if !self.controller.begin_item_action(id) {
+                    return Output::default();
+                }
+                let generation = self.controller.begin_action();
+                let home = self.controller.home().to_path_buf();
+                let moment = self.controller.moment();
+                let mut output = Output::changed();
+                output.jobs.push(Job::new(JobLabel::SearchOpen, move || {
+                    let result = DesktopService::open(&home)
+                        .and_then(|service| background::bring_back(&service, id, &moment, now));
+                    Done::new(JobLabel::SearchOpen, move |state, _| {
+                        match result {
+                            Ok(refresh) => {
+                                state
+                                    .controller
+                                    .apply_bring_back_commit(generation, id, refresh);
+                            }
+                            Err(error) => {
+                                state.controller.report_error_generation(generation, &error);
+                            }
+                        }
+                        state.controller.finish_item_action(id);
+                        Output::changed()
+                    })
+                }));
+                output
+            }
             Some(SearchActivation::Detail(id)) => {
                 // Leaving the reader for a detail screen goes through the normal
                 // close path so its progress is not lost.
@@ -400,6 +428,9 @@ impl AppState {
         let Some(id) = self.controller.search_palette().selected else {
             return Output::changed();
         };
+        if self.controller.search_selected_is_finished() {
+            return Output::changed();
+        }
         if !self.controller.begin_item_action(id) {
             return Output::default();
         }
