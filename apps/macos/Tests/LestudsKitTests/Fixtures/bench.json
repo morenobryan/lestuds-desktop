@@ -11,6 +11,10 @@
       "focusButtonLabel": "Focus lane",
       "footer": "",
       "footerAction": null,
+      "guide": {
+        "dismissLabel": "Got it",
+        "text": "Choose how much time you have and where you are, and the Bench picks what fits. Lanes group your items by topic."
+      },
       "hero": {
         "canReorder": true,
         "fitFraction": 0.20000000298023224,

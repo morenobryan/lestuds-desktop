@@ -255,6 +255,10 @@ pub enum Command {
     ToggleSearch,
     /// Open or close the keyboard shortcut sheet.
     ToggleShortcuts,
+    /// Hide the Bench's one-time explainer and remember that it was read.
+    DismissBenchGuide,
+    /// Show the Bench explainer again (the Help menu), on the Bench.
+    ShowBenchGuide,
     /// A native field gained focus.
     BeginEdit { field: FieldId },
     /// A native field's text changed.

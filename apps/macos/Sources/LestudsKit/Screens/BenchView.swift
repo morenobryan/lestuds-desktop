@@ -39,6 +39,7 @@ struct BenchView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     heading
+                    if let guide = bench.guide { guideNote(guide).padding(.top, 16) }
                     lanes.padding(.top, 20)
                     if let hero = bench.hero { heroCard(hero).padding(.top, 14) }
                     // With only the hero left there is nothing to list: no heading, no empty panel.
@@ -148,6 +149,26 @@ struct BenchView: View {
                 pickers
             }
         }
+    }
+
+    // MARK: Explainer
+
+    /// The one-time note on how the Bench works: quiet text on a faint surface, with a
+    /// plain "Got it" that dismisses it for good.
+    private func guideNote(_ guide: BenchGuideState) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(guide.text)
+                .ty(Ty.body.with(size: 14, line: 20))
+                .foregroundStyle(Color(hex: p.muted))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            TextButton(label: guide.dismissLabel, id: "bench-guide-dismiss") { store.send(.dismissBenchGuide) }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bench-guide")
     }
 
     // MARK: Lanes

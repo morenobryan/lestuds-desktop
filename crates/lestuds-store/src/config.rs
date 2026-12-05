@@ -347,6 +347,7 @@ impl ReaderLineWidth {
 /// User-visible configuration shared by the desktop app, API and CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // Independent on/off preferences, not a state machine.
 pub struct Config {
     /// Loopback port the API binds (requires a restart to change).
     pub port: u16,
@@ -375,6 +376,9 @@ pub struct Config {
     /// ever leave the calendar helper.
     #[serde(default)]
     pub calendar_awareness: bool,
+    /// The desktop Bench's one-time explainer has been dismissed.
+    #[serde(default)]
+    pub bench_guide_seen: bool,
 }
 
 impl Default for Config {
@@ -389,6 +393,7 @@ impl Default for Config {
             reader_font_size: ReaderFontSize::Medium,
             reader_line_width: ReaderLineWidth::Medium,
             calendar_awareness: false,
+            bench_guide_seen: false,
         }
     }
 }

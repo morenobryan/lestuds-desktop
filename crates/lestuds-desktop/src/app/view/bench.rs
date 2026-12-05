@@ -98,6 +98,16 @@ pub struct FooterAction {
     pub place: String,
 }
 
+/// The one-time explainer under the headline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchGuide {
+    /// What the Bench does with the moment, in two short sentences.
+    pub text: String,
+    /// `"Got it"`.
+    pub dismiss_label: String,
+}
+
 /// Everything the Bench screen draws.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +116,8 @@ pub struct BenchView {
     pub sentence_lead: String,
     /// The italic place word.
     pub sentence_place: String,
+    /// The explainer, until it is dismissed.
+    pub guide: Option<BenchGuide>,
     /// The moment caption, such as `"Free until 3:30 pm"`.
     pub moment_label: String,
     /// Whether the moment came from the calendar.
@@ -177,6 +189,10 @@ fn footer_line(excluded: usize, snoozed: usize, place: Place) -> String {
     }
     parts.join(" · ")
 }
+
+/// What the Bench is for, shown once and again from the Help menu.
+const BENCH_GUIDE: &str = "Choose how much time you have and where you are, and the Bench picks \
+                           what fits. Lanes group your items by topic.";
 
 /// The four keys worth a permanent footer; the rest live in the shortcut sheet.
 const HINTS: [&str; 4] = ["↵ open", "x done", "s snooze", "⌘K search"];
@@ -338,7 +354,13 @@ impl AppState {
         .collect();
         let empty = ranked.is_empty();
 
+        let guide = controller.bench_guide_visible(!empty).then(|| BenchGuide {
+            text: BENCH_GUIDE.to_owned(),
+            dismiss_label: "Got it".to_owned(),
+        });
+
         BenchView {
+            guide,
             sentence_lead: sentence.lead,
             sentence_place: sentence.place.to_owned(),
             moment_label: controller.moment_label(),

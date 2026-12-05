@@ -64,6 +64,8 @@ enum Command: Equatable, Sendable {
     case navigate(NavTarget)
     case toggleSearch
     case toggleShortcuts
+    case dismissBenchGuide
+    case showBenchGuide
     case beginEdit(FieldId)
     case setText(field: FieldId, text: String)
     case submit(FieldId)
@@ -156,6 +158,8 @@ extension Command: Encodable {
         case .navigate(let view): return ("navigate", ["view": Field(view)])
         case .toggleSearch: return ("toggleSearch", [:])
         case .toggleShortcuts: return ("toggleShortcuts", [:])
+        case .dismissBenchGuide: return ("dismissBenchGuide", [:])
+        case .showBenchGuide: return ("showBenchGuide", [:])
         case .beginEdit(let field): return ("beginEdit", ["field": Field(field)])
         case .setText(let field, let text):
             return ("setText", ["field": Field(field), "text": Field(text)])

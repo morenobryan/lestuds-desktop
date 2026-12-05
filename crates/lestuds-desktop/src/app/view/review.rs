@@ -314,7 +314,7 @@ impl AppState {
             trigger: controller.review_section().map(|section| ReviewTrigger {
                 caption: format!("Commands for {}", section.name),
             }),
-            choose_lane_caption: "Pick a lane to refresh it or audit it for outdated links."
+            choose_lane_caption: "Pick a lane to look for new items or check for outdated ones."
                 .to_owned(),
             error: controller.error().map(str::to_owned),
             notice: state.notice.clone(),

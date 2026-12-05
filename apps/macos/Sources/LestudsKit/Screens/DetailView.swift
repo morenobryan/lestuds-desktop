@@ -7,6 +7,8 @@ enum DetailLayout {
     static func isWide(_ width: CGFloat) -> Bool { width >= Layout.detailSideColumnMin }
     static func gap(wide: Bool) -> CGFloat { wide ? 48 : 20 }
     static func horizontalPadding(wide: Bool) -> CGFloat { wide ? 40 : 20 }
+    /// The art-less cover card: a short band that names the medium, not a block.
+    static let coverHeight: CGFloat = 56
 
     /// The banners, in order: detail error, notice, global error.
     static func banners(_ detail: DetailState) -> [BannerState] {
@@ -156,18 +158,12 @@ private struct DetailContent: View {
 
     private func rail(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 0) {
-                Caps(label: detail.coverCaps, colour: mediumColour)
-                Spacer(minLength: 20)
-                Text(detail.title.noHyphenBreak).ty(Ty.section)
-                if let byline = detail.byline {
-                    Spacer(minLength: 20)
-                    Text(byline).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, minHeight: wide ? 200 : nil, maxHeight: wide ? 200 : nil, alignment: .topLeading)
-            .background(HeroBackground())
+            // No cover art exists, so the card is only the medium's label: the title and
+            // byline already sit in the heading beside it and are not repeated here.
+            Caps(label: detail.coverCaps, colour: mediumColour)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, minHeight: DetailLayout.coverHeight, alignment: .leading)
+                .background(HeroBackground())
             ForEach(Array(detail.metadata.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 16) {
                     Text(line.label).foregroundStyle(Color(hex: p.muted)).frame(width: 72, alignment: .leading)

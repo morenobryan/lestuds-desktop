@@ -120,18 +120,7 @@ impl AppState {
                 .map(|row| PaletteRow {
                     id: row.item_id.to_string(),
                     title: row.title.clone(),
-                    meta: format!(
-                        "{}{} · {} · {}",
-                        match row.state {
-                            lestuds_core::ItemState::Done => "Done · ",
-                            lestuds_core::ItemState::Archived => "Archived · ",
-                            _ => "",
-                        },
-                        row.section.clone().unwrap_or_else(|| "—".to_owned()),
-                        crate::medium_label(row.medium),
-                        row.est_minutes
-                            .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min")),
-                    ),
+                    meta: meta_line(row),
                     snippet: if row.snippet.is_empty() {
                         row.title.clone()
                     } else {
@@ -165,4 +154,26 @@ impl AppState {
             close_label: "Close".to_owned(),
         })
     }
+}
+
+/// `"Done · Study · Article · 5 min"`: a captured item names the Inbox rather than a
+/// lane, and an unknown estimate is left out instead of printed as a dash.
+fn meta_line(row: &crate::SearchRow) -> String {
+    let state = match row.state {
+        lestuds_core::ItemState::Done => "Done · ",
+        lestuds_core::ItemState::Archived => "Archived · ",
+        _ => "",
+    };
+    let place = row.section.clone().unwrap_or_else(|| {
+        if row.state == lestuds_core::ItemState::Inbox {
+            "Inbox".to_owned()
+        } else {
+            "—".to_owned()
+        }
+    });
+    let medium = crate::medium_label(row.medium);
+    row.est_minutes.map_or_else(
+        || format!("{state}{place} · {medium}"),
+        |minutes| format!("{state}{place} · {medium} · {minutes} min"),
+    )
 }
