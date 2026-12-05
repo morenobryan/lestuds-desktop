@@ -22,7 +22,8 @@ pub enum ItemEvent {
     Unarchive,
     /// Reopen a completed item (Done -> Queued).
     Reopen,
-    /// Return a queued, reading or archived item to the inbox; also valid in the inbox.
+    /// Return a queued, reading, done or archived item to the inbox; also valid in
+    /// the inbox. Re-adding a finished item's URL uses this to bring it back.
     ToInbox,
 }
 
@@ -61,7 +62,11 @@ pub const fn next_state(
         | (ItemState::Done, ItemEvent::Reopen)
         | (ItemState::Archived, ItemEvent::Unarchive) => Ok(ItemState::Queued),
         (
-            ItemState::Inbox | ItemState::Queued | ItemState::Reading | ItemState::Archived,
+            ItemState::Inbox
+            | ItemState::Queued
+            | ItemState::Reading
+            | ItemState::Done
+            | ItemState::Archived,
             ItemEvent::ToInbox,
         ) => Ok(ItemState::Inbox),
 
@@ -89,7 +94,8 @@ pub const fn next_state(
 /// - `Complete`: sets `finished_at`
 /// - `Reopen`: requires `section_id.is_some()`, clears `finished_at` and `snoozed_until`
 /// - `Unarchive`: requires `section_id.is_some()`
-/// - `ToInbox`: clears `section_id` and `snoozed_until`, preserving reading history
+/// - `ToInbox`: clears `section_id`, `snoozed_until` and `finished_at` (an inbox item
+///   is not finished), preserving the rest of the reading history
 ///
 /// # Errors
 ///
@@ -136,6 +142,7 @@ pub fn apply(
         ItemEvent::ToInbox => {
             item.section_id = None;
             item.snoozed_until = None;
+            item.finished_at = None;
         }
         _ => {}
     }

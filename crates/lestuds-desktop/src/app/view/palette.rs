@@ -121,7 +121,12 @@ impl AppState {
                     id: row.item_id.to_string(),
                     title: row.title.clone(),
                     meta: format!(
-                        "{} · {} · {}",
+                        "{}{} · {} · {}",
+                        match row.state {
+                            lestuds_core::ItemState::Done => "Done · ",
+                            lestuds_core::ItemState::Archived => "Archived · ",
+                            _ => "",
+                        },
                         row.section.clone().unwrap_or_else(|| "—".to_owned()),
                         crate::medium_label(row.medium),
                         row.est_minutes

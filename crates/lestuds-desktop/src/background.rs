@@ -332,6 +332,21 @@ pub fn open(
     Ok((snapshot, refresh))
 }
 
+/// Bring a done or archived item back to the inbox and read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a write or read error.
+pub fn bring_back(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<Refresh, DesktopError> {
+    service.bring_back_to_inbox(id, now)?;
+    collect(service, moment, now)
+}
+
 /// Load one non-article item and read the refreshed collections.
 ///
 /// # Errors

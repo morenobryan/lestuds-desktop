@@ -479,6 +479,35 @@ impl Store {
         Ok(())
     }
 
+    /// Bring a done or archived item back to the inbox, as re-adding its URL asks.
+    ///
+    /// Runs the core `ToInbox` transition in one immediate transaction and writes
+    /// only `state`, `section_id`, `snoozed_until`, `finished_at` and `updated_at`,
+    /// so notes, progress and extracted text survive. An item in any other state is
+    /// left alone. Returns whether the item moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn bring_back_to_inbox(&self, id: ItemId, now: OffsetDateTime) -> Result<bool, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if !matches!(item.state, ItemState::Done | ItemState::Archived) {
+            return Ok(false);
+        }
+        apply(&mut item, ItemEvent::ToInbox, now)?;
+        tx.execute(
+            "UPDATE items SET state = ?2, section_id = NULL, snoozed_until = NULL, \
+             finished_at = NULL, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+            params![id.to_string(), state_str(item.state), ts_to_text(now)],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Snooze a queued or reading item until `until`.
     ///
     /// Only `snoozed_until` and `updated_at` are written, leaving other fields

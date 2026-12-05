@@ -388,6 +388,8 @@ pub enum SearchActivation {
     Reader(ItemId),
     /// Show a non-article detail screen, a Task 4 view.
     Detail(ItemId),
+    /// Bring a done or archived result back to the inbox.
+    BringBack(ItemId),
 }
 
 /// Capture confirmations. An extraction pass appends its own outcome to these
@@ -396,9 +398,11 @@ const CAPTURE_SAVED: &str = "Saved";
 const CAPTURE_SAVED_TO_INBOX: &str = "Saved to Inbox";
 const CAPTURE_ALREADY_IN_INBOX: &str = "Already in your Inbox";
 const CAPTURE_ALREADY_ON_BENCH: &str = "Already on your Bench";
+const CAPTURE_BROUGHT_BACK: &str = "Brought back to Inbox";
 const CAPTURE_ALREADY_ELSEWHERE: &str =
     "Already saved, and not on the Bench or in the Inbox. Press ⌘K to find it.";
-const CAPTURE_NOTICES: [&str; 5] = [
+const CAPTURE_NOTICES: [&str; 6] = [
+    CAPTURE_BROUGHT_BACK,
     CAPTURE_SAVED_TO_INBOX,
     CAPTURE_SAVED,
     CAPTURE_ALREADY_IN_INBOX,
@@ -1266,6 +1270,39 @@ impl Controller {
         }
     }
 
+    /// Commit a search result brought back to the inbox and show it there.
+    pub fn apply_bring_back_commit(
+        &mut self,
+        ticket: ActionTicket,
+        id: ItemId,
+        refresh: Refresh,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        self.dismiss_search();
+        self.set_view(View::Inbox);
+        if self.inbox.iter().any(|item| item.id == id) {
+            self.inbox_selection = Some(id);
+        }
+        self.notice = Some(CAPTURE_BROUGHT_BACK.to_owned());
+        self.error = None;
+        true
+    }
+
+    /// Whether the selected search result is done or archived, and so has
+    /// nothing left to complete. Leaves a palette notice when it is.
+    pub fn search_selected_is_finished(&mut self) -> bool {
+        let finished = self
+            .search_selected_row()
+            .is_some_and(|row| matches!(row.state, ItemState::Done | ItemState::Archived));
+        if finished {
+            self.palette.notice =
+                Some("This item is already done. Press Enter to bring it back.".to_owned());
+        }
+        finished
+    }
+
     /// Mark one capture attempt in flight, rejecting a duplicate submit.
     ///
     /// Only the current capture task blocks another submit. An item left pending
@@ -1302,12 +1339,20 @@ impl Controller {
         outcome: InsertOutcome,
         refresh: Refresh,
     ) -> bool {
+        // Whether a duplicate was active before this refresh tells "already in
+        // your Inbox" apart from "brought back" (the service revives done items).
+        let was_active = match outcome {
+            InsertOutcome::Duplicate(id) => {
+                self.inbox.iter().any(|item| item.id == id) || self.bench.row(id).is_some()
+            }
+            InsertOutcome::Created => false,
+        };
         let current = self.apply_action_refresh(ticket, refresh);
         self.capture_in_flight = false;
         if !current {
             return false;
         }
-        self.notice = Some(self.capture_notice(outcome));
+        self.notice = Some(self.capture_notice(outcome, was_active));
         self.url_input.clear();
         self.url_editing = false;
         self.error = None;
@@ -1316,7 +1361,7 @@ impl Controller {
 
     /// Say where a capture landed, since a new item is usually in the Inbox, out
     /// of sight of the Bench, and a duplicate may be done, snoozed or filed away.
-    fn capture_notice(&self, outcome: InsertOutcome) -> String {
+    fn capture_notice(&self, outcome: InsertOutcome, was_active: bool) -> String {
         let in_inbox = |id: ItemId| self.inbox.iter().any(|item| item.id == id);
         let notice = match outcome {
             InsertOutcome::Created => {
@@ -1337,6 +1382,7 @@ impl Controller {
                     CAPTURE_SAVED
                 }
             }
+            InsertOutcome::Duplicate(id) if in_inbox(id) && !was_active => CAPTURE_BROUGHT_BACK,
             InsertOutcome::Duplicate(id) if in_inbox(id) => CAPTURE_ALREADY_IN_INBOX,
             InsertOutcome::Duplicate(id) if self.bench.row(id).is_some() => {
                 CAPTURE_ALREADY_ON_BENCH
@@ -3485,7 +3531,9 @@ impl Controller {
     /// background executor.
     pub fn prepare_search_activation(&mut self) -> Option<SearchActivation> {
         let row = self.search_selected_row()?;
-        if row.medium == Medium::Article {
+        if matches!(row.state, ItemState::Done | ItemState::Archived) {
+            Some(SearchActivation::BringBack(row.item_id))
+        } else if row.medium == Medium::Article {
             Some(SearchActivation::Reader(row.item_id))
         } else {
             Some(SearchActivation::Detail(row.item_id))
@@ -3507,6 +3555,20 @@ impl Controller {
         match activation {
             None => Ok(()),
             Some(SearchActivation::Detail(id)) => self.open_detail(id, now),
+            Some(SearchActivation::BringBack(id)) => {
+                let ticket = self.begin_action();
+                let result = background::bring_back(&self.service, id, &self.moment, now);
+                match result {
+                    Ok(refresh) => {
+                        self.apply_bring_back_commit(ticket, id, refresh);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.report_error(&error);
+                        Err(error)
+                    }
+                }
+            }
             Some(SearchActivation::Reader(id)) => {
                 if !self.begin_item_action(id) {
                     return Ok(());

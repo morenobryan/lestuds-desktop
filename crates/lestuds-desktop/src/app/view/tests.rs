@@ -1348,10 +1348,17 @@ fn palette_view_searching_results_and_no_more() {
         est_minutes: est,
         snippet: snippet.to_owned(),
         score: 1.0,
+        state: lestuds_core::ItemState::Queued,
     };
+    let mut done = row("Three", "", Some(5), Some("Study"));
+    done.state = lestuds_core::ItemState::Done;
+    let mut archived = row("Four", "", None, None);
+    archived.state = lestuds_core::ItemState::Archived;
     let rows = vec![
         row("One", "a snippet", Some(5), Some("Study")),
         row("Two", "", None, None),
+        done,
+        archived,
     ];
     let first = rows[0].item_id;
     harness
@@ -1359,9 +1366,11 @@ fn palette_view_searching_results_and_no_more() {
         .controller
         .apply_search_results(revision, rows);
     let palette = harness.state.view_state().palette.unwrap();
-    assert_eq!(palette.count_label, "2 results");
+    assert_eq!(palette.count_label, "4 results");
     assert_eq!(palette.message, None);
     assert_eq!(palette.rows[0].meta, "Study · Article · 5 min");
+    assert_eq!(palette.rows[2].meta, "Done · Study · Article · 5 min");
+    assert_eq!(palette.rows[3].meta, "Archived · — · Article · —");
     assert_eq!(palette.rows[0].snippet, "a snippet");
     assert_eq!(palette.rows[1].meta, "— · Article · —");
     assert_eq!(palette.rows[1].snippet, "Two", "falls back to the title");
@@ -1643,6 +1652,7 @@ fn scenario() -> Scenario {
             est_minutes: Some(3),
             snippet: "Hi".to_owned(),
             score: 1.0,
+            state: lestuds_core::ItemState::Queued,
         }],
     );
     snap(&mut frames, "palette", &mut harness);

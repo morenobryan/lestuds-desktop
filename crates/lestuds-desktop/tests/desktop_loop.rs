@@ -2958,12 +2958,15 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
         SearchPalettePhase::NoMoreResults
     );
 
-    // Re-running the same query must not resurface the completed row.
-    assert_eq!(controller.search(now).unwrap(), 0);
-    assert!(controller.search_palette().rows.is_empty());
+    // Re-running the query finds it again, now as a done row.
+    assert_eq!(controller.search(now).unwrap(), 1);
     assert_eq!(
-        controller.search_palette_phase(),
-        SearchPalettePhase::NoMatches
+        controller
+            .search_palette()
+            .rows
+            .first()
+            .map(|row| (row.item_id, row.state)),
+        Some((book.id, ItemState::Done))
     );
 }
 
@@ -6218,7 +6221,7 @@ fn a_duplicate_capture_says_where_the_item_already_is() {
 }
 
 #[test]
-fn a_duplicate_of_a_finished_item_points_at_search() {
+fn re_adding_a_finished_item_brings_it_back_to_the_inbox() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
@@ -6250,8 +6253,13 @@ fn a_duplicate_of_a_finished_item_points_at_search() {
         "https://example.test/finished",
         now,
     );
-    assert_eq!(
-        controller.notice(),
-        Some("Already saved, and not on the Bench or in the Inbox. Press ⌘K to find it.")
-    );
+    assert_eq!(controller.notice(), Some("Brought back to Inbox"));
+    assert!(controller.inbox().iter().any(|item| item.id == done.id));
+    let stored = Store::open(&home.join("lestuds.db"))
+        .unwrap()
+        .get_item(done.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, ItemState::Inbox);
+    assert_eq!(stored.finished_at, None);
 }
