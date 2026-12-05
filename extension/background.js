@@ -1,4 +1,5 @@
-//! MV3 service worker: shortcut, context menu, popup saves and the action badge.
+//! MV3 service worker: shortcut, context menu, popup saves, the action badge and
+//! the pairing watcher that keeps polling after Chrome closes the popup.
 //!
 //! The token and paired `api_url` live only in `chrome.storage.local`. Saving a
 //! page collects metadata through the injected content script; no article text is
@@ -9,6 +10,7 @@
 
 import { createClient } from "./api.js";
 import { badgeForResult, buildCapturePayload, isSavableUrl } from "./capture.js";
+import { PAIR_REQUEST_KEY, createPairingWatch } from "./pairing_watch.js";
 
 export const MENU_ID = "lestuds-save-link";
 export const BADGE_CLEAR_MS = 2500;
@@ -50,6 +52,7 @@ export function createBackground({
   const popupUrl = chromeApi.runtime.getURL("popup.html");
   let badgeTimer = null;
   let badgeGeneration = 0;
+  const pairingWatch = createPairingWatch({ chromeApi, fetchImpl, timers });
 
   async function storedAuth() {
     const { token, api_url } = await chromeApi.storage.local.get(["token", "api_url"]);
@@ -279,6 +282,13 @@ export function createBackground({
         },
       );
     });
+
+    // The popup stores the pending request; a stored request (including one that
+    // survived a service-worker restart) is polled here until it resolves.
+    chromeApi.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && PAIR_REQUEST_KEY in changes) void pairingWatch.check();
+    });
+    void pairingWatch.check();
 
     chromeApi.commands.onCommand.addListener((command) => {
       void handleCommand(command);

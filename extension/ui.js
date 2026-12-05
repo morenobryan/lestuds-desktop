@@ -6,6 +6,7 @@
 
 import { describeSaveResult, saveErrorMessage } from "./capture.js";
 import { pairingCopy } from "./pairing.js";
+import { formatCountdown } from "./pairing_watch.js";
 
 /** Neutral primary action; the server decides the lane when none is selected. */
 export const PRIMARY_SAVE_LABEL = "Save page";
@@ -20,8 +21,12 @@ export function startupMode({ storedToken = false, freshPending = false, needsRe
   return { mode: "pairing", needsRepair: Boolean(needsRepair) };
 }
 
-/** Decide the pairing view from the state machine status. */
-export function pairingViewState(state = {}) {
+/**
+ * Decide the pairing view from the state machine status.
+ *
+ * `remainingMs`, when known, turns the pending label into a countdown.
+ */
+export function pairingViewState(state = {}, { remainingMs = null } = {}) {
   const copy = pairingCopy(state);
   const waiting = state.status === "requesting" || state.status === "pending";
   return {
@@ -31,7 +36,9 @@ export function pairingViewState(state = {}) {
       state.status === "requesting"
         ? "Contacting lestuds…"
         : state.status === "pending"
-          ? "Approve the request in lestuds…"
+          ? Number.isFinite(remainingMs)
+            ? `Approve in lestuds · ${formatCountdown(remainingMs)} left`
+            : "Approve the request in lestuds…"
           : "",
     showPort: !waiting,
     showAction: !waiting && Boolean(copy.action),

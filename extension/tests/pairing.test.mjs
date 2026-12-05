@@ -141,6 +141,7 @@ test("pending copy names the exact extension origin", async () => {
 
   const copy = pairingCopy(machine.getState());
   assert.equal(copy.title, "Waiting for approval");
+  assert.match(copy.detail, /keeps waiting/);
   assert.match(copy.detail, new RegExp(ORIGIN));
 });
 

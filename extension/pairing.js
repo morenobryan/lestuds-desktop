@@ -286,7 +286,7 @@ export function pairingCopy(state = {}) {
     case "pending":
       return {
         title: "Waiting for approval",
-        detail: `Approve ${origin} in lestuds.`,
+        detail: `Approve ${origin} in lestuds. You can switch to the app; the extension keeps waiting and the toolbar icon counts down.`,
         action: null,
       };
     case "approved":

@@ -26,6 +26,7 @@ test("pairing view state hides the port and action while waiting", () => {
 
   const requesting = pairingViewState({ status: "requesting", origin: ORIGIN });
   assert.equal(requesting.progressLabel, "Contacting lestuds…");
+
 });
 
 test("pairing view state offers the next action outside the wait", () => {
@@ -132,4 +133,11 @@ test("disabled select styling is present", () => {
   const css = readFileSync(new URL("../popup.css", import.meta.url), "utf8");
   assert.match(css, /select:disabled\s*\{/);
   assert.match(css, /select:disabled[^{]*\{[^}]*not-allowed/s);
+});
+
+test("pending shows the time left to approve", () => {
+  const view = pairingViewState({ status: "pending", origin: ORIGIN }, { remainingMs: 91_200 });
+  assert.equal(view.progressLabel, "Approve in lestuds · 1:32 left");
+  const unknown = pairingViewState({ status: "pending", origin: ORIGIN });
+  assert.equal(unknown.progressLabel, "Approve the request in lestuds…");
 });

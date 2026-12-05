@@ -93,7 +93,7 @@ function fakeChrome({
     commands: {
       onCommand: event("command"),
     },
-    storage: { local },
+    storage: { local, onChanged: event("storageChanged") },
     tabs: {
       async query() {
         return tabs;
@@ -363,6 +363,31 @@ test("an older badge timer cannot clear a newer badge", async () => {
   assert.equal(fake.getBadgeText(), "!");
 
   timers.run(secondTimer);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fake.getBadgeText(), "");
+});
+
+test("installing starts the pairing watcher and re-checks when the request changes", async () => {
+  const fake = fakeChrome({
+    storage: {
+      pair_request: { id: "r1", apiUrl: "http://127.0.0.1:8765", createdAt: Date.now() },
+    },
+  });
+  const calls = [];
+  const background = createBackground({
+    chromeApi: fake.chromeApi,
+    fetchImpl: createdFetch(calls, 200, { status: "pending" }),
+    timers: fakeTimers(),
+  });
+  background.install();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(fake.getBadgeText(), /^[12]:\d\d$/);
+  assert.equal(typeof fake.listeners.storageChanged, "function");
+
+  delete fake.data.pair_request;
+  fake.listeners.storageChanged({ pair_request: { oldValue: {} } }, "local");
+  await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fake.getBadgeText(), "");
 });
