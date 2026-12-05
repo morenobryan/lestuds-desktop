@@ -53,6 +53,7 @@ private struct DetailContent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
                         TextButton(label: detail.backLabel, tone: .muted, id: "detail-back") { store.send(.detailBack) }
+                            .padding(.leading, -10)
                         Spacer(minLength: 0)
                     }
                     layout(wide: wide)
@@ -119,6 +120,7 @@ private struct DetailContent: View {
                 }
                 TextButton(label: detail.doneLabel, tone: .text, key: "x", id: "detail-done") { store.send(.completeOpen) }
             }
+            .padding(.leading, -10)
             if let card = detail.card { cardView(card) }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
