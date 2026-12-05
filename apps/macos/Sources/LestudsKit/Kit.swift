@@ -349,9 +349,13 @@ struct Segment: View {
     let action: () -> Void
 
     var body: some View {
-        Pressable(id: id, action: action) { SegmentFace(label: label, active: active, size: size) }
-            .help(help ?? "")
-            .accessibilityLabel(help ?? label)
+        let face = Pressable(id: id, action: action) {
+            SegmentFace(label: label, active: active, size: size)
+        }
+        .accessibilityLabel(help ?? label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        // A tooltip only where Rust gave a fuller name than the visible label.
+        if let help { face.help(help) } else { face }
     }
 }
 

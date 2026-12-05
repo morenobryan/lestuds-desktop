@@ -1,5 +1,6 @@
-// Settings: connection, token, paired browsers, capture, calendar, reader, lane focus,
-// backup and lane commands. Mirrors crates/lestuds-desktop/src/settings_view.rs; every
+// Settings: everyday panels (reader, capture, calendar, lane focus, backup), then an
+// Advanced group (connection, token, paired browsers, lane commands). Mirrors
+// crates/lestuds-desktop/src/app/view/settings.rs; every
 // dynamic string comes from `SettingsBodyState`. Escape (cancel an edit, then return to
 // the Bench) is Rust's, through the root key monitor.
 import SwiftUI

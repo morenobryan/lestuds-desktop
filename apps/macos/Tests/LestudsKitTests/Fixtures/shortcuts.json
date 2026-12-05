@@ -199,7 +199,7 @@
               "keys": "↵"
             },
             {
-              "action": "Done",
+              "action": "Mark done",
               "keys": "x"
             },
             {
@@ -261,7 +261,7 @@
         {
           "rows": [
             {
-              "action": "Done",
+              "action": "Mark done",
               "keys": "x"
             },
             {
@@ -335,7 +335,7 @@
               "keys": "n"
             },
             {
-              "action": "Done",
+              "action": "Mark done",
               "keys": "x"
             },
             {
@@ -348,20 +348,20 @@
         {
           "rows": [
             {
-              "action": "open",
+              "action": "Open",
               "keys": "↵"
             },
             {
-              "action": "file",
+              "action": "File",
               "keys": "⌘T"
             },
             {
-              "action": "done",
+              "action": "Done",
               "keys": "⌘X"
             },
             {
-              "action": "close",
-              "keys": "esc"
+              "action": "Close",
+              "keys": "Esc"
             }
           ],
           "title": "Search"

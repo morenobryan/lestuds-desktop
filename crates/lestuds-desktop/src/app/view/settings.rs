@@ -252,7 +252,7 @@ impl SettingsLabels {
     pub(super) fn new() -> Self {
         Self {
             title: "Settings".to_owned(),
-            subtitle: "Connection, capture and reading preferences".to_owned(),
+            subtitle: "Reading, capture and backup preferences".to_owned(),
             connection: "Connection".to_owned(),
             api: "API".to_owned(),
             port: "Port".to_owned(),
