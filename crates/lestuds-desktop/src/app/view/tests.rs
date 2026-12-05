@@ -286,6 +286,10 @@ fn bench_view_matches_the_gpui_labels() {
 
     assert_eq!(bench.footer, "0 excluded by place · 0 snoozed");
     assert_eq!(
+        (bench.move_up_label.as_str(), bench.move_down_label.as_str()),
+        ("Move up", "Move down")
+    );
+    assert_eq!(
         bench.focus_button_label, "Unfocus lane",
         "the selected row sits in the focus lane"
     );
@@ -1679,6 +1683,10 @@ fn scenario() -> Scenario {
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
     }]);
+
+    harness.state.shortcuts_open = true;
+    snap(&mut frames, "shortcuts", &mut harness);
+    harness.state.shortcuts_open = false;
 
     Scenario {
         harness,

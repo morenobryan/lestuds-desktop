@@ -1,0 +1,370 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "doneLabel": "Done",
+      "emptyMessage": null,
+      "focusButtonLabel": "Focus lane",
+      "footer": "0 excluded by place · 0 snoozed",
+      "hero": {
+        "canReorder": false,
+        "fitFraction": 0.20000000298023224,
+        "fitLabel": "3 of your 15 min",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "inFocus": false,
+        "medium": "article",
+        "mediumCaps": "ARTICLE",
+        "openLabel": "Open in Reader",
+        "sectionTag": "AI",
+        "spareLabel": "12 min to spare",
+        "statusLine": "reading · extracting",
+        "title": "Read me"
+      },
+      "hints": [
+        "↵ open",
+        "x done",
+        "s snooze",
+        "⌘K search"
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "count": 2,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "isFocus": false,
+          "name": "AI"
+        }
+      ],
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentFromCalendar": false,
+      "momentKey": "1–4",
+      "momentLabel": "15 min",
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowOpenLabel": "Open",
+      "rows": [
+        {
+          "canReorder": true,
+          "coverage": 1.0,
+          "coverageHelp": "Fits in your 15 min",
+          "estimate": "9 min",
+          "id": "00000000-0000-4000-8000-000000000003",
+          "medium": "video",
+          "mediumCaps": "VIDEO",
+          "reading": false,
+          "section": "AI",
+          "selected": false,
+          "status": null,
+          "title": "Watch me"
+        }
+      ],
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze",
+      "thenLabel": "THEN",
+      "upNextLabel": "UP NEXT"
+    },
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": {
+      "allowLabel": "Allow",
+      "busy": false,
+      "caution": "Only allow this if you started the pairing from that extension.",
+      "clientLine": "Lestuds Chrome wants to connect to Lestuds.",
+      "denyLabel": "Deny",
+      "notice": null,
+      "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+      "title": "Connect browser extension",
+      "waitingLabel": "Waiting for Lestuds…"
+    },
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": {
+      "closeLabel": "Close",
+      "footer": "Esc to close",
+      "groups": [
+        {
+          "rows": [
+            {
+              "action": "Search everything",
+              "keys": "⌘K"
+            },
+            {
+              "action": "Settings",
+              "keys": "⌘,"
+            },
+            {
+              "action": "Undo Done or Snooze",
+              "keys": "⌘Z"
+            },
+            {
+              "action": "This list",
+              "keys": "?"
+            }
+          ],
+          "title": "Anywhere"
+        },
+        {
+          "rows": [
+            {
+              "action": "Move down or up",
+              "keys": "j / k"
+            },
+            {
+              "action": "Reorder the selected item",
+              "keys": "⇧J / ⇧K"
+            },
+            {
+              "action": "Open",
+              "keys": "↵"
+            },
+            {
+              "action": "Done",
+              "keys": "x"
+            },
+            {
+              "action": "Snooze",
+              "keys": "s"
+            },
+            {
+              "action": "Focus or unfocus the lane",
+              "keys": "f"
+            },
+            {
+              "action": "Next lane",
+              "keys": "/"
+            },
+            {
+              "action": "5, 15, 30 or 60+ minutes",
+              "keys": "1 2 3 4"
+            },
+            {
+              "action": "Desk, phone or bed",
+              "keys": "d p b"
+            },
+            {
+              "action": "Inbox",
+              "keys": "i"
+            },
+            {
+              "action": "Add a URL",
+              "keys": "u"
+            }
+          ],
+          "title": "Bench"
+        },
+        {
+          "rows": [
+            {
+              "action": "Move down or up",
+              "keys": "j / k"
+            },
+            {
+              "action": "Select for a batch",
+              "keys": "space"
+            },
+            {
+              "action": "File to a lane",
+              "keys": "t"
+            },
+            {
+              "action": "Assign to the highlighted lane",
+              "keys": "↵"
+            },
+            {
+              "action": "Close the lane list",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Inbox"
+        },
+        {
+          "rows": [
+            {
+              "action": "Done",
+              "keys": "x"
+            },
+            {
+              "action": "Snooze",
+              "keys": "s"
+            },
+            {
+              "action": "Smaller or larger text",
+              "keys": "- / +"
+            },
+            {
+              "action": "Narrower or wider column",
+              "keys": "[ / ]"
+            },
+            {
+              "action": "Back",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Reader"
+        },
+        {
+          "rows": [
+            {
+              "action": "Move down or up",
+              "keys": "j / k"
+            },
+            {
+              "action": "Accept",
+              "keys": "a"
+            },
+            {
+              "action": "Reject or dismiss",
+              "keys": "r"
+            },
+            {
+              "action": "Confirm delete",
+              "keys": "d"
+            },
+            {
+              "action": "Switch tab",
+              "keys": "Tab or 1 / 2"
+            },
+            {
+              "action": "Back",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Review"
+        },
+        {
+          "rows": [
+            {
+              "action": "Open externally",
+              "keys": "o"
+            },
+            {
+              "action": "Mark watched or read",
+              "keys": "w"
+            },
+            {
+              "action": "Edit the position hint",
+              "keys": "h"
+            },
+            {
+              "action": "Edit pages (Tab switches page and total)",
+              "keys": "g"
+            },
+            {
+              "action": "Edit notes",
+              "keys": "n"
+            },
+            {
+              "action": "Done",
+              "keys": "x"
+            },
+            {
+              "action": "Back",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Detail"
+        },
+        {
+          "rows": [
+            {
+              "action": "open",
+              "keys": "Enter"
+            },
+            {
+              "action": "triage",
+              "keys": "Cmd/Ctrl+T"
+            },
+            {
+              "action": "done",
+              "keys": "Cmd/Ctrl+X"
+            },
+            {
+              "action": "close",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Search"
+        }
+      ],
+      "title": "Keyboard shortcuts"
+    },
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

@@ -151,6 +151,10 @@ extension EnvironmentValues {
 }
 
 extension Chrome {
+    /// The smallest content size the window may take (hand-set; not a generated token).
+    static let minWindowWidth: CGFloat = 640
+    static let minWindowHeight: CGFloat = 480
+
     /// The bar's leading inset: it clears the traffic lights windowed, collapses in full screen.
     static func leadingInset(fullscreen: Bool) -> CGFloat {
         fullscreen ? fullscreenInset : windowedInset

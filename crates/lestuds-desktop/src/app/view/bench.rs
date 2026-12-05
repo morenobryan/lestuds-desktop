@@ -136,6 +136,10 @@ pub struct BenchView {
     pub snooze_label: String,
     /// The open button on a list row.
     pub row_open_label: String,
+    /// The tooltip and accessible name of the move-up icon button.
+    pub move_up_label: String,
+    /// The tooltip and accessible name of the move-down icon button.
+    pub move_down_label: String,
     /// The key hints, in order.
     pub hints: Vec<String>,
     /// Shown when nothing is ranked.
@@ -329,6 +333,8 @@ impl AppState {
             done_label: "Done".to_owned(),
             snooze_label: "Snooze".to_owned(),
             row_open_label: "Open".to_owned(),
+            move_up_label: "Move up".to_owned(),
+            move_down_label: "Move down".to_owned(),
             footer: format!(
                 "{} excluded by place · {} snoozed",
                 snapshot.bench.excluded_by_place, snapshot.bench.snoozed

@@ -13,9 +13,10 @@ struct CaptureStripView: View {
         HStack {
             HStack(spacing: 8) {
                 urlField
-                PillButton(label: strip.addLabel, id: "add-url") { store.send(.capture) }
-                PillButton(label: strip.extractLabel, id: "extract") { store.send(.extract) }
-                PillButton(label: strip.refreshLabel, id: "refresh") { store.send(.refresh) }
+                IconButton(symbol: "arrow.down.doc", label: strip.extractHelp, id: "extract") { store.send(.extract) }
+                    .accessibilityLabel(strip.extractLabel)
+                IconButton(symbol: "arrow.clockwise", label: strip.refreshHelp, id: "refresh") { store.send(.refresh) }
+                    .accessibilityLabel(strip.refreshLabel)
                 if strip.extracting {
                     Text(strip.extractingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.starText))
                 }
@@ -43,14 +44,17 @@ struct CaptureStripView: View {
             }
             .onSubmit { store.send(.submit(.url)) }
             .accessibilityIdentifier("url-field")
-            KeyChip(label: "u", kind: .ground)
+            if field.text.isEmpty { KeyChip(label: "u", kind: .ground) }
+            // Return in the field submits too; this is the same action, drawn quietly.
+            TextButton(label: strip.addLabel, id: "add-url") { store.send(.capture) }
         }
         .ty(Ty.meta)
         .foregroundStyle(Color(hex: p.text))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .frame(width: 300)
-        .frame(minHeight: 32)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 2)
+        .frame(minWidth: 220, idealWidth: 340, maxWidth: 400)
+        .frame(minHeight: 34)
         .background {
             let shape = RoundedRectangle(cornerRadius: Radius.sm)
             ZStack {

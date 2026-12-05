@@ -19,7 +19,7 @@ struct PairingView: View {
                         Text(pairing.title).ty(Ty.section.with(size: 22, line: 28))
                         Spacer(minLength: 8)
                         if !pairing.busy {
-                            PillButton(label: "×", id: "pair-close") { store.send(.pairingDeny) }
+                            IconButton(symbol: "xmark", label: pairing.denyLabel, id: "pair-close") { store.send(.pairingDeny) }
                         }
                     }
                     Text(pairing.clientLine).ty(Ty.body)
@@ -37,8 +37,8 @@ struct PairingView: View {
                     } else {
                         HStack(spacing: 8) {
                             Spacer(minLength: 0)
-                            PillButton(label: pairing.denyLabel, id: "pair-deny") { store.send(.pairingDeny) }
-                            PillButton(label: pairing.allowLabel, kind: .primary, id: "pair-allow") {
+                            TextButton(label: pairing.denyLabel, tone: .muted, id: "pair-deny") { store.send(.pairingDeny) }
+                            PillButton(label: pairing.allowLabel, id: "pair-allow") {
                                 store.send(.pairingAllow)
                             }
                         }

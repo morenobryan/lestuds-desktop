@@ -123,21 +123,27 @@ struct Pressable<Content: View>: View {
 
 enum ChipKind { case ground, card, filled, onAccent }
 
+/// A key legend chip. 12 pt semibold with the full text colour (at least 10:1 on every chip
+/// fill), a 20 pt minimum width and a hairline so the chip reads against its surface.
 struct KeyChip: View {
     let label: String
     let kind: ChipKind
     @Environment(\.palette) private var p
     var body: some View {
         let (fill, text): (UInt32, UInt32) = switch kind {
-        case .ground: (p.inset0, p.muted)
-        case .card: (p.inset1, p.muted)
-        case .filled: (p.card, p.muted)
+        case .ground: (p.inset0, p.text)
+        case .card: (p.inset1, p.text)
+        case .filled: (p.inset0, p.text)
         case .onAccent: (p.keyOnAccent, p.keyOnAccentText)
         }
-        Text(label).ty(Ty.key)
+        let shape = RoundedRectangle(cornerRadius: Radius.xs)
+        Text(label).ty(Ty.key.with(size: 12, line: 18, weight: 600))
             .foregroundStyle(Color(hex: text))
             .padding(.horizontal, 6)
-            .background(RoundedRectangle(cornerRadius: Radius.xs).fill(Color(hex: fill)))
+            .frame(minWidth: 22)
+            .background(shape.fill(Color(hex: fill)))
+            .overlay(shape.strokeBorder(Color(hex: kind == .onAccent ? p.keyOnAccentText : p.text).opacity(0.18), lineWidth: 1))
+            .fixedSize()
     }
 }
 
@@ -147,55 +153,49 @@ struct Caps: View {
     var body: some View { Text(label).ty(Ty.caps).foregroundStyle(colour) }
 }
 
-enum ButtonKind { case primary, secondary }
-
+/// The one filled pill a screen may carry: its primary action. Everything else is a
+/// `TextButton` or an `IconButton`.
 struct PillButton: View {
     let label: String
-    var kind = ButtonKind.secondary
     var small = true
     var key: String?
     var id: String?
-    /// Stretch across the container (GPUI buttons that are a direct child of a column).
+    /// Stretch across the container.
     var fill = false
     var action: () -> Void = {}
 
     var body: some View {
         Pressable(id: id, action: action) {
-            PillFace(label: label, kind: kind, small: small, key: key, fill: fill)
+            PillFace(label: label, small: small, key: key, fill: fill)
         }
     }
 }
 
-private struct PillFace: View {
+struct PillFace: View {
     let label: String
-    let kind: ButtonKind
-    let small: Bool
-    let key: String?
+    var small = true
+    var key: String?
     var fill = false
     @Environment(\.palette) private var p
     @Environment(\.pressed) private var pressed
     @State private var hover = false
 
     var body: some View {
-        let height: CGFloat = small ? 36 : 46
+        let height: CGFloat = small ? 32 : 46
         let style = small ? Ty.label : Ty.label.with(size: 15, line: 22)
-        let primary = kind == .primary
         HStack(spacing: 10) {
-            Text(label).ty(primary ? style.with(weight: 700) : style)
-            if let key { KeyChip(label: key, kind: primary ? .onAccent : .filled) }
+            Text(label).ty(style.with(weight: 700))
+            if let key { KeyChip(label: key, kind: .onAccent) }
         }
-        .foregroundStyle(Color(hex: primary ? p.onAccent : p.text))
-        .padding(.horizontal, small ? 16 : 22)
+        .foregroundStyle(Color(hex: p.onAccent))
+        .padding(.horizontal, small ? 14 : 22)
         .frame(maxWidth: fill ? .infinity : nil)
         .frame(height: height)
         .background {
-            if primary {
-                ZStack {
-                    if !pressed { ShadowStack(elevation: .ep, corner: height / 2) }
-                    Capsule().fill(Color(hex: pressed ? p.keyOnAccent : p.accent))
-                }
-            } else {
-                Capsule().fill(Color(hex: pressed ? p.pressed(.l1) : hover ? p.hover(.l1) : p.inset1))
+            ZStack {
+                if !pressed { ShadowStack(elevation: .ep, corner: height / 2) }
+                Capsule().fill(Color(hex: pressed ? p.keyOnAccent : p.accent))
+                if hover && !pressed { Capsule().fill(Color.white.opacity(0.08)) }
             }
         }
         .contentShape(Capsule())
@@ -203,13 +203,128 @@ private struct PillFace: View {
     }
 }
 
+// MARK: - Quiet buttons
+
+enum TextTone { case accent, muted, text }
+
+/// A plain text button: accent or muted words, a soft hover and pressed wash, and a
+/// two-point accent ring under keyboard focus. At least 28 pt tall.
+struct TextButton: View {
+    let label: String
+    var tone = TextTone.accent
+    var key: String?
+    var id: String?
+    /// An explicit ink, for text on a tinted surface such as a banner.
+    var ink: UInt32?
+    var action: () -> Void = {}
+
+    var body: some View {
+        Pressable(id: id, action: action) { TextButtonFace(label: label, tone: tone, key: key, ink: ink) }
+            .focusEffectDisabled()
+    }
+}
+
+private struct TextButtonFace: View {
+    let label: String
+    let tone: TextTone
+    let key: String?
+    let ink: UInt32?
+    @Environment(\.palette) private var p
+    @Environment(\.pressed) private var pressed
+    @Environment(\.isFocused) private var focused
+    @State private var hover = false
+
+    var body: some View {
+        let toned: UInt32 = switch tone {
+        case .accent: p.accent
+        case .muted: p.muted
+        case .text: p.text
+        }
+        let colour = ink ?? toned
+        HStack(spacing: 8) {
+            Text(label).ty(Ty.label.with(weight: 600))
+            if let key { KeyChip(label: key, kind: .card) }
+        }
+        .foregroundStyle(Color(hex: colour))
+        .padding(.horizontal, 10)
+        .frame(minHeight: 28)
+        .fixedSize()
+        .quietHighlight(hover: hover, pressed: pressed, focused: focused, corner: Radius.sm, colour: colour, ring: p.accent)
+        .contentShape(RoundedRectangle(cornerRadius: Radius.sm))
+        .onHover { hover = $0 }
+    }
+}
+
+/// An icon-only button: an SF Symbol at one weight, 28 pt square, with a tooltip and an
+/// accessible name from Rust.
+struct IconButton: View {
+    let symbol: String
+    /// The tooltip and the VoiceOver name; copy from Rust.
+    let label: String
+    var tone = TextTone.muted
+    var id: String?
+    var action: () -> Void = {}
+
+    var body: some View {
+        Pressable(id: id, action: action) { IconButtonFace(symbol: symbol, tone: tone) }
+            .focusEffectDisabled()
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+private struct IconButtonFace: View {
+    let symbol: String
+    let tone: TextTone
+    @Environment(\.palette) private var p
+    @Environment(\.pressed) private var pressed
+    @Environment(\.isFocused) private var focused
+    @State private var hover = false
+
+    var body: some View {
+        let colour: UInt32 = switch tone {
+        case .accent: p.accent
+        case .muted: hover ? p.text : p.muted
+        case .text: p.text
+        }
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color(hex: colour))
+            .frame(width: 28, height: 28)
+            .quietHighlight(hover: hover, pressed: pressed, focused: focused, corner: Radius.sm, colour: colour, ring: p.accent)
+            .contentShape(RoundedRectangle(cornerRadius: Radius.sm))
+            .onHover { hover = $0 }
+    }
+}
+
+extension View {
+    /// The hover and pressed wash and the keyboard focus ring shared by the quiet controls.
+    func quietHighlight(
+        hover: Bool, pressed: Bool, focused: Bool, corner: CGFloat, colour: UInt32, ring: UInt32
+    ) -> some View {
+        background {
+            let shape = RoundedRectangle(cornerRadius: corner)
+            ZStack {
+                if pressed {
+                    shape.fill(Color(hex: colour).opacity(0.16))
+                } else if hover {
+                    shape.fill(Color(hex: colour).opacity(0.09))
+                }
+            }
+        }
+        .overlay {
+            if focused { RoundedRectangle(cornerRadius: corner).strokeBorder(Color(hex: ring), lineWidth: 2) }
+        }
+    }
+}
+
 /// Segment sizing: GPUI's `small` flag on `seg_track`/`segment`.
 struct SegSize: Sendable {
     let trackRadius, height, minWidth, horizontalPadding, labelSize, labelLine: CGFloat
     static let regular = SegSize(
-        trackRadius: 22, height: 36, minWidth: 50, horizontalPadding: 15, labelSize: 14, labelLine: 20)
+        trackRadius: 19, height: 30, minWidth: 44, horizontalPadding: 12, labelSize: 14, labelLine: 20)
     static let small = SegSize(
-        trackRadius: 18, height: 30, minWidth: 40, horizontalPadding: 12, labelSize: 13, labelLine: 18)
+        trackRadius: 16, height: 28, minWidth: 36, horizontalPadding: 10, labelSize: 13, labelLine: 18)
 }
 
 struct SegTrack<Content: View>: View {
@@ -220,7 +335,7 @@ struct SegTrack<Content: View>: View {
     var body: some View {
         HStack(spacing: 2) { content }
             .padding(3)
-            .background(RoundedRectangle(cornerRadius: size.trackRadius).fill(Color(hex: onCard ? p.inset1 : p.inset0)))
+            .background(RoundedRectangle(cornerRadius: size.trackRadius).fill(Color(hex: onCard ? p.inset1 : p.inset0).opacity(0.7)))
     }
 }
 
@@ -270,6 +385,7 @@ struct NavTab: View {
 
     var body: some View {
         Pressable(id: id, action: action) { NavTabFace(label: label, count: count, active: active) }
+            .focusEffectDisabled()
     }
 }
 
@@ -279,15 +395,17 @@ private struct NavTabFace: View {
     let active: Bool
     @Environment(\.palette) private var p
     @Environment(\.pressed) private var pressed
+    @Environment(\.isFocused) private var focused
     @State private var hover = false
     var body: some View {
         HStack(spacing: 6) {
-            Text(label).ty(Ty.label)
+            Text(label).ty(Ty.label).lineLimit(1).fixedSize()
             if let count {
-                Text("\(count)").ty(Ty.key)
-                    .foregroundStyle(Color(hex: p.muted))
+                Text("\(count)").ty(Ty.key.with(size: 12, line: 18))
+                    .foregroundStyle(Color(hex: active ? p.text : p.muted))
                     .padding(.horizontal, 6)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: active ? p.inset1 : p.inset0)))
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: active ? p.inset0 : p.inset1)))
+                    .fixedSize()
             }
         }
         .foregroundStyle(Color(hex: active ? p.text : p.muted))
@@ -296,18 +414,19 @@ private struct NavTabFace: View {
         .background {
             let shape = RoundedRectangle(cornerRadius: Radius.sm)
             if active {
-                ZStack {
-                    ShadowStack(elevation: .ep, corner: Radius.sm)
-                    shape.fill(Color(hex: p.raised))
-                }
+                shape.fill(Color(hex: p.inset1))
             } else if pressed {
                 shape.fill(Color(hex: p.pressed(.l0)))
             } else if hover {
                 shape.fill(Color(hex: p.hover(.l0)))
             }
         }
+        .overlay {
+            if focused { RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.accent), lineWidth: 2) }
+        }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
+        .fixedSize()
     }
 }
 
@@ -435,23 +554,10 @@ struct Banner: View {
                 .foregroundStyle(Color(hex: ink))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action {
-                Pressable(id: "banner-action", action: action.perform) {
-                    Text(action.label).ty(Ty.label)
-                        .foregroundStyle(Color(hex: ink))
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Capsule().fill(Color(hex: p.inset0)))
-                }
+                TextButton(label: action.label, id: "banner-action", ink: ink, action: action.perform)
             }
             if let dismiss {
-                Pressable(id: "banner-dismiss", action: dismiss.perform) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(hex: ink))
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(dismiss.label)
+                IconButton(symbol: "xmark", label: dismiss.label, tone: .text, id: "banner-dismiss", action: dismiss.perform)
             }
         }
         .padding(.leading, settings ? 12 : 14)
@@ -462,17 +568,22 @@ struct Banner: View {
     }
 }
 
-/// `ui::hint_line`: the muted key hints under a screen.
+/// `ui::hint_line`: a few muted key hints and, when given, the link to every shortcut.
 struct HintLine: View {
     let keys: [String]
+    /// The trailing "all shortcuts" link: its label from Rust and what it does.
+    var more: BannerButton?
     @Environment(\.palette) private var p
     var body: some View {
         Wrap(spacing: 22, lineSpacing: 4, centered: true) {
             ForEach(Array(keys.enumerated()), id: \.offset) { _, key in Text(key) }
+            if let more {
+                TextButton(label: more.label, tone: .accent, id: "all-shortcuts", action: more.perform)
+            }
         }
-        .ty(Ty.meta.with(size: 12, line: 18, weight: 400))
+        .ty(Ty.meta.with(size: 13, line: 18, weight: 500))
         .foregroundStyle(Color(hex: p.muted))
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 }

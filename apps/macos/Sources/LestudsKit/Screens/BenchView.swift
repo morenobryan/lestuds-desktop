@@ -35,88 +35,125 @@ struct BenchView: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                heading
-                lanes.padding(.top, 20)
-                if let hero = bench.hero { heroCard(hero).padding(.top, 14) }
-                thenLine.padding(.top, 22).padding(.horizontal, 14)
-                list.padding(.top, 8)
-                HintLine(keys: bench.hints)
-                Text(bench.footer).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-                    .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading
+                    lanes.padding(.top, 20)
+                    if let hero = bench.hero { heroCard(hero).padding(.top, 14) }
+                    thenLine.padding(.top, 22).padding(.horizontal, 14)
+                    list.padding(.top, 8)
+                }
+                .frame(maxWidth: 880)
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 880)
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .scrollIndicators(.automatic)
+            // The footer stays in view at every moment instead of scrolling away below the list.
+            VStack(spacing: 0) {
+                HintLine(keys: bench.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                    store.send(.toggleShortcuts)
+                })
+                Text(bench.footer).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                    .padding(.bottom, 8)
+            }
             .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.automatic)
         .accessibilityIdentifier("screen-bench")
     }
 
     // MARK: Heading
 
+    /// "15 minutes at the *desk*" at one size.
+    private func headline(size: CGFloat) -> some View {
+        let italic = Text(bench.sentencePlace)
+            .font(.custom(Ty.heading.with(italic: true).postScriptName, fixedSize: size))
+        return Text("\(bench.sentenceLead)\(italic)")
+            .ty(Ty.heading.with(size: size, line: size * 1.1))
+            .foregroundStyle(Color(hex: p.text))
+    }
+
+    private var momentCaption: some View {
+        HStack(spacing: 8) {
+            Text(bench.momentLabel).ty(Ty.meta.with(weight: 600))
+            KeyChip(label: bench.momentKey, kind: .ground)
+        }
+        .foregroundStyle(Color(hex: bench.momentFromCalendar ? p.starText : p.muted))
+        .padding(.top, 8)
+    }
+
+    private var pickers: some View {
+        HStack(spacing: 10) {
+            SegTrack {
+                ForEach(bench.minutesOptions, id: \.label) { option in
+                    Segment(label: option.label, active: option.active, id: "minutes-\(option.label)") {
+                        store.send(.setMinutes(UInt32(option.value)))
+                    }
+                }
+            }
+            SegTrack {
+                ForEach(bench.placeOptions, id: \.label) { option in
+                    Segment(label: option.label, active: option.active, id: "place-\(option.value)") {
+                        if let place = PlaceChoice(rawValue: option.value) { store.send(.setPlace(place)) }
+                    }
+                }
+            }
+        }
+        .fixedSize()
+    }
+
+    /// Wide: the sentence and the pickers share a line. Narrow: the pickers drop below a
+    /// smaller sentence that may take two lines, never three.
     private var heading: some View {
-        HStack(alignment: .bottom, spacing: 24) {
-            VStack(alignment: .leading, spacing: 0) {
-                let italic = Text(bench.sentencePlace)
-                    .font(.custom(Ty.heading.with(italic: true).postScriptName, fixedSize: 40))
-                Text("\(bench.sentenceLead)\(italic)")
-                    .ty(Ty.heading)
-                    .foregroundStyle(Color(hex: p.text))
-                HStack(spacing: 8) {
-                    Text(bench.momentLabel).ty(Ty.meta.with(weight: 600))
-                    KeyChip(label: bench.momentKey, kind: .ground)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: 24) {
+                VStack(alignment: .leading, spacing: 0) {
+                    headline(size: 40).fixedSize(horizontal: true, vertical: false)
+                    momentCaption
                 }
-                .foregroundStyle(Color(hex: bench.momentFromCalendar ? p.starText : p.muted))
-                .padding(.top, 8)
+                Spacer(minLength: 0)
+                pickers
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                SegTrack {
-                    ForEach(bench.minutesOptions, id: \.label) { option in
-                        Segment(label: option.label, active: option.active, id: "minutes-\(option.label)") {
-                            store.send(.setMinutes(UInt32(option.value)))
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    headline(size: 34).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    momentCaption
                 }
-                SegTrack {
-                    ForEach(bench.placeOptions, id: \.label) { option in
-                        Segment(label: option.label, active: option.active, id: "place-\(option.value)") {
-                            if let place = PlaceChoice(rawValue: option.value) { store.send(.setPlace(place)) }
-                        }
-                    }
-                }
+                pickers
             }
-            .fixedSize()
         }
     }
 
     // MARK: Lanes
 
     private var lanes: some View {
-        HStack(spacing: 6) {
-            Pressable(id: "lane-all", action: { store.send(.setLane(nil)) }) {
-                LaneTabFace(focus: false, chosen: bench.allLanesChosen) { Text(bench.allLanesLabel) }
-            }
-            ForEach(bench.lanes, id: \.id) { lane in
-                Pressable(id: "lane-\(lane.name)", action: { store.send(.setLane(lane.id)) }) {
-                    LaneTabFace(focus: lane.isFocus, chosen: lane.chosen) {
-                        HStack(spacing: 8) {
-                            if lane.isFocus { Text("★").foregroundStyle(Color(hex: p.star)) }
-                            Text(lane.name)
-                            Text("\(lane.count)")
-                                .ty(Ty.label.with(size: 12, line: 16, weight: 500))
-                                .foregroundStyle(Color(hex: lane.isFocus ? p.starText : p.muted))
+        HStack(alignment: .top, spacing: 6) {
+            Wrap(spacing: 6, lineSpacing: 6) {
+                Pressable(id: "lane-all", action: { store.send(.setLane(nil)) }) {
+                    LaneTabFace(focus: false, chosen: bench.allLanesChosen) { Text(bench.allLanesLabel) }
+                }
+                ForEach(bench.lanes, id: \.id) { lane in
+                    Pressable(id: "lane-\(lane.name)", action: { store.send(.setLane(lane.id)) }) {
+                        LaneTabFace(focus: lane.isFocus, chosen: lane.chosen) {
+                            HStack(spacing: 8) {
+                                if lane.isFocus { Text("★").foregroundStyle(Color(hex: p.star)) }
+                                Text(lane.name)
+                                Text("\(lane.count)")
+                                    .ty(Ty.label.with(size: 12, line: 16, weight: 500))
+                                    .foregroundStyle(Color(hex: lane.isFocus ? p.starText : p.muted))
+                            }
                         }
                     }
                 }
             }
-            Spacer(minLength: 0)
-            PillButton(label: bench.nextLaneLabel, id: "cycle-section") { store.send(.cycleLane) }
-            PillButton(label: bench.focusButtonLabel, key: "f", id: "focus-lane") { store.send(.toggleFocus) }
+            HStack(spacing: 0) {
+                TextButton(label: bench.nextLaneLabel, tone: .muted, id: "cycle-section") { store.send(.cycleLane) }
+                TextButton(label: bench.focusButtonLabel, tone: .muted, key: "f", id: "focus-lane") { store.send(.toggleFocus) }
+            }
+            .fixedSize()
+            .frame(height: 40)
         }
     }
 
@@ -128,7 +165,9 @@ struct BenchView: View {
                 Caps(label: bench.upNextLabel, colour: Color(hex: p.text))
                 Caps(label: hero.mediumCaps, colour: p.mediumColour(hero.medium))
                 Caps(label: hero.sectionTag, colour: Color(hex: hero.inFocus ? p.starText : p.muted))
-                Text(hero.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                if let status = hero.statusLine {
+                    Text(status).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                }
                 if let label = hero.fitLabel {
                     Spacer(minLength: 0)
                     HStack(spacing: 10) {
@@ -160,17 +199,24 @@ struct BenchView: View {
         .accessibilityIdentifier("bench-hero")
     }
 
+    /// The one filled pill is the hero's Open; a selected row's controls are all quiet.
     private func controls(id: ItemId, openLabel: String, primary: Bool, canReorder: Bool) -> some View {
-        // GPUI's wrapped row starts items at the top: the primary button is taller than the rest.
-        HStack(alignment: .top, spacing: 8) {
-            PillButton(label: openLabel, kind: primary ? .primary : .secondary, small: !primary, key: "↵", id: "open") {
-                store.send(.openItem(id))
+        HStack(spacing: 4) {
+            if primary {
+                PillButton(label: openLabel, small: false, key: "↵", id: "open") { store.send(.openItem(id)) }
+                    .padding(.trailing, 8)
+            } else {
+                TextButton(label: openLabel, key: "↵", id: "open") { store.send(.openItem(id)) }
             }
-            PillButton(label: bench.doneLabel, key: "x", id: "done") { store.send(.completeItem(id)) }
-            PillButton(label: bench.snoozeLabel, key: "s", id: "snooze") { store.send(.snoozeItem(id)) }
+            TextButton(label: bench.doneLabel, tone: .text, key: "x", id: "done") { store.send(.completeItem(id)) }
+            TextButton(label: bench.snoozeLabel, tone: .text, key: "s", id: "snooze") { store.send(.snoozeItem(id)) }
             if canReorder {
-                PillButton(label: "↑", id: "move-up") { store.send(.moveItem(id: id, direction: .up)) }
-                PillButton(label: "↓", id: "move-down") { store.send(.moveItem(id: id, direction: .down)) }
+                IconButton(symbol: "arrow.up", label: bench.moveUpLabel, id: "move-up") {
+                    store.send(.moveItem(id: id, direction: .up))
+                }
+                IconButton(symbol: "arrow.down", label: bench.moveDownLabel, id: "move-down") {
+                    store.send(.moveItem(id: id, direction: .down))
+                }
             }
         }
     }
@@ -178,10 +224,7 @@ struct BenchView: View {
     // MARK: List
 
     private var thenLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Caps(label: bench.thenLabel, colour: Color(hex: p.text))
-            Text(bench.thenNote).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-        }
+        Caps(label: bench.thenLabel, colour: Color(hex: p.text))
     }
 
     private var list: some View {
@@ -208,33 +251,48 @@ struct BenchView: View {
         .panel()
     }
 
+    /// One layout at every moment: medium, title (with a state only when it is not the
+    /// default), lane, then the minutes with their coverage bar directly beneath. The bar's
+    /// slot is always reserved so rows line up whether or not the moment has a length.
     private func listRow(_ row: BenchRowState) -> some View {
         // A plain tap, not a Button: the controls inside are Buttons themselves.
-        VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Caps(label: row.mediumCaps, colour: p.mediumColour(row.medium))
-                        .frame(width: 76, alignment: .leading)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Caps(label: row.mediumCaps, colour: p.mediumColour(row.medium))
+                    .frame(width: 76, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
-                        .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
-                    Text(row.section).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-                        .frame(width: 100, alignment: .leading)
-                    StatusChip(label: row.status, reading: row.reading, onSelected: row.selected)
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(row.estimate).ty(Ty.meta).foregroundStyle(Color(hex: p.text))
-                        if let coverage = row.coverage {
-                            Bar(width: 72, height: 4, fraction: coverage, track: p.inset1)
-                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let status = row.status {
+                        StatusChip(label: status, reading: row.reading, onSelected: row.selected)
                     }
                 }
-                if row.selected {
-                    controls(id: row.id, openLabel: bench.rowOpenLabel, primary: false, canReorder: row.canReorder)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.section).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                    .frame(width: 84, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(row.estimate).ty(Ty.meta).foregroundStyle(Color(hex: p.text))
+                    Group {
+                        if let coverage = row.coverage {
+                            Bar(width: 72, height: 4, fraction: coverage, track: p.inset1)
+                        } else {
+                            Color.clear.frame(width: 72, height: 4)
+                        }
+                    }
+                    .help(row.coverageHelp ?? "")
                 }
+                .frame(width: 72, alignment: .trailing)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .modifier(RowBackground(selected: row.selected))
-            .onTapGesture { store.send(.selectBench(row.id)) }
-            .accessibilityIdentifier("bench-row")
+            if row.selected {
+                controls(id: row.id, openLabel: bench.rowOpenLabel, primary: false, canReorder: row.canReorder)
+                    .padding(.leading, 76 + 12 - 10)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .modifier(RowBackground(selected: row.selected))
+        .onTapGesture { store.send(.selectBench(row.id)) }
+        .accessibilityIdentifier("bench-row")
     }
 }
 

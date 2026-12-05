@@ -47,17 +47,17 @@ import Testing
         #expect(review.suggestions[0].links[0].text == "Proposal: https://example.test/p")
     }
 
-    @Test func smallSegmentConstantsMatchGPUI() {
-        #expect(SegSize.small.trackRadius == 18)
-        #expect(SegSize.small.height == 30)
-        #expect(SegSize.small.minWidth == 40)
-        #expect(SegSize.small.horizontalPadding == 12)
+    @Test func segmentConstantsAreTheLighterSet() {
+        #expect(SegSize.small.trackRadius == 16)
+        #expect(SegSize.small.height == 28)
+        #expect(SegSize.small.minWidth == 36)
+        #expect(SegSize.small.horizontalPadding == 10)
         #expect(SegSize.small.labelSize == 13)
         #expect(SegSize.small.labelLine == 18)
-        #expect(SegSize.regular.trackRadius == 22)
-        #expect(SegSize.regular.height == 36)
-        #expect(SegSize.regular.minWidth == 50)
-        #expect(SegSize.regular.horizontalPadding == 15)
+        #expect(SegSize.regular.trackRadius == 19)
+        #expect(SegSize.regular.height == 30)
+        #expect(SegSize.regular.minWidth == 44)
+        #expect(SegSize.regular.horizontalPadding == 12)
     }
 
     @Test func emptyStatePaddingIs24() { #expect(ReviewView.emptyPadding == 24) }

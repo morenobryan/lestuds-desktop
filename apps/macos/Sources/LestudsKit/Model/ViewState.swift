@@ -62,6 +62,7 @@ struct Nav: Codable, Hashable, Sendable {
     let reviewLabel: String
     let searchLabel: String
     let settingsLabel: String
+    let shortcutsLabel: String
 }
 
 struct CaptureStripState: Codable, Hashable, Sendable {
@@ -72,6 +73,8 @@ struct CaptureStripState: Codable, Hashable, Sendable {
     let addLabel: String
     let extractLabel: String
     let refreshLabel: String
+    let extractHelp: String
+    let refreshHelp: String
     let extractingLabel: String
 }
 
@@ -146,6 +149,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let settings: SettingsState?
     let palette: PaletteState?
     let pairing: PairingState?
+    let shortcuts: ShortcutsState?
     let focus: FieldId?
 }
 

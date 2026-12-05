@@ -86,6 +86,8 @@
       "momentFromCalendar": false,
       "momentKey": "1–4",
       "momentLabel": "15 min",
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
       "nextLaneLabel": "Next lane",
       "otherLanesBefore": null,
       "otherLanesLabel": "OTHER LANES",

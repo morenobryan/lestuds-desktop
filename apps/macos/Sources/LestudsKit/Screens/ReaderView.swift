@@ -87,11 +87,11 @@ private struct ReaderContent: View {
     }
 
     private var back: some View {
-        PillButton(label: reader.backLabel, id: "close-reader") { store.send(.closeReader) }
+        TextButton(label: reader.backLabel, tone: .muted, id: "close-reader") { store.send(.closeReader) }
     }
 
     private var done: some View {
-        PillButton(label: reader.doneLabel, id: "reader-done") { store.send(.completeOpen) }
+        TextButton(label: reader.doneLabel, tone: .text, id: "reader-done") { store.send(.completeOpen) }
     }
 
     private var settings: some View {

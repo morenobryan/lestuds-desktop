@@ -42,7 +42,7 @@ struct InboxView: View {
                         .accessibilityIdentifier("inbox-heading")
                     Spacer()
                     if let picker = state.picker {
-                        PillButton(label: picker.cancelLabel, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
+                        TextButton(label: picker.cancelLabel, tone: .muted, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
                     }
                 }
                 VStack(spacing: 2) {
@@ -53,12 +53,14 @@ struct InboxView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(state.rows, id: \.id) { row in
-                        InboxRow(store: store, row: row, lanes: state.triageLanes)
+                        InboxRow(store: store, row: row, lanes: state.triageLanes, fileLabel: state.fileLabel)
                     }
                 }
                 .padding(6)
                 .panel()
-                HintLine(keys: state.hints)
+                HintLine(keys: state.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                    store.send(.toggleShortcuts)
+                })
             }
             .padding(.horizontal, 40)
             .padding(.vertical, 12)
@@ -80,14 +82,16 @@ private struct InboxRow: View {
     let store: AppStore
     let row: InboxRowState
     let lanes: [TriageLaneState]
+    let fileLabel: String
     @Environment(\.palette) private var p
+    @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Pressable(id: "batch-\(row.id.raw)", action: { store.send(.toggleBatch(row.id)) }) {
                 Text(InboxStyle.checkboxGlyph(inBatch: row.inBatch)).ty(Ty.body)
                     .foregroundStyle(Color(hex: row.inBatch ? p.success : p.muted))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 28)
                     .background(
                         RoundedRectangle(cornerRadius: Radius.sm)
                             .fill(Color(hex: row.inBatch ? p.successTint : p.inset1)))
@@ -95,33 +99,27 @@ private struct InboxRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Caps(label: row.mediumCaps, colour: Color(hex: InboxStyle.mediumColour(row.medium, p)))
                 Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(row.urlLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                    .lineLimit(1).truncationMode(.middle)
                 Text(row.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 if let actions = row.actions {
-                    HStack(spacing: 8) {
-                        PillButton(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
+                    HStack(spacing: 2) {
+                        TextButton(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
                             store.send(.retryExtraction(row.id))
                         }
                         if let openLink = actions.openLinkLabel {
-                            PillButton(label: openLink, id: "open-link-\(row.id.raw)") {
+                            TextButton(label: openLink, id: "open-link-\(row.id.raw)") {
                                 store.send(.openInboxLink(row.id))
                             }
                         }
                     }
-                    .padding(.top, 4)
+                    .padding(.leading, -10)
+                    .padding(.top, 2)
                 }
             }
-            .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 8) {
-                ForEach(lanes, id: \.name) { lane in
-                    PillButton(label: lane.label, id: "triage-\(row.id.raw)-\(lane.name)") {
-                        store.send(InboxStyle.triageItem(row, lane))
-                    }
-                }
-            }
-            // The text column gives way first, like GPUI's `flex_1`: the buttons keep their labels.
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            fileMenu
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -129,8 +127,37 @@ private struct InboxRow: View {
         .background(
             RoundedRectangle(cornerRadius: Radius.md).fill(row.inBatch ? Color(hex: p.successTint) : .clear)
         )
+        .onHover { hover = $0 }
         .onTapGesture { store.send(.selectInbox(row.id)) }
         .accessibilityIdentifier("inbox-row-\(row.id.raw)")
+    }
+
+    /// One "File to…" menu instead of a button per lane per row: a filled pill on the
+    /// highlighted row, quiet text on the hovered row, absent elsewhere. The slot keeps its
+    /// width so titles do not reflow as the highlight moves.
+    private var fileMenu: some View {
+        let shown = row.selected || hover
+        return Menu {
+            ForEach(lanes, id: \.name) { lane in
+                Button(lane.label) { store.send(InboxStyle.triageItem(row, lane)) }
+                    .accessibilityIdentifier("triage-\(row.id.raw)-\(lane.name)")
+            }
+        } label: {
+            if row.selected {
+                PillFace(label: fileLabel)
+            } else {
+                Text(fileLabel).ty(Ty.label.with(weight: 600)).foregroundStyle(Color(hex: p.accent))
+                    .padding(.horizontal, 10).frame(minHeight: 28)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
+        .accessibilityIdentifier("file-menu-\(row.id.raw)")
     }
 }
 

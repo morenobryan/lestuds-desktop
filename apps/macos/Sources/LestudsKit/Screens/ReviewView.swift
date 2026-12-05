@@ -58,8 +58,9 @@ struct ReviewView: View {
                 if let notice = review.notice { Banner(tone: .info, text: notice) }
                 if let run = review.run { runBanner(run) }
                 list
-                Text(review.hint).ty(Ty.body.with(size: 14, line: 20))
-                    .foregroundStyle(Color(hex: p.muted))
+                HintLine(keys: [review.hint], more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                    store.send(.toggleShortcuts)
+                })
             }
             .padding(.horizontal, 40)
             .padding(.vertical, 12)
@@ -105,10 +106,10 @@ struct ReviewView: View {
             Text(reviewTriggerCaption(review)).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
             if review.trigger != nil {
-                PillButton(label: review.refreshLabel, id: "review-refresh") {
+                TextButton(label: review.refreshLabel, id: "review-refresh") {
                     store.send(.reviewTrigger(.refresh))
                 }
-                PillButton(label: review.auditLabel, id: "review-audit") {
+                TextButton(label: review.auditLabel, id: "review-audit") {
                     store.send(.reviewTrigger(.audit))
                 }
             }
@@ -164,7 +165,7 @@ struct ReviewView: View {
                     HStack(spacing: 8) {
                         Text(link.text).ty(Ty.body.with(size: 14, line: 20))
                             .foregroundStyle(Color(hex: p.accent))
-                        PillButton(label: review.openLabel, id: "review-\(card.id)-link-\(index)") {
+                        TextButton(label: review.openLabel, id: "review-\(card.id)-link-\(index)") {
                             store.send(.openLink(link.url))
                         }
                     }
@@ -176,11 +177,18 @@ struct ReviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                PillButton(label: card.acceptLabel, id: "review-accept-\(card.id)") {
-                    store.send(.reviewAccept(target: card.target))
-                }
-                PillButton(label: card.rejectLabel, id: "review-reject-\(card.id)") {
+                // The one filled pill is Accept on the card the keys act on; the rest are quiet.
+                TextButton(label: card.rejectLabel, tone: .muted, id: "review-reject-\(card.id)") {
                     store.send(.reviewReject(target: card.target))
+                }
+                if card.selected {
+                    PillButton(label: card.acceptLabel, id: "review-accept-\(card.id)") {
+                        store.send(.reviewAccept(target: card.target))
+                    }
+                } else {
+                    TextButton(label: card.acceptLabel, id: "review-accept-\(card.id)") {
+                        store.send(.reviewAccept(target: card.target))
+                    }
                 }
             }
         }

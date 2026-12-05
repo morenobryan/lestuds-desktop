@@ -23,7 +23,8 @@ import Testing
         let (state, _) = try Fixture.state("inbox")
         let inbox = try #require(state.inbox)
         let lane = try #require(inbox.triageLanes.first)
-        #expect(lane.label == "Triage \u{2192} AI")
+        #expect(lane.label == "AI")
+        #expect(inbox.fileLabel == "File to\u{2026}")
         #expect(lane.name == "AI")
     }
 

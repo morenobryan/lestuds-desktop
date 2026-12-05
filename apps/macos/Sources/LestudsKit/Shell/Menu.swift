@@ -32,6 +32,12 @@ enum MainMenu {
         window.addItem(item("Zoom", #selector(NSWindow.performZoom(_:)), ""))
         window.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         NSApp.windowsMenu = window
+
+        let help = submenu(main, "Help")
+        let shortcuts = item("Keyboard Shortcuts", #selector(AppDelegate.openShortcuts), "/", target: target)
+        shortcuts.keyEquivalentModifierMask = [.command]
+        help.addItem(shortcuts)
+        NSApp.helpMenu = help
         return main
     }
 
