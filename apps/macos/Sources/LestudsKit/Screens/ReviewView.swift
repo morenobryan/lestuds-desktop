@@ -55,7 +55,7 @@ struct ReviewView: View {
                 laneFilter
                 triggerRow
                 if let error = review.error { Banner(tone: .error, text: error) }
-                if let notice = review.notice { Banner(tone: .info, text: notice) }
+                if let notice = review.notice { Banner(tone: .notice, text: notice) }
                 if let run = review.run { runBanner(run) }
                 list
                 HintLine(keys: review.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {

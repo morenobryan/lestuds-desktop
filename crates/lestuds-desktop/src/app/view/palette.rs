@@ -141,7 +141,7 @@ impl AppState {
         let palette = self.controller.search_palette();
         let count = palette.rows.len();
         let count_label = match phase {
-            SearchPalettePhase::Blank => "type to search".to_owned(),
+            SearchPalettePhase::Blank => String::new(),
             SearchPalettePhase::Searching => "searching…".to_owned(),
             SearchPalettePhase::Error => "search failed".to_owned(),
             SearchPalettePhase::NoMatches => "no matches".to_owned(),

@@ -31,7 +31,7 @@ import Testing
             card: base.card, error: "a", notice: "b", globalError: "c", hint: base.hint)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
-        #expect(banners.map(\.tone) == [.error, .info, .error])
+        #expect(banners.map(\.tone) == [.error, .notice, .error])
     }
 
     @Test func labelsComeFromState() throws {

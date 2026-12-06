@@ -71,6 +71,7 @@ struct BenchState: Codable, Hashable, Sendable {
     let sentencePlace: String
     let momentLabel: String
     let momentFromCalendar: Bool
+    let momentKeyLead: String
     let momentKey: String
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
@@ -141,9 +142,15 @@ struct TriageLaneState: Codable, Hashable, Sendable {
     let label: String
 }
 
+struct BatchBarState: Codable, Hashable, Sendable {
+    let fileLabel: String
+    let clearLabel: String
+}
+
 struct InboxState: Codable, Hashable, Sendable {
     let heading: String
     let batchCount: Int
+    let batchBar: BatchBarState?
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
     let fileLabel: String

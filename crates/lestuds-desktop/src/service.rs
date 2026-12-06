@@ -24,6 +24,9 @@ pub enum DesktopError {
     /// The capture URL is invalid or unsupported.
     #[error(transparent)]
     Url(#[from] UrlError),
+    /// The typed capture text is not a web address.
+    #[error("That doesn't look like a web address. Paste a full link, like https://example.com/article.")]
+    NotAWebAddress,
     /// The background extraction worker failed.
     #[error(transparent)]
     Worker(#[from] lestuds_extract::WorkerError),

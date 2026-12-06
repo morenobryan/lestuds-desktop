@@ -78,6 +78,16 @@ pub struct TriageLane {
     pub label: String,
 }
 
+/// The bar under the heading while rows are selected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchBar {
+    /// `"File 2 to…"`: opens the lane picker.
+    pub file_label: String,
+    /// `"Clear selection"`.
+    pub clear_label: String,
+}
+
 /// Everything the Inbox screen draws.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +96,8 @@ pub struct InboxView {
     pub heading: String,
     /// How many rows are in the batch.
     pub batch_count: usize,
+    /// The batch actions, only while rows are selected.
+    pub batch_bar: Option<BatchBar>,
     /// The captured items.
     pub rows: Vec<InboxRow>,
     /// Lane names for the per-row "File to…" menu.
@@ -285,6 +297,10 @@ impl AppState {
                 format!("Inbox · {batch_count} selected")
             },
             batch_count,
+            batch_bar: (batch_count > 0).then(|| BatchBar {
+                file_label: picker_title(batch_count, None),
+                clear_label: "Clear selection".to_owned(),
+            }),
             empty_message: rows
                 .is_empty()
                 .then(|| "Inbox empty. Add a URL above to capture an article.".to_owned()),

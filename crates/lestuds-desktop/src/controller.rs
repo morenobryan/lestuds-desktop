@@ -2206,6 +2206,15 @@ impl Controller {
         }
     }
 
+    /// Empty the triage batch, closing any open picker that was filing it.
+    pub fn clear_inbox_batch(&mut self) {
+        self.inbox_batch.clear();
+        if self.lane_picker.is_some() {
+            self.close_lane_picker();
+        }
+        self.lane_picker_single = None;
+    }
+
     /// Test hook: add a batch member without the picker bookkeeping.
     #[cfg(test)]
     pub(crate) fn force_batch_member_for_test(&mut self, id: ItemId) {

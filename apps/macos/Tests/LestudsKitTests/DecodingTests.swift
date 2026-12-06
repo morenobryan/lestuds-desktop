@@ -236,6 +236,7 @@ enum FixtureError: Error { case notState(String) }
         let bench = try #require(state.bench)
         #expect(bench.nextLaneLabel == "Next lane")
         #expect(bench.momentKey == "1–4")
+        #expect(bench.momentKeyLead == "· change with")
         #expect(bench.hints.count == 4)
         #expect(bench.allLanesLabel == "All")
         #expect(bench.upNextLabel == "UP NEXT")

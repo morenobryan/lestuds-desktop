@@ -123,6 +123,14 @@ impl AppState {
             }
             Command::TriageItem { id, section } => self.triage_item(id, section, now),
             Command::TriageBatch { section } => self.triage_batch_by_name(&section, now),
+            Command::OpenLanePicker => {
+                self.controller.open_lane_picker_for_key();
+                Output::changed()
+            }
+            Command::ClearBatch => {
+                self.controller.clear_inbox_batch();
+                Output::changed()
+            }
             Command::CloseLanePicker => {
                 self.controller.close_lane_picker();
                 Output::changed()

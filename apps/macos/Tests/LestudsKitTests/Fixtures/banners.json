@@ -22,7 +22,7 @@
         "dismissLabel": "Dismiss",
         "kind": "notice",
         "text": "Only http and https links can be opened externally.",
-        "tone": "info"
+        "tone": "notice"
       }
     ],
     "bench": {
@@ -90,6 +90,7 @@
       ],
       "momentFromCalendar": false,
       "momentKey": "1–4",
+      "momentKeyLead": "· change with",
       "momentLabel": "15 min",
       "moveDownLabel": "Move down",
       "moveUpLabel": "Move up",

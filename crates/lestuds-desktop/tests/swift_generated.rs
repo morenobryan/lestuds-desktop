@@ -90,6 +90,8 @@ mod commands {
             Command::ToggleBatch { .. } => "toggleBatch",
             Command::TriageItem { .. } => "triageItem",
             Command::TriageBatch { .. } => "triageBatch",
+            Command::OpenLanePicker => "openLanePicker",
+            Command::ClearBatch => "clearBatch",
             Command::CloseLanePicker => "closeLanePicker",
             Command::CloseReader => "closeReader",
             Command::CompleteOpen => "completeOpen",
@@ -210,6 +212,8 @@ mod commands {
             Command::TriageBatch {
                 section: "AI".to_owned(),
             },
+            Command::OpenLanePicker,
+            Command::ClearBatch,
             Command::CloseLanePicker,
             Command::CloseReader,
             Command::CompleteOpen,

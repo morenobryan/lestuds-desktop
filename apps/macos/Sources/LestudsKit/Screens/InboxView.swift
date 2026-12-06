@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The few presentation choices that depend on a row's flags, kept pure so they are testable.
 enum InboxStyle {
-    static func checkboxGlyph(inBatch: Bool) -> String { inBatch ? "\u{2611}" : "\u{2610}" }
+    /// The checkbox's SF Symbol: a bare square, or the same square filled with a checkmark.
+    static func checkboxSymbol(inBatch: Bool) -> String? { inBatch ? "checkmark" : nil }
 
     static func mediumColour(_ medium: Medium, _ p: Palette) -> UInt32 {
         switch medium {
@@ -41,6 +42,13 @@ struct InboxView: View {
                         .foregroundStyle(Color(hex: p.text))
                         .accessibilityIdentifier("inbox-heading")
                     Spacer()
+                }
+                if let bar = state.batchBar {
+                    HStack(spacing: 8) {
+                        PillButton(label: bar.fileLabel, id: "batch-file") { store.send(.openLanePicker) }
+                        TextButton(label: bar.clearLabel, tone: .muted, id: "batch-clear") { store.send(.clearBatch) }
+                        Spacer()
+                    }
                 }
                 VStack(spacing: 2) {
                     if state.rows.isEmpty, let message = state.emptyMessage {
@@ -86,12 +94,18 @@ private struct InboxRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Pressable(id: "batch-\(row.id.raw)", action: { store.send(.toggleBatch(row.id)) }) {
-                Text(InboxStyle.checkboxGlyph(inBatch: row.inBatch)).ty(Ty.body)
-                    .foregroundStyle(Color(hex: row.inBatch ? p.success : p.muted))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.sm)
-                            .fill(Color(hex: row.inBatch ? p.successTint : p.inset1)))
+                ZStack {
+                    RoundedRectangle(cornerRadius: Radius.sm)
+                        .fill(Color(hex: row.inBatch ? p.accent : p.inset1))
+                        .frame(width: 20, height: 20)
+                    if let symbol = InboxStyle.checkboxSymbol(inBatch: row.inBatch) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(hex: p.onAccent))
+                    }
+                }
+                .frame(width: 28, height: 28)
+                .accessibilityAddTraits(row.inBatch ? .isSelected : [])
             }
             VStack(alignment: .leading, spacing: 2) {
                 Caps(label: row.mediumCaps, colour: Color(hex: InboxStyle.mediumColour(row.medium, p)))
@@ -122,10 +136,7 @@ private struct InboxRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .modifier(RowBackground(selected: row.selected))
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md).fill(row.inBatch ? Color(hex: p.successTint) : .clear)
-        )
+        .modifier(RowBackground(selected: row.selected || row.inBatch))
         .onHover { hover = $0 }
         .onTapGesture { store.send(.selectInbox(row.id)) }
         .accessibilityIdentifier("inbox-row-\(row.id.raw)")

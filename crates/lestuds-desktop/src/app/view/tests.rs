@@ -216,6 +216,7 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.sentence_place, "desk");
     assert!(!bench.moment_from_calendar);
     assert_eq!(bench.moment_key, "1–4");
+    assert_eq!(bench.moment_key_lead, "· change with");
     assert_eq!(bench.next_lane_label, "Next lane");
     assert_eq!(bench.all_lanes_label, "All");
     assert_eq!(bench.up_next_label, "UP NEXT");
@@ -1326,7 +1327,7 @@ fn palette_view_phases() {
     assert!(harness.state.view_state().palette.is_none());
     harness.state.controller.open_search();
     let palette = harness.state.view_state().palette.expect("palette");
-    assert_eq!(palette.count_label, "type to search");
+    assert_eq!(palette.count_label, "");
     assert_eq!(
         palette.message.as_deref(),
         Some("Type to search your saved items.")
@@ -2098,6 +2099,42 @@ fn inbox_id(harness: &Harness, title: &str) -> lestuds_core::ItemId {
         .find(|item| item.title == title)
         .map(|item| item.id)
         .expect("row")
+}
+
+#[test]
+fn the_batch_bar_files_or_clears_the_selection() {
+    use crate::app::Command;
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    let beta = inbox_id(&harness, "Beta");
+    assert!(harness
+        .state
+        .view_state()
+        .inbox
+        .expect("inbox")
+        .batch_bar
+        .is_none());
+    harness.send(Command::ToggleBatch { id: alpha });
+    let bar = harness
+        .state
+        .view_state()
+        .inbox
+        .expect("inbox")
+        .batch_bar
+        .expect("bar");
+    assert_eq!(bar.file_label, "File 1 to…");
+    assert_eq!(bar.clear_label, "Clear selection");
+    harness.send(Command::ToggleBatch { id: beta });
+    harness.send(Command::OpenLanePicker);
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.batch_bar.expect("bar").file_label, "File 2 to…");
+    assert_eq!(inbox.picker.expect("picker").title, "File 2 to…");
+    harness.send(Command::ClearBatch);
+    let inbox = harness.state.view_state().inbox.expect("inbox");
+    assert_eq!(inbox.batch_count, 0);
+    assert!(inbox.batch_bar.is_none());
+    assert!(inbox.picker.is_none());
+    assert!(inbox.rows.iter().all(|row| !row.in_batch));
 }
 
 #[test]

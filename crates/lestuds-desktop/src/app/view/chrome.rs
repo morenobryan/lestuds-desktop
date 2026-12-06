@@ -31,7 +31,7 @@ impl AppState {
             }))
             .chain(self.controller.notice().map(|text| Banner {
                 kind: BannerKind::Notice,
-                tone: Tone::Info,
+                tone: Tone::Notice,
                 text: text.to_owned(),
                 dismiss_label: dismiss(),
                 action_label: self.notice_action_label(),

@@ -28,6 +28,7 @@
     "detailEmpty": null,
     "focus": null,
     "inbox": {
+      "batchBar": null,
       "batchCount": 0,
       "emptyMessage": null,
       "fileLabel": "File to…",

@@ -256,7 +256,10 @@ fn undo_brings_back_a_snoozed_item() {
 
     harness.send_and_settle(cmd(&id_json("snoozeItem", first.id)));
     assert!(stored(&harness, first.id).snoozed_until.is_some());
-    assert_eq!(harness.state.controller().notice(), Some("Snoozed"));
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Snoozed for a day")
+    );
     assert!(harness.state.controller().bench().bench.entries.is_empty());
 
     harness.send_and_settle(undo_key());

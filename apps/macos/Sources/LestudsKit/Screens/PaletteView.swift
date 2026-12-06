@@ -70,7 +70,9 @@ struct PaletteInput: View {
             .focused($focused)
             .onSubmit { store.send(.submit(.search)) }
             .accessibilityIdentifier("palette-field")
-            Text(palette.countLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+            if !palette.countLabel.isEmpty {
+                Text(palette.countLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+            }
             KeyChip(label: palette.escLabel, kind: .card)
         }
         .padding(.horizontal, 20)
@@ -163,7 +165,7 @@ struct PaletteMessages: View {
         // GPUI always lays this block out, so its 8 pt of bottom padding is there when empty.
         VStack(spacing: 4) {
             if let error = palette.error { Banner(tone: .error, text: error) }
-            if let notice = palette.notice { Banner(tone: .info, text: notice) }
+            if let notice = palette.notice { Banner(tone: .notice, text: notice) }
         }
         .padding(.horizontal, 12).padding(.bottom, 8)
     }
@@ -180,8 +182,10 @@ struct PaletteFooter: View {
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                TextButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
-                TextButton(label: palette.doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                if !palette.rows.isEmpty {
+                    TextButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
+                    TextButton(label: palette.doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                }
                 TextButton(label: palette.closeLabel, tone: .muted, id: "search-close") { store.send(.searchClose) }
             }
         }

@@ -301,6 +301,10 @@ pub enum Command {
     TriageItem { id: ItemId, section: String },
     /// Triage the batch into a named lane.
     TriageBatch { section: String },
+    /// Open the lane picker for the batch (the `t` key).
+    OpenLanePicker,
+    /// Empty the triage batch.
+    ClearBatch,
     /// Dismiss the lane picker.
     CloseLanePicker,
     /// Leave the reader.

@@ -87,6 +87,8 @@ enum Command: Equatable, Sendable {
     case toggleBatch(ItemId)
     case triageItem(id: ItemId, section: String)
     case triageBatch(section: String)
+    case openLanePicker
+    case clearBatch
     case closeLanePicker
     case closeReader
     case completeOpen
@@ -184,6 +186,8 @@ extension Command: Encodable {
         case .triageItem(let id, let section):
             return ("triageItem", ["id": Field(id), "section": Field(section)])
         case .triageBatch(let section): return ("triageBatch", ["section": Field(section)])
+        case .openLanePicker: return ("openLanePicker", [:])
+        case .clearBatch: return ("clearBatch", [:])
         case .closeLanePicker: return ("closeLanePicker", [:])
         case .closeReader: return ("closeReader", [:])
         case .completeOpen: return ("completeOpen", [:])

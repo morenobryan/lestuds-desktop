@@ -32,7 +32,7 @@ impl UndoAction {
     fn done_notice(&self) -> String {
         match self {
             Self::Complete { .. } => "Marked done".to_owned(),
-            Self::Snooze { .. } => "Snoozed".to_owned(),
+            Self::Snooze { .. } => "Snoozed for a day".to_owned(),
             Self::File { lane, filed } if filed.len() > 1 => {
                 format!("Filed {} to {lane}", filed.len())
             }

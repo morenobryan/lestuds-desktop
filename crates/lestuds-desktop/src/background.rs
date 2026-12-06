@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock};
+use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock, UrlError};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
@@ -122,9 +122,71 @@ pub fn capture(
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<(InsertOutcome, Refresh), DesktopError> {
-    let outcome = service.capture(url, now)?;
+    let outcome = service
+        .capture(&with_default_scheme(url), now)
+        .map_err(friendly_capture_error)?;
     let refresh = collect(service, moment, now)?;
     Ok((outcome, refresh))
+}
+
+/// Retry a bare host such as `example.com/post` as an https address.
+fn with_default_scheme(input: &str) -> String {
+    let trimmed = input.trim();
+    if !trimmed.contains("://") && !trimmed.contains(char::is_whitespace) && trimmed.contains('.') {
+        format!("https://{trimmed}")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Replace raw URL parse errors with a plain sentence; keep other kinds.
+fn friendly_capture_error(error: DesktopError) -> DesktopError {
+    match error {
+        DesktopError::Url(UrlError::Unparsable(_) | UrlError::MissingHost) => {
+            DesktopError::NotAWebAddress
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod capture_input_tests {
+    use super::*;
+
+    #[test]
+    fn bare_host_gets_https() {
+        assert_eq!(
+            with_default_scheme(" example.com/post "),
+            "https://example.com/post"
+        );
+    }
+
+    #[test]
+    fn other_input_is_left_alone() {
+        assert_eq!(with_default_scheme("not a url"), "not a url");
+        assert_eq!(with_default_scheme("localhost"), "localhost");
+        assert_eq!(
+            with_default_scheme("http://example.com"),
+            "http://example.com"
+        );
+        assert_eq!(with_default_scheme("a b.com"), "a b.com");
+    }
+
+    #[test]
+    fn parse_errors_become_a_plain_sentence() {
+        let error = friendly_capture_error(DesktopError::Url(UrlError::Unparsable("x".into())));
+        assert!(matches!(error, DesktopError::NotAWebAddress));
+        assert_eq!(
+            error.to_string(),
+            "That doesn't look like a web address. Paste a full link, like https://example.com/article."
+        );
+        let kept =
+            friendly_capture_error(DesktopError::Url(UrlError::UnsupportedScheme("ftp".into())));
+        assert!(matches!(
+            kept,
+            DesktopError::Url(UrlError::UnsupportedScheme(_))
+        ));
+    }
 }
 
 /// Run one bounded extraction pass with the real fetcher and clock.
