@@ -34,6 +34,12 @@ struct ReaderScroll: Equatable {
     private(set) var bodyLoaded = false
     /// Whether the fits-on-screen report has gone out for this opened item.
     private var fitReported = false
+    /// Whether the body's loaded state has been set once. A body that arrives later, while
+    /// the reader is open, was not laid out yet when it is announced.
+    private var bodyKnown = false
+    /// The content height measured while the placeholder showed; a body that loads later only
+    /// counts once a fresh layout pass reports a different height.
+    private var placeholderContent: CGFloat?
     private var handled: UInt64?
     private var pending: RestoreState?
     /// The offset our own restore scrolled to; its landing is not reported.
@@ -50,7 +56,14 @@ struct ReaderScroll: Equatable {
 
     /// The body loaded (or not); a short article that already fits then reports at once.
     mutating func setBodyLoaded(_ loaded: Bool) -> Action? {
+        let arrivedLate = bodyKnown && loaded && !bodyLoaded
+        bodyKnown = true
         bodyLoaded = loaded
+        // The current metrics belong to the placeholder: wait for the body's own layout.
+        if arrivedLate {
+            placeholderContent = metrics.content
+            return nil
+        }
         return fitReport()
     }
 
@@ -62,8 +75,10 @@ struct ReaderScroll: Equatable {
     /// rather than left pending, which would otherwise block this report forever.
     private mutating func fitReport() -> Action? {
         guard bodyLoaded, !fitReported,
-            metrics.content > 0, metrics.container > 0, !metrics.scrollable
+            metrics.content > 0, metrics.container > 0, !metrics.scrollable,
+            metrics.content != placeholderContent
         else { return nil }
+        placeholderContent = nil
         pending = nil
         fitReported = true
         return .report(1)

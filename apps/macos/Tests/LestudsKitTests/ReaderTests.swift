@@ -35,10 +35,23 @@ import Testing
         #expect(unlaid.setBodyLoaded(true) == nil)
         #expect(unlaid.update(.zero) == nil)
         #expect(unlaid.update(metrics(0, content: 0)) == nil)
-        // Body arrives after layout: the report goes out when it does.
+        // Already loaded when the reader opens, measured first: reports as soon as it is known.
+        var measuredFirst = ReaderScroll()
+        #expect(measuredFirst.update(metrics(0, content: 300)) == nil)
+        #expect(measuredFirst.setBodyLoaded(true) == .report(1))
+        // Body arrives while the reader is open: the last metrics are the placeholder's, so
+        // nothing reports until the body's own layout pass.
         var late = ReaderScroll()
+        #expect(late.setBodyLoaded(false) == nil)
         #expect(late.update(metrics(0, content: 300)) == nil)
-        #expect(late.setBodyLoaded(true) == .report(1))
+        #expect(late.setBodyLoaded(true) == nil)
+        #expect(late.update(metrics(0, content: 420)) == .report(1))
+        // ...and a long body that loads late restores rather than reporting the fit.
+        var longLate = ReaderScroll()
+        _ = longLate.setBodyLoaded(false)
+        _ = longLate.update(metrics(0, content: 300))
+        #expect(longLate.setBodyLoaded(true) == nil)
+        #expect(longLate.update(metrics(0)) == nil)
     }
 
     @Test func aFittingArticleDropsItsRestoreAndReportsButScrollableContentRestores() {

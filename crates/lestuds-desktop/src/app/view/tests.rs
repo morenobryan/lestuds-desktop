@@ -1726,6 +1726,20 @@ fn scenario() -> Scenario {
     harness.state.controller.open_selected(now).unwrap();
     snap(&mut frames, "reader", &mut harness);
     harness.state.controller.close_reader(now).unwrap();
+    // Back on the Bench the opened item is in progress: the state word joins the caps row
+    // and no longer leads the status line.
+    let bench = harness.state.view_state().bench.expect("bench");
+    let row_hero = bench.hero.expect("hero");
+    if row_hero.title == article.as_ref().unwrap().title {
+        assert_eq!(row_hero.state_caps.as_deref(), Some("READING"));
+        assert!(!row_hero
+            .status_line
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("reading"));
+    } else {
+        panic!("the opened article should lead the Bench");
+    }
 
     // Detail with an active field so the save button shows.
     harness
