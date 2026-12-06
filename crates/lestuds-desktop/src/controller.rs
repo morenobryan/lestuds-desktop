@@ -44,6 +44,9 @@ pub const SCROLL_DEBOUNCE: Duration = Duration::milliseconds(500);
 pub const SEARCH_DEBOUNCE: Duration = Duration::milliseconds(120);
 
 /// How far a keyboard snooze pushes an item.
+/// The palette notice after a filing that succeeded while its snapshot went stale.
+pub const FILED_REFRESHING: &str = "Filed; refreshing.";
+
 pub const SNOOZE_WINDOW: Duration = Duration::hours(24);
 
 /// Which primary screen the session is showing.
@@ -1111,6 +1114,7 @@ impl Controller {
     /// Clear the hint banner.
     pub fn clear_notice(&mut self) {
         self.notice = None;
+        self.confirmed_notice = None;
     }
 
     /// Show a confirmation that stays visible across the next navigation.
@@ -1129,6 +1133,7 @@ impl Controller {
     pub fn set_transient_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
         self.transient_notice = Some(text.to_owned());
+        self.confirmed_notice = None;
     }
 
     /// Like [`Self::set_transient_notice`], for a success such as an undo result.
@@ -1146,9 +1151,12 @@ impl Controller {
         let Some(text) = self.notice.as_deref() else {
             return false;
         };
-        self.capture_confirmation().is_some()
-            || text == "capturing…"
-            || self.confirmed_notice.as_deref() == Some(text)
+        // A capture whose extraction failed or is retrying is not plain success.
+        let capture_ok = self.capture_confirmation().is_some()
+            && text.split_once(" · ").is_none_or(|(_, extraction)| {
+                !extraction.contains("fail") && !extraction.contains("retry")
+            });
+        capture_ok || text == "capturing…" || self.confirmed_notice.as_deref() == Some(text)
     }
 
     /// Apply a reverted action's snapshot only if its ticket is still current.
@@ -2493,7 +2501,7 @@ impl Controller {
                 // the filed rows from everything the restore would bring back
                 // and let the shell request a normal refresh.
                 self.prune_committed_from_palette_triage(committed);
-                self.abort_palette_triage(Some("Filed; refreshing.".to_owned()));
+                self.abort_palette_triage(Some(FILED_REFRESHING.to_owned()));
                 self.release_palette_triage_guard_for(id);
             }
             return false;

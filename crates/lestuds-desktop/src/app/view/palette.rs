@@ -6,7 +6,7 @@ use crate::app::command::FieldId;
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
 use crate::app::AppState;
-use crate::controller::{SearchPalettePhase, SEARCH_PALETTE_HINTS};
+use crate::controller::{SearchPalettePhase, FILED_REFRESHING, SEARCH_PALETTE_HINTS};
 use lestuds_store::{HIT_END, HIT_START};
 
 /// The palette card's state.
@@ -202,7 +202,12 @@ impl AppState {
             message: message.map(str::to_owned),
             error,
             notice,
-            notice_tone: Tone::Info,
+            // Palette notices are warnings, except the one that reports a filing.
+            notice_tone: if palette.notice.as_deref() == Some(FILED_REFRESHING) {
+                Tone::Notice
+            } else {
+                Tone::Info
+            },
             hints: SEARCH_PALETTE_HINTS.to_owned(),
             results_caps: "RESULTS".to_owned(),
             open_label: has_rows.then(|| "Open".to_owned()),

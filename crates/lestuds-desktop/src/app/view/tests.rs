@@ -2370,3 +2370,30 @@ fn confirmations_render_neutral_and_warnings_stay_amber() {
         .set_transient_confirmation("Back in your Inbox");
     assert_eq!(harness.state.view_state().banners[0].tone, Tone::Notice);
 }
+
+#[test]
+fn a_capture_with_a_failed_extraction_stays_amber() {
+    use crate::app::view_state::Tone;
+    let mut harness = two_inbox_rows();
+    let controller = &mut harness.state.controller;
+    controller.set_transient_notice("Saved to Inbox");
+    assert_eq!(harness.state.view_state().banners[0].tone, Tone::Notice);
+    harness
+        .state
+        .controller
+        .set_transient_notice("Saved to Inbox · extraction failed");
+    assert_eq!(harness.state.view_state().banners[0].tone, Tone::Info);
+}
+
+#[test]
+fn port_notices_that_ask_for_a_restart_read_as_warnings() {
+    assert!(crate::settings::notice_needs_action(
+        crate::settings::port_saved_notice(8800, Some(8765))
+    ));
+    assert!(crate::settings::notice_needs_action(
+        crate::settings::port_saved_notice(8800, None)
+    ));
+    assert!(!crate::settings::notice_needs_action(
+        crate::settings::port_saved_notice(8765, Some(8765))
+    ));
+}

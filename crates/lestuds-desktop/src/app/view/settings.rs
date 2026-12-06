@@ -559,7 +559,16 @@ impl AppState {
                 command_rows,
                 error: self.settings_ui.error.clone(),
                 notice: self.settings_ui.notice.clone(),
-                notice_tone: Tone::Notice,
+                notice_tone: if self
+                    .settings_ui
+                    .notice
+                    .as_deref()
+                    .is_some_and(crate::settings::notice_needs_action)
+                {
+                    Tone::Info
+                } else {
+                    Tone::Notice
+                },
             }),
         }
     }

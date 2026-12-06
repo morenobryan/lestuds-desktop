@@ -141,6 +141,16 @@ fn capture_url(
         {
             service.capture(&format!("https://{}", input.trim()), now)
         }
+        // `example.com:8080/x` parses as the scheme `example.com`: a dotted
+        // "scheme" followed by a port is a host, so it is retried the same way.
+        Err(DesktopError::Url(UrlError::UnsupportedScheme(ref scheme)))
+            if scheme.contains('.')
+                && is_host_and_port(input, scheme)
+                && !input.contains(char::is_whitespace)
+                && !input.contains('@') =>
+        {
+            service.capture(&format!("https://{}", input.trim()), now)
+        }
         other => other,
     };
     result.map_err(|error| friendly_capture_error(error, input))
@@ -175,6 +185,18 @@ fn has_scheme_prefix(input: &str) -> bool {
     false
 }
 
+/// Whether `input` reads `scheme:` followed by digits, i.e. a host and port the
+/// parser took for a scheme. The parser lowercases schemes, so compare likewise.
+fn is_host_and_port(input: &str, scheme: &str) -> bool {
+    let trimmed = input.trim();
+    trimmed
+        .get(..scheme.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+        && trimmed[scheme.len()..]
+            .strip_prefix(':')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Replace raw URL parse errors with a plain sentence; keep other kinds.
 ///
 /// `localhost:3000` parses as the scheme `localhost`, so a scheme followed by
@@ -185,11 +207,7 @@ fn friendly_capture_error(error: DesktopError, input: &str) -> DesktopError {
             DesktopError::NotAWebAddress
         }
         DesktopError::Url(UrlError::UnsupportedScheme(ref scheme))
-            if input
-                .trim()
-                .strip_prefix(scheme.as_str())
-                .and_then(|rest| rest.strip_prefix(':'))
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())) =>
+            if is_host_and_port(input, scheme) =>
         {
             DesktopError::NotAWebAddress
         }
@@ -233,6 +251,14 @@ mod capture_input_tests {
     #[test]
     fn host_and_port_gets_the_friendly_sentence() {
         assert_eq!(error_text("localhost:3000"), FRIENDLY);
+        assert_eq!(error_text("LOCALHOST:3000"), FRIENDLY);
+    }
+
+    #[test]
+    fn dotted_host_with_a_port_is_retried_as_https() {
+        assert!(capture_result("example.com:8080/x").is_ok());
+        assert!(capture_result("Example.com:8080").is_ok());
+        assert!(capture_result("www.example.com:443").is_ok());
     }
 
     #[test]
