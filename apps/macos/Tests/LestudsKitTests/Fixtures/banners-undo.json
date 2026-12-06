@@ -28,7 +28,7 @@
     "bench": {
       "allLanesChosen": true,
       "allLanesLabel": "All",
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
       "footer": "",
@@ -53,7 +53,7 @@
       },
       "hints": [
         "↵ open",
-        "x done",
+        "x mark done",
         "s snooze",
         "⌘K search"
       ],

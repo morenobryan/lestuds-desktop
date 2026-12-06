@@ -6,6 +6,7 @@ use crate::app::command::FieldId;
 use crate::app::text::TextValue;
 use crate::app::AppState;
 use crate::controller::{SearchPalettePhase, SEARCH_PALETTE_HINTS};
+use lestuds_store::{HIT_END, HIT_START};
 
 /// The palette card's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -38,8 +39,51 @@ impl From<SearchPalettePhase> for Phase {
     }
 }
 
+/// A stretch of a snippet, either matched text or the text around it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetRun {
+    /// The text, without any match markers.
+    pub text: String,
+    /// Whether the search matched this text.
+    pub hit: bool,
+}
+
+/// Split a store snippet at its private-use match markers. Literal `[` and `]` in the
+/// article stay text. Text after an unterminated start marker counts as a hit (the
+/// match was cut off); a stray end marker is dropped.
+pub(super) fn snippet_runs(snippet: &str) -> Vec<SnippetRun> {
+    let mut runs = Vec::new();
+    let mut current = String::new();
+    let mut hit = false;
+    let mut flush = |text: &mut String, hit: bool| {
+        if !text.is_empty() {
+            runs.push(SnippetRun {
+                text: std::mem::take(text),
+                hit,
+            });
+        }
+    };
+    for c in snippet.chars() {
+        match c {
+            HIT_START => {
+                flush(&mut current, hit);
+                hit = true;
+            }
+            HIT_END => {
+                flush(&mut current, hit);
+                hit = false;
+            }
+            other => current.push(other),
+        }
+    }
+    flush(&mut current, hit);
+    runs
+}
+
 /// One result row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PaletteRow {
     /// The item.
     pub id: String,
@@ -47,8 +91,9 @@ pub struct PaletteRow {
     pub title: String,
     /// `"Study · Article · 12 min"`.
     pub meta: String,
-    /// The match fragment, or the title when there is none.
-    pub snippet: String,
+    /// The match fragment (or the title when there is none) as runs; matched terms
+    /// are flagged so the front end can emphasise them.
+    pub snippet_runs: Vec<SnippetRun>,
     /// Whether the row is selected.
     pub selected: bool,
 }
@@ -83,6 +128,8 @@ pub struct PaletteView {
     pub done_label: String,
     /// See `open_label`.
     pub close_label: String,
+    /// The Escape key chip beside the count.
+    pub esc_label: String,
 }
 
 impl AppState {
@@ -121,10 +168,10 @@ impl AppState {
                     id: row.item_id.to_string(),
                     title: row.title.clone(),
                     meta: meta_line(row),
-                    snippet: if row.snippet.is_empty() {
-                        row.title.clone()
+                    snippet_runs: if row.snippet.is_empty() {
+                        snippet_runs(&row.title)
                     } else {
-                        row.snippet.clone()
+                        snippet_runs(&row.snippet)
                     },
                     selected: Some(row.item_id) == palette.selected,
                 })
@@ -150,8 +197,9 @@ impl AppState {
             hints: SEARCH_PALETTE_HINTS.to_owned(),
             results_caps: "RESULTS".to_owned(),
             open_label: "Open".to_owned(),
-            done_label: "Done".to_owned(),
+            done_label: "Mark done".to_owned(),
             close_label: "Close".to_owned(),
+            esc_label: "Esc".to_owned(),
         })
     }
 }
@@ -176,4 +224,61 @@ fn meta_line(row: &crate::SearchRow) -> String {
         || format!("{state}{place} · {medium}"),
         |minutes| format!("{state}{place} · {medium} · {minutes} min"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{snippet_runs, SnippetRun};
+    use lestuds_store::{HIT_END, HIT_START};
+
+    fn run(text: &str, hit: bool) -> SnippetRun {
+        SnippetRun {
+            text: text.to_owned(),
+            hit,
+        }
+    }
+
+    #[test]
+    fn a_snippet_without_hits_is_one_plain_run() {
+        assert_eq!(snippet_runs("plain text"), vec![run("plain text", false)]);
+        assert_eq!(snippet_runs("").len(), 0);
+    }
+
+    #[test]
+    fn hits_split_into_flagged_runs() {
+        let snippet = format!("…repays {HIT_START}the{HIT_END} time {HIT_START}you{HIT_END}…");
+        assert_eq!(
+            snippet_runs(&snippet),
+            vec![
+                run("…repays ", false),
+                run("the", true),
+                run(" time ", false),
+                run("you", true),
+                run("…", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn literal_brackets_stay_text() {
+        let snippet = format!("see [1] and {HIT_START}[x]{HIT_END}");
+        assert_eq!(
+            snippet_runs(&snippet),
+            vec![run("see [1] and ", false), run("[x]", true)]
+        );
+    }
+
+    #[test]
+    fn an_unterminated_marker_marks_the_rest_as_a_hit() {
+        let snippet = format!("a {HIT_START}cut off");
+        assert_eq!(
+            snippet_runs(&snippet),
+            vec![run("a ", false), run("cut off", true)]
+        );
+        let stray = format!("a{HIT_END} b");
+        assert_eq!(
+            snippet_runs(&stray),
+            vec![run("a", false), run(" b", false)]
+        );
+    }
 }

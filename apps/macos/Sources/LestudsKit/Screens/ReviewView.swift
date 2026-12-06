@@ -58,7 +58,7 @@ struct ReviewView: View {
                 if let notice = review.notice { Banner(tone: .info, text: notice) }
                 if let run = review.run { runBanner(run) }
                 list
-                HintLine(keys: [review.hint], more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                HintLine(keys: review.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
                     store.send(.toggleShortcuts)
                 })
             }

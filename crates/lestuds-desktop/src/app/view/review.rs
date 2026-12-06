@@ -147,7 +147,7 @@ pub struct ReviewView {
     /// Shown when the visible tab is empty.
     pub empty_message: Option<String>,
     /// The key legend.
-    pub hint: String,
+    pub hints: Vec<String>,
 }
 
 /// Links shown for a proposal: its source URL.
@@ -258,7 +258,7 @@ impl AppState {
                         "{} · {} · {}",
                         row.section_name
                             .clone()
-                            .unwrap_or_else(|| "unknown section".to_owned()),
+                            .unwrap_or_else(|| "No lane".to_owned()),
                         grade_label(row.verdict.grade),
                         action_label(action)
                     ),
@@ -268,7 +268,10 @@ impl AppState {
                     accept_label: match (confirm, action) {
                         (true, VerdictAction::Archive) => "Confirm archive",
                         (true, _) => "Confirm delete",
-                        (false, _) => "Accept",
+                        (false, VerdictAction::Delete) => "Delete…",
+                        (false, VerdictAction::Archive) => "Archive…",
+                        (false, VerdictAction::Replace) => "Replace",
+                        (false, VerdictAction::None) => "Keep",
                     }
                     .to_owned(),
                     reject_label: "Dismiss".to_owned(),
@@ -286,13 +289,13 @@ impl AppState {
 
         let empty_message = match state.tab {
             ReviewTab::Suggestions => suggestion_cards.is_empty().then(|| {
-                "No pending suggestions for this lane. Configure a refresh command for the \
-                 section in Settings, then press Refresh."
+                "No pending suggestions for this lane. Configure a refresh command for \
+                 this lane in Settings, then press Refresh."
                     .to_owned()
             }),
             ReviewTab::Verdicts => verdict_cards.is_empty().then(|| {
-                "No pending verdicts for this lane. Configure an audit command for the \
-                 section in Settings, then press Audit."
+                "No pending verdicts for this lane. Configure an audit command for \
+                 this lane in Settings, then press Audit."
                     .to_owned()
             }),
         };
@@ -322,7 +325,16 @@ impl AppState {
             suggestions: suggestion_cards,
             verdicts: verdict_cards,
             empty_message,
-            hint: "j/k move · a accept · r reject · Esc back".to_owned(),
+            hints: {
+                let reject = match state.tab {
+                    ReviewTab::Suggestions => "r reject",
+                    ReviewTab::Verdicts => "r dismiss",
+                };
+                ["j/k move", "a accept", reject, "Esc back"]
+                    .iter()
+                    .map(|hint| (*hint).to_owned())
+                    .collect()
+            },
         }
     }
 }

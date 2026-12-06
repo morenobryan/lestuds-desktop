@@ -134,7 +134,7 @@ fn search_page(
         }
         items.push(SearchHitDto {
             item,
-            snippet: hit.snippet,
+            snippet: lestuds_store::bracket_snippet(&hit.snippet),
             score: hit.score,
         });
     }

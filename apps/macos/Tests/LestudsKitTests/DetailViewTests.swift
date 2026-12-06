@@ -39,7 +39,7 @@ import Testing
         #expect(detail.backLabel == "← Bench")
         #expect(detail.openExternalLabel == "Open externally")
         #expect(detail.markConsumedLabel == "Mark watched/read")
-        #expect(detail.doneLabel == "Done")
+        #expect(detail.doneLabel == "Mark done")
         #expect(try Fixture.state("detail").0.detailEmpty == nil)
     }
 

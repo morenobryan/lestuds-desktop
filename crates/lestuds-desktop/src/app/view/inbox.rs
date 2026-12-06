@@ -20,8 +20,8 @@ pub struct InboxRow {
     pub medium_caps: String,
     /// The source URL, or `no URL`.
     pub url_line: String,
-    /// `"extracting · no estimate"`.
-    pub status_line: String,
+    /// `"Extracting · no estimate"`, `"9 min"` once extracted, or none.
+    pub status_line: Option<String>,
     /// Whether the row is the cursor row (never while it is in the batch).
     pub selected: bool,
     /// Whether the row is in the triage batch.
@@ -173,27 +173,31 @@ fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
     }
 }
 
-const RETRYING: &str = "couldn't fetch the page yet · retrying";
-const FAILED: &str = "couldn't fetch the page";
+const RETRYING: &str = "Couldn't fetch the page yet · retrying";
+const FAILED: &str = "Couldn't fetch the page";
+const OK: &str = "Ready";
 
 const fn extraction_word(status: Option<(ExtractionStatus, bool)>) -> &'static str {
     match status {
         Some((ExtractionStatus::Pending, true)) => RETRYING,
-        Some((ExtractionStatus::Pending, false)) => "extracting",
+        Some((ExtractionStatus::Pending, false)) => "Extracting",
         Some((ExtractionStatus::Failed, _)) => FAILED,
-        Some((ExtractionStatus::Manual, _)) => "manual",
-        Some((ExtractionStatus::Ok, _)) => "ok",
-        None => "unknown",
+        Some((ExtractionStatus::Manual, _)) => "Manual",
+        Some((ExtractionStatus::Ok, _)) => OK,
+        None => "Unknown",
     }
 }
 
-/// `"extracting · no estimate"`, `"ok · 9 min"`, or just the plain failure words when
-/// extraction has not produced an estimate (a missing estimate there is noise).
-fn status_line(status: &'static str, minutes: Option<u32>) -> String {
+/// `"Extracting · no estimate"`, `"9 min"` when extraction is done (the status word is
+/// dropped; a missing estimate there leaves no line), or just the plain failure words
+/// when extraction has not produced an estimate (a missing estimate there is noise).
+fn status_line(status: &'static str, minutes: Option<u32>) -> Option<String> {
     match (minutes, status) {
-        (Some(minutes), _) => format!("{status} · {minutes} min"),
-        (None, RETRYING | FAILED) => status.to_owned(),
-        (None, _) => format!("{status} · no estimate"),
+        (Some(minutes), OK) => Some(format!("{minutes} min")),
+        (None, OK) => None,
+        (Some(minutes), _) => Some(format!("{status} · {minutes} min")),
+        (None, RETRYING | FAILED) => Some(status.to_owned()),
+        (None, _) => Some(format!("{status} · no estimate")),
     }
 }
 
@@ -298,20 +302,32 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_picker, picker_title, status_line, FAILED, RETRYING};
+    use super::{build_picker, picker_title, status_line, FAILED, OK, RETRYING};
 
     #[test]
     fn failed_and_retrying_rows_drop_the_missing_estimate() {
-        assert_eq!(status_line(FAILED, None), "couldn't fetch the page");
         assert_eq!(
-            status_line(RETRYING, None),
-            "couldn't fetch the page yet · retrying"
+            status_line(FAILED, None).as_deref(),
+            Some("Couldn't fetch the page")
         );
-        assert_eq!(status_line("extracting", None), "extracting · no estimate");
         assert_eq!(
-            status_line(FAILED, Some(4)),
-            "couldn't fetch the page · 4 min"
+            status_line(RETRYING, None).as_deref(),
+            Some("Couldn't fetch the page yet · retrying")
         );
+        assert_eq!(
+            status_line("Extracting", None).as_deref(),
+            Some("Extracting · no estimate")
+        );
+        assert_eq!(
+            status_line(FAILED, Some(4)).as_deref(),
+            Some("Couldn't fetch the page · 4 min")
+        );
+    }
+
+    #[test]
+    fn an_extracted_row_shows_only_the_estimate() {
+        assert_eq!(status_line(OK, Some(1)).as_deref(), Some("1 min"));
+        assert_eq!(status_line(OK, None), None);
     }
 
     #[test]

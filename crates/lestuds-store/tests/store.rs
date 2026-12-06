@@ -503,6 +503,9 @@ mod content {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].item_id, item.id);
         assert!(hits[0].snippet.contains("shape"));
+        assert!(hits[0].snippet.contains(lestuds_store::HIT_START));
+        assert!(!hits[0].snippet.contains('['));
+        assert!(lestuds_store::bracket_snippet(&hits[0].snippet).contains("[shape]"));
     }
 
     #[test]

@@ -6,7 +6,7 @@
     "bench": {
       "allLanesChosen": true,
       "allLanesLabel": "All",
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
       "footer": "",
@@ -31,7 +31,7 @@
       },
       "hints": [
         "↵ open",
-        "x done",
+        "x mark done",
         "s snooze",
         "⌘K search"
       ],
@@ -149,9 +149,10 @@
     "palette": {
       "closeLabel": "Close",
       "countLabel": "1 result",
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "error": null,
-      "hints": "↵ open · ⌘T file · ⌘X done · esc close",
+      "escLabel": "Esc",
+      "hints": "↵ open · ⌘T file · ⌘X mark done · Esc close",
       "message": null,
       "notice": null,
       "openLabel": "Open",
@@ -167,7 +168,12 @@
           "id": "00000000-0000-4000-8000-000000000001",
           "meta": "AI · Article · 3 min",
           "selected": true,
-          "snippet": "Hi",
+          "snippetRuns": [
+            {
+              "hit": false,
+              "text": "Hi"
+            }
+          ],
           "title": "Read me"
         }
       ]

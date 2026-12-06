@@ -32,7 +32,7 @@ import Testing
             suggestionsTabLabel: "", verdictsTabLabel: "", tab: .suggestions, pendingLine: "",
             filters: [], trigger: ReviewTriggerState(caption: "Commands for AI"),
             chooseLaneCaption: "Choose", error: nil, notice: nil, run: nil, suggestions: [],
-            verdicts: [], emptyMessage: nil, hint: "")
+            verdicts: [], emptyMessage: nil, hints: [])
         #expect(reviewTriggerCaption(with) == "Commands for AI")
     }
 

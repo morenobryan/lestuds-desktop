@@ -241,7 +241,7 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.upNextLabel == "UP NEXT")
         #expect(bench.thenLabel == "THEN")
         #expect(bench.otherLanesLabel == "OTHER LANES")
-        #expect(bench.doneLabel == "Done")
+        #expect(bench.doneLabel == "Mark done")
         #expect(bench.snoozeLabel == "Snooze")
         #expect(bench.rowOpenLabel == "Open")
         let capture = try #require(state.capture)

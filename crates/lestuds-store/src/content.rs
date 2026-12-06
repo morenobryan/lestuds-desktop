@@ -44,6 +44,26 @@ pub struct ExtractionWrite {
     pub est_minutes: u32,
 }
 
+/// Private-use marker that opens a matched term in [`SearchHit::snippet`]. Unlike
+/// `[`, it cannot occur in article text, so a snippet splits unambiguously.
+pub const HIT_START: char = '\u{E000}';
+/// Private-use marker that closes a matched term in [`SearchHit::snippet`].
+pub const HIT_END: char = '\u{E001}';
+
+/// Render a snippet with its match markers as the plain `[term]` form the CLI and
+/// the HTTP API have always printed.
+#[must_use]
+pub fn bracket_snippet(snippet: &str) -> String {
+    snippet
+        .chars()
+        .map(|c| match c {
+            HIT_START => '[',
+            HIT_END => ']',
+            other => other,
+        })
+        .collect()
+}
+
 /// One matching item returned by [`Store::search`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
@@ -51,7 +71,8 @@ pub struct SearchHit {
     pub item_id: ItemId,
     /// The item's current title, read from `items` so it is never stale.
     pub title: String,
-    /// A fragment of the body surrounding the match.
+    /// A fragment of the body surrounding the match, with each matched term wrapped
+    /// in [`HIT_START`] / [`HIT_END`]; see [`bracket_snippet`] for the plain form.
     pub snippet: String,
     /// Relevance score; higher is a better match (see [`Store::search`]).
     pub score: f64,
@@ -256,7 +277,7 @@ impl Store {
             let mut stmt = conn.prepare(
                 "SELECT items.id, \
                         items.title, \
-                        snippet(item_fts, 2, '[', ']', '…', 12), \
+                        snippet(item_fts, 2, ?3, ?4, '…', 12), \
                         -bm25(item_fts) AS score \
                  FROM item_fts \
                  JOIN items ON items.id = item_fts.item_id \
@@ -264,7 +285,15 @@ impl Store {
                  ORDER BY score DESC \
                  LIMIT ?2",
             )?;
-            let rows = stmt.query_map(params![match_expr, limit], hit_from_row)?;
+            let rows = stmt.query_map(
+                params![
+                    match_expr,
+                    limit,
+                    HIT_START.to_string(),
+                    HIT_END.to_string()
+                ],
+                hit_from_row,
+            )?;
             rows.collect()
         })
     }

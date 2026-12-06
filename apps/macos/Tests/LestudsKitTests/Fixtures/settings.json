@@ -120,16 +120,16 @@
         "calendarLabel": "Use calendar free/busy to suggest the moment",
         "cancel": "Cancel",
         "capture": "Capture",
-        "captureHelp": "Auto-file sends captures to the last used lane; with it off they land in the inbox.",
+        "captureHelp": "Auto-file sends captures to the last used lane; with it off they land in the Inbox.",
         "clear": "Clear",
         "commandsHow": "How commands run",
         "commandsSummary": "Commands that look for new items or check for outdated ones in each lane.",
         "confirmRotate": "Rotate token",
         "connection": "Connection",
         "copy": "Copy",
-        "defaultSection": "Default lane",
+        "defaultSection": "Last used lane",
         "edit": "Edit",
-        "focusHelp": "One lane can be the focus. Click its star again to clear it.",
+        "focusHelp": "One lane can be the focus. Click Clear focus to remove it.",
         "focusTag": "★ focus",
         "lastBackup": "Last backup",
         "lineWidth": "Line width",
@@ -171,19 +171,19 @@
           {
             "active": false,
             "help": "Small text",
-            "label": "S",
+            "label": "Small",
             "value": "s"
           },
           {
             "active": true,
             "help": "Medium text",
-            "label": "M",
+            "label": "Medium",
             "value": "m"
           },
           {
             "active": false,
             "help": "Large text",
-            "label": "L",
+            "label": "Large",
             "value": "l"
           }
         ],

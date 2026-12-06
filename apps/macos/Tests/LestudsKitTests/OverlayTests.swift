@@ -17,10 +17,10 @@ import Testing
         let palette = try #require(try Fixture.state("palette").0.palette)
         #expect(palette.phase == .results)
         #expect(palette.rows.count == 1 && palette.rows[0].selected)
-        #expect(palette.hints.contains("⌘X done"))
+        #expect(palette.hints.contains("⌘X mark done"))
         #expect(try Fixture.state("palette").0.focus == .search)
         #expect(palette.resultsCaps == "RESULTS")
-        #expect([palette.openLabel, palette.doneLabel, palette.closeLabel] == ["Open", "Done", "Close"])
+        #expect([palette.openLabel, palette.doneLabel, palette.closeLabel] == ["Open", "Mark done", "Close"])
     }
 
     @Test func pairingFixturesShowNoticeOnlyOnFailure() throws {

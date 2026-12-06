@@ -59,7 +59,7 @@ import Testing
     @Test func laneCommandsReadPlainlyAndKeepTheDetailBehindADisclosure() throws {
         let s = try body()
         #expect(s.labels.sectionCommands == "Lane commands")
-        #expect(s.labels.defaultSection == "Default lane")
+        #expect(s.labels.defaultSection == "Last used lane")
         #expect(s.labels.advanced == "Advanced")
         #expect(s.labels.commandsHow == "How commands run")
         #expect(s.labels.commandsSummary.hasSuffix("in each lane."))
