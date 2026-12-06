@@ -401,6 +401,7 @@ struct RunState: Codable, Hashable, Sendable {
 
 struct ReviewTriggerState: Codable, Hashable, Sendable {
     let caption: String
+    let explanation: String
 }
 
 struct LinkTargetState: Codable, Hashable, Sendable {
@@ -666,6 +667,8 @@ struct PaletteState: Codable, Hashable, Sendable {
 
 struct PairingState: Codable, Hashable, Sendable {
     let clientLine: String
+    let expiresLine: String
+    let expired: Bool
     let origin: String
     let busy: Bool
     let notice: String?

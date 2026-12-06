@@ -6,6 +6,7 @@
 //! a second request waits until the first is finished. The state carries no token.
 
 use lestuds_api::PairPrompt;
+use time::OffsetDateTime;
 
 /// The approval modal's small state machine.
 #[derive(Debug, Default)]
@@ -40,7 +41,11 @@ impl PairingUi {
     ///
     /// A prompt that disappears (expiry or another decision) is cleared. A new prompt
     /// only appears when nothing is being decided and the previous one is gone.
-    pub fn sync(&mut self, pending: &[PairPrompt]) -> bool {
+    ///
+    /// An expired prompt is the exception: the API drops it the moment it expires, so
+    /// clearing it would make the dialog vanish without a word. It stays, saying it
+    /// expired, until the user closes it or a new request takes its place.
+    pub fn sync(&mut self, pending: &[PairPrompt], now: OffsetDateTime) -> bool {
         if self.busy {
             return false;
         }
@@ -59,6 +64,9 @@ impl PairingUi {
             .iter()
             .find(|prompt| Some(&prompt.id) != self.ignored.as_ref())
             .cloned();
+        if next.is_none() && self.is_expired(now) {
+            return false;
+        }
         let changed =
             self.active.as_ref().map(|prompt| &prompt.id) != next.as_ref().map(|prompt| &prompt.id);
         self.active = next;
@@ -66,6 +74,25 @@ impl PairingUi {
             self.notice = None;
         }
         changed
+    }
+
+    /// Whether the visible prompt has run out of time.
+    #[must_use]
+    pub fn is_expired(&self, now: OffsetDateTime) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|prompt| now >= prompt.expires_at)
+    }
+
+    /// Close an expired prompt locally: the API already dropped it, so there is nothing
+    /// to approve or deny. Returns whether a prompt was closed.
+    pub fn close_expired(&mut self, now: OffsetDateTime) -> bool {
+        if self.busy || !self.is_expired(now) {
+            return false;
+        }
+        self.active = None;
+        self.notice = None;
+        true
     }
 
     /// Mark the visible prompt as being approved and return it.

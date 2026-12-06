@@ -186,7 +186,7 @@ enum FixtureError: Error { case notState(String) }
         #expect(overlay.query.text == "read")
         #expect(overlay.rows.first?.selected == true)
         let pairing = try #require(try Fixture.state("pairing").0.pairing)
-        #expect(pairing.clientLine == "Lestuds Chrome wants to connect to Lestuds.")
+        #expect(pairing.clientLine == "An extension calling itself \u{201C}Lestuds Chrome\u{201D} wants to connect to Lestuds.")
         #expect(!pairing.busy)
     }
 

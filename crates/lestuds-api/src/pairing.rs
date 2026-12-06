@@ -73,6 +73,8 @@ pub struct PairPrompt {
     pub origin: String,
     /// The client-provided display name, safely length-capped.
     pub client_name: String,
+    /// When the request stops being pending.
+    pub expires_at: OffsetDateTime,
 }
 
 /// A freshly created pairing request.
@@ -268,6 +270,7 @@ impl PairingManager {
                 id: request.id.clone(),
                 origin: request.origin.clone(),
                 client_name: request.client_name.clone(),
+                expires_at: request.expires_at,
             })
             .collect();
         drop(inner);

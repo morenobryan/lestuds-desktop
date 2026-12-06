@@ -30,10 +30,10 @@ import Testing
         let with = ReviewState(
             heading: "", laneCaps: "", refreshLabel: "", auditLabel: "", openLabel: "",
             suggestionsTabLabel: "", verdictsTabLabel: "", tab: .suggestions, pendingLine: "",
-            filters: [], trigger: ReviewTriggerState(caption: "Commands for AI"),
+            filters: [], trigger: ReviewTriggerState(caption: "For AI:", explanation: "Explains"),
             chooseLaneCaption: "Choose", error: nil, notice: nil, noticeTone: .info, run: nil, suggestions: [],
             verdicts: [], emptyMessage: nil, hints: [])
-        #expect(reviewTriggerCaption(with) == "Commands for AI")
+        #expect(reviewTriggerCaption(with) == "For AI:")
     }
 
     @Test func copyComesFromState() throws {
@@ -41,8 +41,8 @@ import Testing
         let review = try #require(state.review)
         #expect(review.heading == "Review")
         #expect(review.laneCaps == "LANE")
-        #expect(review.refreshLabel == "Refresh")
-        #expect(review.auditLabel == "Audit")
+        #expect(review.refreshLabel == "Find new items")
+        #expect(review.auditLabel == "Check for outdated")
         #expect(review.openLabel == "Open")
         #expect(review.suggestions[0].links[0].text == "Proposal: https://example.test/p")
     }

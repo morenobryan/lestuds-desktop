@@ -102,6 +102,15 @@ struct ReviewView: View {
     }
 
     private var triggerRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            triggerButtons
+            if let explanation = review.trigger?.explanation {
+                Text(explanation).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+            }
+        }
+    }
+
+    private var triggerButtons: some View {
         HStack(spacing: 8) {
             Text(reviewTriggerCaption(review)).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
