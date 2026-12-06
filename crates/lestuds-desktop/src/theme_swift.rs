@@ -89,6 +89,7 @@ fn palette_source(out: &mut String, name: &str, palette: &Palette, is_dark: bool
         ("boarding", palette.boarding),
         ("secondary", palette.secondary),
         ("outline", palette.outline),
+        ("thumb", palette.thumb),
         ("keyOnAccent", palette.key_on_accent),
         ("keyOnAccentText", palette.key_on_accent_text),
         ("disabled", palette.disabled),

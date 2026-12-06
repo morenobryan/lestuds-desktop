@@ -35,7 +35,7 @@ struct Palette: Sendable {
     let ground, card, raised, overlay, inset0, inset1, hairline, hairlineGround: UInt32
     let text, muted, accent, onAccent, star, starText, success, danger: UInt32
     let article, video, paper, book, project: UInt32
-    let selected, focusTint, successTint, lamp, onLamp, boarding, secondary, outline: UInt32
+    let selected, focusTint, successTint, lamp, onLamp, boarding, secondary, outline, thumb: UInt32
     let keyOnAccent, keyOnAccentText, disabled: UInt32
     let hoverL1, hoverL0, pressedL1, pressedL0, shadow, scrim: UInt32
     let scrimAlpha: Double

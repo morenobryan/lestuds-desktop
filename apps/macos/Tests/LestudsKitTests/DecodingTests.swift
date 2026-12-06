@@ -41,10 +41,17 @@ enum FixtureError: Error { case notState(String) }
         #expect(state.settings == nil)
         #expect(effects.isEmpty)
         let bench = try #require(state.bench)
-        #expect(bench.hero?.openLabel == "Open in Reader")
-        #expect(bench.hero?.medium == .article)
-        #expect(bench.hero?.fitFraction != nil)
-        #expect(bench.rows.first?.medium == .video)
+        let boarding = try #require(bench.board.first)
+        #expect(boarding.boarding)
+        #expect(boarding.openLabel == "Open in Reader")
+        #expect(boarding.medium == .article)
+        #expect(boarding.status == .now)
+        #expect(boarding.statusLabel == "Now")
+        #expect(boarding.place == "Desk · Phone")
+        #expect(bench.board.dropFirst().allSatisfy { !$0.boarding })
+        #expect(bench.board.dropFirst().first?.medium == .video)
+        #expect(bench.columns.fits == "Fits")
+        #expect(bench.columns.status == "Status")
         #expect(bench.otherLanesBefore == nil)
         #expect(bench.minutesOptions.map(\.value) == ["5", "15", "30", ""])
         #expect(bench.minutesOptions.filter(\.active).map(\.label) == ["15"])
@@ -233,33 +240,36 @@ enum FixtureError: Error { case notState(String) }
         let (state, _) = try Fixture.state("bench")
         let bench = try #require(state.bench)
         let none = BenchEntry.plan(bench)
-        #expect(none.count == bench.rows.count)
+        #expect(none.count == bench.board.count)
         #expect(!none.contains(.divider))
         let json = try JSONEncoder().encode(bench)
         var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        object["otherLanesBefore"] = 0
+        object["otherLanesBefore"] = 1
         let patched = try JSONDecoder().decode(
             BenchState.self, from: JSONSerialization.data(withJSONObject: object))
         let plan = BenchEntry.plan(patched)
-        #expect(plan.count == patched.rows.count + 1)
-        #expect(plan[0] == .divider)
+        #expect(plan.count == patched.board.count + 1)
+        #expect(plan[1] == .divider)
+        #expect(Set(plan.map(\.key)).count == plan.count, "every entry has its own identity")
     }
 
-    @Test func aHeroWithNothingAfterItHidesTheThenList() throws {
-        let (state, _) = try Fixture.state("bench")
-        let bench = try #require(state.bench)
-        #expect(BenchView.showsList(bench))
-        let json = try JSONEncoder().encode(bench)
-        var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        object["rows"] = [Any]()
-        object["emptyMessage"] = NSNull()
-        let heroOnly = try JSONDecoder().decode(
-            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
-        #expect(!BenchView.showsList(heroOnly))
-        object["emptyMessage"] = "Nothing matches this moment."
-        let empty = try JSONDecoder().decode(
-            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
-        #expect(BenchView.showsList(empty))
+    @Test func theBoardDropsPlaceThenKindThenLaneAsTheWindowNarrows() {
+        let wide = BoardLayout.forWidth(1440)
+        #expect(wide.showsLane && wide.showsKind && wide.showsPlace)
+        let mid = BoardLayout.forWidth(1100)
+        #expect(mid.showsLane && mid.showsKind && !mid.showsPlace)
+        let narrow = BoardLayout.forWidth(900)
+        #expect(narrow.showsLane && !narrow.showsKind && !narrow.showsPlace)
+        let least = BoardLayout.forWidth(640)
+        #expect(!least.showsLane && !least.showsKind && !least.showsPlace)
+        // The title always keeps room: what the fixed columns leave of the window.
+        for width: CGFloat in [640, 820, 980, 1240, 1440] {
+            let layout = BoardLayout.forWidth(width)
+            let fixed =
+                layout.fits + layout.status + (layout.showsLane ? layout.lane : 0)
+                + (layout.showsKind ? layout.kind : 0) + (layout.showsPlace ? layout.place : 0)
+            #expect(width - 2 * layout.inset - fixed >= 120, "width \(width)")
+        }
     }
 
     @Test func labelsComeFromState() throws {
@@ -268,14 +278,18 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.nextLaneLabel == "Next lane")
         #expect(bench.momentKey == "1–4")
         #expect(bench.momentKeyLead == " · change with ")
-        #expect(bench.hints.count == 4)
+        #expect(bench.hints.map(\.key) == ["↵", "x", "s", "1–4", "d/p/b", "i", "⌘K"])
+        #expect(bench.minutesKey == "1–4")
+        #expect(bench.minutesCaption == "time")
+        #expect(bench.placeKeys == ["d", "p", "b"])
+        #expect(bench.placeCaption == "place")
+        #expect(bench.rowActions.open == HintState(key: "↵", action: "open"))
+        #expect(bench.rowActions.done == HintState(key: "x", action: "mark done"))
+        #expect(bench.rowActions.snooze == HintState(key: "s", action: "snooze"))
         #expect(bench.allLanesLabel == "All")
-        #expect(bench.upNextLabel == "UP NEXT")
-        #expect(bench.thenLabel == "THEN")
         #expect(bench.otherLanesLabel == "OTHER LANES")
         #expect(bench.doneLabel == "Mark done")
         #expect(bench.snoozeLabel == "Snooze")
-        #expect(bench.rowOpenLabel == "Open")
         let capture = try #require(state.capture)
         #expect(capture.addLabel == "Add")
         #expect(capture.extractLabel == "Extract")

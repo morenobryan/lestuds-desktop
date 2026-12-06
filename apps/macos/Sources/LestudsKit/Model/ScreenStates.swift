@@ -28,38 +28,47 @@ struct LaneTabState: Codable, Hashable, Sendable {
     let chosen: Bool
 }
 
-struct BenchHeroState: Codable, Hashable, Sendable {
+/// Now, Fits or Later: the board's Status column.
+enum BoardStatus: String, Codable, Hashable, Sendable {
+    case now, fits, later
+}
+
+struct BoardColumnsState: Codable, Hashable, Sendable {
+    let fits: String
+    let title: String
+    let lane: String
+    let kind: String
+    let place: String
+    let status: String
+}
+
+/// One departure on the board; the first is the boarding row.
+struct BoardRowState: Codable, Hashable, Sendable {
     let id: ItemId
     let title: String
-    let medium: Medium
-    let mediumCaps: String
-    let sectionTag: String
+    /// Boarding row only: the fit and any non-default words.
+    let sub: String?
+    let fits: String
+    let lane: String
     let inFocus: Bool
-    /// The lifecycle word in caps for the caps row; nil when queued.
-    let stateCaps: String?
-    /// Extraction and progress words after it; nil when nothing differs.
-    let statusLine: String?
+    let kind: String
+    let medium: Medium
+    let place: String
+    let status: BoardStatus
+    let statusLabel: String
+    let progressLabel: String?
+    let boarding: Bool
+    let selected: Bool
+    /// The open action's full name (`Open in Reader`).
     let openLabel: String
-    let fitLabel: String?
-    let fitFraction: Double?
-    let spareLabel: String?
     let canReorder: Bool
 }
 
-struct BenchRowState: Codable, Hashable, Sendable {
-    let id: ItemId
-    let title: String
-    let medium: Medium
-    let mediumCaps: String
-    let section: String
-    /// The lifecycle word, only when it is not `queued`.
-    let status: String?
-    let reading: Bool
-    let estimate: String
-    let coverage: Double?
-    let coverageHelp: String?
-    let selected: Bool
-    let canReorder: Bool
+/// The chips on the selected row.
+struct RowActionsState: Codable, Hashable, Sendable {
+    let open: HintState
+    let done: HintState
+    let snooze: HintState
 }
 
 struct BenchGuideState: Codable, Hashable, Sendable {
@@ -78,21 +87,23 @@ struct BenchState: Codable, Hashable, Sendable {
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
     let lanes: [LaneTabState]
+    let minutesCaption: String
+    let minutesKey: String
+    let placeCaption: String
+    let placeKeys: [String]
     let allLanesChosen: Bool
     let allLanesLabel: String
-    let upNextLabel: String
-    let thenLabel: String?
     let otherLanesLabel: String
     let doneLabel: String
     let snoozeLabel: String
-    let rowOpenLabel: String
     let moveUpLabel: String
     let moveDownLabel: String
     let nextLaneLabel: String
     let focusButtonLabel: String
-    let hero: BenchHeroState?
-    let rows: [BenchRowState]
+    let columns: BoardColumnsState
+    let board: [BoardRowState]
     let otherLanesBefore: Int?
+    let rowActions: RowActionsState
     let footer: String
     let footerAction: BenchFooterActionState?
     let hints: [HintState]

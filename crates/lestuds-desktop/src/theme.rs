@@ -179,6 +179,8 @@ pub struct Palette {
     pub secondary: Rgb,
     /// The 1 pt border of outlined chips and quiet action chips.
     pub outline: Rgb,
+    /// The active segment's fill on its track.
+    pub thumb: Rgb,
     /// Key hint fill on an accent button.
     pub key_on_accent: Rgb,
     /// Key hint text on an accent button.
@@ -270,6 +272,7 @@ pub const LIGHT: Palette = Palette {
     boarding: Rgb(0xFF_F7E0),
     secondary: Rgb(0x3A_3C40),
     outline: Rgb(0xA9_AAA6),
+    thumb: Rgb(0xFF_FFFF),
     shadow: Rgb(0x11_1214),
     scrim: Rgba {
         rgb: Rgb(0x11_1214),
@@ -321,6 +324,7 @@ pub const DARK: Palette = Palette {
     boarding: Rgb(0x19_1A1D),
     secondary: Rgb(0xC9_CACC),
     outline: Rgb(0x4A_4D53),
+    thumb: Rgb(0x4A_4D53),
     shadow: Rgb(0x00_0000),
     scrim: Rgba {
         rgb: Rgb(0x00_0000),
@@ -612,6 +616,7 @@ mod tests {
             }
             assert_text(&format!("{tag} muted/inset0"), p.muted, p.inset0);
             assert_text(&format!("{tag} muted/inset1"), p.muted, p.inset1);
+            assert_text(&format!("{tag} text/thumb"), p.text, p.thumb);
             assert_text(&format!("{tag} text/inset1"), p.text, p.inset1);
             assert_text(&format!("{tag} muted/selected"), p.muted, p.selected);
             assert_text(&format!("{tag} accent/selected"), p.accent, p.selected);

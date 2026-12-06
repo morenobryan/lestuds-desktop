@@ -1,4 +1,4 @@
-// The Harbor kit in SwiftUI: surfaces, buttons, segments, chips, rows, bars, fields,
+// The Departure Board kit in SwiftUI: surfaces, buttons, segments, chips, rows, bars, fields,
 // banners. Mirrors crates/lestuds-desktop/src/ui.rs one function at a time. Shadows use
 // the inset-caster method only (spike finding 2).
 import AppKit
@@ -365,9 +365,9 @@ extension View {
 struct SegSize: Sendable {
     let trackRadius, height, minWidth, horizontalPadding, labelSize, labelLine: CGFloat
     static let regular = SegSize(
-        trackRadius: 19, height: 30, minWidth: 44, horizontalPadding: 12, labelSize: 14, labelLine: 20)
+        trackRadius: Radius.lg, height: 28, minWidth: 56, horizontalPadding: 12, labelSize: 14, labelLine: 20)
     static let small = SegSize(
-        trackRadius: 16, height: 28, minWidth: 36, horizontalPadding: 10, labelSize: 13, labelLine: 18)
+        trackRadius: Radius.lg, height: 28, minWidth: 36, horizontalPadding: 10, labelSize: 13, labelLine: 18)
 }
 
 struct SegTrack<Content: View>: View {
@@ -377,8 +377,8 @@ struct SegTrack<Content: View>: View {
     @Environment(\.palette) private var p
     var body: some View {
         HStack(spacing: 2) { content }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: size.trackRadius).fill(Color(hex: onCard ? p.inset1 : p.inset0).opacity(0.7)))
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: size.trackRadius).fill(Color(hex: p.inset1)))
     }
 }
 
@@ -409,19 +409,19 @@ private struct SegmentFace: View {
     @Environment(\.palette) private var p
     @State private var hover = false
     var body: some View {
-        Text(label).ty(Ty.label.with(size: size.labelSize, line: size.labelLine))
+        Text(label).ty(Ty.label.with(size: size.labelSize, line: size.labelLine, weight: 500))
             .foregroundStyle(Color(hex: active || hover ? p.text : p.muted))
             .padding(.horizontal, size.horizontalPadding)
             .frame(minWidth: size.minWidth, minHeight: size.height, maxHeight: size.height)
             .background {
                 if active {
                     ZStack {
-                        ShadowStack(elevation: .ep, corner: size.height / 2)
-                        Capsule().fill(Color(hex: p.raised))
+                        ShadowStack(elevation: .ep, corner: Radius.sm)
+                        RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.thumb))
                     }
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: Radius.sm))
             .onHover { hover = $0 }
     }
 }
@@ -449,23 +449,21 @@ private struct NavTabFace: View {
     @Environment(\.isFocused) private var focused
     @State private var hover = false
     var body: some View {
-        HStack(spacing: 6) {
-            Text(label).ty(Ty.label).lineLimit(1).fixedSize()
+        HStack(spacing: 8) {
+            Text(label).ty(Ty.label.with(weight: 500)).lineLimit(1).fixedSize()
             if let count {
-                Text("\(count)").ty(Ty.key.with(size: 12, line: 18))
-                    .foregroundStyle(Color(hex: active ? p.text : p.muted))
-                    .padding(.horizontal, 6)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: active ? p.inset0 : p.inset1)))
+                Text("\(count)").ty(Ty.meta.with(weight: 400)).monospacedDigit()
+                    .foregroundStyle(Color(hex: p.muted))
                     .fixedSize()
             }
         }
         .foregroundStyle(Color(hex: active ? p.text : p.muted))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: 30)
         .background {
-            let shape = RoundedRectangle(cornerRadius: Radius.sm)
+            let shape = RoundedRectangle(cornerRadius: Radius.md)
             if active {
-                shape.fill(Color(hex: p.inset1))
+                shape.fill(Color(hex: p.overlay))
             } else if pressed {
                 shape.fill(Color(hex: p.pressed(.l0)))
             } else if hover {
@@ -473,25 +471,11 @@ private struct NavTabFace: View {
             }
         }
         .overlay {
-            if focused { RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.accent), lineWidth: 2) }
+            if focused { RoundedRectangle(cornerRadius: Radius.md).strokeBorder(Color(hex: p.accent), lineWidth: 2) }
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .fixedSize()
-    }
-}
-
-struct StatusChip: View {
-    let label: String
-    let reading: Bool
-    let onSelected: Bool
-    @Environment(\.palette) private var p
-    var body: some View {
-        let fill = onSelected ? p.card : reading ? p.selected : p.inset1
-        Text(label).ty(Ty.label.with(size: 12, line: 20))
-            .foregroundStyle(Color(hex: reading ? p.accent : p.muted))
-            .padding(.horizontal, 9)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: fill)))
     }
 }
 
@@ -621,24 +605,51 @@ struct Banner: View {
     }
 }
 
-/// `ui::hint_line`: a few muted key hints and, when given, the link to every shortcut.
+/// A few muted key hints and, when given, the link to every shortcut. Keys are bold and
+/// off-white, their actions regular and muted. `pinned` is the board's footer: a rule above,
+/// hints from the leading edge and the shortcuts link trailing; otherwise the line is
+/// centred inside its screen's content.
 struct HintLine: View {
     let keys: [HintState]
     /// The trailing "all shortcuts" link: its label from Rust and what it does.
     var more: BannerButton?
+    var pinned = false
+    /// The leading and trailing inset of a pinned footer.
+    var inset: CGFloat = 48
     @Environment(\.palette) private var p
-    var body: some View {
-        Wrap(spacing: 22, lineSpacing: 4, centered: true) {
+
+    private var hints: some View {
+        Wrap(spacing: 22, lineSpacing: 4, centered: !pinned) {
             ForEach(Array(keys.enumerated()), id: \.offset) { _, hint in
-                HintText(hint: hint, style: Ty.meta.with(size: 13, line: 18, weight: 400))
+                HintText(
+                    hint: hint, style: Ty.meta.with(size: 13, line: 18, weight: 400),
+                    keyColour: Color(hex: p.text))
             }
-            if let more {
+            if let more, !pinned {
                 TextButton(label: more.label, tone: .accent, id: "all-shortcuts", action: more.perform)
             }
         }
         .foregroundStyle(Color(hex: p.muted))
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    var body: some View {
+        if pinned {
+            HStack(alignment: .center, spacing: 16) {
+                hints.frame(maxWidth: .infinity, alignment: .leading)
+                if let more {
+                    TextButton(label: more.label, tone: .muted, id: "all-shortcuts", action: more.perform)
+                }
+            }
+            .padding(.horizontal, inset - 10)
+            .padding(.leading, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .overlay(alignment: .top) { Rectangle().fill(Color(hex: p.hairline)).frame(height: 1) }
+        } else {
+            hints
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
     }
 }
 
@@ -647,17 +658,22 @@ struct HintLine: View {
 struct HintText: View {
     let hint: HintState
     let style: TypeStyle
+    /// The key's own colour; nil keeps the line's colour.
+    var keyColour: Color?
 
     var body: some View {
-        Text(Self.attributed(hint, style: style))
+        Text(Self.attributed(hint, style: style, keyColour: keyColour))
             .lineHeight(.exact(points: style.line))
             // VoiceOver reads "x, mark done" rather than running the two together.
             .accessibilityLabel([hint.key, hint.action].joined(separator: ", "))
     }
 
-    nonisolated static func attributed(_ hint: HintState, style: TypeStyle) -> AttributedString {
+    nonisolated static func attributed(
+        _ hint: HintState, style: TypeStyle, keyColour: Color? = nil
+    ) -> AttributedString {
         var key = AttributedString(hint.key)
         key.font = .custom(style.with(weight: 700).postScriptName, fixedSize: style.size)
+        if let keyColour { key.foregroundColor = keyColour }
         var action = AttributedString(" " + hint.action)
         action.font = .custom(style.with(weight: 400).postScriptName, fixedSize: style.size)
         return key + action
