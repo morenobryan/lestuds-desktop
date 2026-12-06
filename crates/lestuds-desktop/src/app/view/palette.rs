@@ -236,7 +236,12 @@ fn meta_line(row: &crate::SearchRow) -> String {
     let medium = crate::medium_label(row.medium);
     row.est_minutes.map_or_else(
         || format!("{state}{place} · {medium}"),
-        |minutes| format!("{state}{place} · {medium} · {minutes} min"),
+        |minutes| {
+            format!(
+                "{state}{place} · {medium} · {}",
+                super::duration_label(minutes)
+            )
+        },
     )
 }
 

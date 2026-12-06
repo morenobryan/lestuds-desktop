@@ -11,10 +11,6 @@ import Testing
         #expect(DetailLayout.horizontalPadding(wide: true) == 40)
     }
 
-    @Test func theArtlessCoverIsAShortBand() {
-        #expect(DetailLayout.coverHeight <= 64)
-    }
-
     @Test func fixtureHasNoBannersAndOneActiveField() throws {
         let detail = try #require(try Fixture.state("detail").0.detail)
         #expect(DetailLayout.banners(detail).isEmpty)
@@ -27,8 +23,8 @@ import Testing
             backLabel: base.backLabel, openExternalLabel: base.openExternalLabel,
             markConsumedLabel: base.markConsumedLabel, doneLabel: base.doneLabel,
             title: base.title, medium: base.medium, capsLine: base.capsLine, byline: base.byline,
-            actions: base.actions, metadata: base.metadata, coverCaps: base.coverCaps,
-            card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hint: base.hint)
+            actions: base.actions, metadata: base.metadata,
+            card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hints: base.hints)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
         #expect(banners.map(\.tone) == [.error, .notice, .error])
@@ -38,7 +34,7 @@ import Testing
         let detail = try #require(try Fixture.state("detail").0.detail)
         #expect(detail.backLabel == "← Bench")
         #expect(detail.openExternalLabel == "Open externally")
-        #expect(detail.markConsumedLabel == "Mark watched/read")
+        #expect(detail.markConsumedLabel == "Mark watched")
         #expect(detail.doneLabel == "Mark done")
         #expect(try Fixture.state("detail").0.detailEmpty == nil)
     }

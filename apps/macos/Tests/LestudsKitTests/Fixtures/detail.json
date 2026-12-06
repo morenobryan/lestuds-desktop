@@ -17,35 +17,34 @@
         "fields": [
           {
             "active": true,
+            "caption": "Press Enter to save",
             "field": {
               "field": "positionHint",
               "type": "detail"
             },
             "label": "Position",
-            "placeholder": "—",
+            "placeholder": "For example 12:30 or §3",
             "value": {
               "revision": 0,
               "text": ""
             }
           }
         ],
-        "help": "Set a manual position hint (for example 12:30 or §3).",
+        "help": "Where you stopped, so you can pick up again.",
         "progress": null,
         "saveLabel": "Save",
         "title": "Position"
       },
-      "coverCaps": "VIDEO",
       "doneLabel": "Mark done",
       "error": null,
       "globalError": null,
-      "hint": "o open externally · x mark done · Esc back",
-      "markConsumedLabel": "Mark watched/read",
+      "hints": [
+        "↵ save",
+        "Esc cancel"
+      ],
+      "markConsumedLabel": "Mark watched",
       "medium": "video",
       "metadata": [
-        {
-          "label": "Kind",
-          "value": "Video"
-        },
         {
           "label": "Lane",
           "value": "AI"

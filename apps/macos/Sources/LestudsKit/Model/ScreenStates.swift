@@ -79,7 +79,7 @@ struct BenchState: Codable, Hashable, Sendable {
     let allLanesChosen: Bool
     let allLanesLabel: String
     let upNextLabel: String
-    let thenLabel: String
+    let thenLabel: String?
     let otherLanesLabel: String
     let doneLabel: String
     let snoozeLabel: String
@@ -350,6 +350,7 @@ struct DetailFieldState: Codable, Hashable, Sendable {
     let value: TextValue
     let placeholder: String
     let active: Bool
+    let caption: String?
 }
 
 struct DetailCardState: Codable, Hashable, Sendable {
@@ -376,13 +377,12 @@ struct DetailState: Codable, Hashable, Sendable {
     let byline: String?
     let actions: DetailActionsState
     let metadata: [MetadataLineState]
-    let coverCaps: String
     let card: DetailCardState?
     let error: String?
     let notice: String?
     let noticeTone: Tone
     let globalError: String?
-    let hint: String
+    let hints: [String]
 }
 
 // MARK: Review

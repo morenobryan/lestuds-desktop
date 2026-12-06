@@ -17,9 +17,6 @@
       "guide": null,
       "hero": null,
       "hints": [
-        "↵ open",
-        "x mark done",
-        "s snooze",
         "⌘K search"
       ],
       "lanes": [
@@ -84,7 +81,7 @@
       "sentenceLead": "15 minutes at the ",
       "sentencePlace": "desk",
       "snoozeLabel": "Snooze",
-      "thenLabel": "THEN",
+      "thenLabel": null,
       "upNextLabel": "UP NEXT"
     },
     "capture": {
@@ -108,9 +105,9 @@
     "inbox": null,
     "nav": {
       "benchLabel": "Bench",
-      "inboxCount": 0,
+      "inboxCount": null,
       "inboxLabel": "Inbox",
-      "reviewCount": 0,
+      "reviewCount": null,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
       "settingsLabel": "Settings",

@@ -7,8 +7,6 @@ enum DetailLayout {
     static func isWide(_ width: CGFloat) -> Bool { width >= Layout.detailSideColumnMin }
     static func gap(wide: Bool) -> CGFloat { wide ? 48 : 20 }
     static func horizontalPadding(wide: Bool) -> CGFloat { wide ? 40 : 20 }
-    /// The art-less cover card: a short band that names the medium, not a block.
-    static let coverHeight: CGFloat = 56
 
     /// The banners, in order: detail error, notice, global error.
     static func banners(_ detail: DetailState) -> [BannerState] {
@@ -62,7 +60,7 @@ private struct DetailContent: View {
                     ForEach(Array(DetailLayout.banners(detail).enumerated()), id: \.offset) { _, banner in
                         Banner(tone: banner.tone, text: banner.text)
                     }
-                    HintLine(keys: [detail.hint], more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
+                    HintLine(keys: detail.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
                         store.send(.toggleShortcuts)
                     })
                     .accessibilityIdentifier("detail-hint")
@@ -158,12 +156,6 @@ private struct DetailContent: View {
 
     private func rail(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            // No cover art exists, so the card is only the medium's label: the title and
-            // byline already sit in the heading beside it and are not repeated here.
-            Caps(label: detail.coverCaps, colour: mediumColour)
-                .padding(.horizontal, 20)
-                .frame(maxWidth: .infinity, minHeight: DetailLayout.coverHeight, alignment: .leading)
-                .background(HeroBackground())
             ForEach(Array(detail.metadata.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 16) {
                     Text(line.label).foregroundStyle(Color(hex: p.muted)).frame(width: 72, alignment: .leading)
@@ -187,7 +179,6 @@ private struct DetailFieldRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(field.label).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
             FieldBox(parent: .l1, focused: focused) {
                 TextField(
                     "", text: $model.text,
@@ -197,6 +188,10 @@ private struct DetailFieldRow: View {
                 .focused($focused)
                 .onSubmit { store.send(.submit(field.field)) }
                 .accessibilityIdentifier("detail-field-\(label)")
+                .accessibilityLabel(field.label)
+            }
+            if let caption = field.caption {
+                Text(caption).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
             }
         }
         .onAppear {

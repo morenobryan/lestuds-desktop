@@ -44,8 +44,10 @@ struct BenchView: View {
                     if let hero = bench.hero { heroCard(hero).padding(.top, 14) }
                     // With only the hero left there is nothing to list: no heading, no empty panel.
                     if Self.showsList(bench) {
-                        thenLine.padding(.top, 22).padding(.horizontal, 14)
-                        list.padding(.top, 8)
+                        if let then = bench.thenLabel {
+                            Caps(label: then, colour: Color(hex: p.text)).padding(.top, 22).padding(.horizontal, 14)
+                        }
+                        list.padding(.top, bench.thenLabel == nil ? 22 : 8)
                     }
                 }
                 .frame(maxWidth: 880)
@@ -276,10 +278,6 @@ struct BenchView: View {
     /// Whether the "Then" list has anything to show: rows, or the empty-moment message.
     nonisolated static func showsList(_ bench: BenchState) -> Bool {
         bench.emptyMessage != nil || !BenchEntry.plan(bench).isEmpty
-    }
-
-    private var thenLine: some View {
-        Caps(label: bench.thenLabel, colour: Color(hex: p.text))
     }
 
     private var list: some View {

@@ -53,8 +53,9 @@ impl AppState {
             view,
             window_title: Channel::current().display_name().to_owned(),
             nav: Nav {
-                inbox_count: self.controller.inbox().len(),
-                review_count: self.controller.review_total_pending_count(),
+                inbox_count: Some(self.controller.inbox().len()).filter(|count| *count > 0),
+                review_count: Some(self.controller.review_total_pending_count())
+                    .filter(|count| *count > 0),
                 bench_label: "Bench".to_owned(),
                 inbox_label: "Inbox".to_owned(),
                 review_label: "Review".to_owned(),

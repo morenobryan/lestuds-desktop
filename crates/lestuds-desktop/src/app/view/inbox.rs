@@ -258,6 +258,7 @@ impl AppState {
                 }
             })
             .collect();
+        let no_rows = rows.is_empty();
         let picker = controller.lane_picker_open().then(|| {
             let index = controller.lane_picker_index();
             let picker_lanes: Vec<PickerLane> = lanes
@@ -308,10 +309,14 @@ impl AppState {
             triage_lanes,
             file_label: "File to…".to_owned(),
             picker,
-            hints: ["j/k move", "space select", "t file to lane", "↵ file"]
-                .iter()
-                .map(|hint| (*hint).to_owned())
-                .collect(),
+            hints: if no_rows {
+                Vec::new()
+            } else {
+                ["j/k move", "space select", "t file to lane", "↵ file"]
+                    .iter()
+                    .map(|hint| (*hint).to_owned())
+                    .collect()
+            },
         }
     }
 }

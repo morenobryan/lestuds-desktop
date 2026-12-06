@@ -93,6 +93,17 @@ pub(crate) const fn state_label(state: ItemState) -> &'static str {
     }
 }
 
+/// An estimate in words: minutes under two hours, then hours (`"2 h 30 min"`).
+pub(crate) fn duration_label(minutes: u32) -> String {
+    if minutes < 120 {
+        return format!("{minutes} min");
+    }
+    match (minutes / 60, minutes % 60) {
+        (hours, 0) => format!("{hours} h"),
+        (hours, rest) => format!("{hours} h {rest} min"),
+    }
+}
+
 /// The medium's upper-case caption.
 pub(crate) fn medium_caps(medium: Medium) -> String {
     crate::medium_label(medium).to_uppercase()
@@ -129,3 +140,22 @@ impl AppState {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod duration_tests {
+    use super::duration_label;
+
+    #[test]
+    fn short_estimates_stay_in_minutes() {
+        assert_eq!(duration_label(1), "1 min");
+        assert_eq!(duration_label(119), "119 min");
+    }
+
+    #[test]
+    fn long_estimates_use_hours() {
+        assert_eq!(duration_label(120), "2 h");
+        assert_eq!(duration_label(150), "2 h 30 min");
+        assert_eq!(duration_label(600), "10 h");
+        assert_eq!(duration_label(601), "10 h 1 min");
+    }
+}
