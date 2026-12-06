@@ -28,7 +28,10 @@ pub use backup::{
     local_now, BackupInfo, BackupRun, DEFAULT_BACKUP_RETENTION, MAX_BACKUP_COLLISION_SUFFIX,
 };
 pub use config::{CaptureDestination, Config, ConfigError, Token};
-pub use content::{bracket_snippet, Content, ExtractionWrite, SearchHit, HIT_END, HIT_START};
+pub use content::{
+    bracket_snippet, CaptureGuard, Content, DeletedItem, ExtractionWrite, SearchHit, HIT_END,
+    HIT_START,
+};
 pub use error::StoreError;
 pub use export::{ExportOptions, ExportSummary};
 pub use freshness::{

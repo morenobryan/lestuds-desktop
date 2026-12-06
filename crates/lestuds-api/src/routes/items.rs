@@ -214,6 +214,12 @@ async fn finish_capture(
             if let (true, Some(section)) = (explicit_section, section_id) {
                 remember_default_section(state, section).await;
             }
+            state.captures.record(
+                stored.id,
+                stored.section_id,
+                stored.priority,
+                SystemClock.now(),
+            );
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));

@@ -1241,6 +1241,54 @@ pub fn insert_item_row_on(
     Ok(())
 }
 
+/// Insert one item row with every column taken from `item` and an explicit
+/// `url_key`, plus the empty full-text seed. Used to restore a deleted item.
+pub fn insert_item_raw_on(
+    conn: &Connection,
+    item: &Item,
+    url_key: Option<&str>,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO items (id, url, url_key, title, byline, site, medium, section_id, \
+         est_minutes, total_minutes, state, priority, progress, position_hint, \
+         total_pages, snoozed_until, extraction_status, word_count, notes, \
+         added_at, last_opened_at, started_at, finished_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+        params![
+            item.id.to_string(),
+            item.url,
+            url_key,
+            item.title,
+            item.byline,
+            item.site,
+            medium_str(item.medium),
+            item.section_id.map(|s| s.to_string()),
+            item.est_minutes,
+            item.total_minutes,
+            state_str(item.state),
+            item.priority,
+            item.progress,
+            item.position_hint,
+            item.total_pages,
+            item.snoozed_until.map(ts_to_text),
+            extraction_str(item.extraction_status),
+            item.word_count,
+            item.notes,
+            ts_to_text(item.added_at),
+            item.last_opened_at.map(ts_to_text),
+            item.started_at.map(ts_to_text),
+            item.finished_at.map(ts_to_text),
+            ts_to_text(item.updated_at),
+        ],
+    )?;
+    conn.execute(
+        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+        params![item.id.to_string(), item.title],
+    )?;
+    Ok(())
+}
+
 fn update_metadata_on(
     conn: &Connection,
     id: ItemId,

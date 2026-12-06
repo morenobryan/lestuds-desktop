@@ -18,6 +18,7 @@ use thiserror::Error;
 use tokio::sync::{broadcast, oneshot, Notify, RwLock};
 
 use crate::{
+    captures::CaptureLedger,
     config_store::{rotate_token, ConfigLock},
     events::ChangeEvent,
     pairing::PairingManager,
@@ -93,6 +94,8 @@ pub struct AppState {
     pub api_url: String,
     /// Maximum wall-clock time for one configured section command.
     pub command_timeout: Duration,
+    /// Captures this process created, which `captures/{id}/undo` may delete.
+    pub captures: CaptureLedger,
 }
 
 impl AppState {
@@ -109,6 +112,7 @@ impl AppState {
             pairing: config.pairing.clone(),
             api_url: format!("http://{addr}"),
             command_timeout: config.command_timeout,
+            captures: CaptureLedger::default(),
         }
     }
 }

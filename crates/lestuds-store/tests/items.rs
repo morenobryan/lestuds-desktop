@@ -2418,3 +2418,225 @@ fn undo_triage_leaves_snoozed_and_reopened_items_alone() {
     assert_eq!(read_item(&store, snoozed.id).snoozed_until, Some(until));
     assert_eq!(read_item(&store, opened.id).state, ItemState::Queued);
 }
+
+mod delete_and_restore {
+    use super::*;
+    use lestuds_store::{CaptureGuard, Content};
+
+    fn captured_article(store: &Store, section: SectionId, url: &str, secs: i64) -> Item {
+        let mut item = make_item(ItemId::new(), ts(secs));
+        item.url = Some(url.to_string());
+        item.medium = Medium::Article;
+        item.state = ItemState::Queued;
+        item.section_id = Some(section);
+        item.est_minutes = Some(7);
+        store.insert_capture(&item, false).expect("capture");
+        store.get_item(item.id).expect("get").expect("item")
+    }
+
+    #[test]
+    fn restore_brings_back_every_column_content_search_and_jobs() {
+        let (dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let item = captured_article(&store, section, "https://example.com/a", 1_700_000_000);
+        store
+            .put_content(
+                item.id,
+                &Content {
+                    html: "<p>zebra stripes</p>".to_string(),
+                    text: "zebra stripes".to_string(),
+                    word_count: 2,
+                },
+            )
+            .expect("content");
+        store
+            .set_notes(item.id, Some("my note"), ts(1_700_000_100))
+            .expect("notes");
+        store.open_item(item.id, ts(1_700_000_150)).expect("open");
+        store
+            .set_progress(item.id, 0.4, ts(1_700_000_200))
+            .expect("progress");
+        let before = store.get_item(item.id).unwrap().unwrap();
+
+        let snapshot = store.delete_item_snapshot(item.id).expect("delete");
+        assert!(store.get_item(item.id).unwrap().is_none());
+        assert_eq!(store.search("zebra", 10).unwrap().len(), 0);
+        assert!(store.get_content(item.id).unwrap().is_none());
+
+        store.restore_item(&snapshot).expect("restore");
+        assert_eq!(store.get_item(item.id).unwrap().unwrap(), before);
+        assert_eq!(
+            store.get_content(item.id).unwrap().unwrap().text,
+            "zebra stripes"
+        );
+        assert_eq!(store.search("zebra", 10).unwrap().len(), 1);
+        // The extraction job came back, so the item is still extracted.
+        let jobs: i64 = Connection::open(dir.path().join("t.db"))
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM jobs WHERE item_id = ?1",
+                [item.id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 1);
+    }
+
+    #[test]
+    fn restore_keeps_the_lane_position() {
+        let (_dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let first = captured_article(&store, section, "https://example.com/1", 1_700_000_000);
+        let second = captured_article(&store, section, "https://example.com/2", 1_700_000_001);
+        let third = captured_article(&store, section, "https://example.com/3", 1_700_000_002);
+        let order = |store: &Store| -> Vec<ItemId> {
+            store
+                .lane_items(section)
+                .unwrap()
+                .iter()
+                .map(|i| i.id)
+                .collect()
+        };
+        let before = order(&store);
+        let snapshot = store.delete_item_snapshot(second.id).unwrap();
+        assert_eq!(order(&store), vec![first.id, third.id]);
+        store.restore_item(&snapshot).unwrap();
+        assert_eq!(order(&store), before);
+    }
+
+    #[test]
+    fn restore_refuses_when_the_url_was_captured_again() {
+        let (_dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let item = captured_article(&store, section, "https://example.com/a", 1_700_000_000);
+        let snapshot = store.delete_item_snapshot(item.id).unwrap();
+        let again = captured_article(&store, section, "https://example.com/a", 1_700_000_050);
+
+        assert!(matches!(
+            store.restore_item(&snapshot),
+            Err(StoreError::UndoUnavailable)
+        ));
+        // The new capture is untouched and the old id stays gone.
+        assert!(store.get_item(again.id).unwrap().is_some());
+        assert!(store.get_item(item.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn restore_refuses_twice_and_for_a_missing_lane() {
+        let (dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let item = captured_article(&store, section, "https://example.com/a", 1_700_000_000);
+        let snapshot = store.delete_item_snapshot(item.id).unwrap();
+        store.restore_item(&snapshot).unwrap();
+        assert!(matches!(
+            store.restore_item(&snapshot),
+            Err(StoreError::UndoUnavailable)
+        ));
+
+        let snapshot = store.delete_item_snapshot(item.id).unwrap();
+        Connection::open(dir.path().join("t.db"))
+            .unwrap()
+            .execute(
+                "UPDATE sections SET archived_at = '2026-01-01T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(
+            store.restore_item(&snapshot),
+            Err(StoreError::UndoUnavailable)
+        ));
+    }
+
+    #[test]
+    fn deleting_a_missing_item_is_not_found() {
+        let (_dir, store) = migrated_store();
+        assert!(matches!(
+            store.delete_item_snapshot(ItemId::new()),
+            Err(StoreError::NotFound)
+        ));
+    }
+
+    fn guard(item: &Item) -> CaptureGuard {
+        CaptureGuard {
+            created_after: item.added_at - time::Duration::seconds(1),
+            section_id: item.section_id,
+            priority: item.priority,
+        }
+    }
+
+    #[test]
+    fn untouched_capture_is_deleted_and_touched_ones_are_kept() {
+        let (_dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+
+        let fresh = captured_article(&store, section, "https://example.com/a", 1_700_000_000);
+        store
+            .delete_untouched_capture(fresh.id, &guard(&fresh))
+            .unwrap();
+        assert!(store.get_item(fresh.id).unwrap().is_none());
+
+        let opened = captured_article(&store, section, "https://example.com/b", 1_700_000_000);
+        store.open_item(opened.id, ts(1_700_000_010)).unwrap();
+        let noted = captured_article(&store, section, "https://example.com/c", 1_700_000_000);
+        store
+            .set_notes(noted.id, Some("n"), ts(1_700_000_010))
+            .unwrap();
+        let reprioritised =
+            captured_article(&store, section, "https://example.com/d", 1_700_000_000);
+        store
+            .update_metadata(
+                reprioritised.id,
+                &MetadataPatch {
+                    priority: Some(3.0),
+                    ..MetadataPatch::default()
+                },
+                ts(1_700_000_010),
+            )
+            .unwrap();
+        let old = captured_article(&store, section, "https://example.com/e", 1_700_000_000);
+        for (item, guard) in [
+            (&opened, guard(&opened)),
+            (&noted, guard(&noted)),
+            (
+                &reprioritised,
+                CaptureGuard {
+                    priority: 1.0,
+                    ..guard(&reprioritised)
+                },
+            ),
+            (
+                &old,
+                CaptureGuard {
+                    created_after: ts(1_700_000_500),
+                    ..guard(&old)
+                },
+            ),
+            (
+                &old,
+                CaptureGuard {
+                    section_id: None,
+                    ..guard(&old)
+                },
+            ),
+        ] {
+            assert!(
+                matches!(
+                    store.delete_untouched_capture(item.id, &guard),
+                    Err(StoreError::UndoUnavailable)
+                ),
+                "{}",
+                item.title
+            );
+            assert!(store.get_item(item.id).unwrap().is_some());
+        }
+        assert!(matches!(
+            store.delete_untouched_capture(ItemId::new(), &guard(&old)),
+            Err(StoreError::NotFound)
+        ));
+    }
+}

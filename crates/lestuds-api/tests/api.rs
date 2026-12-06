@@ -2740,3 +2740,295 @@ fn failed_actions_do_not_emit_change_events() {
     assert_eq!(rejected_patch.status(), 400);
     assert_no_event(&mut events);
 }
+
+// ---- POST /api/v1/captures/{id}/undo ----
+
+fn undo(handle: &ApiHandle, token: &str, id: &str) -> (u16, serde_json::Value) {
+    capture_item(
+        handle,
+        token,
+        &format!("/api/v1/captures/{id}/undo"),
+        &serde_json::json!({}),
+    )
+}
+
+fn item_status(handle: &ApiHandle, token: &str, id: &str) -> u16 {
+    agent()
+        .get(format!("{}/api/v1/items/{id}", base(handle)))
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("get item")
+        .status()
+        .as_u16()
+}
+
+fn assert_refused(handle: &ApiHandle, token: &str, id: &str) {
+    let (status, body) = undo(handle, token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+    assert_eq!(item_status(handle, token, id), 200, "item must survive");
+}
+
+#[test]
+fn undo_deletes_a_fresh_inbox_capture_and_announces_it() {
+    let (_home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/undo-me", "title": "Undo me" }),
+    );
+    let id = captured["id"].as_str().unwrap().to_string();
+    let mut events = handle.events.subscribe();
+
+    let (status, body) = undo(&handle, &token, &id);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["deleted"], id);
+    assert_eq!(item_status(&handle, &token, &id), 404);
+    assert_event(&mut events, ChangeKind::Deleted, item_id_of(&captured));
+
+    // The URL is free again, and a second undo has nothing to act on.
+    let (status, _) = undo(&handle, &token, &id);
+    assert_eq!(status, 409);
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/undo-me" }),
+    );
+}
+
+#[test]
+fn undo_deletes_a_capture_that_was_auto_filed() {
+    let (_home, handle, token) = start_api();
+    let lane = create_section(&handle, &token, "Reading", None);
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/filed",
+            "section_id": lane["id"],
+        }),
+    );
+    assert_eq!(captured["state"], "queued");
+    let id = captured["id"].as_str().unwrap();
+    assert_eq!(undo(&handle, &token, id).0, 200);
+    assert_eq!(item_status(&handle, &token, id), 404);
+}
+
+#[test]
+fn undo_refuses_a_save_that_matched_an_existing_item() {
+    let (home, handle, token) = start_api();
+    // An item that already existed, so the capture below matches it.
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let existing = ItemId::new();
+    let item = Item::new(
+        existing,
+        NewItem {
+            url: Some("https://example.com/already".to_string()),
+            title: "Already".to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .unwrap();
+    store.insert_capture(&item, false).unwrap();
+
+    let (status, _) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "url": "https://example.com/already" }),
+    );
+    assert_eq!(status, 409, "plain duplicate");
+    assert_refused(&handle, &token, &existing.to_string());
+
+    let (status, forced) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items?force=true",
+        &serde_json::json!({ "url": "https://example.com/already" }),
+    );
+    assert_eq!(status, 200, "forced duplicate returns the existing item");
+    assert_eq!(item_id_of(&forced), existing);
+    assert_refused(&handle, &token, &existing.to_string());
+}
+
+#[test]
+fn undo_refuses_items_the_capture_route_did_not_create() {
+    let (home, handle, token) = start_api();
+    // Made behind the API's back, as the CLI or the app would.
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let id = ItemId::new();
+    let now = SystemClock.now();
+    let item = Item::new(
+        id,
+        NewItem {
+            url: Some("https://example.com/elsewhere".to_string()),
+            title: "Elsewhere".to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .unwrap();
+    store.insert_capture(&item, false).unwrap();
+    assert_refused(&handle, &token, &id.to_string());
+
+    // An id that never existed is the same refusal, not a probe for existence.
+    let (status, body) = undo(&handle, &token, &ItemId::new().to_string());
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "undo_unavailable");
+
+    let (status, body) = undo(&handle, &token, "not-a-uuid");
+    assert_eq!(status, 400);
+    assert_eq!(error_code(&body), "invalid_item_id");
+}
+
+#[test]
+fn undo_refuses_an_item_that_was_used_or_edited_since() {
+    let (home, handle, token) = start_api();
+    let lane = create_section(&handle, &token, "Reading", None);
+    let capture = |name: &str| {
+        let item = capture_with(
+            &handle,
+            &token,
+            &serde_json::json!({
+                "url": format!("https://example.com/{name}"),
+                "section_id": lane["id"],
+            }),
+        );
+        item["id"].as_str().unwrap().to_string()
+    };
+
+    let opened = capture("opened");
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    store
+        .open_item(opened.parse().unwrap(), SystemClock.now())
+        .unwrap();
+    assert_refused(&handle, &token, &opened);
+
+    let noted = capture("noted");
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{noted}"),
+        &serde_json::json!({ "notes": "keep this" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &noted);
+
+    let reprioritised = capture("priority");
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{reprioritised}"),
+        &serde_json::json!({ "priority": 2.5 }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &reprioritised);
+
+    let snoozed = capture("snoozed");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{snoozed}/snooze"),
+        &serde_json::json!({ "until": "2999-01-01T00:00:00Z" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &snoozed);
+
+    let done = capture("done");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{done}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &done);
+
+    // Filed out of the inbox since the capture.
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/inbox" }),
+    );
+    let inbox = inbox["id"].as_str().unwrap().to_string();
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox}/triage"),
+        &serde_json::json!({ "section_name": "Elsewhere lane" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &inbox);
+}
+
+#[test]
+fn undo_refuses_a_capture_older_than_two_minutes() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/old" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let old = (SystemClock.now() - time::Duration::minutes(3))
+        .format(&Rfc3339)
+        .unwrap();
+    rusqlite::Connection::open(home.path().join("lestuds.db"))
+        .unwrap()
+        .execute("UPDATE items SET added_at = ?1", [old])
+        .unwrap();
+    assert_refused(&handle, &token, id);
+}
+
+#[test]
+fn undo_keeps_the_same_auth_and_origin_checks_as_other_item_routes() {
+    let (_home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/guarded" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let url = format!("{}/api/v1/captures/{id}/undo", base(&handle));
+    let post = |origin: Option<&str>, auth: Option<String>| {
+        let mut request = agent()
+            .post(&url)
+            .header("Content-Type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("Origin", origin);
+        }
+        if let Some(auth) = auth {
+            request = request.header("Authorization", auth);
+        }
+        request.send("{}").expect("undo request")
+    };
+
+    assert_eq!(post(None, None).status(), 401);
+    assert_eq!(post(None, Some(bearer(WRONG_TOKEN))).status(), 403);
+    assert_eq!(post(Some(PAIRED_ORIGIN), None).status(), 401);
+    assert_eq!(
+        post(Some(PAIRED_ORIGIN), Some(bearer(WRONG_TOKEN))).status(),
+        403
+    );
+    assert_eq!(post(Some(WEB_ORIGIN), Some(bearer(&token))).status(), 403);
+    assert_eq!(
+        post(Some(UNPAIRED_ORIGIN), Some(bearer(&token))).status(),
+        403
+    );
+    assert_eq!(item_status(&handle, &token, id), 200, "nothing was deleted");
+
+    let response = post(Some(PAIRED_ORIGIN), Some(bearer(&token)));
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some(PAIRED_ORIGIN)
+    );
+}
