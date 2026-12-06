@@ -28,10 +28,10 @@ import Testing
             markConsumedLabel: base.markConsumedLabel, doneLabel: base.doneLabel,
             title: base.title, medium: base.medium, capsLine: base.capsLine, byline: base.byline,
             actions: base.actions, metadata: base.metadata, coverCaps: base.coverCaps,
-            card: base.card, error: "a", notice: "b", globalError: "c", hint: base.hint)
+            card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hint: base.hint)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
-        #expect(banners.map(\.tone) == [.error, .info, .error])
+        #expect(banners.map(\.tone) == [.error, .notice, .error])
     }
 
     @Test func labelsComeFromState() throws {

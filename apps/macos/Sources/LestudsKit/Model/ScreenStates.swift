@@ -71,6 +71,7 @@ struct BenchState: Codable, Hashable, Sendable {
     let sentencePlace: String
     let momentLabel: String
     let momentFromCalendar: Bool
+    let momentKeyLead: String
     let momentKey: String
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
@@ -141,9 +142,15 @@ struct TriageLaneState: Codable, Hashable, Sendable {
     let label: String
 }
 
+struct BatchBarState: Codable, Hashable, Sendable {
+    let fileLabel: String
+    let clearLabel: String
+}
+
 struct InboxState: Codable, Hashable, Sendable {
     let heading: String
     let batchCount: Int
+    let batchBar: BatchBarState?
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
     let fileLabel: String
@@ -373,6 +380,7 @@ struct DetailState: Codable, Hashable, Sendable {
     let card: DetailCardState?
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let globalError: String?
     let hint: String
 }
@@ -436,6 +444,7 @@ struct ReviewState: Codable, Hashable, Sendable {
     let chooseLaneCaption: String
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let run: RunState?
     let suggestions: [SuggestionCardState]
     let verdicts: [VerdictCardState]
@@ -585,6 +594,7 @@ struct SettingsBodyState: Codable, Hashable, Sendable {
     let commandRows: [CommandRowState]
     let error: String?
     let notice: String?
+    let noticeTone: Tone
 }
 
 /// Rust flattens the body beside `loading`: before the first load only `loading` is on
@@ -641,10 +651,11 @@ struct PaletteState: Codable, Hashable, Sendable {
     let message: String?
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let hints: String
     let resultsCaps: String
-    let openLabel: String
-    let doneLabel: String
+    let openLabel: String?
+    let doneLabel: String?
     let closeLabel: String
     let escLabel: String
 }

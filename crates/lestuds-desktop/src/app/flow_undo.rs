@@ -32,7 +32,7 @@ impl UndoAction {
     fn done_notice(&self) -> String {
         match self {
             Self::Complete { .. } => "Marked done".to_owned(),
-            Self::Snooze { .. } => "Snoozed".to_owned(),
+            Self::Snooze { .. } => "Snoozed for a day".to_owned(),
             Self::File { lane, filed } if filed.len() > 1 => {
                 format!("Filed {} to {lane}", filed.len())
             }
@@ -171,7 +171,12 @@ impl AppState {
                 match result {
                     Ok((refresh, notice)) => {
                         if state.controller.apply_undo_commit(generation, refresh) {
-                            state.controller.set_transient_notice(&notice);
+                            // A partial undo ("1 of 2 back…") is a warning, not a success.
+                            if notice.contains(" of ") {
+                                state.controller.set_transient_notice(&notice);
+                            } else {
+                                state.controller.set_transient_confirmation(&notice);
+                            }
                             state.rearm_notice();
                         }
                     }

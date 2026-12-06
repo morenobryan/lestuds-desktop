@@ -43,6 +43,8 @@ import Testing
         .toggleBatch(a),
         .triageItem(id: a, section: "AI"),
         .triageBatch(section: "AI"),
+        .openLanePicker,
+        .clearBatch,
         .closeLanePicker,
         .closeReader,
         .completeOpen,

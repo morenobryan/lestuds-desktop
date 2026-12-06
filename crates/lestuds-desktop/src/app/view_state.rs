@@ -14,8 +14,10 @@ use crate::controller::View;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
-    /// Informational.
+    /// Informational, and worth a second look (amber).
     Info,
+    /// A neutral confirmation such as "Marked done".
+    Notice,
     /// Something failed.
     Error,
 }

@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::{medium_caps, state_label};
 use crate::app::command::{DetailFieldId, FieldId};
 use crate::app::text::TextValue;
+use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::controller::DetailField as ControllerField;
 
@@ -118,6 +119,8 @@ pub struct DetailView {
     pub error: Option<String>,
     /// The session notice.
     pub notice: Option<String>,
+    /// How to colour [`DetailView::notice`].
+    pub notice_tone: Tone,
     /// The session error.
     pub global_error: Option<String>,
     /// The key legend.
@@ -226,6 +229,7 @@ impl AppState {
             card,
             error: detail.error.clone(),
             notice: self.controller.notice().map(str::to_owned),
+            notice_tone: self.notice_tone(),
             global_error: self.controller.error().map(str::to_owned),
             hint: HINT.to_owned(),
         })

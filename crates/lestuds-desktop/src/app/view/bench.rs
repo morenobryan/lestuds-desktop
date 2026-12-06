@@ -122,6 +122,8 @@ pub struct BenchView {
     pub moment_label: String,
     /// Whether the moment came from the calendar.
     pub moment_from_calendar: bool,
+    /// The lead-in before the key chip, such as `" · change with "`; its spaces separate it from the time and the chip.
+    pub moment_key_lead: String,
     /// The key chip beside the moment label.
     pub moment_key: String,
     /// 5 / 15 / 30 / 60+.
@@ -365,6 +367,7 @@ impl AppState {
             sentence_place: sentence.place.to_owned(),
             moment_label: controller.moment_label(),
             moment_from_calendar: controller.moment_source() == MomentSource::Calendar,
+            moment_key_lead: " · change with ".to_owned(),
             moment_key: "1–4".to_owned(),
             minutes_options,
             place_options,

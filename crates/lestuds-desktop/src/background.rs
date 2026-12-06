@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock};
+use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock, UrlError};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
@@ -122,9 +122,159 @@ pub fn capture(
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<(InsertOutcome, Refresh), DesktopError> {
-    let outcome = service.capture(url, now)?;
+    let outcome = capture_url(service, url, now)?;
     let refresh = collect(service, moment, now)?;
     Ok((outcome, refresh))
+}
+
+/// Capture `input` as typed; only a bare host such as `example.com/post`, which
+/// the URL parser rejects for lacking a scheme, is retried as an https address.
+fn capture_url(
+    service: &DesktopService,
+    input: &str,
+    now: OffsetDateTime,
+) -> Result<InsertOutcome, DesktopError> {
+    let first = service.capture(input, now);
+    let result = match first {
+        Err(DesktopError::Url(UrlError::Unparsable(ref detail)))
+            if looks_like_bare_host(input, detail) =>
+        {
+            service.capture(&format!("https://{}", input.trim()), now)
+        }
+        // `example.com:8080/x` parses as the scheme `example.com`: a dotted
+        // "scheme" followed by a port is a host, so it is retried the same way.
+        Err(DesktopError::Url(UrlError::UnsupportedScheme(ref scheme)))
+            if scheme.contains('.')
+                && is_host_and_port(input, scheme)
+                && !input.contains(char::is_whitespace)
+                && !input.contains('@') =>
+        {
+            service.capture(&format!("https://{}", input.trim()), now)
+        }
+        other => other,
+    };
+    result.map_err(|error| friendly_capture_error(error, input))
+}
+
+/// Whether a parse failure is a scheme-less host, such as `example.com/post`.
+///
+/// Anything with whitespace or an `@` (an email address), or that already starts
+/// with a `scheme:` prefix, is not a web address and is never rewritten.
+fn looks_like_bare_host(input: &str, detail: &str) -> bool {
+    let trimmed = input.trim();
+    detail.contains("relative URL without a base")
+        && trimmed.contains('.')
+        && !trimmed.contains(char::is_whitespace)
+        && !trimmed.contains('@')
+        && !has_scheme_prefix(trimmed)
+}
+
+/// Whether `input` starts with `scheme:`.
+fn has_scheme_prefix(input: &str) -> bool {
+    let mut chars = input.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    for c in chars {
+        match c {
+            ':' => return true,
+            c if c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `input` reads `scheme:` followed by digits, i.e. a host and port the
+/// parser took for a scheme. The parser lowercases schemes, so compare likewise.
+fn is_host_and_port(input: &str, scheme: &str) -> bool {
+    let trimmed = input.trim();
+    trimmed
+        .get(..scheme.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+        && trimmed[scheme.len()..]
+            .strip_prefix(':')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Replace raw URL parse errors with a plain sentence; keep other kinds.
+///
+/// `localhost:3000` parses as the scheme `localhost`, so a scheme followed by
+/// digits is a host and port rather than a protocol.
+fn friendly_capture_error(error: DesktopError, input: &str) -> DesktopError {
+    match error {
+        DesktopError::Url(UrlError::Unparsable(_) | UrlError::MissingHost) => {
+            DesktopError::NotAWebAddress
+        }
+        DesktopError::Url(UrlError::UnsupportedScheme(ref scheme))
+            if is_host_and_port(input, scheme) =>
+        {
+            DesktopError::NotAWebAddress
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod capture_input_tests {
+    use super::*;
+
+    /// A fresh throwaway store, so the table runs the real capture path.
+    fn capture_result(input: &str) -> Result<InsertOutcome, DesktopError> {
+        let home = tempfile::tempdir().expect("home");
+        let service = DesktopService::open(home.path()).expect("service");
+        capture_url(&service, input, OffsetDateTime::UNIX_EPOCH)
+    }
+
+    fn error_text(input: &str) -> String {
+        capture_result(input).expect_err("rejected").to_string()
+    }
+
+    const FRIENDLY: &str = "That doesn't look like a web address. Paste a full link, like https://example.com/article.";
+
+    #[test]
+    fn bare_hosts_are_retried_as_https() {
+        assert!(capture_result("example.com/post").is_ok());
+        assert!(capture_result(" example.com ").is_ok());
+    }
+
+    #[test]
+    fn non_web_addresses_are_not_rewritten() {
+        assert_eq!(error_text("bob@example.com"), FRIENDLY);
+        assert_eq!(error_text("mailto:x@y.z"), "unsupported scheme: mailto");
+        assert_eq!(error_text("ftp://example.com/x"), "unsupported scheme: ftp");
+        assert_eq!(error_text("not a url"), FRIENDLY);
+        assert_eq!(error_text("localhost"), FRIENDLY);
+    }
+
+    #[test]
+    fn host_and_port_gets_the_friendly_sentence() {
+        assert_eq!(error_text("localhost:3000"), FRIENDLY);
+        assert_eq!(error_text("LOCALHOST:3000"), FRIENDLY);
+    }
+
+    #[test]
+    fn dotted_host_with_a_port_is_retried_as_https() {
+        assert!(capture_result("example.com:8080/x").is_ok());
+        assert!(capture_result("Example.com:8080").is_ok());
+        assert!(capture_result("www.example.com:443").is_ok());
+    }
+
+    #[test]
+    fn malformed_schemes_behave_as_before() {
+        // The URL parser accepts these as web addresses without any retry.
+        assert!(capture_result("https:/example.com").is_ok());
+        assert!(capture_result("http:example.com").is_ok());
+    }
+
+    #[test]
+    fn scheme_prefix_detection() {
+        assert!(has_scheme_prefix("mailto:x"));
+        assert!(has_scheme_prefix("localhost:3000"));
+        assert!(!has_scheme_prefix("example.com/a:b"));
+        assert!(!has_scheme_prefix("1abc:x"));
+    }
 }
 
 /// Run one bounded extraction pass with the real fetcher and clock.

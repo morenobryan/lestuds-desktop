@@ -64,6 +64,7 @@
         }
       ],
       "notice": null,
+      "noticeTone": "info",
       "openExternalLabel": "Open externally",
       "title": "Watch me"
     },

@@ -312,6 +312,12 @@ pub const fn port_note(configured: u16, bound: Option<u16>) -> PortNote {
     }
 }
 
+/// Whether a Settings notice asks the user to act (restart), so it reads as a warning.
+#[must_use]
+pub fn notice_needs_action(text: &str) -> bool {
+    text == port_saved_notice(0, Some(1)) || text == port_saved_notice(0, None)
+}
+
 /// The notice shown after a successful port save.
 #[must_use]
 pub const fn port_saved_notice(configured: u16, bound: Option<u16>) -> &'static str {

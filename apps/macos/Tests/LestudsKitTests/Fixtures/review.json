@@ -49,6 +49,7 @@
       ],
       "laneCaps": "LANE",
       "notice": null,
+      "noticeTone": "info",
       "openLabel": "Open",
       "pendingLine": "2 to review",
       "refreshLabel": "Refresh",

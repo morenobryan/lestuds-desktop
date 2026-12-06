@@ -555,14 +555,16 @@ struct Banner: View {
     var body: some View {
         let (fill, ink): (UInt32, UInt32) = switch tone {
         case .info: (p.focusTint, p.starText)
+        case .notice: (p.inset1, p.text)
         case .error: (p.inset1, p.danger)
         }
+        let actionInk = tone == .notice ? p.accent : ink
         HStack(spacing: 12) {
             Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta)
                 .foregroundStyle(Color(hex: ink))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action {
-                TextButton(label: action.label, id: "banner-action", ink: ink, action: action.perform)
+                TextButton(label: action.label, id: "banner-action", ink: actionInk, action: action.perform)
             }
             if let dismiss {
                 IconButton(symbol: "xmark", label: dismiss.label, tone: .text, id: "banner-dismiss", action: dismiss.perform)

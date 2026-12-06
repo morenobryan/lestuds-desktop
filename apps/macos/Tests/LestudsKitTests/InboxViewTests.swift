@@ -26,7 +26,7 @@ import Testing
         #expect(row.statusLine == "Manual \u{00B7} no estimate")
         #expect(row.inBatch == false)
         #expect(row.selected == true)
-        #expect(InboxStyle.checkboxGlyph(inBatch: row.inBatch) == "\u{2610}")
+        #expect(InboxStyle.checkboxSymbol(inBatch: row.inBatch) == nil)
         #expect(inbox.hints.first == "j/k move")
     }
 
@@ -56,7 +56,7 @@ import Testing
     }
 
     @Test func checkboxAndPickerGlyphs() {
-        #expect(InboxStyle.checkboxGlyph(inBatch: true) == "\u{2611}")
+        #expect(InboxStyle.checkboxSymbol(inBatch: true) == "checkmark")
         let lane = { (name: String, on: Bool) in PickerLaneState(id: Uid(raw: "x"), name: name, highlighted: on) }
         #expect(InboxStyle.pickerLabel(lane("AI", true)) == "\u{25B8} AI")
         #expect(InboxStyle.pickerLabel(lane("AI", false)) == "  AI")

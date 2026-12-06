@@ -20,7 +20,7 @@ import Testing
     @Test func anOfferedUndoSendsUndo() throws {
         let (state, _) = try Fixture.state("banners-undo")
         let notice = try #require(state.banners.last)
-        #expect(notice.text == "Snoozed")
+        #expect(notice.text == "Snoozed for a day")
         #expect(notice.actionLabel == "Undo \u{2318}Z")
         #expect(BannerStyle.actionCommand(notice) == .undo)
     }

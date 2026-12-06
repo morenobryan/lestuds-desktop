@@ -5,7 +5,7 @@ import Testing
 
 enum Fixture {
     static let names = [
-        "bench", "bench-excluded", "inbox", "reader", "detail", "review", "review-verdicts", "settings",
+        "bench", "bench-excluded", "inbox", "inbox-batch", "reader", "detail", "review", "review-verdicts", "settings",
         "settings-loading", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal",
     ]
 
@@ -89,6 +89,15 @@ enum FixtureError: Error { case notState(String) }
             let (state, _) = try Fixture.state(name)
             #expect(state.view == screen)
         }
+    }
+
+    @Test func inboxBatchFixtureCarriesTheBatchBar() throws {
+        let inbox = try #require(try Fixture.state("inbox-batch").0.inbox)
+        #expect(inbox.batchCount == 1)
+        let bar = try #require(inbox.batchBar)
+        #expect(bar.fileLabel == "File 1 to…")
+        #expect(bar.clearLabel == "Clear selection")
+        #expect(try Fixture.state("inbox").0.inbox?.batchBar == nil)
     }
 
     @Test func inboxReaderAndDetailShapes() throws {
@@ -236,6 +245,7 @@ enum FixtureError: Error { case notState(String) }
         let bench = try #require(state.bench)
         #expect(bench.nextLaneLabel == "Next lane")
         #expect(bench.momentKey == "1–4")
+        #expect(bench.momentKeyLead == " · change with ")
         #expect(bench.hints.count == 4)
         #expect(bench.allLanesLabel == "All")
         #expect(bench.upNextLabel == "UP NEXT")

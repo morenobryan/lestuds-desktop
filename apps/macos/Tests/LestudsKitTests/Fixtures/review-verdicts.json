@@ -49,6 +49,7 @@
       ],
       "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",
+      "noticeTone": "info",
       "openLabel": "Open",
       "pendingLine": "2 to review",
       "refreshLabel": "Refresh",

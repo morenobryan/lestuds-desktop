@@ -31,7 +31,7 @@ enum Screen: String, Codable, Sendable {
 
 /// Banner colouring.
 enum Tone: String, Codable, Sendable {
-    case info, error
+    case info, notice, error
 }
 
 /// A text value Swift may adopt when `revision` increases (R9).
