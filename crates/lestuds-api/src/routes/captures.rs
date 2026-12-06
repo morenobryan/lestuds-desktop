@@ -52,7 +52,6 @@ pub async fn undo(
         priority: record.priority,
         title: record.title.clone(),
         est_minutes: record.est_minutes,
-        created_section: record.created_section,
     };
     match state.store.delete_untouched_capture(id, &guard) {
         Ok(()) => {}
@@ -66,7 +65,12 @@ pub async fn undo(
         }
         Err(error) => return Err(ApiError::from_store(error)),
     }
-    if let Some(change) = record.default_lane {
+    // Only roll the default back when no later capture has filed into that lane:
+    // a newer save relied on it, so the lane (and the default) stay.
+    if let Some(change) = record
+        .default_lane
+        .filter(|change| state.captures.is_latest_in_lane(id, change.set))
+    {
         roll_back_default_lane(&state, change).await;
     }
     let _ = state
@@ -78,8 +82,8 @@ pub async fn undo(
 }
 
 /// Put the remembered default lane back, but only if it is still what this
-/// capture set: a lane the user has since chosen is left alone. A lane the
-/// capture created is already gone, so without this the default would dangle.
+/// capture set: a lane the user has since chosen is left alone. The lane itself
+/// is never deleted on undo, so the default does not dangle either way.
 async fn roll_back_default_lane(state: &AppState, change: DefaultLaneChange) {
     // Best effort, like the write that is being undone.
     let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {

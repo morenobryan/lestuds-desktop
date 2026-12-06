@@ -64,6 +64,7 @@ const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_freshness.sql"),
+    include_str!("migrations/0003_undo_markers.sql"),
 ];
 
 /// A handle to the lestuds SQLite database.
@@ -75,11 +76,6 @@ pub struct Store {
     writer: Mutex<Connection>,
     readers: Vec<Mutex<Connection>>,
     next_reader: AtomicUsize,
-    /// Items this process restored after a delete. A restored item is no longer
-    /// "just captured", so [`Store::delete_untouched_capture`] refuses it: an app
-    /// delete followed by an app undo must not be undoable again from the
-    /// extension. In memory on purpose, like the capture ledger it protects.
-    restored: Mutex<std::collections::HashSet<lestuds_core::ItemId>>,
 }
 
 impl Store {
@@ -230,7 +226,6 @@ impl Store {
             writer: Mutex::new(writer),
             readers: readers.into_iter().map(Mutex::new).collect(),
             next_reader: AtomicUsize::new(0),
-            restored: Mutex::new(std::collections::HashSet::new()),
         })
     }
 }

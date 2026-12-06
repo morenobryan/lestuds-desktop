@@ -20,7 +20,7 @@ fn fresh_database_migrates_to_the_latest_version() {
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 2);
+    assert_eq!(store.schema_version().expect("version"), 3);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn migration_is_idempotent() {
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     store.migrate().expect("first migrate");
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 2);
+    assert_eq!(store.schema_version().expect("version"), 3);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn open_in_memory_migrates_to_the_latest_version() {
     let mut store = Store::open_in_memory().expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 2);
+    assert_eq!(store.schema_version().expect("version"), 3);
 }
 
 #[test]
@@ -687,7 +687,7 @@ fn open_existing_opens_an_existing_database() {
     }
 
     let mut store = Store::open_existing(&path).expect("open an existing database");
-    assert_eq!(store.schema_version().expect("schema version"), 2);
+    assert_eq!(store.schema_version().expect("schema version"), 3);
     store.migrate().expect("migrate is idempotent");
 }
 
@@ -712,4 +712,33 @@ fn open_existing_cannot_recreate_a_file_that_vanished_before_the_open() {
         !path.exists(),
         "the no-create open cannot turn a vanished file into a new database"
     );
+}
+
+#[test]
+fn a_version_two_database_upgrades_to_three_keeping_its_data() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("t.db");
+    {
+        let mut store = Store::open(&path).expect("open");
+        store.migrate().expect("migrate");
+    }
+    {
+        // Rewind to the schema as shipped at version 2.
+        let conn = Connection::open(&path).expect("raw");
+        conn.execute_batch(
+            "DROP TABLE restored_items; \
+             ALTER TABLE item_content DROP COLUMN extracted_title; \
+             PRAGMA user_version = 2;",
+        )
+        .expect("rewind");
+    }
+    let mut store = Store::open(&path).expect("reopen");
+    assert_eq!(store.schema_version().expect("version"), 2);
+    store.migrate().expect("upgrade");
+    assert_eq!(store.schema_version().expect("version"), 3);
+    let conn = Connection::open(&path).expect("raw");
+    conn.execute("SELECT item_id, restored_at FROM restored_items", [])
+        .expect("table exists");
+    conn.execute("SELECT extracted_title FROM item_content", [])
+        .expect("column exists");
 }

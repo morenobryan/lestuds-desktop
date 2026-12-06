@@ -332,3 +332,58 @@ test("the new offer can run its own undo while an older request is still in flig
   await stale;
   assert.deepEqual(view.log.at(-1), ["message", UNDONE_MESSAGE, false]);
 });
+
+test("a stale undo rejected with 401 or 403 still prompts to re-pair and leaves the new offer alone", async () => {
+  for (const status of [401, 403]) {
+    let settle;
+    const client = {
+      undoCapture: () =>
+        new Promise((_resolve, reject) => {
+          settle = () => reject(new ApiError({ status, code: "unauthorized", message: "no" }));
+        }),
+    };
+    const auth = [];
+    const timers = fakeTimers();
+    const view = fakeView();
+    const undo = createUndo({
+      timers,
+      view,
+      getClient: () => client,
+      onAuthFailure: async (error) => auth.push(error.status),
+    });
+    undo.offer(created);
+    const stale = undo.run();
+    undo.dismiss();
+    assert.equal(undo.offer({ ...created, item: { id: "item-2" } }), true);
+    view.log.length = 0;
+
+    settle();
+    await stale;
+    assert.deepEqual(auth, [status], `${status}: re-pair prompt`);
+    assert.deepEqual(view.log, [], `${status}: the view is untouched`);
+    assert.equal(timers.pending.size, 1, "the new offer keeps its timer");
+  }
+});
+
+test("a stale non-auth failure does not prompt to re-pair", async () => {
+  let settle;
+  const client = {
+    undoCapture: () =>
+      new Promise((_resolve, reject) => {
+        settle = () => reject(new ApiError({ status: 409, code: "undo_unavailable", message: "x" }));
+      }),
+  };
+  const auth = [];
+  const undo = createUndo({
+    timers: fakeTimers(),
+    view: fakeView(),
+    getClient: () => client,
+    onAuthFailure: async (error) => auth.push(error.status),
+  });
+  undo.offer(created);
+  const stale = undo.run();
+  undo.dismiss();
+  settle();
+  await stale;
+  assert.deepEqual(auth, []);
+});

@@ -120,8 +120,19 @@ impl AppState {
         }
         match self.delete_arm {
             Some(arm) if arm.names(scope, id) => {
+                let elapsed = now - arm.armed_at;
+                if elapsed.is_negative() {
+                    // The wall clock stepped back since arming, so the elapsed time
+                    // is meaningless. Re-arm from the new time: the next deliberate
+                    // press confirms and a double-click still cannot.
+                    self.delete_arm = Some(DeleteArm {
+                        armed_at: now,
+                        ..arm
+                    });
+                    return Output::default();
+                }
                 // Too soon after arming is a double-click or a bounce: stay armed.
-                if now - arm.armed_at < CONFIRM_DELAY {
+                if elapsed < CONFIRM_DELAY {
                     return Output::default();
                 }
                 self.delete_arm = None;

@@ -2567,7 +2567,6 @@ mod delete_and_restore {
             priority: item.priority,
             title: item.title.clone(),
             est_minutes: item.est_minutes,
-            created_section: None,
         }
     }
 
@@ -2688,25 +2687,134 @@ mod delete_and_restore {
     }
 
     #[test]
-    fn undo_removes_only_an_unused_section_the_capture_created() {
+    fn undo_leaves_the_lane_in_place() {
         let (_dir, store) = migrated_store();
-        let made = SectionId::new();
-        insert_section(&store, made, "Made", 0);
-        let item = captured_article(&store, made, "https://example.com/s1", 1_700_000_000);
-        let other = captured_article(&store, made, "https://example.com/s2", 1_700_000_001);
-        let g = CaptureGuard {
-            created_section: Some(made),
-            ..guard(&item)
-        };
-        // Another item now uses the lane, so it must stay.
-        store.delete_untouched_capture(item.id, &g).unwrap();
-        assert!(store.get_section(made).unwrap().is_some());
-        let g = CaptureGuard {
-            created_section: Some(made),
-            ..guard(&other)
-        };
-        store.delete_untouched_capture(other.id, &g).unwrap();
-        assert!(store.get_section(made).unwrap().is_none());
+        let lane = SectionId::new();
+        insert_section(&store, lane, "Made", 0);
+        let item = captured_article(&store, lane, "https://example.com/s1", 1_700_000_000);
+        store
+            .delete_untouched_capture(item.id, &guard(&item))
+            .unwrap();
+        assert!(store.get_item(item.id).unwrap().is_none());
+        assert!(store.get_section(lane).unwrap().is_some());
+    }
+
+    fn placeholder_capture(store: &Store, url: &str) -> Item {
+        let section = SectionId::new();
+        insert_section(store, section, "Lane", 0);
+        let mut item = make_item(ItemId::new(), ts(1_700_000_000));
+        item.url = Some(url.to_string());
+        item.title = url.to_string();
+        item.medium = Medium::Article;
+        item.state = ItemState::Queued;
+        item.section_id = Some(section);
+        item.est_minutes = None;
+        store.insert_capture(&item, false).unwrap();
+        store.get_item(item.id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn undo_refuses_a_rename_made_before_extraction_finished() {
+        let (_dir, store) = migrated_store();
+        let captured = placeholder_capture(&store, "https://example.com/rn");
+        let g = guard(&captured);
+        set_title_and_estimate(
+            &store,
+            captured.id,
+            &MetadataPatch {
+                title: Some("My rename".to_string()),
+                ..MetadataPatch::default()
+            },
+        );
+        // Extraction leaves the renamed title alone.
+        extract(&store, &captured, "Page title", 9);
+        assert_eq!(
+            store.get_item(captured.id).unwrap().unwrap().title,
+            "My rename"
+        );
+        assert!(matches!(
+            store.delete_untouched_capture(captured.id, &g),
+            Err(StoreError::UndoUnavailable)
+        ));
+    }
+
+    #[test]
+    fn undo_refuses_a_rename_after_extraction_wrote_a_title() {
+        let (_dir, store) = migrated_store();
+        let captured = placeholder_capture(&store, "https://example.com/rn2");
+        let g = guard(&captured);
+        extract(&store, &captured, "Page title", 9);
+        set_title_and_estimate(
+            &store,
+            captured.id,
+            &MetadataPatch {
+                title: Some("Later rename".to_string()),
+                ..MetadataPatch::default()
+            },
+        );
+        assert!(matches!(
+            store.delete_untouched_capture(captured.id, &g),
+            Err(StoreError::UndoUnavailable)
+        ));
+    }
+
+    #[test]
+    fn undo_refuses_a_rename_when_extraction_produced_no_title() {
+        let (_dir, store) = migrated_store();
+        let captured = placeholder_capture(&store, "https://example.com/rn3");
+        let g = guard(&captured);
+        extract(&store, &captured, "", 9);
+        set_title_and_estimate(
+            &store,
+            captured.id,
+            &MetadataPatch {
+                title: Some("Mine".to_string()),
+                ..MetadataPatch::default()
+            },
+        );
+        assert!(matches!(
+            store.delete_untouched_capture(captured.id, &g),
+            Err(StoreError::UndoUnavailable)
+        ));
+    }
+
+    #[test]
+    fn a_restore_through_another_store_blocks_the_capture_undo() {
+        let (dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let item = captured_article(&store, section, "https://example.com/two", 1_700_000_000);
+        let other = Store::open(&dir.path().join("t.db")).unwrap();
+        let snapshot = other.delete_item_snapshot(item.id).unwrap();
+        other.restore_item(&snapshot).unwrap();
+        assert!(matches!(
+            store.delete_untouched_capture(item.id, &guard(&item)),
+            Err(StoreError::UndoUnavailable)
+        ));
+        assert!(store.get_item(item.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn restore_prunes_stale_markers() {
+        let (dir, store) = migrated_store();
+        let section = SectionId::new();
+        insert_section(&store, section, "Lane", 0);
+        let a = captured_article(&store, section, "https://example.com/pa", 1_700_000_000);
+        let b = captured_article(&store, section, "https://example.com/pb", 1_700_000_001);
+        let snap = store.delete_item_snapshot(a.id).unwrap();
+        store.restore_item(&snap).unwrap();
+        let db = Connection::open(dir.path().join("t.db")).unwrap();
+        db.execute(
+            "UPDATE restored_items SET restored_at = '2000-01-01T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        let snap = store.delete_item_snapshot(b.id).unwrap();
+        store.restore_item(&snap).unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM restored_items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]

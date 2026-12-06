@@ -92,9 +92,17 @@ export function createUndo({
       dismiss();
       view.message(UNDONE_MESSAGE, false);
     } catch (error) {
-      if (!current()) return;
+      const authFailure = error?.status === 401 || error?.status === 403;
+      if (!current()) {
+        // A stale request owns neither the offer nor the message, but a rejected
+        // token is a fact about the pairing, not about this offer: still prompt
+        // the user to re-pair. (A stale success needs nothing: the item is gone
+        // and the newer offer is for a different item.)
+        if (authFailure) await onAuthFailure(error);
+        return;
+      }
       dismiss();
-      if (error?.status === 401 || error?.status === 403) {
+      if (authFailure) {
         await onAuthFailure(error);
       } else if (error?.code === "undo_unavailable") {
         view.message(UNDO_REFUSED_MESSAGE, true);

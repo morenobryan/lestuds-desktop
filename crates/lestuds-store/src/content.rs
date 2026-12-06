@@ -103,6 +103,14 @@ impl Store {
         let item = item.to_string();
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let was_placeholder: bool = tx
+            .query_row(
+                "SELECT title = '' OR title = url FROM items WHERE id = ?1 AND url = ?2",
+                params![item, result.source_url],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::ExtractionSourceChanged)?;
         let title: String = tx
             .query_row(
                 "UPDATE items SET \
@@ -127,6 +135,13 @@ impl Store {
             .ok_or(StoreError::ExtractionSourceChanged)?;
 
         write_content_on(&tx, &item, &result.content)?;
+        // Remember what extraction itself wrote as the title (nothing when it left
+        // the title alone), so a capture undo can tell it from a user rename.
+        let wrote_title = was_placeholder && !result.title.is_empty();
+        tx.execute(
+            "UPDATE item_content SET extracted_title = ?2 WHERE item_id = ?1",
+            params![item, wrote_title.then_some(result.title.as_str())],
+        )?;
         replace_search_on(&tx, &item, &title, &result.content.text)?;
         complete_item_job_on(&tx, job, &item)?;
         tx.commit()?;
@@ -314,11 +329,6 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         restore_on(&tx, snapshot)?;
         tx.commit()?;
-        drop(conn);
-        self.restored
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(snapshot.item.id);
         Ok(())
     }
 
@@ -333,8 +343,8 @@ impl Store {
     /// capture wrote, or what background extraction filled in (see
     /// [`CaptureGuard::title`]).
     ///
-    /// When the delete succeeds and `guard.created_section` names a lane that is
-    /// now empty and unreferenced, that lane is removed in the same transaction.
+    /// The restored marker is read inside the transaction, after the writer lock
+    /// is held, so a restore on any other connection or process is seen.
     ///
     /// # Errors
     ///
@@ -347,23 +357,29 @@ impl Store {
         item_id: ItemId,
         guard: &CaptureGuard,
     ) -> Result<(), StoreError> {
-        if self
-            .restored
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&item_id)
-        {
-            return Err(StoreError::UndoUnavailable);
-        }
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = get_item_on(&tx, item_id)?.ok_or(StoreError::NotFound)?;
+        let restored: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM restored_items WHERE item_id = ?1)",
+            [item_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let extracted_title: Option<String> = tx
+            .query_row(
+                "SELECT extracted_title FROM item_content WHERE item_id = ?1",
+                [item_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
         let expected_state = if guard.section_id.is_some() {
             ItemState::Queued
         } else {
             ItemState::Inbox
         };
-        let untouched = item.state == expected_state
+        let untouched = !restored
+            && item.state == expected_state
             && item.section_id == guard.section_id
             && item.added_at >= guard.created_after
             && item.snoozed_until.is_none()
@@ -374,15 +390,12 @@ impl Store {
             && item.notes.is_none()
             && item.position_hint.is_none()
             && item.priority.to_bits() == guard.priority.to_bits()
-            && title_unedited(&item, guard)
+            && title_unedited(&item, guard, extracted_title.as_deref())
             && estimate_unedited(&item, guard);
         if !untouched {
             return Err(StoreError::UndoUnavailable);
         }
         delete_item_on(&tx, item_id)?;
-        if let Some(section) = guard.created_section {
-            delete_section_if_unused_on(&tx, section)?;
-        }
         tx.commit()?;
         Ok(())
     }
@@ -458,10 +471,12 @@ pub struct CaptureGuard {
     /// The title the capture stored.
     ///
     /// Extraction only ever writes the title when it is still a placeholder (empty
-    /// or equal to the URL), so a title that differs from this is a user edit
-    /// unless the capture's title was itself a placeholder and extraction has
-    /// since succeeded. In that one case the extracted title is accepted, because
-    /// nothing records whether a later rename came from the page or the user.
+    /// or equal to the URL). A title that differs from this is therefore a user
+    /// edit, unless the capture's title was itself a placeholder, extraction
+    /// succeeded, and the current title equals the title extraction recorded in
+    /// `item_content.extracted_title`. Remaining gap: a user rename to exactly
+    /// the extracted title is indistinguishable from extraction, which is
+    /// harmless because the title is then unchanged in effect.
     pub title: String,
     /// The estimate the capture stored (`None` when the save gave none).
     ///
@@ -469,19 +484,17 @@ pub struct CaptureGuard {
     /// `est_minutes` and `total_minutes`. So a different estimate is a user edit
     /// unless the capture had none, extraction succeeded, and the two still match.
     pub est_minutes: Option<u32>,
-    /// A lane this very capture created. It is deleted with the item, but only if
-    /// nothing else has come to use it.
-    pub created_section: Option<SectionId>,
 }
 
 fn is_placeholder_title(item: &Item, title: &str) -> bool {
     title.is_empty() || item.url.as_deref() == Some(title)
 }
 
-fn title_unedited(item: &Item, guard: &CaptureGuard) -> bool {
+fn title_unedited(item: &Item, guard: &CaptureGuard, extracted_title: Option<&str>) -> bool {
     item.title == guard.title
         || (is_placeholder_title(item, &guard.title)
-            && item.extraction_status == ExtractionStatus::Ok)
+            && item.extraction_status == ExtractionStatus::Ok
+            && extracted_title == Some(item.title.as_str()))
 }
 
 fn estimate_unedited(item: &Item, guard: &CaptureGuard) -> bool {
@@ -489,22 +502,6 @@ fn estimate_unedited(item: &Item, guard: &CaptureGuard) -> bool {
         || (guard.est_minutes.is_none()
             && item.extraction_status == ExtractionStatus::Ok
             && item.est_minutes == item.total_minutes)
-}
-
-/// Remove a lane that a capture created, if no item, run or suggestion uses it
-/// and it is not the focus lane.
-fn delete_section_if_unused_on(
-    conn: &rusqlite::Connection,
-    section: SectionId,
-) -> Result<(), StoreError> {
-    conn.execute(
-        "DELETE FROM sections WHERE id = ?1 AND is_focus = 0 \
-           AND NOT EXISTS (SELECT 1 FROM items WHERE section_id = ?1) \
-           AND NOT EXISTS (SELECT 1 FROM runs WHERE section_id = ?1) \
-           AND NOT EXISTS (SELECT 1 FROM suggestions WHERE section_id = ?1)",
-        [section.to_string()],
-    )?;
-    Ok(())
 }
 
 fn snapshot_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<DeletedItem, StoreError> {
@@ -574,6 +571,16 @@ fn restore_on(conn: &rusqlite::Connection, snap: &DeletedItem) -> Result<(), Sto
         }
     }
     insert_item_raw_on(conn, item, snap.url_key.as_deref())?;
+    // Durable "no longer just captured" marker; prune rows past the undo window.
+    conn.execute(
+        "DELETE FROM restored_items WHERE restored_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO restored_items (item_id, restored_at) \
+         VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [&id],
+    )?;
     // The row insert seeds an empty full-text row; replace it with the snapshot.
     conn.execute("DELETE FROM item_fts WHERE item_id = ?1", [&id])?;
     if let Some((title, body)) = &snap.fts {

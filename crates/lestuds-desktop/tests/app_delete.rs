@@ -540,6 +540,26 @@ fn a_confirm_inside_the_double_click_window_is_ignored() {
 }
 
 #[test]
+fn a_clock_step_backwards_does_not_swallow_the_confirm() {
+    let (mut h, _seed) = harness();
+    go_inbox(&mut h);
+    let doomed = h.state.controller().selected_inbox_id().unwrap();
+    let command = cmd(&json!({"type": "deleteItem", "id": doomed.to_string()}));
+    h.send(command.clone());
+    assert!(inbox_delete(&mut h).armed);
+    // The wall clock jumps back (NTP step, manual change): the press right after
+    // the jump re-arms rather than deleting.
+    h.advance(time::Duration::minutes(-10));
+    h.send(command.clone());
+    assert!(store(&h).get_item(doomed).unwrap().is_some());
+    assert!(inbox_delete(&mut h).armed, "still armed");
+    // A deliberate press after the re-arm deletes.
+    h.advance(HUMAN_PAUSE);
+    h.send_and_settle(command);
+    assert!(store(&h).get_item(doomed).unwrap().is_none());
+}
+
+#[test]
 fn key_repeat_never_confirms() {
     let (mut h, seed) = harness();
     go_inbox(&mut h);

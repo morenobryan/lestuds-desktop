@@ -3047,7 +3047,7 @@ fn undo_refuses_an_edited_title_or_estimate_but_not_extraction() {
 }
 
 #[test]
-fn undo_removes_the_section_the_capture_created_and_restores_the_default_lane() {
+fn undo_keeps_the_section_the_capture_created_and_restores_the_default_lane() {
     let (home, handle, token) = start_api();
     let before = Config::load(home.path()).unwrap().default_section_id;
     let captured = capture_with(
@@ -3066,11 +3066,61 @@ fn undo_removes_the_section_the_capture_created_and_restores_the_default_lane() 
     let id = captured["id"].as_str().unwrap();
     assert_eq!(undo(&handle, &token, id).0, 200);
     let store = Store::open(&home.path().join("lestuds.db")).unwrap();
-    assert!(store.get_section(lane.parse().unwrap()).unwrap().is_none());
+    assert!(
+        store.get_section(lane.parse().unwrap()).unwrap().is_some(),
+        "undo never deletes a lane"
+    );
     assert_eq!(
         Config::load(home.path()).unwrap().default_section_id,
         before
     );
+}
+
+#[test]
+fn undo_keeps_the_default_lane_when_a_later_capture_filed_into_it() {
+    let (home, handle, token) = start_api();
+    let first = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/first",
+            "section_name": "Shared lane",
+        }),
+    );
+    let lane = first["section_id"].clone();
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/second",
+            "section_id": lane,
+        }),
+    );
+    assert_eq!(undo(&handle, &token, first["id"].as_str().unwrap()).0, 200);
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(lane.as_str().unwrap().parse().unwrap()),
+        "a newer capture relies on the default"
+    );
+}
+
+#[test]
+fn undo_after_a_delete_and_restore_through_another_store_is_refused() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/restored" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let snapshot = store.delete_item_snapshot(item_id_of(&captured)).unwrap();
+    store.restore_item(&snapshot).unwrap();
+
+    let (status, body) = undo(&handle, &token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+    assert!(store.get_item(item_id_of(&captured)).unwrap().is_some());
 }
 
 #[test]

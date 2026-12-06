@@ -92,11 +92,11 @@ fn verdict(item_id: ItemId, action: VerdictAction, replacement: Option<&str>) ->
 }
 
 #[test]
-fn migration_reaches_version_two_and_is_idempotent() {
+fn migration_reaches_the_latest_version_and_is_idempotent() {
     let (dir, mut store) = migrated_store();
-    assert_eq!(store.schema_version().expect("version"), 2);
+    assert_eq!(store.schema_version().expect("version"), 3);
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 2);
+    assert_eq!(store.schema_version().expect("version"), 3);
 
     for table in ["runs", "suggestions", "verdicts"] {
         let found: i64 = store

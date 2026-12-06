@@ -210,9 +210,6 @@ async fn finish_capture(
                 item.title.clone(),
                 item.est_minutes,
             );
-            if receipt.section_created {
-                record.created_section = section_id;
-            }
             if let (true, Some(section)) = (explicit_section, section_id) {
                 record.default_lane = remember_default_section(state, section).await;
             }

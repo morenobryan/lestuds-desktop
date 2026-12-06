@@ -43,8 +43,6 @@ pub struct CaptureRecord {
     pub title: String,
     /// The estimate the capture stored.
     pub est_minutes: Option<u32>,
-    /// A lane this capture created.
-    pub created_section: Option<SectionId>,
     /// The remembered default lane change this capture made, if any.
     pub default_lane: Option<DefaultLaneChange>,
 }
@@ -65,7 +63,6 @@ impl CaptureRecord {
             priority,
             title,
             est_minutes,
-            created_section: None,
             default_lane: None,
         }
     }
@@ -75,12 +72,21 @@ impl CaptureRecord {
 #[derive(Debug, Clone, Default)]
 pub struct CaptureLedger {
     entries: Arc<Mutex<HashMap<ItemId, CaptureRecord>>>,
+    /// The most recent capture filed into each lane. It outlives the entry
+    /// itself, so a lane another capture has used since is never rolled back.
+    latest_by_lane: Arc<Mutex<HashMap<SectionId, ItemId>>>,
 }
 
 impl CaptureLedger {
     /// Remember a capture that just created `id`.
     pub fn record(&self, id: ItemId, record: CaptureRecord) {
         let now = record.at;
+        if let Some(lane) = record.section_id {
+            self.latest_by_lane
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(lane, id);
+        }
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         entries.retain(|_, record| now - record.at <= UNDO_WINDOW);
         if entries.len() >= MAX_ENTRIES {
@@ -107,6 +113,16 @@ impl CaptureLedger {
         (now - record.at <= UNDO_WINDOW).then_some(record)
     }
 
+    /// Whether `id` is the most recent capture filed into `lane`, so no other
+    /// capture has relied on that lane (or the default it set) since.
+    pub fn is_latest_in_lane(&self, id: ItemId, lane: SectionId) -> bool {
+        self.latest_by_lane
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&lane)
+            == Some(&id)
+    }
+
     /// Return a record taken for an attempt that failed transiently (the store
     /// was busy), so the user can retry. A refusal must not call this.
     pub fn put_back(&self, id: ItemId, record: CaptureRecord) {
@@ -120,6 +136,21 @@ impl CaptureLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_latest_capture_into_a_lane_is_latest() {
+        let ledger = CaptureLedger::default();
+        let lane = SectionId::new();
+        let (first, second) = (ItemId::new(), ItemId::new());
+        let now = OffsetDateTime::UNIX_EPOCH;
+        for id in [first, second] {
+            let mut r = record(now);
+            r.section_id = Some(lane);
+            ledger.record(id, r);
+        }
+        assert!(!ledger.is_latest_in_lane(first, lane));
+        assert!(ledger.is_latest_in_lane(second, lane));
+    }
 
     fn record(at: OffsetDateTime) -> CaptureRecord {
         CaptureRecord::new(at, None, 1.0, "t".to_string(), None)
