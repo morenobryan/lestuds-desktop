@@ -2130,6 +2130,20 @@ impl Controller {
                 .is_some_and(|row| row.state == ItemState::Queued)
     }
 
+    /// Whether `id` is on the bench only as a "later" item: over-long for the moment.
+    #[must_use]
+    pub fn is_later(&self, id: ItemId) -> bool {
+        self.bench
+            .bench
+            .later
+            .iter()
+            .any(|entry| entry.item_id == id)
+    }
+
+    /// The notice for a reorder refused on a later row.
+    pub const LATER_MOVE_NOTICE: &'static str =
+        "Items that don't fit this moment can't be reordered.";
+
     /// Whether the selected bench row can be reordered.
     #[must_use]
     pub fn can_reorder_selected(&self) -> bool {
@@ -2151,6 +2165,12 @@ impl Controller {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
+        if self.is_later(id) {
+            self.set_transient_notice(Self::LATER_MOVE_NOTICE);
+            return Err(DesktopError::Store(StoreError::ReorderNotAllowed(
+                ItemState::Queued,
+            )));
+        }
         let ticket = self.begin_action();
         match background::move_item(&self.service, id, direction, &self.moment, now) {
             Ok((outcome, refresh)) => {

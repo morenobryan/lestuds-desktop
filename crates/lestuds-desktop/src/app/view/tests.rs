@@ -223,9 +223,10 @@ fn bench_view_matches_the_gpui_labels() {
     let bench = view.bench.expect("bench");
     assert_eq!(bench.sentence_lead, "15 minutes at the ");
     assert_eq!(bench.sentence_place, "desk");
-    assert!(!bench.moment_from_calendar);
-    assert_eq!(bench.moment_key, "1–4");
-    assert_eq!(bench.moment_key_lead, " · change with ");
+    assert_eq!(
+        bench.moment_caption, None,
+        "a moment you set shows no caption: the time control says it"
+    );
     assert_eq!(bench.next_lane_label, "Next lane");
     assert_eq!(bench.all_lanes_label, "All");
     assert_eq!(bench.other_lanes_label, "OTHER LANES");
@@ -470,6 +471,74 @@ fn the_board_marks_now_then_fits_then_later() {
     assert_eq!(selected, [ids[2].as_str()]);
 }
 
+/// A harness with a focused "Study" lane and a "Work" lane at 15 minutes at the desk.
+fn focus_harness(items: &[(&str, bool, u32)]) -> Harness {
+    let items: Vec<(String, bool, u32)> = items
+        .iter()
+        .map(|(title, study, est)| ((*title).to_owned(), *study, *est))
+        .collect();
+    let mut study_id = None;
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        let work = lane(&store, "Work");
+        for (title, in_study, est) in &items {
+            let section = if *in_study { &study } else { &work };
+            item(
+                &store,
+                title,
+                Medium::Project,
+                Some(section),
+                Some(*est),
+                None,
+            );
+        }
+        study_id = Some(study.id);
+    });
+    let now = harness.now;
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    harness
+        .state
+        .controller
+        .set_focus(study_id, now)
+        .expect("focus");
+    refreshed(&mut harness);
+    harness
+}
+
+#[test]
+fn a_focus_lane_later_row_sits_under_the_later_divider_not_other_lanes() {
+    let mut harness = focus_harness(&[("A", true, 5), ("B", false, 5), ("Long study", true, 45)]);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let titles: Vec<&str> = bench.board.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, ["A", "B", "Long study"]);
+    assert_eq!(
+        bench.other_lanes_before,
+        Some(1),
+        "only splits the fitting rows"
+    );
+    assert_eq!(bench.later_before, Some(2));
+    assert_eq!(bench.later_label, "LONGER THAN 15 MIN");
+    assert!(bench.board[2].in_focus);
+}
+
+#[test]
+fn later_rows_of_another_lane_get_their_own_divider_when_every_fitting_row_is_focus() {
+    let mut harness = focus_harness(&[("A", true, 5), ("Long work", false, 45)]);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(
+        bench.other_lanes_before, None,
+        "no fitting row is outside the focus lane"
+    );
+    assert_eq!(bench.later_before, Some(1));
+    let work = bench.lanes.iter().find(|tab| tab.name == "Work").unwrap();
+    assert_eq!(
+        work.count, 1,
+        "a lane with only over-long items still counts them"
+    );
+}
+
 #[test]
 fn only_later_rows_leave_no_boarding_row_and_an_honest_message() {
     let mut harness = harness_with(|home| {
@@ -506,6 +575,7 @@ fn only_later_rows_leave_no_boarding_row_and_an_honest_message() {
         bench.empty_message.as_deref(),
         Some("Nothing fits 15 minutes. These need longer:")
     );
+    assert_eq!(bench.later_before, None, "the message introduces them");
     assert!(
         bench.board[0].selected,
         "the first later row takes the selection"

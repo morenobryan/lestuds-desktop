@@ -104,6 +104,8 @@
           "name": "AI"
         }
       ],
+      "laterBefore": null,
+      "laterLabel": "LONGER THAN 15 MIN",
       "minutesCaption": "time",
       "minutesKey": "1–4",
       "minutesOptions": [
@@ -128,10 +130,7 @@
           "value": ""
         }
       ],
-      "momentFromCalendar": false,
-      "momentKey": "1–4",
-      "momentKeyLead": " · change with ",
-      "momentLabel": "15 min",
+      "momentCaption": null,
       "moveDownLabel": "Move down",
       "moveUpLabel": "Move up",
       "nextLaneLabel": "Next lane",

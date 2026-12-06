@@ -131,14 +131,9 @@ pub struct BenchView {
     pub sentence_place: String,
     /// The explainer, until it is dismissed.
     pub guide: Option<BenchGuide>,
-    /// The moment caption, such as `"Free until 3:30 pm"`.
-    pub moment_label: String,
-    /// Whether the moment came from the calendar.
-    pub moment_from_calendar: bool,
-    /// The lead-in before the key chip, such as `" · change with "`; its spaces separate it from the time and the chip.
-    pub moment_key_lead: String,
-    /// The key chip beside the moment label.
-    pub moment_key: String,
+    /// What the moment's source adds, such as `"15 min · from calendar"`; `None` for a
+    /// moment you set yourself, which the time control already shows.
+    pub moment_caption: Option<String>,
     /// 5 / 15 / 30 / 60+.
     pub minutes_options: Vec<Segment>,
     /// Desk / Phone / Bed.
@@ -163,8 +158,14 @@ pub struct BenchView {
     pub columns: BoardColumns,
     /// The ranked rows; the first is the boarding row.
     pub board: Vec<BoardRow>,
-    /// The "Other lanes" divider goes before this index of `board`.
+    /// The "Other lanes" divider goes before this index of `board`; it only splits the
+    /// fitting rows.
     pub other_lanes_before: Option<usize>,
+    /// The "Longer than" divider goes before this index of `board`: where the later rows
+    /// start. Absent when no row fits (the empty message introduces them) or none is later.
+    pub later_before: Option<usize>,
+    /// The later divider's caption, such as `"LONGER THAN 15 MIN"`.
+    pub later_label: String,
     /// The open, mark-done and snooze chips on the selected row.
     pub row_actions: RowActions,
     /// `"{n} not suited to bed · {m} snoozed"`, zero counts dropped; empty when both are.
@@ -292,7 +293,11 @@ impl AppState {
         let moment = controller.moment();
         let sentence = moment_sentence(moment.minutes, moment.place);
         let focused = controller.focus_section().map(|section| section.id);
-        let lane_ids: Vec<_> = ranked.iter().map(|(_, row)| row.section_id).collect();
+        let lane_ids: Vec<_> = ranked
+            .iter()
+            .chain(later.iter())
+            .map(|(_, row)| row.section_id)
+            .collect();
         let divider = other_lanes_divider(
             &ranked
                 .iter()
@@ -308,11 +313,7 @@ impl AppState {
             .enumerate()
             .map(|(index, ((id, row), is_later))| {
                 let boarding = index == 0 && !is_later;
-                let status = if is_later {
-                    BoardStatus::Later
-                } else {
-                    board_status(index, moment.minutes, row.est_minutes)
-                };
+                let status = board_status(index, is_later);
                 let fit = boarding
                     .then(|| fit_line(moment.minutes, row.est_minutes))
                     .flatten();
@@ -389,10 +390,8 @@ impl AppState {
             guide,
             sentence_lead: sentence.lead,
             sentence_place: sentence.place.to_owned(),
-            moment_label: controller.moment_label(),
-            moment_from_calendar: controller.moment_source() == MomentSource::Calendar,
-            moment_key_lead: " · change with ".to_owned(),
-            moment_key: MINUTES_KEY.to_owned(),
+            moment_caption: (controller.moment_source() == MomentSource::Calendar)
+                .then(|| controller.moment_label()),
             minutes_options,
             place_options,
             minutes_caption: "time".to_owned(),
@@ -418,6 +417,11 @@ impl AppState {
             },
             board,
             other_lanes_before: divider,
+            later_before: (!ranked.is_empty() && !later.is_empty()).then_some(ranked.len()),
+            later_label: moment.minutes.map_or_else(
+                || "LONGER".to_owned(),
+                |minutes| format!("LONGER THAN {minutes} MIN"),
+            ),
             row_actions: RowActions {
                 open: Hint::new("↵", "open"),
                 done: Hint::new("x", "mark done"),

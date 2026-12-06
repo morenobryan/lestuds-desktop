@@ -65,36 +65,35 @@ impl BoardStatus {
     }
 }
 
-/// The status of the ranked row at `index`.
-///
-/// The first is Now; the rest Fit when their estimate is within the budget. An open
-/// budget fits everything, and an unknown estimate cannot be called too long, so it
-/// Fits too.
+/// The status of the board row at `index`: later rows are Later, the first fitting
+/// row is Now, and every other fitting row Fits.
 #[must_use]
-pub const fn board_status(index: usize, budget: Option<u32>, estimate: Option<u32>) -> BoardStatus {
-    if index == 0 {
-        return BoardStatus::Now;
-    }
-    match (budget, estimate) {
-        (Some(budget), Some(estimate)) if estimate > budget => BoardStatus::Later,
-        _ => BoardStatus::Fits,
+pub const fn board_status(index: usize, later: bool) -> BoardStatus {
+    if later {
+        BoardStatus::Later
+    } else if index == 0 {
+        BoardStatus::Now
+    } else {
+        BoardStatus::Fits
     }
 }
 
-/// What the boarding row says about the moment under its title: `"Fits your 15 min
-/// exactly"`, `"3 min to spare"` or `"15 of 25 min fit"`. `None` when the budget is open
-/// or the estimate unknown.
+/// What the boarding row says about the moment under its title.
+///
+/// `"Fits your 15 min exactly"` or `"3 min to spare"`. `None` when the budget is open, the
+/// estimate is unknown, or the item is longer than the budget (the core never ranks those
+/// as fitting).
 #[must_use]
 pub fn fit_line(budget: Option<u32>, estimate: Option<u32>) -> Option<String> {
     let (budget, estimate) = (budget?, estimate?);
     if budget == 0 || estimate == 0 {
         return None;
     }
-    Some(match estimate.cmp(&budget) {
-        std::cmp::Ordering::Equal => format!("Fits your {budget} min exactly"),
-        std::cmp::Ordering::Less => format!("{} min to spare", budget - estimate),
-        std::cmp::Ordering::Greater => format!("{budget} of {estimate} min fit"),
-    })
+    match estimate.cmp(&budget) {
+        std::cmp::Ordering::Equal => Some(format!("Fits your {budget} min exactly")),
+        std::cmp::Ordering::Less => Some(format!("{} min to spare", budget - estimate)),
+        std::cmp::Ordering::Greater => None,
+    }
 }
 
 /// The Place column: every place the medium fits, in desk, phone, bed order,
@@ -164,21 +163,12 @@ mod tests {
     }
 
     #[test]
-    fn the_first_row_is_now_and_the_rest_fit_or_wait() {
-        // Budget 15 with estimates 12, 15, 25 and unknown behind the boarding row.
-        assert_eq!(board_status(0, Some(15), Some(5)), BoardStatus::Now);
-        assert_eq!(board_status(0, Some(15), Some(90)), BoardStatus::Now);
-        assert_eq!(board_status(1, Some(15), Some(12)), BoardStatus::Fits);
-        assert_eq!(board_status(2, Some(15), Some(15)), BoardStatus::Fits);
-        assert_eq!(board_status(3, Some(15), Some(25)), BoardStatus::Later);
-        assert_eq!(board_status(4, Some(15), None), BoardStatus::Fits);
-    }
-
-    #[test]
-    fn an_open_budget_fits_every_row_after_the_first() {
-        assert_eq!(board_status(0, None, Some(600)), BoardStatus::Now);
-        assert_eq!(board_status(1, None, Some(600)), BoardStatus::Fits);
-        assert_eq!(board_status(2, None, None), BoardStatus::Fits);
+    fn the_first_fitting_row_is_now_the_rest_fit_and_later_rows_wait() {
+        assert_eq!(board_status(0, false), BoardStatus::Now);
+        assert_eq!(board_status(1, false), BoardStatus::Fits);
+        assert_eq!(board_status(4, false), BoardStatus::Fits);
+        assert_eq!(board_status(0, true), BoardStatus::Later, "never boarding");
+        assert_eq!(board_status(3, true), BoardStatus::Later);
     }
 
     #[test]
@@ -189,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fit_line_names_exact_spare_and_partial_fits() {
+    fn the_fit_line_names_exact_and_spare_fits() {
         assert_eq!(
             fit_line(Some(15), Some(15)).as_deref(),
             Some("Fits your 15 min exactly")
@@ -198,10 +188,7 @@ mod tests {
             fit_line(Some(15), Some(12)).as_deref(),
             Some("3 min to spare")
         );
-        assert_eq!(
-            fit_line(Some(15), Some(25)).as_deref(),
-            Some("15 of 25 min fit")
-        );
+        assert_eq!(fit_line(Some(15), Some(25)), None, "too long to fit");
     }
 
     #[test]
