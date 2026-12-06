@@ -80,10 +80,8 @@ struct BenchState: Codable, Hashable, Sendable {
     let guide: BenchGuideState?
     let sentenceLead: String
     let sentencePlace: String
-    let momentLabel: String
-    let momentFromCalendar: Bool
-    let momentKeyLead: String
-    let momentKey: String
+    /// Only a calendar moment has a caption; one you set yourself is shown by the time control.
+    let momentCaption: String?
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
     let lanes: [LaneTabState]
@@ -103,6 +101,8 @@ struct BenchState: Codable, Hashable, Sendable {
     let columns: BoardColumnsState
     let board: [BoardRowState]
     let otherLanesBefore: Int?
+    let laterBefore: Int?
+    let laterLabel: String
     let rowActions: RowActionsState
     let footer: String
     let footerAction: BenchFooterActionState?

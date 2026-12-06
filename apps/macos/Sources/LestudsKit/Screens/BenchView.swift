@@ -4,13 +4,15 @@ import SwiftUI
 
 /// The board as the divider-and-rows sequence Rust describes.
 enum BenchEntry: Hashable {
-    case divider
+    /// A caps caption row: "Other lanes" within the fitting rows, "Longer than…" before the later ones.
+    case divider(String)
     case row(BoardRowState)
 
     static func plan(_ bench: BenchState) -> [BenchEntry] {
         var out: [BenchEntry] = []
         for (index, row) in bench.board.enumerated() {
-            if bench.otherLanesBefore == index { out.append(.divider) }
+            if bench.otherLanesBefore == index { out.append(.divider(bench.otherLanesLabel)) }
+            if bench.laterBefore == index { out.append(.divider(bench.laterLabel)) }
             out.append(.row(row))
         }
         return out
@@ -19,7 +21,7 @@ enum BenchEntry: Hashable {
     /// A stable identity so rows settle (not rebuild) when the moment changes.
     var key: String {
         switch self {
-        case .divider: "divider"
+        case .divider(let label): "divider-\(label)"
         case .row(let row): row.id.raw
         }
     }
@@ -39,16 +41,18 @@ struct BoardLayout: Equatable {
     var status: CGFloat = 400
     /// The board's leading and trailing page inset.
     var inset: CGFloat = 48
+    /// Below the widest layout the action chips shrink to their keys; the words are the tooltip.
+    var keyOnlyActions = false
 
     nonisolated static func forWidth(_ width: CGFloat) -> BoardLayout {
         if width >= 1240 { return BoardLayout() }
         if width >= 980 {
-            return BoardLayout(showsPlace: false, fits: 100, lane: 120, kind: 100, status: 332, inset: 40)
+            return BoardLayout(showsPlace: false, fits: 100, lane: 120, kind: 100, status: 332, inset: 40, keyOnlyActions: true)
         }
         if width >= 820 {
-            return BoardLayout(showsKind: false, showsPlace: false, fits: 100, lane: 120, status: 332, inset: 32)
+            return BoardLayout(showsKind: false, showsPlace: false, fits: 100, lane: 120, status: 332, inset: 32, keyOnlyActions: true)
         }
-        return BoardLayout(showsLane: false, showsKind: false, showsPlace: false, fits: 90, status: 332, inset: 24)
+        return BoardLayout(showsLane: false, showsKind: false, showsPlace: false, fits: 90, status: 332, inset: 24, keyOnlyActions: true)
     }
 }
 
@@ -150,18 +154,15 @@ struct BenchView: View {
             .foregroundStyle(Color(hex: p.text))
     }
 
-    private var momentCaption: some View {
-        // The lead carries its own spaces (" · change with "), so the separator
-        // sits evenly between the time and the key chip.
-        HStack(spacing: 0) {
-            Text(bench.momentLabel).ty(Ty.meta.with(weight: 600))
-            Text(bench.momentKeyLead).ty(Ty.meta.with(weight: 500))
-            KeyChip(label: bench.momentKey, kind: .ground)
+    /// Drawn only when the moment's source adds something (a calendar moment), in the calendar tint.
+    @ViewBuilder private var momentCaption: some View {
+        if let caption = bench.momentCaption {
+            Text(caption).ty(Ty.meta.with(weight: 600))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(Color(hex: p.starText))
+                .padding(.top, compact ? 2 : 6)
         }
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(Color(hex: bench.momentFromCalendar ? p.starText : p.muted))
-        .padding(.top, compact ? 2 : 6)
     }
 
     /// A control with its caption above: the keys bold and off-white, the caption muted.
@@ -297,8 +298,8 @@ struct BenchView: View {
                 ForEach(entries, id: \.key) { entry in
                     VStack(spacing: 0) {
                         switch entry {
-                        case .divider:
-                            Text(bench.otherLanesLabel).ty(Ty.column).foregroundStyle(Color(hex: p.muted))
+                        case .divider(let label):
+                            Text(label).ty(Ty.column).foregroundStyle(Color(hex: p.muted))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 16).frame(height: 36)
                         case .row(let row):
@@ -401,14 +402,15 @@ struct BenchView: View {
     /// row keeps its Now chip beside them. Move buttons give way when the cell is tight.
     private func statusCell(_ row: BoardRowState) -> some View {
         ViewThatFits(in: .horizontal) {
-            statusContent(row, moves: true)
-            statusContent(row, moves: false)
+            statusContent(row, moves: true, progress: true)
+            statusContent(row, moves: false, progress: true)
+            statusContent(row, moves: false, progress: false)
         }
     }
 
-    private func statusContent(_ row: BoardRowState, moves: Bool) -> some View {
+    private func statusContent(_ row: BoardRowState, moves: Bool, progress showsProgress: Bool) -> some View {
         HStack(spacing: 6) {
-            if let progress = row.progressLabel {
+            if showsProgress, let progress = row.progressLabel {
                 Text(progress).ty(Ty.body.with(size: 14, line: 20, weight: 600)).monospacedDigit()
                     .foregroundStyle(Color(hex: p.secondary))
                     .padding(.trailing, 4)
@@ -418,13 +420,13 @@ struct BenchView: View {
                     .padding(.trailing, row.selected ? 2 : 0)
             }
             if row.selected {
-                ActionChip(hint: bench.rowActions.open, label: row.openLabel, id: "open") {
+                ActionChip(hint: bench.rowActions.open, label: row.openLabel, keyOnly: layout.keyOnlyActions, id: "open") {
                     store.send(.openItem(row.id))
                 }
-                ActionChip(hint: bench.rowActions.done, label: bench.doneLabel, id: "done") {
+                ActionChip(hint: bench.rowActions.done, label: bench.doneLabel, keyOnly: layout.keyOnlyActions, id: "done") {
                     store.send(.completeItem(row.id))
                 }
-                ActionChip(hint: bench.rowActions.snooze, label: bench.snoozeLabel, id: "snooze") {
+                ActionChip(hint: bench.rowActions.snooze, label: bench.snoozeLabel, keyOnly: layout.keyOnlyActions, id: "snooze") {
                     store.send(.snoozeItem(row.id))
                 }
                 if moves && row.canReorder {
@@ -491,18 +493,22 @@ private struct ActionChip: View {
     let hint: HintState
     /// The action's full name for VoiceOver.
     let label: String
+    /// Draw the key alone; the action's words become the tooltip.
+    let keyOnly: Bool
     let id: String
     let action: () -> Void
 
     var body: some View {
-        Pressable(id: id, action: action) { ActionChipFace(hint: hint) }
+        Pressable(id: id, action: action) { ActionChipFace(hint: hint, keyOnly: keyOnly) }
             .focusEffectDisabled()
             .accessibilityLabel(label)
+            .help(keyOnly ? hint.action : "")
     }
 }
 
 private struct ActionChipFace: View {
     let hint: HintState
+    let keyOnly: Bool
     @Environment(\.palette) private var p
     @Environment(\.pressed) private var pressed
     @Environment(\.isFocused) private var focused
@@ -510,11 +516,18 @@ private struct ActionChipFace: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.sm)
-        HintText(
-            hint: hint, style: Ty.meta.with(size: 12.5, line: 16, weight: 400),
-            keyColour: Color(hex: p.text))
+        Group {
+            if keyOnly {
+                Text(hint.key).ty(Ty.meta.with(size: 12.5, line: 16, weight: 700))
+            } else {
+                HintText(
+                    hint: hint, style: Ty.meta.with(size: 12.5, line: 16, weight: 400),
+                    keyColour: Color(hex: p.text))
+            }
+        }
             .foregroundStyle(Color(hex: p.text))
-            .padding(.horizontal, 9)
+            .padding(.horizontal, keyOnly ? 10 : 9)
+            .frame(minWidth: keyOnly ? 32 : nil)
             .frame(height: 28)
             .background(shape.fill(Color(hex: pressed ? p.pressed(.l0) : hover ? p.hover(.l1) : p.inset1)))
             .overlay(shape.strokeBorder(Color(hex: p.outline), lineWidth: 1))

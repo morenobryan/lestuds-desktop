@@ -241,7 +241,7 @@ enum FixtureError: Error { case notState(String) }
         let bench = try #require(state.bench)
         let none = BenchEntry.plan(bench)
         #expect(none.count == bench.board.count)
-        #expect(!none.contains(.divider))
+        #expect(none.allSatisfy { if case .row = $0 { true } else { false } })
         let json = try JSONEncoder().encode(bench)
         var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
         object["otherLanesBefore"] = 1
@@ -249,8 +249,30 @@ enum FixtureError: Error { case notState(String) }
             BenchState.self, from: JSONSerialization.data(withJSONObject: object))
         let plan = BenchEntry.plan(patched)
         #expect(plan.count == patched.board.count + 1)
-        #expect(plan[1] == .divider)
+        #expect(plan[1] == .divider(bench.otherLanesLabel))
         #expect(Set(plan.map(\.key)).count == plan.count, "every entry has its own identity")
+
+        // Both dividers: other lanes inside the fitting rows, then the later section's own.
+        object["laterBefore"] = bench.board.count - 1
+        let both = try JSONDecoder().decode(
+            BenchState.self, from: JSONSerialization.data(withJSONObject: object))
+        let dividers = BenchEntry.plan(both).compactMap { entry -> String? in
+            if case .divider(let label) = entry { label } else { nil }
+        }
+        #expect(dividers == [both.otherLanesLabel, both.laterLabel])
+        #expect(Set(BenchEntry.plan(both).map(\.key)).count == both.board.count + 2)
+    }
+
+    @Test func actionChipsShrinkToKeysBelowTheWidestLayout() {
+        #expect(!BoardLayout.forWidth(1440).keyOnlyActions)
+        for width: CGFloat in [1100, 900, 640] { #expect(BoardLayout.forWidth(width).keyOnlyActions) }
+    }
+
+    @Test func theCaptureStripLinesUpWithTheScreenBelow() {
+        #expect(CaptureStripView.leadingInset(screen: .bench, width: 1040) == BoardLayout.forWidth(1040).inset)
+        #expect(CaptureStripView.leadingInset(screen: .bench, width: 1440) == 48)
+        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 900) == 40)
+        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 1440) == 240)
     }
 
     @Test func theBoardDropsPlaceThenKindThenLaneAsTheWindowNarrows() {
@@ -276,8 +298,8 @@ enum FixtureError: Error { case notState(String) }
         let (state, _) = try Fixture.state("bench")
         let bench = try #require(state.bench)
         #expect(bench.nextLaneLabel == "Next lane")
-        #expect(bench.momentKey == "1–4")
-        #expect(bench.momentKeyLead == " · change with ")
+        #expect(bench.momentCaption == nil, "a moment you set shows no caption")
+        #expect(bench.laterLabel == "LONGER THAN 15 MIN")
         #expect(bench.hints.map(\.key) == ["↵", "x", "s", "1–4", "d/p/b", "i", "⌘K"])
         #expect(bench.minutesKey == "1–4")
         #expect(bench.minutesCaption == "time")
