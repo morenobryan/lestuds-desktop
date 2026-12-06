@@ -43,8 +43,9 @@ pub struct BenchHero {
     pub section_tag: String,
     /// Whether the item is in the focus lane.
     pub in_focus: bool,
-    /// Only what is not the default: `"reading · 35%"`, `"extracting"`. `None` for a
-    /// queued item with no progress.
+    /// The lifecycle word in caps (`"READING"`), for the caps row; `None` when queued.
+    pub state_caps: Option<String>,
+    /// Only what is not the default: `"extracting · 35%"`. `None` when nothing differs.
     pub status_line: Option<String>,
     /// `Open in Reader` for an article, otherwise `Open`.
     pub open_label: String,
@@ -211,12 +212,9 @@ const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     }
 }
 
-/// The hero's status words: only what differs from "queued, untouched".
+/// The hero's status words after the caps state: extraction and progress, if any.
 fn hero_status_line(row: &BenchRow) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if row.state != ItemState::Queued {
-        parts.push(status_word(row.state).to_owned());
-    }
     if let Some(word) = extraction_word(row) {
         parts.push(word.to_owned());
     }
@@ -286,6 +284,8 @@ impl AppState {
                     medium_caps: medium_caps(row.medium),
                     section_tag,
                     in_focus,
+                    state_caps: (row.state != ItemState::Queued)
+                        .then(|| status_word(row.state).to_uppercase()),
                     status_line: hero_status_line(row),
                     open_label: if row.medium == Medium::Article {
                         "Open in Reader"

@@ -26,6 +26,7 @@
         "openLabel": "Open in Reader",
         "sectionTag": "AI",
         "spareLabel": "12 min to spare",
+        "stateCaps": null,
         "statusLine": "extracting",
         "title": "Read me"
       },

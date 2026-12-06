@@ -35,7 +35,9 @@ struct BenchHeroState: Codable, Hashable, Sendable {
     let mediumCaps: String
     let sectionTag: String
     let inFocus: Bool
-    /// Only what is not the default; nil for a queued item with no progress.
+    /// The lifecycle word in caps for the caps row; nil when queued.
+    let stateCaps: String?
+    /// Extraction and progress words after it; nil when nothing differs.
     let statusLine: String?
     let openLabel: String
     let fitLabel: String?
@@ -319,6 +321,8 @@ struct ReaderState: Codable, Hashable, Sendable {
     let keyLines: [String]
     let backLabel: String
     let doneLabel: String
+    /// The footer line after the last block; nil unless the body loaded.
+    let endLine: String?
     let textCaps: String
     let widthCaps: String
     let sideCaps: String

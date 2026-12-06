@@ -29,6 +29,11 @@ struct ReaderScroll: Equatable {
     }
 
     private(set) var metrics = ScrollMetrics.zero
+    /// Whether the article body has loaded; set by the view from Rust's state. A placeholder
+    /// or error page that fits the window is not an article that was read.
+    private(set) var bodyLoaded = false
+    /// Whether the fits-on-screen report has gone out for this opened item.
+    private var fitReported = false
     private var handled: UInt64?
     private var pending: RestoreState?
     /// The offset our own restore scrolled to; its landing is not reported.
@@ -43,6 +48,22 @@ struct ReaderScroll: Equatable {
 
     var isRestorePending: Bool { pending != nil }
 
+    /// The body loaded (or not); a short article that already fits then reports at once.
+    mutating func setBodyLoaded(_ loaded: Bool) -> Action? {
+        bodyLoaded = loaded
+        return fitReport()
+    }
+
+    /// Content that fits the container never scrolls, so no offset change will report it.
+    /// Once the laid-out, loaded body fits, that is the whole article read: report 1.0, once.
+    private mutating func fitReport() -> Action? {
+        guard bodyLoaded, !fitReported, pending == nil,
+            metrics.content > 0, metrics.container > 0, !metrics.scrollable
+        else { return nil }
+        fitReported = true
+        return .report(1)
+    }
+
     /// New geometry. A pending restore applies as soon as the content is scrollable, however
     /// late that is. Only a pure offset change (same content and container size) reports, so
     /// layout never overwrites stored progress, and keyboard (`.animating`) scrolls still do.
@@ -52,12 +73,14 @@ struct ReaderScroll: Equatable {
         self.metrics = metrics
         if let pending {
             guard metrics.scrollable else { return nil }
+            fitReported = true
             self.pending = nil
             let fraction = pending.fraction.isFinite ? min(max(pending.fraction, 0), 1) : 0
             let target = CGFloat(fraction) * metrics.range
             restoredOffset = target
             return .scrollTo(target)
         }
+        if let fit = fitReport() { return fit }
         guard metrics.content == previous.content, metrics.container == previous.container,
             abs(metrics.offset - previous.offset) >= 0.5
         else { return nil }

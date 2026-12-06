@@ -260,6 +260,7 @@ fn bench_view_matches_the_gpui_labels() {
         Some("extracting"),
         "queued and 0% are the defaults and stay unsaid"
     );
+    assert_eq!(hero.state_caps, None, "queued has no state word");
     assert_eq!(hero.section_tag, "★ STUDY");
     assert!(hero.in_focus);
     assert_eq!(hero.fit_label.as_deref(), Some("5 of your 15 min"));
@@ -574,6 +575,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
         reader.empty_message.as_deref(),
         Some("Extraction is still pending. The text will appear when it finishes.")
     );
+    assert_eq!(reader.end_line, None, "no footer on a placeholder");
     // Default typography is Medium.
     assert!((reader.font_points - 17.0).abs() < f32::EPSILON);
     assert!((reader.line_height - 17.0 * 1.62).abs() < 1e-4);
@@ -757,6 +759,7 @@ fn reader_view_with_content_has_blocks() {
     let reader = harness.state.view_state().reader.expect("reader");
     assert!(!reader.blocks.is_empty());
     assert_eq!(reader.empty_message, None);
+    assert_eq!(reader.end_line.as_deref(), Some("End of article"));
     let json = serde_json::to_value(&reader.blocks).unwrap();
     assert_eq!(json[0]["type"], "paragraph");
     assert_eq!(

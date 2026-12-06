@@ -33,15 +33,19 @@ struct BenchView: View {
     let store: AppStore
     let bench: BenchState
     @Environment(\.palette) private var p
+    /// Short window: smaller heading, tighter gaps, one-line guide.
+    @State private var compact = false
+
+    nonisolated static func isCompact(height: CGFloat) -> Bool { height < Chrome.benchCompactHeight }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     heading
-                    if let guide = bench.guide { guideNote(guide).padding(.top, 16) }
-                    lanes.padding(.top, 20)
-                    if let hero = bench.hero { heroCard(hero).padding(.top, 14) }
+                    if let guide = bench.guide { guideNote(guide).padding(.top, compact ? 8 : 16) }
+                    lanes.padding(.top, compact ? 10 : 20)
+                    if let hero = bench.hero { heroCard(hero).padding(.top, compact ? 8 : 14) }
                     // With only the hero left there is nothing to list: no heading, no empty panel.
                     if Self.showsList(bench) {
                         if let then = bench.thenLabel {
@@ -52,7 +56,7 @@ struct BenchView: View {
                 }
                 .frame(maxWidth: 880)
                 .padding(.horizontal, 24)
-                .padding(.top, 12)
+                .padding(.top, compact ? 6 : 12)
                 // Room for the last row to scroll fully clear of the pinned footer.
                 .padding(.bottom, 40)
                 .frame(maxWidth: .infinity)
@@ -88,6 +92,7 @@ struct BenchView: View {
             .background(Color(hex: p.ground))
             .overlay(alignment: .top) { Rectangle().fill(Color(hex: p.hairline)).frame(height: 1) }
         }
+        .onGeometryChange(for: Bool.self) { Self.isCompact(height: $0.size.height) } action: { compact = $0 }
         .accessibilityIdentifier("screen-bench")
     }
 
@@ -113,7 +118,7 @@ struct BenchView: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(Color(hex: bench.momentFromCalendar ? p.starText : p.muted))
-        .padding(.top, 8)
+        .padding(.top, compact ? 2 : 8)
     }
 
     private var pickers: some View {
@@ -140,17 +145,17 @@ struct BenchView: View {
     /// smaller sentence that may take two lines, never three.
     private var heading: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .bottom, spacing: 24) {
+            HStack(alignment: .bottom, spacing: compact ? 16 : 24) {
                 VStack(alignment: .leading, spacing: 0) {
-                    headline(size: 40).fixedSize(horizontal: true, vertical: false)
+                    headline(size: compact ? 28 : 40).fixedSize(horizontal: true, vertical: false)
                     momentCaption
                 }
                 Spacer(minLength: 0)
                 pickers
             }
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: compact ? 6 : 12) {
                 VStack(alignment: .leading, spacing: 0) {
-                    headline(size: 34).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    headline(size: compact ? 24 : 34).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     momentCaption
                 }
                 pickers
@@ -167,6 +172,8 @@ struct BenchView: View {
             Text(guide.text)
                 .ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
+                .lineLimit(compact ? 1 : nil)
+                .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             TextButton(label: guide.dismissLabel, id: "bench-guide-dismiss") { store.send(.dismissBenchGuide) }
         }
@@ -212,11 +219,14 @@ struct BenchView: View {
     // MARK: Hero
 
     private func heroCard(_ hero: BenchHeroState) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
             HStack(spacing: 12) {
                 Caps(label: bench.upNextLabel, colour: Color(hex: p.text))
                 Caps(label: hero.mediumCaps, colour: p.mediumColour(hero.medium))
                 Caps(label: hero.sectionTag, colour: Color(hex: hero.inFocus ? p.starText : p.muted))
+                if let state = hero.stateCaps {
+                    Caps(label: state, colour: Color(hex: p.muted))
+                }
                 if let status = hero.statusLine {
                     Text(status).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 }
@@ -239,11 +249,11 @@ struct BenchView: View {
                     Text(spare).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 }
             }
-            .padding(.top, 22)
+            .padding(.top, compact ? 10 : 22)
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 26)
-        .padding(.bottom, 24)
+        .padding(.horizontal, compact ? 24 : 32)
+        .padding(.top, compact ? 16 : 26)
+        .padding(.bottom, compact ? 16 : 24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HeroBackground())
         .contentShape(Rectangle())

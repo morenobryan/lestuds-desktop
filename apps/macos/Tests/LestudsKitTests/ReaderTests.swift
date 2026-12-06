@@ -17,6 +17,40 @@ import Testing
         #expect(metrics(.nan).fraction == nil)
     }
 
+    @Test func aLoadedArticleThatFitsReportsFullProgressOnce() {
+        var scroll = ReaderScroll()
+        #expect(scroll.setBodyLoaded(true) == nil)
+        #expect(scroll.update(metrics(0, content: 400)) == .report(1))
+        #expect(scroll.update(metrics(0, content: 410)) == nil)
+        #expect(scroll.setBodyLoaded(true) == nil)
+    }
+
+    @Test func fitReportWaitsForTheBodyAndForLayout() {
+        // Placeholder or error page: fits, but is not an article that was read.
+        var placeholder = ReaderScroll()
+        #expect(placeholder.update(metrics(0, content: 300)) == nil)
+        #expect(placeholder.update(metrics(0, content: 310)) == nil)
+        // Loaded but not laid out yet: nothing to report, not even zero content.
+        var unlaid = ReaderScroll()
+        #expect(unlaid.setBodyLoaded(true) == nil)
+        #expect(unlaid.update(.zero) == nil)
+        #expect(unlaid.update(metrics(0, content: 0)) == nil)
+        // Body arrives after layout: the report goes out when it does.
+        var late = ReaderScroll()
+        #expect(late.update(metrics(0, content: 300)) == nil)
+        #expect(late.setBodyLoaded(true) == .report(1))
+    }
+
+    @Test func fitReportDoesNotFireDuringARestoreOrForScrollableContent() {
+        var scroll = ReaderScroll()
+        _ = scroll.setBodyLoaded(true)
+        scroll.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(scroll.update(metrics(0, content: 300)) == nil)
+        var tall = ReaderScroll()
+        _ = tall.setBodyLoaded(true)
+        #expect(tall.update(metrics(0)) == nil)
+    }
+
     @Test func restoresOncePerToken() {
         var scroll = ReaderScroll()
         scroll.receive(RestoreState(token: 3, fraction: 0.5))

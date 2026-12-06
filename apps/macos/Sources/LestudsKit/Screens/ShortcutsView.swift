@@ -27,7 +27,7 @@ struct ShortcutsView: View {
                     }
                     .padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 8)
                     GeometryReader { geometry in
-                        let count = Self.columnCount(forWidth: geometry.size.width)
+                        let count = Self.columnCount(forWidth: geometry.size.width, height: geometry.size.height)
                         ScrollView {
                             HStack(alignment: .top, spacing: 32) {
                                 ForEach(Array(Self.columns(sheet.groups, count: count).enumerated()), id: \.offset) { _, column in
@@ -56,8 +56,12 @@ struct ShortcutsView: View {
         }
     }
 
-    /// Three columns once the card is wide enough for them, else two.
-    nonisolated static func columnCount(forWidth width: CGFloat) -> Int { width >= 720 ? 3 : 2 }
+    /// Three columns once the card is wide enough for them, else two; a short card takes one
+    /// scrolling column so no group is ever cut across a column boundary.
+    nonisolated static func columnCount(forWidth width: CGFloat, height: CGFloat = .infinity) -> Int {
+        if height < Chrome.shortcutsSingleColumnHeight { return 1 }
+        return width >= 720 ? 3 : 2
+    }
 
     /// The height a group takes, in rows: its rows, its title and the gap after it.
     nonisolated static func weight(_ group: ShortcutGroupState) -> Int { group.rows.count + 2 }
