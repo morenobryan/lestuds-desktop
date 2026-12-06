@@ -220,7 +220,7 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.next_lane_label, "Next lane");
     assert_eq!(bench.all_lanes_label, "All");
     assert_eq!(bench.up_next_label, "UP NEXT");
-    assert_eq!(bench.then_label, "THEN");
+    assert_eq!(bench.then_label.as_deref(), Some("THEN"));
     assert_eq!(bench.other_lanes_label, "OTHER LANES");
     assert_eq!(bench.done_label, "Mark done");
     assert_eq!(bench.snooze_label, "Snooze");
@@ -359,6 +359,11 @@ fn an_empty_bench_says_so() {
         bench.empty_message.as_deref(),
         Some("Nothing matches this moment. Try a longer break or another place.")
     );
+    assert_eq!(
+        bench.then_label, None,
+        "no THEN caption without an up-next card"
+    );
+    assert_eq!(bench.hints, ["⌘K search"]);
 }
 
 #[test]
@@ -526,6 +531,10 @@ fn an_empty_inbox_says_so() {
         inbox.empty_message.as_deref(),
         Some("Inbox empty. Add a URL above to capture an article.")
     );
+    assert!(inbox.hints.is_empty());
+    let view = harness.state.view_state();
+    assert_eq!(view.nav.inbox_count, None, "no zero badge");
+    assert_eq!(view.nav.review_count, None, "no zero badge");
 }
 
 fn open_article(harness: &mut Harness) -> ItemId {
@@ -865,10 +874,9 @@ fn detail_view_per_medium() {
     assert_eq!(detail.caps_line, "VIDEO · STUDY");
     assert_eq!(detail.back_label, "← Bench");
     assert_eq!(detail.open_external_label, "Open externally");
-    assert_eq!(detail.mark_consumed_label, "Mark watched/read");
+    assert_eq!(detail.mark_consumed_label, "Mark watched");
     assert_eq!(detail.done_label, "Mark done");
     assert_eq!(view.detail_empty, None);
-    assert_eq!(detail.cover_caps, "VIDEO");
     assert!(detail.actions.open_external);
     assert!(detail.actions.mark_consumed);
     let labels: Vec<&str> = detail
@@ -876,17 +884,16 @@ fn detail_view_per_medium() {
         .iter()
         .map(|line| line.label.as_str())
         .collect();
-    assert_eq!(labels, ["Kind", "Lane", "Status", "Estimate", "Progress"]);
-    assert_eq!(detail.metadata[0].value, "Video");
-    assert_eq!(detail.metadata[1].value, "Study");
-    assert_eq!(detail.metadata[2].value, "Queued");
-    assert_eq!(detail.metadata[3].value, "20 min");
-    assert_eq!(detail.metadata[4].value, "0%");
+    assert_eq!(labels, ["Lane", "Status", "Estimate", "Progress"]);
+    assert_eq!(detail.metadata[0].value, "Study");
+    assert_eq!(detail.metadata[1].value, "Queued");
+    assert_eq!(detail.metadata[2].value, "20 min");
+    assert_eq!(detail.metadata[3].value, "0%");
     let card = detail.card.expect("card");
     assert_eq!(card.title, "Position");
     assert_eq!(
         card.help.as_deref(),
-        Some("Set a manual position hint (for example 12:30 or §3).")
+        Some("Where you stopped, so you can pick up again.")
     );
     assert_eq!(card.fields.len(), 1);
     assert_eq!(
@@ -896,13 +903,23 @@ fn detail_view_per_medium() {
         }
     );
     assert_eq!(card.fields[0].label, "Position");
-    assert_eq!(card.fields[0].placeholder, "—");
+    assert_eq!(card.fields[0].placeholder, "For example 12:30 or §3");
+    assert_eq!(card.fields[0].caption, None);
     assert!(!card.fields[0].active);
     assert_eq!(
         card.save_label, None,
         "Save shows only while a field is active"
     );
-    assert!(detail.hint.starts_with("o open externally"));
+    assert_eq!(
+        detail.hints,
+        [
+            "o open externally",
+            "w mark watched",
+            "h edit position",
+            "x mark done",
+            "Esc back"
+        ]
+    );
 
     // Active field reveals Save.
     harness
@@ -911,6 +928,10 @@ fn detail_view_per_medium() {
         .detail_begin_edit(crate::DetailField::PositionHint);
     let card = harness.state.view_state().detail.unwrap().card.unwrap();
     assert!(card.fields[0].active);
+    assert_eq!(
+        card.fields[0].caption.as_deref(),
+        Some("Press Enter to save")
+    );
     assert_eq!(card.save_label.as_deref(), Some("Save"));
 
     // Book: progress line, page and total, Save pages.
@@ -919,7 +940,7 @@ fn detail_view_per_medium() {
     let detail = harness.state.view_state().detail.expect("detail");
     assert!(!detail.actions.open_external);
     assert!(!detail.actions.mark_consumed);
-    assert_eq!(detail.metadata[1].value, "Study");
+    assert_eq!(detail.metadata[0].value, "Study");
     let card = detail.card.expect("card");
     assert_eq!(card.title, "Book progress");
     assert_eq!(card.help, None);
@@ -941,7 +962,7 @@ fn detail_view_per_medium() {
     harness.state.controller.close_detail();
     open_detail(&mut harness, ids[2].id);
     let detail = harness.state.view_state().detail.expect("detail");
-    assert_eq!(detail.metadata[1].value, "—");
+    assert_eq!(detail.metadata[0].value, "—");
     assert_eq!(detail.caps_line, "PROJECT · —");
     let card = detail.card.expect("card");
     assert_eq!(card.title, "Notes");
@@ -950,6 +971,8 @@ fn detail_view_per_medium() {
         Some("Plain text notes for this project.")
     );
     assert_eq!(card.fields[0].label, "Notes");
+    assert_eq!(card.fields[0].placeholder, "Add notes…");
+    assert_eq!(detail.hints, ["n edit notes", "x mark done", "Esc back"]);
 
     // Paper behaves like video for the header buttons.
     harness.state.controller.close_detail();
@@ -957,6 +980,8 @@ fn detail_view_per_medium() {
     let detail = harness.state.view_state().detail.expect("detail");
     assert!(detail.actions.mark_consumed);
     assert!(detail.actions.open_external);
+    assert_eq!(detail.mark_consumed_label, "Mark read");
+    assert_eq!(detail.hints[1], "w mark read");
 }
 
 #[test]
@@ -1011,7 +1036,7 @@ fn review_view_tabs_links_and_confirm() {
     });
     harness.state.controller.set_view(View::Review);
     let view = harness.state.view_state();
-    assert_eq!(view.nav.review_count, 2);
+    assert_eq!(view.nav.review_count, Some(2));
     let review = view.review.expect("review");
     assert_eq!(review.suggestions_tab_label, "Suggestions (1)");
     assert_eq!(review.verdicts_tab_label, "Verdicts (1)");
@@ -1533,7 +1558,8 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
     let bench = &screens[0];
     assert_eq!(bench["view"], "bench");
     assert!(bench["windowTitle"].is_string());
-    assert!(bench["nav"]["inboxCount"].is_number());
+    // A zero count is omitted so no badge shows.
+    assert!(bench["nav"]["inboxCount"].is_number() || bench["nav"]["inboxCount"].is_null());
     assert!(bench["bench"]["sentenceLead"].is_string());
     assert!(bench["bench"]["minutesOptions"][0]["active"].is_boolean());
     assert!(bench["bench"]["hero"]["mediumCaps"].is_string());

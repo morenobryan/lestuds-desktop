@@ -2974,7 +2974,7 @@ impl Controller {
             return Ok(());
         };
         if !matches!(detail.item.medium, Medium::Video | Medium::Paper) {
-            self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+            self.notice = Some("Mark read or watched works on papers and videos.".to_owned());
             return Ok(());
         }
         let id = detail.item.id;
@@ -4505,7 +4505,8 @@ impl Controller {
                 } else if self.can_mark_consumed() {
                     KeyAction::MarkDetailConsumed
                 } else {
-                    self.notice = Some("Mark watched/read applies to video and paper.".to_owned());
+                    self.notice =
+                        Some("Mark read or watched works on papers and videos.".to_owned());
                     KeyAction::None
                 }
             }

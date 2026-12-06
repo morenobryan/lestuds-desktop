@@ -42,10 +42,10 @@ pub struct Banner {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Nav {
-    /// Inbox rows.
-    pub inbox_count: usize,
-    /// Pending review rows.
-    pub review_count: usize,
+    /// Inbox rows; absent at zero so no badge shows.
+    pub inbox_count: Option<usize>,
+    /// Pending review rows; absent at zero so no badge shows.
+    pub review_count: Option<usize>,
     /// `"Bench"`.
     pub bench_label: String,
     /// `"Inbox"`.

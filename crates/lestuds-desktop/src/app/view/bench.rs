@@ -152,8 +152,8 @@ pub struct BenchView {
     pub all_lanes_label: String,
     /// The hero caption.
     pub up_next_label: String,
-    /// The caption before the list.
-    pub then_label: String,
+    /// The caption before the list; absent when there is no up-next card to follow.
+    pub then_label: Option<String>,
     /// The divider caption.
     pub other_lanes_label: String,
     /// The complete button.
@@ -199,6 +199,9 @@ const BENCH_GUIDE: &str = "Choose how much time you have and where you are, and 
 /// The four keys worth a permanent footer; the rest live in the shortcut sheet.
 const HINTS: [&str; 4] = ["↵ open", "x mark done", "s snooze", "⌘K search"];
 
+/// What still applies when nothing is ranked.
+const EMPTY_HINTS: [&str; 1] = ["⌘K search"];
+
 const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
         (ExtractionStatus::Pending, true) => Some("retrying"),
@@ -236,7 +239,7 @@ fn coverage_help(minutes: Option<u32>, coverage: Option<f32>) -> Option<String> 
 
 fn estimate_label(row: &BenchRow) -> String {
     row.est_minutes
-        .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"))
+        .map_or_else(|| "—".to_owned(), super::duration_label)
 }
 
 impl AppState {
@@ -355,6 +358,7 @@ impl AppState {
         .map(|(place, label, value)| Segment::new(label, moment.place == place, value))
         .collect();
         let empty = ranked.is_empty();
+        let hero_present = hero.is_some();
 
         let guide = controller.bench_guide_visible(!empty).then(|| BenchGuide {
             text: BENCH_GUIDE.to_owned(),
@@ -385,7 +389,7 @@ impl AppState {
             other_lanes_before: divider.map(|index| index - 1),
             all_lanes_label: "All".to_owned(),
             up_next_label: "UP NEXT".to_owned(),
-            then_label: "THEN".to_owned(),
+            then_label: hero_present.then(|| "THEN".to_owned()),
             other_lanes_label: "OTHER LANES".to_owned(),
             done_label: "Mark done".to_owned(),
             snooze_label: "Snooze".to_owned(),
@@ -410,7 +414,14 @@ impl AppState {
                         place: value.to_owned(),
                     }
                 }),
-            hints: HINTS.iter().map(|hint| (*hint).to_owned()).collect(),
+            hints: if hero_present {
+                HINTS.to_vec()
+            } else {
+                EMPTY_HINTS.to_vec()
+            }
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
             empty_message: empty.then(|| {
                 "Nothing matches this moment. Try a longer break or another place.".to_owned()
             }),

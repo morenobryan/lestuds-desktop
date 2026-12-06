@@ -11,9 +11,9 @@
     "inbox": null,
     "nav": {
       "benchLabel": "Bench",
-      "inboxCount": 0,
+      "inboxCount": null,
       "inboxLabel": "Inbox",
-      "reviewCount": 0,
+      "reviewCount": null,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
       "settingsLabel": "Settings",

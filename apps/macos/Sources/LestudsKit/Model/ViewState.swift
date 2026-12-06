@@ -55,8 +55,8 @@ struct BannerState: Codable, Hashable, Sendable {
 }
 
 struct Nav: Codable, Hashable, Sendable {
-    let inboxCount: Int
-    let reviewCount: Int
+    let inboxCount: Int?
+    let reviewCount: Int?
     let benchLabel: String
     let inboxLabel: String
     let reviewLabel: String

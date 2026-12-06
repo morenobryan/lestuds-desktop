@@ -3,7 +3,7 @@
 use lestuds_core::Medium;
 use serde::Serialize;
 
-use super::{medium_caps, state_label};
+use super::state_label;
 use crate::app::command::{DetailFieldId, FieldId};
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
@@ -16,7 +16,7 @@ use crate::controller::DetailField as ControllerField;
 pub struct DetailActions {
     /// `Open externally` (the item has a URL).
     pub open_external: bool,
-    /// `Mark watched/read` (video and paper).
+    /// `Mark watched` or `Mark read` (video and paper).
     pub mark_consumed: bool,
 }
 
@@ -61,7 +61,7 @@ pub struct CardProgress {
 pub struct DetailField {
     /// The field's identity across the ABI.
     pub field: FieldId,
-    /// The label above the box.
+    /// The accessible name; the card's heading already names the field visually.
     pub label: String,
     /// The text and its revision.
     pub value: TextValue,
@@ -69,6 +69,8 @@ pub struct DetailField {
     pub placeholder: String,
     /// Whether the field owns keyboard input.
     pub active: bool,
+    /// `"Press Enter to save"`, shown while the field is being edited.
+    pub caption: Option<String>,
 }
 
 /// The medium-specific editor card.
@@ -95,7 +97,7 @@ pub struct DetailView {
     pub back_label: String,
     /// The `Open externally` button.
     pub open_external_label: String,
-    /// The `Mark watched/read` button.
+    /// The `Mark watched` or `Mark read` button.
     pub mark_consumed_label: String,
     /// The `Done` button.
     pub done_label: String,
@@ -109,10 +111,8 @@ pub struct DetailView {
     pub byline: Option<String>,
     /// Which header buttons show.
     pub actions: DetailActions,
-    /// The rail, Kind through Progress.
+    /// The rail, Lane through Progress.
     pub metadata: Vec<MetadataLine>,
-    /// The cover card's caption.
-    pub cover_caps: String,
     /// The editor card.
     pub card: Option<DetailCard>,
     /// A field-level error.
@@ -123,11 +123,26 @@ pub struct DetailView {
     pub notice_tone: Tone,
     /// The session error.
     pub global_error: Option<String>,
-    /// The key legend.
-    pub hint: String,
+    /// The key hints for this kind of item, in order.
+    pub hints: Vec<String>,
 }
 
-const HINT: &str = "o open externally · x mark done · Esc back";
+/// The keys that work on this item, in the order the footer lists them.
+fn hints_for(medium: Medium, has_url: bool) -> Vec<String> {
+    let mut hints = Vec::new();
+    if has_url {
+        hints.push("o open externally");
+    }
+    match medium {
+        Medium::Video => hints.extend(["w mark watched", "h edit position"]),
+        Medium::Paper => hints.extend(["w mark read", "h edit position"]),
+        Medium::Book => hints.push("g edit pages"),
+        Medium::Project => hints.push("n edit notes"),
+        Medium::Article => {}
+    }
+    hints.extend(["x mark done", "Esc back"]);
+    hints.into_iter().map(str::to_owned).collect()
+}
 
 fn line(label: &str, value: String) -> MetadataLine {
     MetadataLine {
@@ -146,6 +161,7 @@ impl AppState {
         let id = FieldId::Detail {
             field: DetailFieldId::from(field),
         };
+        let active = self.controller.detail_active() == Some(field);
         let input = self
             .controller
             .detail()
@@ -155,7 +171,8 @@ impl AppState {
             label: label.to_owned(),
             value: self.text.value(id, &input),
             placeholder: placeholder.to_owned(),
-            active: self.controller.detail_active() == Some(field),
+            active,
+            caption: active.then(|| "Press Enter to save".to_owned()),
         }
     }
 
@@ -166,15 +183,19 @@ impl AppState {
         let section = detail.section_name.as_deref().unwrap_or("—");
         let estimate = item
             .est_minutes
-            .map_or_else(|| "—".to_owned(), |minutes| format!("{minutes} min"));
+            .map_or_else(|| "—".to_owned(), super::duration_label);
         let save_visible = self.controller.detail_active().is_some();
         let save = |label: &str| save_visible.then(|| label.to_owned());
         let card = match item.medium {
             Medium::Video | Medium::Paper => Some(DetailCard {
                 title: "Position".to_owned(),
-                help: Some("Set a manual position hint (for example 12:30 or §3).".to_owned()),
+                help: Some("Where you stopped, so you can pick up again.".to_owned()),
                 progress: None,
-                fields: vec![self.detail_field(ControllerField::PositionHint, "Position", "—")],
+                fields: vec![self.detail_field(
+                    ControllerField::PositionHint,
+                    "Position",
+                    "For example 12:30 or §3",
+                )],
                 save_label: save("Save"),
             }),
             Medium::Book => {
@@ -200,7 +221,7 @@ impl AppState {
                 title: "Notes".to_owned(),
                 help: Some("Plain text notes for this project.".to_owned()),
                 progress: None,
-                fields: vec![self.detail_field(ControllerField::Notes, "Notes", "—")],
+                fields: vec![self.detail_field(ControllerField::Notes, "Notes", "Add notes…")],
                 save_label: save("Save"),
             }),
             Medium::Article => None,
@@ -208,7 +229,12 @@ impl AppState {
         Some(DetailView {
             back_label: "← Bench".to_owned(),
             open_external_label: "Open externally".to_owned(),
-            mark_consumed_label: "Mark watched/read".to_owned(),
+            mark_consumed_label: if item.medium == Medium::Video {
+                "Mark watched"
+            } else {
+                "Mark read"
+            }
+            .to_owned(),
             done_label: "Mark done".to_owned(),
             title: item.title.clone(),
             medium: item.medium,
@@ -219,19 +245,17 @@ impl AppState {
                 mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
             },
             metadata: vec![
-                line("Kind", medium.to_owned()),
                 line("Lane", section.to_owned()),
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),
             ],
-            cover_caps: medium_caps(item.medium),
             card,
             error: detail.error.clone(),
             notice: self.controller.notice().map(str::to_owned),
             notice_tone: self.notice_tone(),
             global_error: self.controller.error().map(str::to_owned),
-            hint: HINT.to_owned(),
+            hints: hints_for(item.medium, item.url.is_some()),
         })
     }
 }
