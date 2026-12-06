@@ -195,7 +195,7 @@ const BENCH_GUIDE: &str = "Choose how much time you have and where you are, and 
                            what fits. Lanes group your items by topic.";
 
 /// The four keys worth a permanent footer; the rest live in the shortcut sheet.
-const HINTS: [&str; 4] = ["↵ open", "x done", "s snooze", "⌘K search"];
+const HINTS: [&str; 4] = ["↵ open", "x mark done", "s snooze", "⌘K search"];
 
 const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
@@ -384,7 +384,7 @@ impl AppState {
             up_next_label: "UP NEXT".to_owned(),
             then_label: "THEN".to_owned(),
             other_lanes_label: "OTHER LANES".to_owned(),
-            done_label: "Done".to_owned(),
+            done_label: "Mark done".to_owned(),
             snooze_label: "Snooze".to_owned(),
             row_open_label: "Open".to_owned(),
             move_up_label: "Move up".to_owned(),

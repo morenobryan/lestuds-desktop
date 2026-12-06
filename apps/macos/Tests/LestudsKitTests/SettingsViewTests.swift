@@ -59,7 +59,7 @@ import Testing
     @Test func laneCommandsReadPlainlyAndKeepTheDetailBehindADisclosure() throws {
         let s = try body()
         #expect(s.labels.sectionCommands == "Lane commands")
-        #expect(s.labels.defaultSection == "Default lane")
+        #expect(s.labels.defaultSection == "Last used lane")
         #expect(s.labels.advanced == "Advanced")
         #expect(s.labels.commandsHow == "How commands run")
         #expect(s.labels.commandsSummary.hasSuffix("in each lane."))
@@ -69,11 +69,14 @@ import Testing
 
     @Test func compactSegmentsCarryTheirFullNames() throws {
         let s = try body()
-        #expect(s.reader.fontOptions.map(\.help) == ["Small text", "Medium text", "Large text"])
-        #expect(s.reader.widthOptions.map(\.help) == ["Narrow column", "Medium column", "Wide column"])
+        // Settings spells the names out, so no tooltip repeats them.
+        #expect(s.reader.fontOptions.map(\.label) == ["Small", "Medium", "Large"])
+        #expect(s.reader.fontOptions.allSatisfy { $0.help == nil })
+        #expect(s.reader.widthOptions.allSatisfy { $0.help == nil })
         let (state, _) = try Fixture.state("reader")
         let reader = try #require(state.reader)
         #expect(reader.doneLabel == "Mark done")
+        #expect(reader.fontOptions.map(\.help) == ["Small text", "Medium text", "Large text"])
         #expect(reader.widthOptions.map(\.help) == ["Narrow column", "Medium column", "Wide column"])
     }
 }

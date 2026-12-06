@@ -41,7 +41,12 @@
         }
       ],
       "heading": "Review",
-      "hint": "j/k move · a accept · r reject · Esc back",
+      "hints": [
+        "j/k move",
+        "a accept",
+        "r reject",
+        "Esc back"
+      ],
       "laneCaps": "LANE",
       "notice": null,
       "openLabel": "Open",
@@ -72,7 +77,7 @@
       "trigger": null,
       "verdicts": [
         {
-          "acceptLabel": "Accept",
+          "acceptLabel": "Delete…",
           "body": "stale",
           "confirmLine": null,
           "id": "00000000-0000-4000-8000-000000000006",

@@ -23,7 +23,7 @@ import Testing
         #expect(row.title == "Inboxed")
         #expect(row.mediumCaps == "PROJECT")
         #expect(row.urlLine == "no URL")
-        #expect(row.statusLine == "manual \u{00B7} no estimate")
+        #expect(row.statusLine == "Manual \u{00B7} no estimate")
         #expect(row.inBatch == false)
         #expect(row.selected == true)
         #expect(InboxStyle.checkboxGlyph(inBatch: row.inBatch) == "\u{2610}")

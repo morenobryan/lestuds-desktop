@@ -6,7 +6,7 @@
     "bench": {
       "allLanesChosen": true,
       "allLanesLabel": "All",
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
       "focusButtonLabel": "Focus lane",
       "footer": "1 not suited to desk",
@@ -18,7 +18,7 @@
       "hero": null,
       "hints": [
         "↵ open",
-        "x done",
+        "x mark done",
         "s snooze",
         "⌘K search"
       ],

@@ -124,7 +124,7 @@ pub struct DetailView {
     pub hint: String,
 }
 
-const HINT: &str = "o open externally · x done · Esc back";
+const HINT: &str = "o open externally · x mark done · Esc back";
 
 fn line(label: &str, value: String) -> MetadataLine {
     MetadataLine {
@@ -206,7 +206,7 @@ impl AppState {
             back_label: "← Bench".to_owned(),
             open_external_label: "Open externally".to_owned(),
             mark_consumed_label: "Mark watched/read".to_owned(),
-            done_label: "Done".to_owned(),
+            done_label: "Mark done".to_owned(),
             title: item.title.clone(),
             medium: item.medium,
             caps_line: format!("{} · {}", medium.to_uppercase(), section.to_uppercase()),

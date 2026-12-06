@@ -366,7 +366,7 @@ pub enum SearchPalettePhase {
 }
 
 /// The palette key hints shown in the native card.
-pub const SEARCH_PALETTE_HINTS: &str = "↵ open · ⌘T file · ⌘X done · esc close";
+pub const SEARCH_PALETTE_HINTS: &str = "↵ open · ⌘T file · ⌘X mark done · Esc close";
 
 /// A human-readable medium label for palette and bench rows.
 #[must_use]

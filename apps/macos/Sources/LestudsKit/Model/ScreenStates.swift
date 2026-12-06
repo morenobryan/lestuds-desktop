@@ -110,7 +110,7 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let medium: Medium
     let mediumCaps: String
     let urlLine: String
-    let statusLine: String
+    let statusLine: String?
     let selected: Bool
     let inBatch: Bool
     /// Recovery actions, only on a row whose extraction failed or is retrying.
@@ -440,7 +440,7 @@ struct ReviewState: Codable, Hashable, Sendable {
     let suggestions: [SuggestionCardState]
     let verdicts: [VerdictCardState]
     let emptyMessage: String?
-    let hint: String
+    let hints: [String]
 }
 
 // MARK: Settings
@@ -619,11 +619,16 @@ enum PalettePhase: String, Codable, Sendable {
     case blank, searching, error, noMatches, noMoreResults, results
 }
 
+struct SnippetRunState: Codable, Hashable, Sendable {
+    let text: String
+    let hit: Bool
+}
+
 struct PaletteRowState: Codable, Hashable, Sendable {
     let id: ItemId
     let title: String
     let meta: String
-    let snippet: String
+    let snippetRuns: [SnippetRunState]
     let selected: Bool
 }
 
@@ -641,6 +646,7 @@ struct PaletteState: Codable, Hashable, Sendable {
     let openLabel: String
     let doneLabel: String
     let closeLabel: String
+    let escLabel: String
 }
 
 struct PairingState: Codable, Hashable, Sendable {

@@ -34,6 +34,21 @@ struct PaletteView: View {
     }
 }
 
+extension PaletteView {
+    /// The match fragment as one `Text`: hits semibold in the strong colour, the rest muted.
+    nonisolated static func snippetText(_ runs: [SnippetRunState], muted: Color, strong: Color) -> Text {
+        var out = AttributedString()
+        for run in runs {
+            let style = run.hit ? Ty.meta.with(weight: 600) : Ty.meta
+            var piece = AttributedString(run.text)
+            piece.font = .custom(style.postScriptName, fixedSize: style.size)
+            piece.foregroundColor = run.hit ? strong : muted
+            out.append(piece)
+        }
+        return Text(out)
+    }
+}
+
 struct PaletteInput: View {
     let store: AppStore
     let palette: PaletteState
@@ -56,7 +71,7 @@ struct PaletteInput: View {
             .onSubmit { store.send(.submit(.search)) }
             .accessibilityIdentifier("palette-field")
             Text(palette.countLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-            KeyChip(label: "esc", kind: .card)
+            KeyChip(label: palette.escLabel, kind: .card)
         }
         .padding(.horizontal, 20)
         .frame(height: 60)
@@ -131,7 +146,8 @@ private struct PaletteRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title.noHyphenBreak).ty(Ty.title)
                 Text(row.meta).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-                Text(row.snippet).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                PaletteView.snippetText(row.snippetRuns, muted: Color(hex: p.muted), strong: Color(hex: p.text))
+                    .ty(Ty.meta)
             }
             .foregroundStyle(Color(hex: p.text))
             .multilineTextAlignment(.leading)

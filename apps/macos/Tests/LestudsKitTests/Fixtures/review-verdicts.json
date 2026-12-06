@@ -41,7 +41,12 @@
         }
       ],
       "heading": "Review",
-      "hint": "j/k move · a accept · r reject · Esc back",
+      "hints": [
+        "j/k move",
+        "a delete",
+        "r dismiss",
+        "Esc back"
+      ],
       "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",
       "openLabel": "Open",

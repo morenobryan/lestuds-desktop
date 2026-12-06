@@ -79,7 +79,7 @@ pub struct CalendarView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReaderSettingsView {
-    /// S / M / L.
+    /// Small / Medium / Large.
     pub font_options: Vec<Segment>,
     /// Narrow / Medium / Wide.
     pub width_options: Vec<Segment>,
@@ -184,7 +184,7 @@ pub struct SettingsLabels {
     pub capture: String,
     /// `Auto-file captures`
     pub auto_file: String,
-    /// `Default lane`
+    /// `Last used lane`
     pub default_section: String,
     /// `Auto-file sends captures to the last use`
     pub capture_help: String,
@@ -264,8 +264,8 @@ impl SettingsLabels {
             no_origins: "No browser extensions are paired.".to_owned(),
             capture: "Capture".to_owned(),
             auto_file: "Auto-file captures".to_owned(),
-            default_section: "Default lane".to_owned(),
-            capture_help: "Auto-file sends captures to the last used lane; with it off they land in the inbox.".to_owned(),
+            default_section: "Last used lane".to_owned(),
+            capture_help: "Auto-file sends captures to the last used lane; with it off they land in the Inbox.".to_owned(),
             calendar: "Calendar".to_owned(),
             calendar_label: "Use calendar free/busy to suggest the moment".to_owned(),
             calendar_help: "Reads only when you are busy, on this Mac. Event titles and details are never read or stored.".to_owned(),
@@ -274,7 +274,7 @@ impl SettingsLabels {
             text_size: "Text size".to_owned(),
             line_width: "Line width".to_owned(),
             section_focus: "Lane focus".to_owned(),
-            focus_help: "One lane can be the focus. Click its star again to clear it.".to_owned(),
+            focus_help: "One lane can be the focus. Click Clear focus to remove it.".to_owned(),
             no_sections: "No lanes yet.".to_owned(),
             focus_tag: "★ focus".to_owned(),
             backup: "Backup".to_owned(),
@@ -544,7 +544,7 @@ impl AppState {
                     button_label: on_off_button(calendar_enabled).to_owned(),
                 },
                 reader: ReaderSettingsView {
-                    font_options: font_segments(self.controller.reader_font_size()),
+                    font_options: font_segments(self.controller.reader_font_size(), true),
                     width_options: width_segments(self.controller.reader_line_width(), false),
                 },
                 focus_rows,

@@ -503,6 +503,33 @@ mod content {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].item_id, item.id);
         assert!(hits[0].snippet.contains("shape"));
+        assert!(hits[0].snippet.contains(lestuds_store::HIT_START));
+        assert!(!hits[0].snippet.contains('['));
+        assert!(lestuds_store::bracket_snippet(&hits[0].snippet).contains("[shape]"));
+    }
+
+    #[test]
+    fn marker_characters_in_the_body_are_not_indexed() {
+        let (_dir, store) = migrated_store();
+        let item = insert_item(&store, "Icons");
+        store
+            .put_content(
+                item.id,
+                &content(
+                    "<p>hi</p>",
+                    "an \u{E000}icon\u{E001} glyph before the shape",
+                    6,
+                ),
+            )
+            .expect("put content");
+
+        let hits = store.search("shape", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        // Only the real match is marked: one start and one end marker.
+        let snippet = &hits[0].snippet;
+        assert_eq!(snippet.matches(lestuds_store::HIT_START).count(), 1);
+        assert_eq!(snippet.matches(lestuds_store::HIT_END).count(), 1);
+        assert!(lestuds_store::bracket_snippet(snippet).contains("[shape]"));
     }
 
     #[test]

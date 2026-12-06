@@ -69,7 +69,7 @@ fn run_direct(home: &Path, args: &SearchArgs) -> anyhow::Result<ExitCode> {
 
     for hit in &hits {
         println!("{}  {}", id_prefix(&hit.item_id), hit.title);
-        println!("  {}", hit.snippet);
+        println!("  {}", lestuds_store::bracket_snippet(&hit.snippet));
     }
 
     Ok(ExitCode::SUCCESS)

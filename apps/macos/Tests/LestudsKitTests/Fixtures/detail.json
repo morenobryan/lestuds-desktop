@@ -35,10 +35,10 @@
         "title": "Position"
       },
       "coverCaps": "VIDEO",
-      "doneLabel": "Done",
+      "doneLabel": "Mark done",
       "error": null,
       "globalError": null,
-      "hint": "o open externally · x done · Esc back",
+      "hint": "o open externally · x mark done · Esc back",
       "markConsumedLabel": "Mark watched/read",
       "medium": "video",
       "metadata": [

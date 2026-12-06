@@ -221,7 +221,7 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.up_next_label, "UP NEXT");
     assert_eq!(bench.then_label, "THEN");
     assert_eq!(bench.other_lanes_label, "OTHER LANES");
-    assert_eq!(bench.done_label, "Done");
+    assert_eq!(bench.done_label, "Mark done");
     assert_eq!(bench.snooze_label, "Snooze");
     assert_eq!(bench.row_open_label, "Open");
     let capture = view.capture.as_ref().expect("capture");
@@ -294,7 +294,10 @@ fn bench_view_matches_the_gpui_labels() {
         bench.focus_button_label, "Unfocus lane",
         "the selected row sits in the focus lane"
     );
-    assert_eq!(bench.hints, ["↵ open", "x done", "s snooze", "⌘K search"]);
+    assert_eq!(
+        bench.hints,
+        ["↵ open", "x mark done", "s snooze", "⌘K search"]
+    );
     assert_eq!(bench.empty_message, None);
 }
 
@@ -399,11 +402,22 @@ fn inbox_view_labels_and_picker() {
         .find(|row| row.title == "Captured")
         .unwrap();
     assert_eq!(first.medium_caps, "ARTICLE");
-    assert!(first.status_line.ends_with("· no estimate"), "{first:?}");
+    assert!(
+        first
+            .status_line
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("· no estimate"),
+        "{first:?}"
+    );
     assert_eq!(first.url_line, "https://example.test/a");
     let with_estimate = inbox.rows.iter().find(|row| row.title == "Second").unwrap();
     assert!(
-        with_estimate.status_line.ends_with("· 9 min"),
+        with_estimate
+            .status_line
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("· 9 min"),
         "{with_estimate:?}"
     );
     assert_eq!(with_estimate.url_line, "no URL");
@@ -851,7 +865,7 @@ fn detail_view_per_medium() {
     assert_eq!(detail.back_label, "← Bench");
     assert_eq!(detail.open_external_label, "Open externally");
     assert_eq!(detail.mark_consumed_label, "Mark watched/read");
-    assert_eq!(detail.done_label, "Done");
+    assert_eq!(detail.done_label, "Mark done");
     assert_eq!(view.detail_empty, None);
     assert_eq!(detail.cover_caps, "VIDEO");
     assert!(detail.actions.open_external);
@@ -1008,7 +1022,10 @@ fn review_view_tabs_links_and_confirm() {
         review.choose_lane_caption,
         "Pick a lane to look for new items or check for outdated ones."
     );
-    assert_eq!(review.hint, "j/k move · a accept · r reject · Esc back");
+    assert_eq!(
+        review.hints,
+        ["j/k move", "a accept", "r reject", "Esc back"]
+    );
     assert_eq!(review.suggestions.len(), 1);
     let card = &review.suggestions[0];
     assert_eq!(card.title, "Proposal");
@@ -1046,8 +1063,12 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(card.meta, "AI · Dated · suggests deleting");
     assert_eq!(card.body, "stale");
     assert_eq!(card.links[0].label, "Audited item");
-    assert_eq!(card.accept_label, "Accept");
+    assert_eq!(card.accept_label, "Delete…");
     assert_eq!(card.reject_label, "Dismiss");
+    assert_eq!(
+        review.hints,
+        ["j/k move", "a delete", "r dismiss", "Esc back"]
+    );
     assert!(card.selected);
     assert_eq!(card.confirm_line, None);
 
@@ -1073,13 +1094,13 @@ fn review_empty_messages_and_run_banner() {
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
-        Some("No pending suggestions for this lane. Configure a refresh command for the section in Settings, then press Refresh.")
+        Some("No pending suggestions for this lane. Configure a refresh command for this lane in Settings, then press Refresh.")
     );
     harness.state.controller.set_review_tab(ReviewTab::Verdicts);
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
-        Some("No pending verdicts for this lane. Configure an audit command for the section in Settings, then press Audit.")
+        Some("No pending verdicts for this lane. Configure an audit command for this lane in Settings, then press Audit.")
     );
     assert!(review.run.is_none());
     let _ = RunNotice::Error {
@@ -1126,7 +1147,7 @@ fn settings_view_cards() {
     assert_eq!(body.commands_help.len(), 4);
     let labels = &body.labels;
     assert_eq!(labels.section_commands, "Lane commands");
-    assert_eq!(labels.default_section, "Default lane");
+    assert_eq!(labels.default_section, "Last used lane");
     assert_eq!(labels.section_focus, "Lane focus");
     assert_eq!(labels.no_sections, "No lanes yet.");
     assert_eq!(labels.advanced, "Advanced");
@@ -1310,7 +1331,7 @@ fn palette_view_phases() {
         palette.message.as_deref(),
         Some("Type to search your saved items.")
     );
-    assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X done · esc close");
+    assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X mark done · Esc close");
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
     assert_eq!(
@@ -1319,7 +1340,7 @@ fn palette_view_phases() {
             palette.done_label.as_str(),
             palette.close_label.as_str()
         ],
-        ["Open", "Done", "Close"]
+        ["Open", "Mark done", "Close"]
     );
     assert!(palette.rows.is_empty());
     assert_eq!(
@@ -1402,10 +1423,19 @@ fn palette_view_searching_results_and_no_more() {
     assert_eq!(palette.rows[0].meta, "Study · Article · 5 min");
     assert_eq!(palette.rows[2].meta, "Done · Study · Article · 5 min");
     assert_eq!(palette.rows[3].meta, "Archived · — · Article");
-    assert_eq!(palette.rows[0].snippet, "a snippet");
+    assert_eq!(
+        palette.rows[0].snippet_runs,
+        [super::palette::SnippetRun {
+            text: "a snippet".to_owned(),
+            hit: false
+        }]
+    );
     assert_eq!(palette.rows[1].meta, "— · Article");
     assert_eq!(palette.rows[4].meta, "Inbox · Article · 3 min");
-    assert_eq!(palette.rows[1].snippet, "Two", "falls back to the title");
+    assert_eq!(
+        palette.rows[1].snippet_runs[0].text, "Two",
+        "falls back to the title"
+    );
     assert_eq!(palette.rows[0].id, first.to_string());
 
     harness

@@ -41,9 +41,6 @@ struct InboxView: View {
                         .foregroundStyle(Color(hex: p.text))
                         .accessibilityIdentifier("inbox-heading")
                     Spacer()
-                    if let picker = state.picker {
-                        TextButton(label: picker.cancelLabel, tone: .muted, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
-                    }
                 }
                 VStack(spacing: 2) {
                     if state.rows.isEmpty, let message = state.emptyMessage {
@@ -102,7 +99,9 @@ private struct InboxRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(row.urlLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                     .lineLimit(1).truncationMode(.middle)
-                Text(row.statusLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                if let status = row.statusLine {
+                    Text(status).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                }
                 if let actions = row.actions {
                     HStack(spacing: 2) {
                         TextButton(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
@@ -188,6 +187,10 @@ private struct InboxLanePicker: View {
                             .foregroundStyle(Color(hex: p.muted))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
+                HStack {
+                    Spacer()
+                    TextButton(label: picker.cancelLabel, tone: .muted, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
                 }
             }
             .padding(12)
