@@ -95,8 +95,12 @@ private struct InboxRow: View {
         HStack(alignment: .top, spacing: 12) {
             Pressable(id: "batch-\(row.id.raw)", action: { store.send(.toggleBatch(row.id)) }) {
                 ZStack {
+                    // An empty box keeps a hairline so it reads as a checkbox, not a dot.
                     RoundedRectangle(cornerRadius: Radius.sm)
                         .fill(Color(hex: row.inBatch ? p.accent : p.inset1))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.sm)
+                                .strokeBorder(Color(hex: p.text).opacity(row.inBatch ? 0 : 0.35), lineWidth: 1.5))
                         .frame(width: 20, height: 20)
                     if let symbol = InboxStyle.checkboxSymbol(inBatch: row.inBatch) {
                         Image(systemName: symbol)

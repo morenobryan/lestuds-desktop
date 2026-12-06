@@ -101,7 +101,9 @@ struct BenchView: View {
     }
 
     private var momentCaption: some View {
-        HStack(spacing: 8) {
+        // The lead carries its own spaces (" · change with "), so the separator
+        // sits evenly between the time and the key chip.
+        HStack(spacing: 0) {
             Text(bench.momentLabel).ty(Ty.meta.with(weight: 600))
             Text(bench.momentKeyLead).ty(Ty.meta.with(weight: 500))
             KeyChip(label: bench.momentKey, kind: .ground)
