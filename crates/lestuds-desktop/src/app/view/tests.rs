@@ -974,6 +974,26 @@ fn detail_view_per_medium() {
     assert_eq!(card.fields[0].placeholder, "Add notes…");
     assert_eq!(detail.hints, ["n edit notes", "x mark done", "Esc back"]);
 
+    // While a field is edited, letters type into it: only the editing keys apply.
+    harness
+        .state
+        .controller
+        .detail_begin_edit(crate::DetailField::Notes);
+    let detail = harness.state.view_state().detail.expect("detail");
+    assert_eq!(detail.hints, ["↵ save", "Esc cancel"]);
+    harness.state.controller.detail_cancel_edit();
+
+    // Marking read does not apply to a project: the notice says what it works on.
+    harness
+        .state
+        .controller
+        .detail_mark_consumed(time::OffsetDateTime::UNIX_EPOCH)
+        .expect("no-op");
+    assert_eq!(
+        harness.state.controller.notice(),
+        Some("Mark read or watched works on papers and videos.")
+    );
+
     // Paper behaves like video for the header buttons.
     harness.state.controller.close_detail();
     open_detail(&mut harness, ids[3].id);
@@ -1558,7 +1578,9 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
     let bench = &screens[0];
     assert_eq!(bench["view"], "bench");
     assert!(bench["windowTitle"].is_string());
-    // A zero count is omitted so no badge shows.
+    // The key is always present; a zero count is null so no badge shows.
+    let nav = bench["nav"].as_object().expect("nav object");
+    assert!(nav.contains_key("inboxCount") && nav.contains_key("reviewCount"));
     assert!(bench["nav"]["inboxCount"].is_number() || bench["nav"]["inboxCount"].is_null());
     assert!(bench["bench"]["sentenceLead"].is_string());
     assert!(bench["bench"]["minutesOptions"][0]["active"].is_boolean());

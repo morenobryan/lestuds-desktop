@@ -39,11 +39,8 @@
       "error": null,
       "globalError": null,
       "hints": [
-        "o open externally",
-        "w mark watched",
-        "h edit position",
-        "x mark done",
-        "Esc back"
+        "↵ save",
+        "Esc cancel"
       ],
       "markConsumedLabel": "Mark watched",
       "medium": "video",

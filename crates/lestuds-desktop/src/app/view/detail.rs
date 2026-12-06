@@ -128,7 +128,18 @@ pub struct DetailView {
 }
 
 /// The keys that work on this item, in the order the footer lists them.
-fn hints_for(medium: Medium, has_url: bool) -> Vec<String> {
+///
+/// While a field is being edited every letter types into it, so only the
+/// editing keys apply: Enter saves, Esc cancels, and Tab moves between a
+/// book's page and total.
+fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<String> {
+    if editing {
+        let mut hints = vec!["↵ save", "Esc cancel"];
+        if medium == Medium::Book {
+            hints.push("Tab page or total");
+        }
+        return hints.into_iter().map(str::to_owned).collect();
+    }
     let mut hints = Vec::new();
     if has_url {
         hints.push("o open externally");
@@ -255,7 +266,11 @@ impl AppState {
             notice: self.controller.notice().map(str::to_owned),
             notice_tone: self.notice_tone(),
             global_error: self.controller.error().map(str::to_owned),
-            hints: hints_for(item.medium, item.url.is_some()),
+            hints: hints_for(
+                item.medium,
+                item.url.is_some(),
+                self.controller.detail_active().is_some(),
+            ),
         })
     }
 }
