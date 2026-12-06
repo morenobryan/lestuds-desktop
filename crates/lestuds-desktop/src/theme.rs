@@ -1,12 +1,12 @@
-//! The Harbor theme: colour, shadow, radius, spacing and type tokens.
+//! The Departure Board theme: colour, shadow, radius, spacing and type tokens.
 //!
-//! The values come from `docs/superpowers/specs/2026-12-02-lestuds-m8-harbor-tokens.md`
-//! (the "Depth & tokens" board). This module is pure: no I/O and no GPUI types, so the
+//! The values come from `docs/superpowers/plans/2026-12-06-departure-board.md` (the
+//! near-black board and the printed timetable); the older Harbor tokens board is superseded. This module is pure: no I/O and no GPUI types, so the
 //! token lookups and the WCAG contrast rules are unit-testable on any platform. The
 //! native shell converts these values into its own colours and shadows.
 //!
-//! Depth rule: surfaces never carry borders. Depth comes from same-hue surface steps,
-//! layered low-alpha shadows, darker inset fills, spacing and type weight.
+//! Depth rule: the board is ruled, not floating. Rows and columns are separated by
+//! hairline rules; overlays (palette, sheets) keep their soft shadows.
 
 /// The system appearance the theme follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,7 +14,7 @@ pub enum Appearance {
     /// The light Harbor palette.
     #[default]
     Light,
-    /// The dark Harbor palette.
+    /// The dark palette.
     Dark,
 }
 
@@ -133,9 +133,9 @@ pub struct Palette {
     pub inset0: Rgb,
     /// Inset on L1 and above (fields, secondary buttons, code).
     pub inset1: Rgb,
-    /// Hairline on L1 (used only on the palette input line).
+    /// The rule between board rows and under the header, and the hairline on L1.
     pub hairline: Rgb,
-    /// Hairline on L0 (used only on the "Other lanes" divider).
+    /// The rule on L0: under the title bar, above the footer, between rows.
     pub hairline_ground: Rgb,
     /// Text.
     pub text: Rgb,
@@ -169,6 +169,16 @@ pub struct Palette {
     pub focus_tint: Rgb,
     /// Success tint.
     pub success_tint: Rgb,
+    /// The lamp: the boarding row's strip and the Now chip fill. The only warm light.
+    pub lamp: Rgb,
+    /// Text on the lamp.
+    pub on_lamp: Rgb,
+    /// The boarding row's fill.
+    pub boarding: Rgb,
+    /// Secondary column ink (lane, kind, place).
+    pub secondary: Rgb,
+    /// The 1 pt border of outlined chips and quiet action chips.
+    pub outline: Rgb,
     /// Key hint fill on an accent button.
     pub key_on_accent: Rgb,
     /// Key hint text on an accent button.
@@ -195,7 +205,7 @@ pub struct Palette {
     highlights: Option<[f32; 3]>,
 }
 
-const LIGHT_E1: &[ShadowLayer] = &[layer(1.0, 2.0, 0.0, 0.04), layer(2.0, 8.0, 0.0, 0.04)];
+const LIGHT_E1: &[ShadowLayer] = &[layer(1.0, 1.0, 0.0, 0.03)];
 const LIGHT_E2: &[ShadowLayer] = &[
     layer(1.0, 2.0, 0.0, 0.04),
     layer(4.0, 12.0, -2.0, 0.05),
@@ -206,9 +216,9 @@ const LIGHT_E3: &[ShadowLayer] = &[
     layer(12.0, 32.0, -6.0, 0.12),
     layer(32.0, 72.0, -20.0, 0.18),
 ];
-const LIGHT_EP: &[ShadowLayer] = &[layer(1.0, 2.0, 0.0, 0.08), layer(2.0, 6.0, -1.0, 0.06)];
+const LIGHT_EP: &[ShadowLayer] = &[layer(1.0, 1.0, 0.0, 0.06)];
 
-const DARK_E1: &[ShadowLayer] = &[layer(1.0, 2.0, 0.0, 0.20), layer(2.0, 8.0, 0.0, 0.14)];
+const DARK_E1: &[ShadowLayer] = &[layer(1.0, 1.0, 0.0, 0.16)];
 const DARK_E2: &[ShadowLayer] = &[
     layer(1.0, 2.0, 0.0, 0.22),
     layer(8.0, 24.0, -6.0, 0.30),
@@ -219,45 +229,50 @@ const DARK_E3: &[ShadowLayer] = &[
     layer(20.0, 48.0, -8.0, 0.44),
     layer(40.0, 96.0, -24.0, 0.50),
 ];
-const DARK_EP: &[ShadowLayer] = &[layer(1.0, 2.0, 0.0, 0.30), layer(2.0, 6.0, -1.0, 0.20)];
+const DARK_EP: &[ShadowLayer] = &[layer(1.0, 1.0, 0.0, 0.24)];
 
-/// The light Harbor palette.
+/// The light palette: the printed timetable.
 pub const LIGHT: Palette = Palette {
     appearance: Appearance::Light,
-    ground: Rgb(0xF3_F6FA),
+    ground: Rgb(0xF4_F4F2),
     card: Rgb(0xFF_FFFF),
     raised: Rgb(0xFF_FFFF),
     overlay: Rgb(0xFF_FFFF),
-    inset0: Rgb(0xE8_EDF4),
-    inset1: Rgb(0xEE_F2F7),
-    hairline: Rgb(0xE3_E8EF),
-    hairline_ground: Rgb(0xE1_E7EF),
-    text: Rgb(0x14_202E),
-    muted: Rgb(0x56_6475),
-    accent: Rgb(0x1D_5FD1),
-    on_accent: Rgb(0xFF_FFFF),
-    star: Rgb(0xB2_5E00),
-    star_text: Rgb(0x9A_5200),
+    inset0: Rgb(0xE9_E9E5),
+    inset1: Rgb(0xED_EDE9),
+    hairline: Rgb(0xD9_D9D4),
+    hairline_ground: Rgb(0xD9_D9D4),
+    text: Rgb(0x11_1214),
+    muted: Rgb(0x5E_6064),
+    accent: Rgb(0x11_1214),
+    on_accent: Rgb(0xF4_F4F2),
+    star: Rgb(0xB0_7400),
+    star_text: Rgb(0x8A_5A00),
     success: Rgb(0x1E_7B3A),
     danger: Rgb(0xB3_261E),
-    article: Rgb(0x25_63B8),
-    video: Rgb(0xB4_235A),
-    paper: Rgb(0x6A_3FB5),
-    book: Rgb(0x9A_5200),
-    project: Rgb(0x0F_7A5C),
-    selected: Rgb(0xEB_F1FB),
-    focus_tint: Rgb(0xF6_ECE0),
-    success_tint: Rgb(0xE8_F2EB),
-    key_on_accent: Rgb(0x1A_51B1),
-    key_on_accent_text: Rgb(0xFF_FFFF),
-    disabled: Rgb(0x87_92A0),
-    hover_l1: Rgb(0xF6_F8FB),
-    hover_l0: Rgb(0xEB_EFF5),
-    pressed_l1: Rgb(0xED_F1F6),
-    pressed_l0: Rgb(0xE3_E9F1),
-    shadow: Rgb(0x14_202E),
+    article: Rgb(0x2F_5E94),
+    video: Rgb(0x9C_3558),
+    paper: Rgb(0x5E_4496),
+    book: Rgb(0x80_570A),
+    project: Rgb(0x1F_6B55),
+    selected: Rgb(0xE6_E6E1),
+    focus_tint: Rgb(0xFF_F1CF),
+    success_tint: Rgb(0xE6_F0E8),
+    key_on_accent: Rgb(0x2B_2D31),
+    key_on_accent_text: Rgb(0xF4_F4F2),
+    disabled: Rgb(0x8E_9094),
+    hover_l1: Rgb(0xF7_F7F5),
+    hover_l0: Rgb(0xEC_ECE8),
+    pressed_l1: Rgb(0xEF_EFEB),
+    pressed_l0: Rgb(0xE4_E4DF),
+    lamp: Rgb(0xC9_8A00),
+    on_lamp: Rgb(0x11_1214),
+    boarding: Rgb(0xFF_F7E0),
+    secondary: Rgb(0x3A_3C40),
+    outline: Rgb(0xA9_AAA6),
+    shadow: Rgb(0x11_1214),
     scrim: Rgba {
-        rgb: Rgb(0x14_202E),
+        rgb: Rgb(0x11_1214),
         alpha: 0.16,
     },
     e1: LIGHT_E1,
@@ -267,40 +282,45 @@ pub const LIGHT: Palette = Palette {
     highlights: None,
 };
 
-/// The dark Harbor palette.
+/// The dark palette: the board.
 pub const DARK: Palette = Palette {
     appearance: Appearance::Dark,
-    ground: Rgb(0x0F_1722),
-    card: Rgb(0x18_2233),
-    raised: Rgb(0x1F_2B3F),
-    overlay: Rgb(0x26_344B),
-    inset0: Rgb(0x0B_121C),
-    inset1: Rgb(0x12_1B29),
-    hairline: Rgb(0x22_2E42),
-    hairline_ground: Rgb(0x1A_2433),
-    text: Rgb(0xE8_EEF6),
-    muted: Rgb(0x9A_A8BA),
-    accent: Rgb(0x6E_A2FF),
-    on_accent: Rgb(0x0B_1220),
-    star: Rgb(0xFF_B84D),
-    star_text: Rgb(0xFF_B84D),
+    ground: Rgb(0x11_1214),
+    card: Rgb(0x17_181B),
+    raised: Rgb(0x1D_1E22),
+    overlay: Rgb(0x23_2529),
+    inset0: Rgb(0x0C_0D0E),
+    inset1: Rgb(0x23_2529),
+    hairline: Rgb(0x2A_2C30),
+    hairline_ground: Rgb(0x2A_2C30),
+    text: Rgb(0xF4_F4F2),
+    muted: Rgb(0x9A_9CA0),
+    accent: Rgb(0xF4_F4F2),
+    on_accent: Rgb(0x11_1214),
+    star: Rgb(0xF2_A900),
+    star_text: Rgb(0xF2_A900),
     success: Rgb(0x6F_D58A),
-    danger: Rgb(0xFF_8A80),
-    article: Rgb(0x7F_B0FF),
-    video: Rgb(0xFF_8FB8),
-    paper: Rgb(0xB9_A0FF),
-    book: Rgb(0xFF_B766),
-    project: Rgb(0x5F_D8B0),
-    selected: Rgb(0x26_3654),
-    focus_tint: Rgb(0x31_2E28),
-    success_tint: Rgb(0x24_3B3F),
-    key_on_accent: Rgb(0x60_8EE0),
-    key_on_accent_text: Rgb(0x0B_1220),
-    disabled: Rgb(0x5B_6778),
-    hover_l1: Rgb(0x1D_283A),
-    hover_l0: Rgb(0x15_1E2B),
-    pressed_l1: Rgb(0x14_1D2B),
-    pressed_l0: Rgb(0x0C_131D),
+    danger: Rgb(0xE0_7A76),
+    article: Rgb(0x9D_B7D5),
+    video: Rgb(0xD5_9DB0),
+    paper: Rgb(0xB6_A6D6),
+    book: Rgb(0xD6_B27A),
+    project: Rgb(0x86_C4AC),
+    selected: Rgb(0x23_2529),
+    focus_tint: Rgb(0x2A_2416),
+    success_tint: Rgb(0x1B_2A22),
+    key_on_accent: Rgb(0xD2_D3D1),
+    key_on_accent_text: Rgb(0x11_1214),
+    disabled: Rgb(0x5B_5D61),
+    hover_l1: Rgb(0x1D_1E22),
+    hover_l0: Rgb(0x17_181B),
+    pressed_l1: Rgb(0x14_1518),
+    pressed_l0: Rgb(0x0E_0F10),
+    lamp: Rgb(0xF2_A900),
+    on_lamp: Rgb(0x11_1214),
+    boarding: Rgb(0x19_1A1D),
+    secondary: Rgb(0xC9_CACC),
+    outline: Rgb(0x4A_4D53),
     shadow: Rgb(0x00_0000),
     scrim: Rgba {
         rgb: Rgb(0x00_0000),
@@ -415,17 +435,17 @@ pub enum MediumColour {
 /// Radii in px.
 pub mod radius {
     /// Key hint.
-    pub const XS: f32 = 5.0;
+    pub const XS: f32 = 4.0;
     /// Title-bar tab, field, search.
-    pub const SM: f32 = 8.0;
+    pub const SM: f32 = 6.0;
     /// Row, menu item.
-    pub const MD: f32 = 10.0;
+    pub const MD: f32 = 7.0;
     /// Lane tab, preview inset.
-    pub const LG: f32 = 12.0;
+    pub const LG: f32 = 8.0;
     /// Panel, popover, palette.
-    pub const XL: f32 = 16.0;
+    pub const XL: f32 = 8.0;
     /// Hero card, reader sheet.
-    pub const XL2: f32 = 20.0;
+    pub const XL2: f32 = 12.0;
     /// Segment, button, chip.
     pub const PILL: f32 = 999.0;
 }
@@ -536,6 +556,10 @@ pub mod ty {
     pub const CAPS: TypeStyle = tracked(style(font::SANS, 700, 12.0, 16.0), 0.08);
     /// Key hint: Instrument Sans 600, 11/18.
     pub const KEY: TypeStyle = style(font::SANS, 600, 11.0, 18.0);
+    /// The board's title, the moment sentence: Instrument Sans 600, 32/38.
+    pub const BOARD: TypeStyle = tracked(style(font::SANS, 600, 32.0, 38.0), -0.015);
+    /// A board column head: Instrument Sans 700, 12/16, caps.
+    pub const COLUMN: TypeStyle = tracked(style(font::SANS, 700, 12.0, 16.0), 0.14);
 }
 
 #[cfg(test)]
@@ -564,11 +588,13 @@ mod tests {
 
     #[test]
     fn the_board_figures_reproduce() {
-        // Spot-check against the computed values printed on the board.
-        assert!((ratio(LIGHT.text, LIGHT.ground) - 15.19).abs() < 0.02);
-        assert!((ratio(LIGHT.muted, LIGHT.card) - 6.04).abs() < 0.02);
-        assert!((ratio(DARK.accent, DARK.card) - 6.29).abs() < 0.02);
-        assert!((ratio(LIGHT.star, LIGHT.ground) - 4.31).abs() < 0.02);
+        // Spot-check against the figures computed for the Departure Board palette.
+        assert!((ratio(LIGHT.text, LIGHT.ground) - 17.02).abs() < 0.02);
+        assert!((ratio(LIGHT.muted, LIGHT.card) - 6.30).abs() < 0.02);
+        assert!(ratio(DARK.accent, DARK.card) > 15.0);
+        assert!((ratio(DARK.muted, DARK.ground) - 6.82).abs() < 0.02);
+        assert!((ratio(LIGHT.star, LIGHT.ground) - 3.57).abs() < 0.02);
+        assert!((ratio(DARK.on_lamp, DARK.lamp) - 9.33).abs() < 0.02);
     }
 
     #[test]
@@ -611,6 +637,15 @@ mod tests {
             );
             assert_text(&format!("{tag} danger/L1"), p.danger, p.card);
             assert_text(&format!("{tag} danger/L0"), p.danger, p.ground);
+            // The board: the lamp's text, the boarding row, the column inks and Later rows.
+            assert_text(&format!("{tag} on-lamp/lamp"), p.on_lamp, p.lamp);
+            assert_text(&format!("{tag} text/boarding"), p.text, p.boarding);
+            assert_text(&format!("{tag} muted/boarding"), p.muted, p.boarding);
+            assert_text(&format!("{tag} star-text/boarding"), p.star_text, p.boarding);
+            for (surface, level) in [(p.ground, "L0"), (p.boarding, "boarding"), (p.selected, "selected")] {
+                assert_text(&format!("{tag} secondary/{level}"), p.secondary, surface);
+                assert_text(&format!("{tag} danger/{level}"), p.danger, surface);
+            }
         }
     }
 
@@ -643,6 +678,8 @@ mod tests {
         for p in BOTH {
             assert!(ratio(p.accent, p.ground) >= 3.0, "{:?} L0", p.appearance);
             assert!(ratio(p.accent, p.card) >= 3.0, "{:?} L1", p.appearance);
+            // The quiet action chips and outlined status chips need a visible 1 pt border.
+            assert!(ratio(p.outline, p.ground) >= 1.8, "{:?} outline", p.appearance);
         }
     }
 
@@ -660,6 +697,10 @@ mod tests {
         assert!(ratio(LIGHT.star_text, LIGHT.ground) >= 4.5);
         assert!(ratio(LIGHT.star, LIGHT.card) >= 3.0);
         assert!(ratio(LIGHT.star, LIGHT.focus_tint) >= 3.0);
+        // The lamp is a fill, not text: it need only be a clear 3:1 shape on the dark
+        // ground, and carries dark text in both appearances.
+        assert!(ratio(DARK.lamp, DARK.ground) >= 3.0);
+        assert_eq!(LIGHT.on_lamp, LIGHT.text);
         // Dark: one amber works for both the glyph and the text.
         assert_eq!(DARK.star, DARK.star_text);
         assert!(ratio(DARK.star, DARK.ground) >= 4.5);
@@ -668,17 +709,17 @@ mod tests {
 
     #[test]
     fn dark_muted_and_accent_pass_on_the_opaque_selected_tint() {
-        // The selected tint is an opaque token (#263654), so these ratios do not depend
+        // The selected tint is an opaque token (#232529), so these ratios do not depend
         // on the surface under it. Selected rows are still drawn on L1 by convention.
         assert!(ratio(DARK.muted, DARK.raised) >= 4.5);
-        assert!((ratio(DARK.muted, DARK.selected) - 5.00).abs() < 0.01);
-        assert!((ratio(DARK.accent, DARK.selected) - 4.76).abs() < 0.01);
+        assert!((ratio(DARK.muted, DARK.selected) - 5.58).abs() < 0.01);
+        assert!(ratio(DARK.accent, DARK.selected) >= 4.5);
     }
 
     #[test]
     fn palette_follows_the_appearance() {
-        assert_eq!(palette(Appearance::Light).ground, Rgb(0xF3_F6FA));
-        assert_eq!(palette(Appearance::Dark).ground, Rgb(0x0F_1722));
+        assert_eq!(palette(Appearance::Light).ground, Rgb(0xF4_F4F2));
+        assert_eq!(palette(Appearance::Dark).ground, Rgb(0x11_1214));
         assert_eq!(Appearance::default(), Appearance::Light);
     }
 
@@ -694,10 +735,11 @@ mod tests {
 
     #[test]
     fn shadow_layers_match_the_board() {
-        assert_eq!(LIGHT.shadow_layers(Elevation::E1).len(), 2);
+        // The board is ruled, not floating: E1 and Ep are a single hairline of shadow.
+        assert_eq!(LIGHT.shadow_layers(Elevation::E1).len(), 1);
         assert_eq!(LIGHT.shadow_layers(Elevation::E2).len(), 3);
         assert_eq!(LIGHT.shadow_layers(Elevation::E3).len(), 3);
-        assert_eq!(LIGHT.shadow_layers(Elevation::Ep).len(), 2);
+        assert_eq!(LIGHT.shadow_layers(Elevation::Ep).len(), 1);
         assert_eq!(
             LIGHT.shadow_layers(Elevation::E2).get(2),
             Some(&layer(16.0, 40.0, -12.0, 0.10))
@@ -708,9 +750,9 @@ mod tests {
         );
         assert_eq!(
             DARK.shadow_layers(Elevation::Ep).first(),
-            Some(&layer(1.0, 2.0, 0.0, 0.30))
+            Some(&layer(1.0, 1.0, 0.0, 0.24))
         );
-        assert_eq!(LIGHT.shadow, Rgb(0x14_202E));
+        assert_eq!(LIGHT.shadow, Rgb(0x11_1214));
         assert_eq!(DARK.shadow, Rgb(0x00_0000));
     }
 
@@ -736,16 +778,16 @@ mod tests {
 
     #[test]
     fn state_fills_follow_the_board() {
-        assert_eq!(LIGHT.hover_fill(Level::L1), Rgb(0xF6_F8FB));
-        assert_eq!(LIGHT.hover_fill(Level::L0), Rgb(0xEB_EFF5));
-        assert_eq!(DARK.hover_fill(Level::L1), Rgb(0x1D_283A));
-        assert_eq!(DARK.hover_fill(Level::L0), Rgb(0x15_1E2B));
-        assert_eq!(LIGHT.pressed_fill(Level::L1), Rgb(0xED_F1F6));
-        assert_eq!(LIGHT.pressed_fill(Level::L0), Rgb(0xE3_E9F1));
-        assert_eq!(DARK.pressed_fill(Level::L1), Rgb(0x14_1D2B));
-        assert_eq!(DARK.pressed_fill(Level::L0), Rgb(0x0C_131D));
-        assert_eq!(DARK.disabled, Rgb(0x5B_6778));
-        assert_eq!(LIGHT.disabled, Rgb(0x87_92A0));
+        assert_eq!(LIGHT.hover_fill(Level::L1), Rgb(0xF7_F7F5));
+        assert_eq!(LIGHT.hover_fill(Level::L0), Rgb(0xEC_ECE8));
+        assert_eq!(DARK.hover_fill(Level::L1), Rgb(0x1D_1E22));
+        assert_eq!(DARK.hover_fill(Level::L0), Rgb(0x17_181B));
+        assert_eq!(LIGHT.pressed_fill(Level::L1), Rgb(0xEF_EFEB));
+        assert_eq!(LIGHT.pressed_fill(Level::L0), Rgb(0xE4_E4DF));
+        assert_eq!(DARK.pressed_fill(Level::L1), Rgb(0x14_1518));
+        assert_eq!(DARK.pressed_fill(Level::L0), Rgb(0x0E_0F10));
+        assert_eq!(DARK.disabled, Rgb(0x5B_5D61));
+        assert_eq!(LIGHT.disabled, Rgb(0x8E_9094));
     }
 
     #[test]
@@ -762,8 +804,11 @@ mod tests {
 
     #[test]
     fn radii_spacing_and_type_follow_the_board() {
-        assert!((radius::XS - 5.0).abs() < f32::EPSILON);
-        assert!((radius::XL2 - 20.0).abs() < f32::EPSILON);
+        assert!((radius::XS - 4.0).abs() < f32::EPSILON);
+        assert!((radius::SM - 6.0).abs() < f32::EPSILON);
+        assert!((radius::MD - 7.0).abs() < f32::EPSILON);
+        assert!((radius::XL - 8.0).abs() < f32::EPSILON);
+        assert!((radius::XL2 - 12.0).abs() < f32::EPSILON);
         assert_eq!(SPACING.len(), 10);
         assert!((SPACING[9] - 56.0).abs() < f32::EPSILON);
         assert_eq!(ty::DISPLAY.weight, 600);
@@ -779,6 +824,10 @@ mod tests {
         assert!((ty::DISPLAY.tracking_em + 0.02).abs() < f32::EPSILON);
         assert!((ty::HEADING.tracking_em + 0.01).abs() < f32::EPSILON);
         assert!((ty::CAPS.tracking_em - 0.08).abs() < f32::EPSILON);
+        assert!((ty::BOARD.tracking_em + 0.015).abs() < f32::EPSILON);
+        assert!((ty::COLUMN.tracking_em - 0.14).abs() < f32::EPSILON);
+        assert_eq!(ty::BOARD.family, font::SANS);
+        assert_eq!(ty::COLUMN.weight, 700);
         for plain in [
             ty::SECTION,
             ty::TITLE,
