@@ -3199,6 +3199,37 @@ fn palette_search_errors_are_stale_gated_and_keep_unrelated_errors() {
 }
 
 #[test]
+fn clear_selection_during_palette_triage_always_ends_with_an_empty_batch() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let section = section("Study", 0);
+    store.insert_section(&section).unwrap();
+    let first = inbox_item("First Inbox", "https://example.test/first", now);
+    let third = inbox_item("Third Search Item", "https://example.test/third", now);
+    for item in [&first, &third] {
+        store.insert_capture(item, false).unwrap();
+    }
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_view(View::Inbox);
+    controller.toggle_batch(first.id);
+    controller.open_search();
+    assert!(controller.set_search_query("third"));
+    controller.search(now).unwrap();
+    controller.search_select(third.id);
+    assert_eq!(press_cmd(&mut controller, "t"), KeyAction::None);
+    assert!(controller.lane_picker_open());
+
+    controller.clear_inbox_batch();
+
+    assert!(!controller.lane_picker_open());
+    assert_eq!(controller.inbox_batch_count(), 0);
+    assert!(!controller.item_action_in_flight(third.id));
+}
+
+#[test]
 fn palette_triage_respects_the_item_in_flight_guard() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");

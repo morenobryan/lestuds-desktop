@@ -297,7 +297,7 @@ impl AppState {
                 format!("Inbox · {batch_count} selected")
             },
             batch_count,
-            batch_bar: (batch_count > 0).then(|| BatchBar {
+            batch_bar: (batch_count > 0 && picker.is_none()).then(|| BatchBar {
                 file_label: picker_title(batch_count, None),
                 clear_label: "Clear selection".to_owned(),
             }),

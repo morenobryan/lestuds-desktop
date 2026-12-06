@@ -31,7 +31,7 @@ impl AppState {
             }))
             .chain(self.controller.notice().map(|text| Banner {
                 kind: BannerKind::Notice,
-                tone: Tone::Notice,
+                tone: self.notice_tone(),
                 text: text.to_owned(),
                 dismiss_label: dismiss(),
                 action_label: self.notice_action_label(),
@@ -76,6 +76,16 @@ impl AppState {
             pairing: None,
             shortcuts: None,
             focus: self.focus(),
+        }
+    }
+
+    /// The colour of the controller's notice: neutral for a confirmation,
+    /// amber for everything that warns.
+    pub(crate) fn notice_tone(&self) -> Tone {
+        if self.controller.notice_is_confirmation() {
+            Tone::Notice
+        } else {
+            Tone::Info
         }
     }
 

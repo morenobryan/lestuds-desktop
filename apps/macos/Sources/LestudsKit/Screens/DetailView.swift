@@ -14,7 +14,7 @@ enum DetailLayout {
     static func banners(_ detail: DetailState) -> [BannerState] {
         var out: [BannerState] = []
         if let text = detail.error { out.append(BannerState(tone: .error, text: text)) }
-        if let text = detail.notice { out.append(BannerState(tone: .notice, text: text)) }
+        if let text = detail.notice { out.append(BannerState(tone: detail.noticeTone, text: text)) }
         if let text = detail.globalError { out.append(BannerState(tone: .error, text: text)) }
         return out
     }

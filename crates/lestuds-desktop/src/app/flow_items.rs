@@ -124,7 +124,13 @@ impl AppState {
             Command::TriageItem { id, section } => self.triage_item(id, section, now),
             Command::TriageBatch { section } => self.triage_batch_by_name(&section, now),
             Command::OpenLanePicker => {
-                self.controller.open_lane_picker_for_key();
+                // The bar's button can outlive the screen or race the key; opening
+                // twice would drop the single-row bookkeeping and bump the generation.
+                if self.controller.view() == crate::controller::View::Inbox
+                    && !self.controller.lane_picker_open()
+                {
+                    self.controller.open_lane_picker_for_key();
+                }
                 Output::changed()
             }
             Command::ClearBatch => {

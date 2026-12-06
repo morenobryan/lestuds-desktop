@@ -7,6 +7,7 @@ use super::reader::{font_segments, width_segments};
 use super::Segment;
 use crate::app::command::{CommandKind, FieldId};
 use crate::app::text::TextValue;
+use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::settings::{
     command_kind_label, offline_settings_warning, port_note, remove_origin_help,
@@ -341,6 +342,8 @@ pub struct SettingsBody {
     pub error: Option<String>,
     /// The newest notice.
     pub notice: Option<String>,
+    /// How to colour [`SettingsView::notice`]; settings notices report successes.
+    pub notice_tone: Tone,
 }
 
 /// Everything the Settings screen draws.
@@ -556,6 +559,7 @@ impl AppState {
                 command_rows,
                 error: self.settings_ui.error.clone(),
                 notice: self.settings_ui.notice.clone(),
+                notice_tone: Tone::Notice,
             }),
         }
     }

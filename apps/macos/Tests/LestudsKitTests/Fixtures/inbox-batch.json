@@ -1,0 +1,81 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": {
+      "addLabel": "Add",
+      "editing": false,
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "placeholder": "Add a URL",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh",
+      "url": {
+        "revision": 0,
+        "text": ""
+      }
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": {
+      "batchBar": {
+        "clearLabel": "Clear selection",
+        "fileLabel": "File 1 to…"
+      },
+      "batchCount": 1,
+      "emptyMessage": null,
+      "fileLabel": "File to…",
+      "heading": "Inbox · 1 selected",
+      "hints": [
+        "j/k move",
+        "space select",
+        "t file to lane",
+        "↵ file"
+      ],
+      "picker": null,
+      "rows": [
+        {
+          "actions": null,
+          "id": "00000000-0000-4000-8000-000000000004",
+          "inBatch": true,
+          "medium": "project",
+          "mediumCaps": "PROJECT",
+          "selected": false,
+          "statusLine": "Manual · no estimate",
+          "title": "Inboxed",
+          "urlLine": "no URL"
+        }
+      ],
+      "triageLanes": [
+        {
+          "label": "AI",
+          "name": "AI"
+        }
+      ]
+    },
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "inbox",
+    "windowTitle": "Lestuds"
+  }
+}

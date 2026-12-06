@@ -195,6 +195,8 @@ pub struct ReviewState {
     pub section_filter: Option<SectionId>,
     /// The newest hint or action result.
     pub notice: Option<String>,
+    /// Whether [`ReviewState::notice`] confirms a success rather than warns.
+    pub notice_confirmed: bool,
     /// The newest refresh/audit run status.
     pub run: Option<RunNotice>,
 }
@@ -210,6 +212,7 @@ impl Default for ReviewState {
             confirm_delete_for: None,
             section_filter: None,
             notice: None,
+            notice_confirmed: false,
             run: None,
         }
     }
@@ -692,6 +695,8 @@ pub struct Controller {
     extraction_running: bool,
     notice: Option<String>,
     sticky_notice: Option<String>,
+    /// The notice text that reports a success; any other notice is a warning.
+    confirmed_notice: Option<String>,
     /// Text of a confirmation that always expires, whatever words it contains.
     transient_notice: Option<String>,
     lane_picker_single: Option<ItemId>,
@@ -774,6 +779,7 @@ impl Controller {
             extraction_running: false,
             notice: None,
             sticky_notice: None,
+            confirmed_notice: None,
             transient_notice: None,
             lane_picker_single: None,
             bench_guide_seen: config.bench_guide_seen,
@@ -1113,6 +1119,7 @@ impl Controller {
     /// screen, and the offer to undo has to follow them.
     pub fn set_sticky_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
+        self.confirmed_notice = Some(text.to_owned());
         self.sticky_notice = Some(text.to_owned());
         self.transient_notice = Some(text.to_owned());
     }
@@ -1122,6 +1129,26 @@ impl Controller {
     pub fn set_transient_notice(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
         self.transient_notice = Some(text.to_owned());
+    }
+
+    /// Like [`Self::set_transient_notice`], for a success such as an undo result.
+    pub fn set_transient_confirmation(&mut self, text: &str) {
+        self.set_transient_notice(text);
+        self.confirmed_notice = Some(text.to_owned());
+    }
+
+    /// Whether the current notice confirms something that worked.
+    ///
+    /// Capture confirmations, undo offers and undo results are confirmations;
+    /// every other notice is a warning and keeps the amber style.
+    #[must_use]
+    pub fn notice_is_confirmation(&self) -> bool {
+        let Some(text) = self.notice.as_deref() else {
+            return false;
+        };
+        self.capture_confirmation().is_some()
+            || text == "capturing…"
+            || self.confirmed_notice.as_deref() == Some(text)
     }
 
     /// Apply a reverted action's snapshot only if its ticket is still current.
@@ -2208,10 +2235,12 @@ impl Controller {
 
     /// Empty the triage batch, closing any open picker that was filing it.
     pub fn clear_inbox_batch(&mut self) {
-        self.inbox_batch.clear();
+        // Close first: closing restores a palette-triage batch, which must not
+        // outlive an explicit clear.
         if self.lane_picker.is_some() {
             self.close_lane_picker();
         }
+        self.inbox_batch.clear();
         self.lane_picker_single = None;
     }
 
@@ -4792,6 +4821,7 @@ impl Controller {
             .find(|row| row.verdict.id == id)?;
         if row.verdict.proposed_action != VerdictAction::Delete {
             self.review.notice = Some("The selected verdict is not a delete.".to_owned());
+            self.review.notice_confirmed = false;
             return None;
         }
         if self.review.confirm_delete_for == Some(id) {
@@ -4879,6 +4909,7 @@ impl Controller {
                     self.clear_delete_confirmation();
                     self.select_review_successor(decision.is_suggestion(), old_index);
                     self.review.notice = Some(decision.success_notice().to_owned());
+                    self.review.notice_confirmed = true;
                     self.error = None;
                 }
                 // When a newer action retired this snapshot, keep the last good
@@ -5166,6 +5197,7 @@ impl Controller {
     fn arm_delete_confirmation(&mut self, id: lestuds_store::VerdictId, action: VerdictAction) {
         self.review.confirm_delete = true;
         self.review.confirm_delete_for = Some(id);
+        self.review.notice_confirmed = false;
         self.review.notice = Some(
             if action == VerdictAction::Archive {
                 "Press a or click Confirm archive again to confirm."

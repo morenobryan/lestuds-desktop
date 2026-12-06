@@ -156,6 +156,7 @@
       },
       "loading": null,
       "notice": null,
+      "noticeTone": "notice",
       "origins": [],
       "originsHelp": "Remove a browser to disconnect it.",
       "port": {

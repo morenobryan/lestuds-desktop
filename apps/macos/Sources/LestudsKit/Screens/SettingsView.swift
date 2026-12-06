@@ -154,7 +154,7 @@ struct SettingsContent: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(Self.advancedPanels, id: \.self) { panel(panel: $0) }
             if let error = s.error { Banner(tone: .error, text: error, settings: true) }
-            if let notice = s.notice { Banner(tone: .notice, text: notice, settings: true) }
+            if let notice = s.notice { Banner(tone: s.noticeTone, text: notice, settings: true) }
         }
     }
 

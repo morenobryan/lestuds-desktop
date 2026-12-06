@@ -22,7 +22,7 @@
         "dismissLabel": "Dismiss",
         "kind": "notice",
         "text": "Only http and https links can be opened externally.",
-        "tone": "notice"
+        "tone": "info"
       }
     ],
     "bench": {

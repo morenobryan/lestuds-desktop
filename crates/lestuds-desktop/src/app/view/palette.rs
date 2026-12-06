@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::app::command::FieldId;
 use crate::app::text::TextValue;
+use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::controller::{SearchPalettePhase, SEARCH_PALETTE_HINTS};
 use lestuds_store::{HIT_END, HIT_START};
@@ -118,14 +119,16 @@ pub struct PaletteView {
     pub error: Option<String>,
     /// The palette notice.
     pub notice: Option<String>,
+    /// How to colour [`PaletteView::notice`]; palette notices are always warnings.
+    pub notice_tone: Tone,
     /// The key legend.
     pub hints: String,
     /// The caps heading above the results.
     pub results_caps: String,
     /// The footer buttons.
-    pub open_label: String,
+    pub open_label: Option<String>,
     /// See `open_label`.
-    pub done_label: String,
+    pub done_label: Option<String>,
     /// See `open_label`.
     pub close_label: String,
     /// The Escape key chip beside the count.
@@ -183,6 +186,7 @@ impl AppState {
         } else {
             Vec::new()
         };
+        let has_rows = !rows.is_empty();
         let error = palette
             .error
             .clone()
@@ -198,10 +202,11 @@ impl AppState {
             message: message.map(str::to_owned),
             error,
             notice,
+            notice_tone: Tone::Info,
             hints: SEARCH_PALETTE_HINTS.to_owned(),
             results_caps: "RESULTS".to_owned(),
-            open_label: "Open".to_owned(),
-            done_label: "Mark done".to_owned(),
+            open_label: has_rows.then(|| "Open".to_owned()),
+            done_label: has_rows.then(|| "Mark done".to_owned()),
             close_label: "Close".to_owned(),
             esc_label: "Esc".to_owned(),
         })

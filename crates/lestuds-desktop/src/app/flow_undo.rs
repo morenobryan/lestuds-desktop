@@ -171,7 +171,7 @@ impl AppState {
                 match result {
                     Ok((refresh, notice)) => {
                         if state.controller.apply_undo_commit(generation, refresh) {
-                            state.controller.set_transient_notice(&notice);
+                            state.controller.set_transient_confirmation(&notice);
                             state.rearm_notice();
                         }
                     }

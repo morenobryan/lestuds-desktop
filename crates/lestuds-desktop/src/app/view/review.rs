@@ -4,6 +4,7 @@ use lestuds_store::{VerdictAction, VerdictGrade};
 use serde::Serialize;
 
 use super::Segment;
+use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::controller::{ReviewTab, RunNotice};
 use crate::{SuggestionRow, VerdictRow};
@@ -138,6 +139,8 @@ pub struct ReviewView {
     pub error: Option<String>,
     /// The review notice.
     pub notice: Option<String>,
+    /// How to colour [`ReviewView::notice`].
+    pub notice_tone: Tone,
     /// The run banner.
     pub run: Option<RunView>,
     /// Pending suggestions under the lane filter.
@@ -321,6 +324,11 @@ impl AppState {
                 .to_owned(),
             error: controller.error().map(str::to_owned),
             notice: state.notice.clone(),
+            notice_tone: if state.notice_confirmed {
+                Tone::Notice
+            } else {
+                Tone::Info
+            },
             run: state.run.as_ref().map(run_view),
             suggestions: suggestion_cards,
             verdicts: verdict_cards,

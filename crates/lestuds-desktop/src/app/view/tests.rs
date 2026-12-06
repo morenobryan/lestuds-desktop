@@ -1085,6 +1085,9 @@ fn review_view_tabs_links_and_confirm() {
         card.confirm_line.as_deref(),
         Some("Delete needs confirmation: press d or click Confirm delete again.")
     );
+    // The arm prompt warns, so it keeps the amber style.
+    assert_eq!(review.notice_tone, crate::app::view_state::Tone::Info);
+    assert!(review.notice.is_some());
 }
 
 #[test]
@@ -1335,14 +1338,8 @@ fn palette_view_phases() {
     assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X mark done · Esc close");
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
-    assert_eq!(
-        [
-            palette.open_label.as_str(),
-            palette.done_label.as_str(),
-            palette.close_label.as_str()
-        ],
-        ["Open", "Mark done", "Close"]
-    );
+    assert_eq!(palette.close_label, "Close");
+    assert!(palette.open_label.is_none() && palette.done_label.is_none());
     assert!(palette.rows.is_empty());
     assert_eq!(
         harness.state.view_state().focus,
@@ -1665,6 +1662,11 @@ fn scenario() -> Scenario {
     snap(&mut frames, "bench", &mut harness);
     harness.state.controller.set_view(View::Inbox);
     snap(&mut frames, "inbox", &mut harness);
+    // One selected row, so the batch bar is present.
+    let first = harness.state.controller.inbox()[0].id;
+    harness.state.controller.toggle_batch(first);
+    snap(&mut frames, "inbox batch", &mut harness);
+    harness.state.controller.clear_inbox_batch();
     harness.state.controller.set_view(View::Bench);
 
     // Reader.
@@ -1818,6 +1820,7 @@ fn view_state_fixtures_are_current() {
                     text: "token-123".to_owned(),
                 }],
             ),
+            "inbox batch" => ("inbox-batch", vec![]),
             "review suggestions" => ("review", vec![]),
             "review verdicts" => ("review-verdicts", vec![]),
             other => (other, vec![]),
@@ -2127,7 +2130,10 @@ fn the_batch_bar_files_or_clears_the_selection() {
     harness.send(Command::ToggleBatch { id: beta });
     harness.send(Command::OpenLanePicker);
     let inbox = harness.state.view_state().inbox.expect("inbox");
-    assert_eq!(inbox.batch_bar.expect("bar").file_label, "File 2 to…");
+    assert!(
+        inbox.batch_bar.is_none(),
+        "the bar hides while the picker is open"
+    );
     assert_eq!(inbox.picker.expect("picker").title, "File 2 to…");
     harness.send(Command::ClearBatch);
     let inbox = harness.state.view_state().inbox.expect("inbox");
@@ -2315,4 +2321,52 @@ fn a_saved_dismissal_keeps_the_explainer_away_on_the_next_launch() {
     });
     refreshed(&mut harness);
     assert!(harness.state.view_state().bench.unwrap().guide.is_none());
+}
+
+#[test]
+fn open_lane_picker_is_a_no_op_while_the_picker_is_open() {
+    use crate::app::Command;
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    harness.state.controller.select_inbox(alpha);
+    harness.send(Command::OpenLanePicker);
+    assert_eq!(harness.state.controller.lane_picker_single(), Some(alpha));
+    let generation = harness.state.controller.lane_picker_generation();
+    harness.send(Command::OpenLanePicker);
+    assert_eq!(harness.state.controller.lane_picker_single(), Some(alpha));
+    assert_eq!(
+        harness.state.controller.lane_picker_generation(),
+        generation
+    );
+    harness.send(Command::CloseLanePicker);
+    assert!(harness.state.controller.inbox_batch_ids().is_empty());
+}
+
+#[test]
+fn open_lane_picker_does_nothing_outside_the_inbox() {
+    use crate::app::Command;
+    let mut harness = two_inbox_rows();
+    let alpha = inbox_id(&harness, "Alpha");
+    harness.state.controller.toggle_batch(alpha);
+    harness.state.controller.set_view(View::Bench);
+    harness.send(Command::OpenLanePicker);
+    assert!(!harness.state.controller.lane_picker_open());
+}
+
+#[test]
+fn confirmations_render_neutral_and_warnings_stay_amber() {
+    use crate::app::view_state::Tone;
+    let mut harness = two_inbox_rows();
+    harness.state.controller.set_sticky_notice("Marked done");
+    assert_eq!(harness.state.view_state().banners[0].tone, Tone::Notice);
+    harness
+        .state
+        .controller
+        .set_transient_notice("Couldn't undo: that item changed since.");
+    assert_eq!(harness.state.view_state().banners[0].tone, Tone::Info);
+    harness
+        .state
+        .controller
+        .set_transient_confirmation("Back in your Inbox");
+    assert_eq!(harness.state.view_state().banners[0].tone, Tone::Notice);
 }

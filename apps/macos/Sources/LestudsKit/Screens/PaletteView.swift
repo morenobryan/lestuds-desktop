@@ -165,7 +165,7 @@ struct PaletteMessages: View {
         // GPUI always lays this block out, so its 8 pt of bottom padding is there when empty.
         VStack(spacing: 4) {
             if let error = palette.error { Banner(tone: .error, text: error) }
-            if let notice = palette.notice { Banner(tone: .notice, text: notice) }
+            if let notice = palette.notice { Banner(tone: palette.noticeTone, text: notice) }
         }
         .padding(.horizontal, 12).padding(.bottom, 8)
     }
@@ -182,9 +182,9 @@ struct PaletteFooter: View {
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
-                if !palette.rows.isEmpty {
-                    TextButton(label: palette.openLabel, id: "search-open") { store.send(.searchOpen) }
-                    TextButton(label: palette.doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                if let openLabel = palette.openLabel, let doneLabel = palette.doneLabel {
+                    TextButton(label: openLabel, id: "search-open") { store.send(.searchOpen) }
+                    TextButton(label: doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
                 }
                 TextButton(label: palette.closeLabel, tone: .muted, id: "search-close") { store.send(.searchClose) }
             }

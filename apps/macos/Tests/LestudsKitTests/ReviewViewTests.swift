@@ -31,7 +31,7 @@ import Testing
             heading: "", laneCaps: "", refreshLabel: "", auditLabel: "", openLabel: "",
             suggestionsTabLabel: "", verdictsTabLabel: "", tab: .suggestions, pendingLine: "",
             filters: [], trigger: ReviewTriggerState(caption: "Commands for AI"),
-            chooseLaneCaption: "Choose", error: nil, notice: nil, run: nil, suggestions: [],
+            chooseLaneCaption: "Choose", error: nil, notice: nil, noticeTone: .info, run: nil, suggestions: [],
             verdicts: [], emptyMessage: nil, hints: [])
         #expect(reviewTriggerCaption(with) == "Commands for AI")
     }

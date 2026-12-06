@@ -380,6 +380,7 @@ struct DetailState: Codable, Hashable, Sendable {
     let card: DetailCardState?
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let globalError: String?
     let hint: String
 }
@@ -443,6 +444,7 @@ struct ReviewState: Codable, Hashable, Sendable {
     let chooseLaneCaption: String
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let run: RunState?
     let suggestions: [SuggestionCardState]
     let verdicts: [VerdictCardState]
@@ -592,6 +594,7 @@ struct SettingsBodyState: Codable, Hashable, Sendable {
     let commandRows: [CommandRowState]
     let error: String?
     let notice: String?
+    let noticeTone: Tone
 }
 
 /// Rust flattens the body beside `loading`: before the first load only `loading` is on
@@ -648,10 +651,11 @@ struct PaletteState: Codable, Hashable, Sendable {
     let message: String?
     let error: String?
     let notice: String?
+    let noticeTone: Tone
     let hints: String
     let resultsCaps: String
-    let openLabel: String
-    let doneLabel: String
+    let openLabel: String?
+    let doneLabel: String?
     let closeLabel: String
     let escLabel: String
 }

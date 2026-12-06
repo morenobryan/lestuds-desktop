@@ -7,7 +7,7 @@ import Testing
 @MainActor @Suite struct OverlayTests {
     @Test func bannersFixtureKeepsHeaderOrderAndTones() throws {
         let (state, _) = try Fixture.state("banners")
-        #expect(state.banners.map(\.tone) == [.info, .error, .notice])
+        #expect(state.banners.map(\.tone) == [.info, .error, .info])
         #expect(state.banners[0].text.hasPrefix("API unavailable"))
         #expect(state.banners[1].text == "Could not open the link")
         #expect(state.palette == nil && state.pairing == nil)
