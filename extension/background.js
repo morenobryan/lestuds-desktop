@@ -176,7 +176,7 @@ export function createBackground({
               ok: true,
               kind: "created",
               item: saved.item,
-              status: 201,
+              status: saved.status ?? 201,
             };
       await flashBadge(result);
       return result;

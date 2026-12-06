@@ -296,6 +296,78 @@ button:disabled {
   color: #ffd0c9;
 }
 
+.undo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-bottom: 7px;
+}
+
+.undo-button {
+  padding: 3px 10px;
+  border: 1px solid rgba(113, 212, 154, 0.4);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--success);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.undo-button:hover:not(:disabled) {
+  background: rgba(113, 212, 154, 0.14);
+}
+
+.undo-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.undo-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.undo-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* The countdown: a thin bar that drains over the Undo window. */
+.undo-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--success);
+  opacity: 0.7;
+  transform-origin: left center;
+}
+
+.undo-bar.running {
+  animation: undo-drain var(--undo-ms, 10s) linear forwards;
+}
+
+@keyframes undo-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .undo-bar {
+    display: none;
+  }
+}
+
 .duplicate {
   display: flex;
   flex-wrap: wrap;

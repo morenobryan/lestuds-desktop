@@ -391,3 +391,24 @@ test("installing starts the pairing watcher and re-checks when the request chang
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fake.getBadgeText(), "");
 });
+
+test("the popup save result carries the real HTTP status so Undo can tell 201 from 200", async () => {
+  for (const status of [201, 200]) {
+    const fake = fakeChrome({
+      storage: AUTH,
+      tabs: [{ id: 7, url: "https://example.com/post", title: "T" }],
+      metadata: METADATA,
+    });
+    const background = createBackground({
+      chromeApi: fake.chromeApi,
+      fetchImpl: createdFetch([], status),
+      timers: fakeTimers(),
+    });
+    const result = await background.saveTab(
+      { id: 7, url: "https://example.com/post", title: "T" },
+      "",
+    );
+    assert.equal(result.status, status);
+    assert.equal(result.item.id, "item-1");
+  }
+});

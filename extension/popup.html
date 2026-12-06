@@ -60,7 +60,13 @@
         </label>
 
         <div id="save-message" class="message" hidden>
-          <span id="message-text"></span>
+          <span id="message-text" role="status" aria-live="polite"></span>
+          <div id="undo-row" class="undo" hidden>
+            <button id="undo-button" class="undo-button" type="button"
+              aria-describedby="undo-hint">Undo</button>
+            <span id="undo-hint" class="undo-hint">Available for 10 seconds</span>
+            <span id="undo-bar" class="undo-bar" aria-hidden="true"></span>
+          </div>
           <div id="duplicate-row" class="duplicate" hidden>
             <span>Existing item</span>
             <code id="existing-id"></code>

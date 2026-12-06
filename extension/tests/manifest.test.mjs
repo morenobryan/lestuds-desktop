@@ -34,3 +34,20 @@ test("the extension does not declare broad page access or a content-script text 
   const content = readFileSync(new URL("../content.js", import.meta.url), "utf8");
   assert.doesNotMatch(content, /innerText|textContent|outerHTML/);
 });
+
+test("manifest references icon files that exist on disk", () => {
+  for (const size of ["16", "32", "48", "128"]) {
+    const path = manifest.icons[size];
+    assert.equal(path, `icons/icon-${size}.png`);
+    const bytes = readFileSync(new URL(`../${path}`, import.meta.url));
+    assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+    assert.equal(bytes.readUInt32BE(16), Number(size), `${path} width`);
+    assert.equal(bytes.readUInt32BE(20), Number(size), `${path} height`);
+  }
+  assert.deepEqual(Object.keys(manifest.action.default_icon), ["16", "32", "48"]);
+  for (const path of Object.values(manifest.action.default_icon)) {
+    assert.doesNotThrow(() => readFileSync(new URL(`../${path}`, import.meta.url)));
+  }
+  assert.equal(manifest.action.default_popup, "popup.html");
+  assert.equal(manifest.action.default_title, "Save to lestuds");
+});
