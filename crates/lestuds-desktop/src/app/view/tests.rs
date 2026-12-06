@@ -1067,7 +1067,7 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(card.reject_label, "Dismiss");
     assert_eq!(
         review.hints,
-        ["j/k move", "a accept", "r dismiss", "Esc back"]
+        ["j/k move", "a delete", "r dismiss", "Esc back"]
     );
     assert!(card.selected);
     assert_eq!(card.confirm_line, None);

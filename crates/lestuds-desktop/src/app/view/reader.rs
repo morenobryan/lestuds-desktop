@@ -92,8 +92,13 @@ pub(super) fn font_segments(current: ReaderFontSize, full_labels: bool) -> Vec<S
             } else {
                 size.label()
             };
-            Segment::new(label, size == current, value)
-                .with_help(format!("{} text", font_name(size)))
+            let segment = Segment::new(label, size == current, value);
+            // Compact letters need their full name on hover; full labels do not.
+            if full_labels {
+                segment
+            } else {
+                segment.with_help(format!("{} text", font_name(size)))
+            }
         })
         .collect()
 }
@@ -112,8 +117,12 @@ pub(super) fn width_segments(current: ReaderLineWidth, short_labels: bool) -> Ve
             } else {
                 width.label().to_owned()
             };
-            Segment::new(label, width == current, value)
-                .with_help(format!("{} column", width.label()))
+            let segment = Segment::new(label, width == current, value);
+            if short_labels {
+                segment.with_help(format!("{} column", width.label()))
+            } else {
+                segment
+            }
         })
         .collect()
 }

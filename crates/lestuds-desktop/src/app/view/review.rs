@@ -326,11 +326,23 @@ impl AppState {
             verdicts: verdict_cards,
             empty_message,
             hints: {
-                let reject = match state.tab {
-                    ReviewTab::Suggestions => "r reject",
-                    ReviewTab::Verdicts => "r dismiss",
+                // On Verdicts, `a` does what the selected card's button says.
+                let (accept, reject) = match state.tab {
+                    ReviewTab::Suggestions => ("a accept", "r reject"),
+                    ReviewTab::Verdicts => (
+                        verdicts
+                            .iter()
+                            .find(|row| state.selected_verdict == Some(row.verdict.id))
+                            .map_or("a accept", |row| match row.verdict.proposed_action {
+                                VerdictAction::Delete => "a delete",
+                                VerdictAction::Archive => "a archive",
+                                VerdictAction::Replace => "a replace",
+                                VerdictAction::None => "a keep",
+                            }),
+                        "r dismiss",
+                    ),
                 };
-                ["j/k move", "a accept", reject, "Esc back"]
+                ["j/k move", accept, reject, "Esc back"]
                     .iter()
                     .map(|hint| (*hint).to_owned())
                     .collect()

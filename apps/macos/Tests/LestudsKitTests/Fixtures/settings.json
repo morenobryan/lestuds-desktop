@@ -170,19 +170,16 @@
         "fontOptions": [
           {
             "active": false,
-            "help": "Small text",
             "label": "Small",
             "value": "s"
           },
           {
             "active": true,
-            "help": "Medium text",
             "label": "Medium",
             "value": "m"
           },
           {
             "active": false,
-            "help": "Large text",
             "label": "Large",
             "value": "l"
           }
@@ -190,19 +187,16 @@
         "widthOptions": [
           {
             "active": false,
-            "help": "Narrow column",
             "label": "Narrow",
             "value": "narrow"
           },
           {
             "active": true,
-            "help": "Medium column",
             "label": "Medium",
             "value": "medium"
           },
           {
             "active": false,
-            "help": "Wide column",
             "label": "Wide",
             "value": "wide"
           }

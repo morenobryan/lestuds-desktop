@@ -168,8 +168,12 @@ impl AppState {
                     id: row.item_id.to_string(),
                     title: row.title.clone(),
                     meta: meta_line(row),
+                    // The title fallback is plain text, never marked up.
                     snippet_runs: if row.snippet.is_empty() {
-                        snippet_runs(&row.title)
+                        vec![SnippetRun {
+                            text: row.title.clone(),
+                            hit: false,
+                        }]
                     } else {
                         snippet_runs(&row.snippet)
                     },

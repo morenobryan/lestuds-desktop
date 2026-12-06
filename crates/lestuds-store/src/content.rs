@@ -45,7 +45,8 @@ pub struct ExtractionWrite {
 }
 
 /// Private-use marker that opens a matched term in [`SearchHit::snippet`]. Unlike
-/// `[`, it cannot occur in article text, so a snippet splits unambiguously.
+/// `[`, it is stripped from indexed text (see [`searchable_body`]), so a snippet
+/// splits unambiguously.
 pub const HIT_START: char = '\u{E000}';
 /// Private-use marker that closes a matched term in [`SearchHit::snippet`].
 pub const HIT_END: char = '\u{E001}';
@@ -340,6 +341,16 @@ fn write_content_on(tx: &Transaction<'_>, item: &str, content: &Content) -> rusq
     Ok(())
 }
 
+/// The body as indexed: without the snippet markers, which icon fonts and other
+/// extracted text can carry, so only real matches are marked in a snippet.
+fn searchable_body(body: &str) -> std::borrow::Cow<'_, str> {
+    if body.contains([HIT_START, HIT_END]) {
+        body.replace([HIT_START, HIT_END], "").into()
+    } else {
+        body.into()
+    }
+}
+
 fn replace_search_on(
     tx: &Transaction<'_>,
     item: &str,
@@ -349,7 +360,7 @@ fn replace_search_on(
     tx.execute("DELETE FROM item_fts WHERE item_id = ?1", [item])?;
     tx.execute(
         "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
-        params![item, title, body],
+        params![item, title, searchable_body(body)],
     )?;
     Ok(())
 }
