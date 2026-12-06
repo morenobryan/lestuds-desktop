@@ -1,11 +1,12 @@
-//! Pure derivations for the Reading Room bench: the moment sentence, the fit bars
-//! and the "Other lanes" divider.
+//! Pure derivations for the Bench board: the moment sentence, row status, the fit
+//! line, the place column and the "Other lanes" divider.
 //!
 //! The controller exposes the ranked entries and the moment; the boards show a little
 //! more than that (for example "12 of your 15 min"). Everything here is derived from
 //! that existing snapshot data so the render code stays declarative.
 
-use lestuds_core::Place;
+use lestuds_core::{Medium, Place, PlacePolicy};
+use serde::Serialize;
 
 /// The heading sentence split around its italic place word.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,63 +41,76 @@ pub fn moment_sentence(minutes: Option<u32>, place: Place) -> MomentSentence {
     }
 }
 
-/// How much of a time budget one item's estimate uses.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HeroFit {
-    /// The item's estimate in minutes.
-    pub estimate: u32,
-    /// The moment's budget in minutes.
-    pub budget: u32,
-    /// Filled share of the bar, in `0.0..=1.0`.
-    pub fraction: f32,
+/// Where a row stands against the moment: the board's Status column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BoardStatus {
+    /// The boarding row: the first ranked item.
+    Now,
+    /// The estimate fits the budget (or the budget is open, or the estimate unknown).
+    Fits,
+    /// The estimate is longer than the budget.
+    Later,
 }
 
-impl HeroFit {
-    /// "12 of your 15 min".
+impl BoardStatus {
+    /// The chip's word.
     #[must_use]
-    pub fn label(&self) -> String {
-        format!("{} of your {} min", self.estimate, self.budget)
-    }
-
-    /// "3 min to spare", only when the item fits with room left.
-    #[must_use]
-    pub fn spare_label(&self) -> Option<String> {
-        self.budget
-            .checked_sub(self.estimate)
-            .filter(|spare| *spare > 0)
-            .map(|spare| format!("{spare} min to spare"))
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Now => "Now",
+            Self::Fits => "Fits",
+            Self::Later => "Later",
+        }
     }
 }
 
-/// The hero's fit, or `None` when the budget is open or the estimate is unknown.
+/// The status of the ranked row at `index`.
 ///
-/// An item longer than the budget fills the bar and has no spare time.
+/// The first is Now; the rest Fit when their estimate is within the budget. An open
+/// budget fits everything, and an unknown estimate cannot be called too long, so it
+/// Fits too.
 #[must_use]
-pub fn hero_fit(budget: Option<u32>, estimate: Option<u32>) -> Option<HeroFit> {
+pub const fn board_status(index: usize, budget: Option<u32>, estimate: Option<u32>) -> BoardStatus {
+    if index == 0 {
+        return BoardStatus::Now;
+    }
+    match (budget, estimate) {
+        (Some(budget), Some(estimate)) if estimate > budget => BoardStatus::Later,
+        _ => BoardStatus::Fits,
+    }
+}
+
+/// What the boarding row says about the moment under its title: `"Fits your 15 min
+/// exactly"`, `"3 min to spare"` or `"15 of 25 min fit"`. `None` when the budget is open
+/// or the estimate unknown.
+#[must_use]
+pub fn fit_line(budget: Option<u32>, estimate: Option<u32>) -> Option<String> {
     let (budget, estimate) = (budget?, estimate?);
     if budget == 0 || estimate == 0 {
         return None;
     }
-    let fraction = (f64::from(estimate) / f64::from(budget)).min(1.0);
-    Some(HeroFit {
-        estimate,
-        budget,
-        #[allow(clippy::cast_possible_truncation)] // A share in 0..=1 fits an f32 exactly enough.
-        fraction: fraction as f32,
+    Some(match estimate.cmp(&budget) {
+        std::cmp::Ordering::Equal => format!("Fits your {budget} min exactly"),
+        std::cmp::Ordering::Less => format!("{} min to spare", budget - estimate),
+        std::cmp::Ordering::Greater => format!("{budget} of {estimate} min fit"),
     })
 }
 
-/// The share of a row's estimate that the moment's budget covers (`budget / estimate`,
-/// capped at 1), or `None` when either is unknown.
+/// The Place column: every place the medium fits, in desk, phone, bed order,
+/// such as `"Desk · Phone"`.
 #[must_use]
-pub fn row_coverage(budget: Option<u32>, estimate: Option<u32>) -> Option<f32> {
-    let (budget, estimate) = (budget?, estimate?);
-    if estimate == 0 {
-        return None;
-    }
-    let share = (f64::from(budget) / f64::from(estimate)).min(1.0);
-    #[allow(clippy::cast_possible_truncation)] // A share in 0..=1 fits an f32 exactly enough.
-    Some(share as f32)
+pub fn places_label(policy: &PlacePolicy, medium: Medium) -> String {
+    [
+        (Place::Desk, "Desk"),
+        (Place::Phone, "Phone"),
+        (Place::Bed, "Bed"),
+    ]
+    .into_iter()
+    .filter(|(place, _)| policy.allows(medium, *place))
+    .map(|(_, name)| name)
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// Where the "Other lanes" divider goes in the ranked entries.
@@ -150,48 +164,62 @@ mod tests {
     }
 
     #[test]
-    fn the_hero_fit_reads_twelve_of_fifteen() -> Result<(), &'static str> {
-        let fit = hero_fit(Some(15), Some(12)).ok_or("expected fit")?;
-        assert_eq!(fit.label(), "12 of your 15 min");
-        assert!((fit.fraction - 0.8).abs() < 1e-6);
-        assert_eq!(fit.spare_label().as_deref(), Some("3 min to spare"));
-        Ok(())
+    fn the_first_row_is_now_and_the_rest_fit_or_wait() {
+        // Budget 15 with estimates 12, 15, 25 and unknown behind the boarding row.
+        assert_eq!(board_status(0, Some(15), Some(5)), BoardStatus::Now);
+        assert_eq!(board_status(0, Some(15), Some(90)), BoardStatus::Now);
+        assert_eq!(board_status(1, Some(15), Some(12)), BoardStatus::Fits);
+        assert_eq!(board_status(2, Some(15), Some(15)), BoardStatus::Fits);
+        assert_eq!(board_status(3, Some(15), Some(25)), BoardStatus::Later);
+        assert_eq!(board_status(4, Some(15), None), BoardStatus::Fits);
     }
 
     #[test]
-    fn a_long_item_fills_the_bar_and_has_nothing_to_spare() -> Result<(), &'static str> {
-        let fit = hero_fit(Some(15), Some(45)).ok_or("expected fit")?;
-        assert!((fit.fraction - 1.0).abs() < f32::EPSILON);
-        assert_eq!(fit.spare_label(), None);
-        let exact = hero_fit(Some(15), Some(15)).ok_or("expected fit")?;
-        assert_eq!(exact.spare_label(), None);
-        Ok(())
+    fn an_open_budget_fits_every_row_after_the_first() {
+        assert_eq!(board_status(0, None, Some(600)), BoardStatus::Now);
+        assert_eq!(board_status(1, None, Some(600)), BoardStatus::Fits);
+        assert_eq!(board_status(2, None, None), BoardStatus::Fits);
     }
 
     #[test]
-    fn an_open_budget_or_unknown_estimate_has_no_fit() {
-        assert_eq!(hero_fit(None, Some(12)), None);
-        assert_eq!(hero_fit(Some(15), None), None);
-        assert_eq!(hero_fit(Some(0), Some(12)), None);
-        assert_eq!(hero_fit(Some(15), Some(0)), None);
+    fn status_words_are_the_chip_labels() {
+        assert_eq!(BoardStatus::Now.label(), "Now");
+        assert_eq!(BoardStatus::Fits.label(), "Fits");
+        assert_eq!(BoardStatus::Later.label(), "Later");
     }
 
     #[test]
-    fn row_bars_show_what_the_budget_covers() {
-        // The board's rows: 45 min -> 33%, 61 -> 25%, 40 -> 38%, 90 -> 17%, 450 -> 3%.
-        let pct = |estimate| {
-            row_coverage(Some(15), Some(estimate)).map(|coverage| (coverage * 100.0).round())
-        };
-        assert_eq!(pct(45), Some(33.0));
-        assert_eq!(pct(61), Some(25.0));
-        assert_eq!(pct(40), Some(38.0));
-        assert_eq!(pct(90), Some(17.0));
-        assert_eq!(pct(450), Some(3.0));
-        // Anything shorter than the budget is fully covered.
-        assert_eq!(row_coverage(Some(15), Some(10)), Some(1.0));
-        assert_eq!(row_coverage(None, Some(10)), None);
-        assert_eq!(row_coverage(Some(15), None), None);
-        assert_eq!(row_coverage(Some(15), Some(0)), None);
+    fn the_fit_line_names_exact_spare_and_partial_fits() {
+        assert_eq!(
+            fit_line(Some(15), Some(15)).as_deref(),
+            Some("Fits your 15 min exactly")
+        );
+        assert_eq!(
+            fit_line(Some(15), Some(12)).as_deref(),
+            Some("3 min to spare")
+        );
+        assert_eq!(
+            fit_line(Some(15), Some(25)).as_deref(),
+            Some("15 of 25 min fit")
+        );
+    }
+
+    #[test]
+    fn an_open_budget_or_unknown_estimate_has_no_fit_line() {
+        assert_eq!(fit_line(None, Some(12)), None);
+        assert_eq!(fit_line(Some(15), None), None);
+        assert_eq!(fit_line(Some(0), Some(12)), None);
+        assert_eq!(fit_line(Some(15), Some(0)), None);
+    }
+
+    #[test]
+    fn the_place_column_lists_the_places_each_medium_fits() {
+        let policy = PlacePolicy::default();
+        assert_eq!(places_label(&policy, Medium::Article), "Desk · Phone");
+        assert_eq!(places_label(&policy, Medium::Paper), "Desk");
+        assert_eq!(places_label(&policy, Medium::Video), "Desk");
+        assert_eq!(places_label(&policy, Medium::Book), "Phone · Bed");
+        assert_eq!(places_label(&policy, Medium::Project), "Desk");
     }
 
     #[test]

@@ -16,7 +16,7 @@ mod shortcuts;
 
 use serde::Serialize;
 
-pub use bench::{BenchHero, BenchRowView, BenchView, LaneTab};
+pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };

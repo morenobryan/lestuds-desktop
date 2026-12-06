@@ -641,8 +641,16 @@ mod tests {
             assert_text(&format!("{tag} on-lamp/lamp"), p.on_lamp, p.lamp);
             assert_text(&format!("{tag} text/boarding"), p.text, p.boarding);
             assert_text(&format!("{tag} muted/boarding"), p.muted, p.boarding);
-            assert_text(&format!("{tag} star-text/boarding"), p.star_text, p.boarding);
-            for (surface, level) in [(p.ground, "L0"), (p.boarding, "boarding"), (p.selected, "selected")] {
+            assert_text(
+                &format!("{tag} star-text/boarding"),
+                p.star_text,
+                p.boarding,
+            );
+            for (surface, level) in [
+                (p.ground, "L0"),
+                (p.boarding, "boarding"),
+                (p.selected, "selected"),
+            ] {
                 assert_text(&format!("{tag} secondary/{level}"), p.secondary, surface);
                 assert_text(&format!("{tag} danger/{level}"), p.danger, surface);
             }
@@ -679,7 +687,11 @@ mod tests {
             assert!(ratio(p.accent, p.ground) >= 3.0, "{:?} L0", p.appearance);
             assert!(ratio(p.accent, p.card) >= 3.0, "{:?} L1", p.appearance);
             // The quiet action chips and outlined status chips need a visible 1 pt border.
-            assert!(ratio(p.outline, p.ground) >= 1.8, "{:?} outline", p.appearance);
+            assert!(
+                ratio(p.outline, p.ground) >= 1.8,
+                "{:?} outline",
+                p.appearance
+            );
         }
     }
 

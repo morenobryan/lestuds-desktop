@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::app::command::{DetailFieldId, FieldId};
 use crate::app::view::{Hint, RunTone, Segment};
+use crate::bench_layout::BoardStatus;
 use crate::{ReviewTab, RunNotice, View};
 use lestuds_core::{Item, ItemId, Medium, NewItem, Section, SectionKind, UuidGen};
 use lestuds_store::{
@@ -227,12 +228,32 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(bench.moment_key_lead, " · change with ");
     assert_eq!(bench.next_lane_label, "Next lane");
     assert_eq!(bench.all_lanes_label, "All");
-    assert_eq!(bench.up_next_label, "UP NEXT");
-    assert_eq!(bench.then_label.as_deref(), Some("THEN"));
     assert_eq!(bench.other_lanes_label, "OTHER LANES");
     assert_eq!(bench.done_label, "Mark done");
     assert_eq!(bench.snooze_label, "Snooze");
-    assert_eq!(bench.row_open_label, "Open");
+    assert_eq!(bench.minutes_caption, "time");
+    assert_eq!(bench.minutes_key, "1–4");
+    assert_eq!(bench.place_caption, "place");
+    assert_eq!(bench.place_keys, ["d", "p", "b"]);
+    assert_eq!(
+        (
+            bench.columns.fits.as_str(),
+            bench.columns.title.as_str(),
+            bench.columns.lane.as_str(),
+            bench.columns.kind.as_str(),
+            bench.columns.place.as_str(),
+            bench.columns.status.as_str(),
+        ),
+        ("Fits", "Title", "Lane", "Kind", "Place", "Status")
+    );
+    assert_eq!(
+        pairs(&[
+            bench.row_actions.open.clone(),
+            bench.row_actions.done.clone(),
+            bench.row_actions.snooze.clone()
+        ]),
+        [("↵", "open"), ("x", "mark done"), ("s", "snooze")]
+    );
     let capture = view.capture.as_ref().expect("capture");
     assert_eq!(capture.add_label, "Add");
     assert_eq!(capture.extract_label, "Extract");
@@ -260,39 +281,44 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(work.id, work_id.unwrap().to_string());
     assert_eq!(work.count, 1);
 
-    let hero = bench.hero.expect("hero");
-    assert_eq!(hero.title, "Alpha");
-    assert_eq!(hero.open_label, "Open in Reader");
+    // One board: the boarding row first, then the rest in ranked order.
+    assert_eq!(bench.board.len(), 3);
+    let boarding = &bench.board[0];
+    assert_eq!(boarding.title, "Alpha");
+    assert!(boarding.boarding && boarding.selected);
+    assert_eq!(boarding.status, BoardStatus::Now);
+    assert_eq!(boarding.status_label, "Now");
+    assert_eq!(boarding.open_label, "Open in Reader");
+    assert_eq!(boarding.fits, "5 min");
+    assert_eq!(boarding.kind, "Article");
+    assert_eq!(boarding.place, "Desk · Phone");
+    assert_eq!(boarding.lane, "Study");
+    assert!(boarding.in_focus);
+    assert_eq!(boarding.progress_label, None);
     assert_eq!(
-        hero.status_line.as_deref(),
-        Some("extracting"),
+        boarding.sub.as_deref(),
+        Some("10 min to spare · extracting"),
         "queued and 0% are the defaults and stay unsaid"
     );
-    assert_eq!(hero.state_caps, None, "queued has no state word");
-    assert_eq!(hero.section_tag, "★ STUDY");
-    assert!(hero.in_focus);
-    assert_eq!(hero.fit_label.as_deref(), Some("5 of your 15 min"));
-    assert_eq!(hero.spare_label.as_deref(), Some("10 min to spare"));
-    assert!((hero.fit_fraction.unwrap() - 1.0 / 3.0).abs() < 1e-6);
-    assert_eq!(hero.medium_caps, "ARTICLE");
-
-    // The hero is not repeated in the rows; the divider index maps GPUI's index
-    // (hero included) minus the hero.
-    assert_eq!(bench.rows.len(), 2);
-    assert_eq!(bench.rows[0].title, "Beta");
-    assert_eq!(bench.rows[0].section, "Study");
-    assert_eq!(bench.rows[0].estimate, "12 min");
-    assert_eq!(bench.rows[0].status, None, "queued is the default");
+    assert_eq!(bench.board[1].title, "Beta");
+    assert_eq!(bench.board[1].lane, "Study");
+    assert_eq!(bench.board[1].fits, "12 min");
+    assert_eq!(bench.board[1].status, BoardStatus::Fits);
     assert_eq!(
-        bench.rows[0].coverage_help.as_deref(),
-        Some("Fits in your 15 min")
+        bench.board[1].sub, None,
+        "only the boarding row names its fit"
     );
-    assert!(!bench.rows[0].reading);
-    assert!((bench.rows[0].coverage.unwrap() - 1.0).abs() < 1e-6);
-    assert_eq!(bench.rows[1].title, "Gamma");
-    assert_eq!(bench.rows[1].estimate, "—");
-    assert_eq!(bench.rows[1].coverage, None);
-    assert_eq!(bench.other_lanes_before, Some(1));
+    assert!(!bench.board[1].boarding && !bench.board[1].selected);
+    assert_eq!(bench.board[1].open_label, "Open");
+    assert_eq!(bench.board[2].title, "Gamma");
+    assert_eq!(bench.board[2].fits, "—");
+    assert_eq!(
+        bench.board[2].status,
+        BoardStatus::Fits,
+        "unknown estimates fit"
+    );
+    assert!(!bench.board[2].in_focus);
+    assert_eq!(bench.other_lanes_before, Some(2));
 
     assert_eq!(bench.footer, "");
     assert_eq!(bench.footer_action, None);
@@ -310,6 +336,9 @@ fn bench_view_matches_the_gpui_labels() {
             ("↵", "open"),
             ("x", "mark done"),
             ("s", "snooze"),
+            ("1–4", "time"),
+            ("d/p/b", "place"),
+            ("i", "Inbox"),
             ("⌘K", "search")
         ]
     );
@@ -335,16 +364,21 @@ fn bench_view_other_forms() {
     controller.set_minutes_manual(None);
     refreshed(&mut harness);
     let bench = harness.state.view_state().bench.expect("bench");
-    assert!(bench.rows.iter().all(|row| row.coverage_help.is_none()));
-    let hero = bench.hero.expect("hero");
+    let boarding = &bench.board[0];
+    assert!(boarding.boarding);
     assert_eq!(
-        hero.open_label, "Open",
+        boarding.open_label, "Open",
         "only an article opens in the Reader"
     );
-    assert_eq!(hero.fit_label, None);
-    assert_eq!(hero.spare_label, None);
-    assert!(!hero.in_focus);
-    assert_eq!(hero.section_tag, "STUDY");
+    assert_eq!(
+        boarding.sub.as_deref(),
+        Some("extracting"),
+        "an open budget has no fit line, only the non-default words"
+    );
+    assert_eq!(boarding.kind, "Video");
+    assert_eq!(boarding.place, "Desk");
+    assert!(!boarding.in_focus);
+    assert_eq!(boarding.lane, "Study");
     assert_eq!(bench.other_lanes_before, None);
     assert!(bench.minutes_options[3].active);
 
@@ -364,20 +398,76 @@ fn bench_view_other_forms() {
 }
 
 #[test]
+fn the_board_marks_the_first_row_now_and_the_rest_fits() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "Short",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+        item(
+            &store,
+            "Exact",
+            Medium::Project,
+            Some(&study),
+            Some(15),
+            None,
+        );
+        item(
+            &store,
+            "Long",
+            Medium::Project,
+            Some(&study),
+            Some(45),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let statuses: Vec<(&str, BoardStatus)> = bench
+        .board
+        .iter()
+        .map(|row| (row.title.as_str(), row.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [("Short", BoardStatus::Now), ("Exact", BoardStatus::Fits)],
+        "the core leaves out what is longer than the moment, so Later never reaches the board \
+         while a budget is set"
+    );
+    assert_eq!(bench.board[1].status_label, "Fits");
+    assert_eq!(
+        bench.board[0].sub.as_deref(),
+        Some("5 min to spare · extracting")
+    );
+}
+
+#[test]
 fn an_empty_bench_says_so() {
     let mut harness = harness_with(|_| {});
     let bench = harness.state.view_state().bench.expect("bench");
-    assert!(bench.hero.is_none());
-    assert!(bench.rows.is_empty());
+    assert!(bench.board.is_empty());
     assert_eq!(
         bench.empty_message.as_deref(),
         Some("Nothing matches this moment. Try a longer break or another place.")
     );
     assert_eq!(
-        bench.then_label, None,
-        "no THEN caption without an up-next card"
+        pairs(&bench.hints),
+        [
+            ("1–4", "time"),
+            ("d/p/b", "place"),
+            ("i", "Inbox"),
+            ("⌘K", "search")
+        ],
+        "no row actions while nothing is ranked"
     );
-    assert_eq!(pairs(&bench.hints), [("⌘K", "search")]);
 }
 
 #[test]
@@ -1716,8 +1806,10 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
     assert!(bench["nav"]["inboxCount"].is_number() || bench["nav"]["inboxCount"].is_null());
     assert!(bench["bench"]["sentenceLead"].is_string());
     assert!(bench["bench"]["minutesOptions"][0]["active"].is_boolean());
-    assert!(bench["bench"]["hero"]["mediumCaps"].is_string());
-    assert_eq!(bench["bench"]["hero"]["medium"], "article");
+    assert_eq!(bench["bench"]["board"][0]["kind"], "Article");
+    assert_eq!(bench["bench"]["board"][0]["medium"], "article");
+    assert_eq!(bench["bench"]["board"][0]["status"], "now");
+    assert!(bench["bench"]["columns"]["fits"].is_string());
     assert!(bench["bench"]["otherLanesBefore"].is_null());
     assert!(bench["capture"]["placeholder"].is_string());
     assert!(bench["inbox"].is_null());
@@ -1855,20 +1947,20 @@ fn scenario() -> Scenario {
     harness.state.controller.open_selected(now).unwrap();
     snap(&mut frames, "reader", &mut harness);
     harness.state.controller.close_reader(now).unwrap();
-    // Back on the Bench the opened item is in progress: the state word joins the caps row
-    // and no longer leads the status line.
+    // Back on the Bench the opened item is in progress: the state word joins the
+    // boarding row's sub-line.
     let bench = harness.state.view_state().bench.expect("bench");
-    let row_hero = bench.hero.expect("hero");
-    if row_hero.title == article.as_ref().unwrap().title {
-        assert_eq!(row_hero.state_caps.as_deref(), Some("READING"));
-        assert!(!row_hero
-            .status_line
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("reading"));
-    } else {
-        panic!("the opened article should lead the Bench");
-    }
+    let boarding = &bench.board[0];
+    assert_eq!(
+        boarding.title,
+        article.as_ref().unwrap().title,
+        "the opened article should lead the Bench"
+    );
+    assert!(boarding
+        .sub
+        .as_deref()
+        .unwrap_or_default()
+        .contains("reading"));
 
     // Detail with an active field so the save button shows.
     harness
@@ -2171,7 +2263,7 @@ fn the_shortcut_sheet_opens_on_question_mark_and_closes_on_escape() {
 }
 
 #[test]
-fn bench_hero_and_rows_state_only_what_is_not_the_default() {
+fn bench_rows_state_only_what_is_not_the_default() {
     let mut harness = harness_with(|home| {
         let store = migrated(home);
         let study = lane(&store, "Study");
@@ -2194,12 +2286,10 @@ fn bench_hero_and_rows_state_only_what_is_not_the_default() {
     });
     refreshed(&mut harness);
     let bench = harness.state.view_state().bench.expect("bench");
-    let hero = bench.hero.expect("hero");
-    assert!(hero
-        .status_line
+    assert!(bench.board.iter().all(|row| row
+        .sub
         .as_deref()
-        .is_none_or(|line| !line.contains("queued")));
-    assert!(bench.rows.iter().all(|row| row.status.is_none()));
+        .is_none_or(|line| !line.contains("queued"))));
 }
 
 #[test]

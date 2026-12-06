@@ -6,6 +6,15 @@
     "bench": {
       "allLanesChosen": true,
       "allLanesLabel": "All",
+      "board": [],
+      "columns": {
+        "fits": "Fits",
+        "kind": "Kind",
+        "lane": "Lane",
+        "place": "Place",
+        "status": "Status",
+        "title": "Title"
+      },
       "doneLabel": "Mark done",
       "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
       "focusButtonLabel": "Focus lane",
@@ -15,8 +24,19 @@
         "place": "phone"
       },
       "guide": null,
-      "hero": null,
       "hints": [
+        {
+          "action": "time",
+          "key": "1–4"
+        },
+        {
+          "action": "place",
+          "key": "d/p/b"
+        },
+        {
+          "action": "Inbox",
+          "key": "i"
+        },
         {
           "action": "search",
           "key": "⌘K"
@@ -31,6 +51,8 @@
           "name": "Study"
         }
       ],
+      "minutesCaption": "time",
+      "minutesKey": "1–4",
       "minutesOptions": [
         {
           "active": false,
@@ -62,6 +84,12 @@
       "nextLaneLabel": "Next lane",
       "otherLanesBefore": null,
       "otherLanesLabel": "OTHER LANES",
+      "placeCaption": "place",
+      "placeKeys": [
+        "d",
+        "p",
+        "b"
+      ],
       "placeOptions": [
         {
           "active": true,
@@ -79,13 +107,23 @@
           "value": "bed"
         }
       ],
-      "rowOpenLabel": "Open",
-      "rows": [],
+      "rowActions": {
+        "done": {
+          "action": "mark done",
+          "key": "x"
+        },
+        "open": {
+          "action": "open",
+          "key": "↵"
+        },
+        "snooze": {
+          "action": "snooze",
+          "key": "s"
+        }
+      },
       "sentenceLead": "15 minutes at the ",
       "sentencePlace": "desk",
-      "snoozeLabel": "Snooze",
-      "thenLabel": null,
-      "upNextLabel": "UP NEXT"
+      "snoozeLabel": "Snooze"
     },
     "capture": {
       "addLabel": "Add",
