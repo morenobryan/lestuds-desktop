@@ -116,6 +116,8 @@ pub struct AppState {
     change_inbox: Option<ChangeInbox>,
     pairing_inbox: Option<PairingInbox>,
     pairing_ui: PairingUi,
+    /// The clock the pairing countdown renders from, advanced on every event.
+    pairing_now: OffsetDateTime,
     api_unavailable: Option<String>,
     settings_ui: SettingsUi,
     backup_ui: BackupState,
@@ -179,6 +181,7 @@ impl AppState {
             change_inbox,
             pairing_inbox,
             pairing_ui: PairingUi::default(),
+            pairing_now: now,
             api_unavailable,
             settings_ui: SettingsUi::default(),
             backup_ui: BackupState::default(),
@@ -216,6 +219,16 @@ impl AppState {
 
     /// Apply one event and say what to do next.
     pub fn handle(&mut self, event: Event, now: OffsetDateTime) -> Output {
+        let counted = self.pairing_seconds_left();
+        self.pairing_now = now;
+        let mut output = self.dispatch(event, now);
+        if counted != self.pairing_seconds_left() {
+            output.changed = true;
+        }
+        output
+    }
+
+    fn dispatch(&mut self, event: Event, now: OffsetDateTime) -> Output {
         let mut output = match event {
             Event::Command(command) => self.handle_command(command, now),
             Event::Done(done) => done.apply(self, now),

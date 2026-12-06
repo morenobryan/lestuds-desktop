@@ -152,9 +152,11 @@
     "pairing": {
       "allowLabel": "Allow",
       "busy": false,
-      "caution": "Only allow this if you started the pairing from that extension.",
-      "clientLine": "Lestuds Chrome wants to connect to Lestuds.",
+      "caution": "Only allow this if you just started pairing from that extension, and the ID below matches it.",
+      "clientLine": "An extension calling itself “Lestuds Chrome” wants to connect to Lestuds.",
       "denyLabel": "Deny",
+      "expired": false,
+      "expiresLine": "Expires in 1:52",
       "notice": null,
       "origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
       "title": "Connect browser extension",

@@ -15,6 +15,7 @@ fn prompt(id: &str, origin: &str, name: &str) -> PairPrompt {
         id: id.to_owned(),
         origin: origin.to_owned(),
         client_name: name.to_owned(),
+        expires_at: time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(120),
     }
 }
 

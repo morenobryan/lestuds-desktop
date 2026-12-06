@@ -147,13 +147,29 @@ pub enum RunNotice {
     },
 }
 
+/// The run named by its outcome, matching the Review buttons.
+const fn run_gerund(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::Refresh => "finding new items",
+        RunKind::Audit => "checking for outdated items",
+    }
+}
+
+/// The same phrase capitalised for the start of a sentence.
+const fn run_title(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::Refresh => "Finding new items",
+        RunKind::Audit => "Checking for outdated items",
+    }
+}
+
 impl RunNotice {
     /// A one-line description for the review banner.
     #[must_use]
     pub fn message(&self) -> String {
         match self {
             Self::Running { kind, section, .. } => {
-                format!("{kind:?} running for {section}…")
+                format!("{} for {section}…", run_title(*kind))
             }
             Self::Finished {
                 kind,
@@ -161,11 +177,16 @@ impl RunNotice {
                 proposals,
                 ..
             } => format!(
-                "{kind:?} finished for {section}: {proposals} proposal{}",
+                "Finished {} for {section}: {proposals} proposal{}",
+                run_gerund(*kind),
                 if *proposals == 1 { "" } else { "s" }
             ),
-            Self::Failed { kind, section, .. } => format!("{kind:?} failed for {section}"),
-            Self::Error { kind, message } => format!("{kind:?} could not start: {message}"),
+            Self::Failed { kind, section, .. } => {
+                format!("{} failed for {section}", run_title(*kind))
+            }
+            Self::Error { kind, message } => {
+                format!("{} could not start: {message}", run_title(*kind))
+            }
         }
     }
 

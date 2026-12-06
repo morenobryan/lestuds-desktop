@@ -25,6 +25,8 @@ struct PairingView: View {
                     Text(pairing.clientLine).ty(Ty.body)
                     Text(pairing.caution)
                         .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                    Text(pairing.expiresLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                        .accessibilityIdentifier("pair-expires")
                     Text(pairing.origin).ty(Ty.meta)
                         .foregroundStyle(Color(hex: p.starText))
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -38,8 +40,10 @@ struct PairingView: View {
                         HStack(spacing: 8) {
                             Spacer(minLength: 0)
                             TextButton(label: pairing.denyLabel, tone: .muted, id: "pair-deny") { store.send(.pairingDeny) }
-                            PillButton(label: pairing.allowLabel, id: "pair-allow") {
-                                store.send(.pairingAllow)
+                            if !pairing.expired {
+                                PillButton(label: pairing.allowLabel, id: "pair-allow") {
+                                    store.send(.pairingAllow)
+                                }
                             }
                         }
                     }

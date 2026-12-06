@@ -43,7 +43,7 @@ pub enum RunTone {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunView {
-    /// One line, such as `Refresh finished for Study: 2 proposals`.
+    /// One line, such as `Finished finding new items for Study: 2 proposals`.
     pub message: String,
     /// Colour role.
     pub tone: RunTone,
@@ -55,8 +55,10 @@ pub struct RunView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewTrigger {
-    /// `"Commands for Study"`.
+    /// `"For Study:"`.
     pub caption: String,
+    /// One muted line saying what each button asks for.
+    pub explanation: String,
 }
 
 /// One pending refresh suggestion.
@@ -115,9 +117,9 @@ pub struct ReviewView {
     pub heading: String,
     /// `"LANE"`.
     pub lane_caps: String,
-    /// `"Refresh"`.
+    /// `"Find new items"`.
     pub refresh_label: String,
-    /// `"Audit"`.
+    /// `"Check for outdated"`.
     pub audit_label: String,
     /// `"Open"`.
     pub open_label: String,
@@ -293,12 +295,12 @@ impl AppState {
         let empty_message = match state.tab {
             ReviewTab::Suggestions => suggestion_cards.is_empty().then(|| {
                 "No pending suggestions for this lane. Configure a refresh command for \
-                 this lane in Settings, then press Refresh."
+                 this lane in Settings, then press Find new items."
                     .to_owned()
             }),
             ReviewTab::Verdicts => verdict_cards.is_empty().then(|| {
                 "No pending verdicts for this lane. Configure an audit command for \
-                 this lane in Settings, then press Audit."
+                 this lane in Settings, then press Check for outdated."
                     .to_owned()
             }),
         };
@@ -306,8 +308,8 @@ impl AppState {
         ReviewView {
             heading: "Review".to_owned(),
             lane_caps: "LANE".to_owned(),
-            refresh_label: "Refresh".to_owned(),
-            audit_label: "Audit".to_owned(),
+            refresh_label: "Find new items".to_owned(),
+            audit_label: "Check for outdated".to_owned(),
             open_label: "Open".to_owned(),
             suggestions_tab_label: format!(
                 "Suggestions ({})",
@@ -318,7 +320,10 @@ impl AppState {
             pending_line: format!("{} to review", controller.review_pending_count()),
             filters,
             trigger: controller.review_section().map(|section| ReviewTrigger {
-                caption: format!("Commands for {}", section.name),
+                caption: format!("For {}:", section.name),
+                explanation: "Find new items asks your refresh command for suggestions; \
+                              Check for outdated asks your audit command which items are stale."
+                    .to_owned(),
             }),
             choose_lane_caption: "Pick a lane to look for new items or check for outdated ones."
                 .to_owned(),

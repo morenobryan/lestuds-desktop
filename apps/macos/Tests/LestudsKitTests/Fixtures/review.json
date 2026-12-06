@@ -24,7 +24,7 @@
     "reader": null,
     "readerEmpty": null,
     "review": {
-      "auditLabel": "Audit",
+      "auditLabel": "Check for outdated",
       "chooseLaneCaption": "Pick a lane to look for new items or check for outdated ones.",
       "emptyMessage": null,
       "error": null,
@@ -52,7 +52,7 @@
       "noticeTone": "info",
       "openLabel": "Open",
       "pendingLine": "2 to review",
-      "refreshLabel": "Refresh",
+      "refreshLabel": "Find new items",
       "run": null,
       "suggestions": [
         {

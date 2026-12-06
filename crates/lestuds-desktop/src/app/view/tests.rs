@@ -1086,8 +1086,8 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(card.links[0].text, "Proposal: https://example.test/p");
     assert_eq!(review.heading, "Review");
     assert_eq!(review.lane_caps, "LANE");
-    assert_eq!(review.refresh_label, "Refresh");
-    assert_eq!(review.audit_label, "Audit");
+    assert_eq!(review.refresh_label, "Find new items");
+    assert_eq!(review.audit_label, "Check for outdated");
     assert_eq!(review.open_label, "Open");
     assert_eq!(card.accept_label, "Accept");
     assert_eq!(card.reject_label, "Reject");
@@ -1099,7 +1099,12 @@ fn review_view_tabs_links_and_confirm() {
     let controller = &mut harness.state.controller;
     controller.set_review_section(Some(lane_id));
     let review = harness.state.view_state().review.unwrap();
-    assert_eq!(review.trigger.unwrap().caption, "Commands for AI");
+    let trigger = review.trigger.unwrap();
+    assert_eq!(trigger.caption, "For AI:");
+    assert_eq!(
+        trigger.explanation,
+        "Find new items asks your refresh command for suggestions; Check for outdated asks your audit command which items are stale."
+    );
     assert!(review.filters[1].active);
     assert_eq!(review.filters[1].value, lane_id.to_string());
 
@@ -1146,13 +1151,13 @@ fn review_empty_messages_and_run_banner() {
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
-        Some("No pending suggestions for this lane. Configure a refresh command for this lane in Settings, then press Refresh.")
+        Some("No pending suggestions for this lane. Configure a refresh command for this lane in Settings, then press Find new items.")
     );
     harness.state.controller.set_review_tab(ReviewTab::Verdicts);
     let review = harness.state.view_state().review.unwrap();
     assert_eq!(
         review.empty_message.as_deref(),
-        Some("No pending verdicts for this lane. Configure an audit command for this lane in Settings, then press Audit.")
+        Some("No pending verdicts for this lane. Configure an audit command for this lane in Settings, then press Check for outdated.")
     );
     assert!(review.run.is_none());
     let _ = RunNotice::Error {
@@ -1503,6 +1508,33 @@ fn palette_view_searching_results_and_no_more() {
 }
 
 #[test]
+fn pairing_countdown_ticks_with_the_clock_and_expires() {
+    use crate::app::{Event, Tick};
+    let mut harness = harness_with(|_| {});
+    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
+        id: "req".to_owned(),
+        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+        client_name: "Lestuds Chrome".to_owned(),
+        expires_at: harness.now + time::Duration::seconds(3),
+    }]);
+    let line = |harness: &mut Harness| harness.state.view_state().pairing.unwrap().expires_line;
+    assert_eq!(line(&mut harness), "Expires in 0:03");
+    let output = harness.state.handle(
+        Event::Tick(Tick::BackupProbe),
+        harness.now + time::Duration::seconds(1),
+    );
+    assert!(output.changed, "a new second re-renders");
+    assert_eq!(line(&mut harness), "Expires in 0:02");
+    let _ = harness.state.handle(
+        Event::Tick(Tick::BackupProbe),
+        harness.now + time::Duration::seconds(5),
+    );
+    let pairing = harness.state.view_state().pairing.unwrap();
+    assert_eq!(pairing.expires_line, "This request expired");
+    assert!(pairing.expired);
+}
+
+#[test]
 fn pairing_view_reflects_the_prompt() {
     use lestuds_api::PairPrompt;
     let mut harness = harness_with(|_| {});
@@ -1511,12 +1543,13 @@ fn pairing_view_reflects_the_prompt() {
         id: "req".to_owned(),
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
+        expires_at: fixed_now() + time::Duration::seconds(112),
     };
     harness.state.pairing_ui.sync(&[prompt]);
     let pairing = harness.state.view_state().pairing.expect("pairing");
     assert_eq!(
         pairing.client_line,
-        "Lestuds Chrome wants to connect to Lestuds."
+        "An extension calling itself \u{201C}Lestuds Chrome\u{201D} wants to connect to Lestuds."
     );
     assert_eq!(
         pairing.origin,
@@ -1527,7 +1560,7 @@ fn pairing_view_reflects_the_prompt() {
     assert_eq!(pairing.title, "Connect browser extension");
     assert_eq!(
         pairing.caution,
-        "Only allow this if you started the pairing from that extension."
+        "Only allow this if you just started pairing from that extension, and the ID below matches it."
     );
     assert_eq!(pairing.waiting_label, "Waiting for Lestuds…");
     assert_eq!(pairing.deny_label, "Deny");
@@ -1817,6 +1850,7 @@ fn scenario() -> Scenario {
         id: "req".to_owned(),
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
+        expires_at: fixed_now() + time::Duration::seconds(112),
     }]);
     snap(&mut frames, "pairing", &mut harness);
     harness
@@ -1830,6 +1864,7 @@ fn scenario() -> Scenario {
         id: "req".to_owned(),
         origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
         client_name: "Lestuds Chrome".to_owned(),
+        expires_at: fixed_now() + time::Duration::seconds(112),
     }]);
 
     harness.state.shortcuts_open = true;
