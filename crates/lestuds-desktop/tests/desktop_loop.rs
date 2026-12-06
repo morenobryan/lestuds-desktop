@@ -2114,6 +2114,44 @@ fn background_batch_triage_awaits_the_async_config_helper() {
 }
 
 #[test]
+fn the_controller_refuses_to_reorder_a_later_row() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let fits = queued_item("fits", &lane, 5, 1.0, now);
+    let long = queued_item("long", &lane, 45, 2.0, now);
+    store.insert_item(&fits).unwrap();
+    store.insert_item(&long).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes_manual(Some(15));
+    refresh_moment(&mut controller, now);
+    assert!(controller.is_later(long.id));
+    controller.select_bench(long.id);
+    assert_eq!(controller.selected_bench_id(), Some(long.id));
+    assert!(!controller.can_reorder(long.id));
+
+    assert_eq!(press_shift(&mut controller, "K"), KeyAction::None);
+    assert!(controller.move_selected(MoveDirection::Up, now).is_err());
+    assert_eq!(
+        controller.notice(),
+        Some("Items that don't fit this moment can't be reordered.")
+    );
+    assert!(controller.error().is_none());
+    let order: Vec<_> = controller
+        .bench()
+        .bench
+        .board()
+        .map(|e| e.item_id)
+        .collect();
+    assert_eq!(order, vec![fits.id, long.id], "nothing moved");
+}
+
+#[test]
 fn reorder_is_gated_for_reading_rows_and_store_rejection_is_a_notice() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");

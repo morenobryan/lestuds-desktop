@@ -4,6 +4,9 @@ import SwiftUI
 struct CaptureStripView: View {
     let store: AppStore
     let strip: CaptureStripState
+    /// The screen under the strip, so it lines up with that screen's leading edge.
+    let screen: Screen
+    @State private var width: CGFloat = 1280
     @Environment(\.palette) private var p
     @State private var field = TextFieldModel()
     @State private var rules = CaptureFocus()
@@ -21,13 +24,23 @@ struct CaptureStripView: View {
                     Text(strip.extractingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.starText))
                 }
             }
-            .frame(maxWidth: 880, alignment: .leading)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
+        .padding(.leading, Self.leadingInset(screen: screen, width: width))
+        .padding(.trailing, 20)
         .padding(.bottom, 4)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { sync() }
         .onChange(of: strip) { sync() }
+    }
+
+    /// Where the screen below starts its content: the board's page inset on the Bench, and
+    /// the Inbox's 40 pt inside its centred 1040 pt column.
+    nonisolated static func leadingInset(screen: Screen, width: CGFloat) -> CGFloat {
+        switch screen {
+        case .bench: BoardLayout.forWidth(width).inset
+        default: 40 + max(0, (width - 1040) / 2)
+        }
     }
 
     private var urlField: some View {

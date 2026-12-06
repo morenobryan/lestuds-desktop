@@ -539,6 +539,12 @@ impl AppState {
         let Some(id) = self.controller.selected_bench_id() else {
             return Output::default();
         };
+        if self.controller.is_later(id) {
+            self.controller
+                .set_transient_notice(crate::controller::Controller::LATER_MOVE_NOTICE);
+            self.rearm_notice();
+            return Output::changed();
+        }
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();

@@ -48,15 +48,15 @@ import Testing
     }
 
     @Test func segmentConstantsAreTheLighterSet() {
-        #expect(SegSize.small.trackRadius == 16)
+        #expect(SegSize.small.trackRadius == Radius.lg)
         #expect(SegSize.small.height == 28)
         #expect(SegSize.small.minWidth == 36)
         #expect(SegSize.small.horizontalPadding == 10)
         #expect(SegSize.small.labelSize == 13)
         #expect(SegSize.small.labelLine == 18)
-        #expect(SegSize.regular.trackRadius == 19)
-        #expect(SegSize.regular.height == 30)
-        #expect(SegSize.regular.minWidth == 44)
+        #expect(SegSize.regular.trackRadius == Radius.lg)
+        #expect(SegSize.regular.height == 28)
+        #expect(SegSize.regular.minWidth == 56)
         #expect(SegSize.regular.horizontalPadding == 12)
     }
 

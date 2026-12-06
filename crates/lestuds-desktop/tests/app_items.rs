@@ -478,6 +478,16 @@ fn refresh_also_triggers_a_calendar_prefill() {
     let labels = harness.send(cmd(&json!({"type": "refresh"})));
     assert_eq!(labels, vec![JobLabel::Refresh, JobLabel::CalendarPrefill]);
     harness.settle();
+    let caption = harness
+        .state
+        .view_state()
+        .bench
+        .expect("bench")
+        .moment_caption;
+    assert!(
+        caption.is_some_and(|text| text.ends_with("from calendar")),
+        "a calendar moment says where it came from"
+    );
 }
 
 #[test]
@@ -634,4 +644,113 @@ fn detail_pointer_commands_run_the_detail_flows() {
         vec![JobLabel::DetailMarkConsumed]
     );
     harness.settle();
+}
+
+/// Two items that fit 15 minutes and three that are too long, in one lane.
+fn later_harness() -> (Harness, Vec<Item>) {
+    let study = lane("Study", 0);
+    let mut items = vec![
+        item("fits-a", Medium::Project, Some(&study), 1.0),
+        item("fits-b", Medium::Project, Some(&study), 2.0),
+        item("long-a", Medium::Project, Some(&study), 3.0),
+        item("long-b", Medium::Project, Some(&study), 4.0),
+        item("long-c", Medium::Project, Some(&study), 5.0),
+    ];
+    for long in &mut items[2..] {
+        long.est_minutes = Some(45);
+    }
+    let mut harness = seeded(vec![study], items.clone());
+    harness.send_and_settle(cmd(&json!({"type": "setMinutes", "minutes": 15})));
+    (harness, items)
+}
+
+fn board_ids(harness: &Harness) -> Vec<ItemId> {
+    harness
+        .state
+        .controller()
+        .bench()
+        .bench
+        .board()
+        .map(|entry| entry.item_id)
+        .collect()
+}
+
+const fn selected(harness: &Harness) -> Option<ItemId> {
+    harness.state.controller().selected_bench_id()
+}
+
+#[test]
+fn a_later_row_refuses_to_move_in_the_controller_itself() {
+    let (mut harness, items) = later_harness();
+    assert_eq!(
+        board_ids(&harness),
+        items.iter().map(|item| item.id).collect::<Vec<_>>()
+    );
+    harness.send(cmd(
+        &json!({"type": "selectBench", "id": items[3].id.to_string()}),
+    ));
+    for direction in ["up", "down"] {
+        let labels = harness.send(cmd(&json!({
+            "type": "moveItem", "id": items[3].id.to_string(), "direction": direction
+        })));
+        assert!(
+            labels.is_empty(),
+            "no write job for a later row: {labels:?}"
+        );
+    }
+    assert_eq!(
+        harness.state.controller().notice(),
+        Some("Items that don't fit this moment can't be reordered.")
+    );
+    assert_eq!(board_ids(&harness).len(), 5, "order untouched");
+}
+
+#[test]
+fn done_and_snooze_on_a_later_row_land_the_selection_on_the_next_row() {
+    let (mut harness, items) = later_harness();
+    let (long_a, long_b, long_c) = (items[2].id, items[3].id, items[4].id);
+
+    harness.send(cmd(
+        &json!({"type": "selectBench", "id": long_a.to_string()}),
+    ));
+    harness.send_and_settle(key("x"));
+    assert_eq!(board_ids(&harness).len(), 4);
+    assert_eq!(
+        selected(&harness),
+        Some(long_b),
+        "done lands on the next row"
+    );
+
+    harness.send_and_settle(key("s"));
+    assert_eq!(
+        selected(&harness),
+        Some(long_c),
+        "snooze lands on the next row"
+    );
+
+    // The last row: the selection falls back to the one above it.
+    harness.send_and_settle(key("x"));
+    assert_eq!(selected(&harness), Some(items[1].id));
+}
+
+#[test]
+fn undoing_done_on_a_later_row_brings_it_back_to_the_board() {
+    let (mut harness, items) = later_harness();
+    let long_a = items[2].id;
+    harness.send(cmd(
+        &json!({"type": "selectBench", "id": long_a.to_string()}),
+    ));
+    harness.send_and_settle(key("x"));
+    assert!(!board_ids(&harness).contains(&long_a));
+
+    harness.send_and_settle(cmd(&json!({"type": "undo"})));
+    assert!(
+        harness.state.controller().is_later(long_a),
+        "back as a later row, not a fitting one"
+    );
+    assert!(board_ids(&harness).contains(&long_a));
+    assert!(
+        selected(&harness).is_some_and(|id| board_ids(&harness).contains(&id)),
+        "the selection stays on the board"
+    );
 }

@@ -6,6 +6,52 @@
     "bench": {
       "allLanesChosen": true,
       "allLanesLabel": "All",
+      "board": [
+        {
+          "boarding": true,
+          "canReorder": false,
+          "fits": "3 min",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "inFocus": false,
+          "kind": "Article",
+          "lane": "AI",
+          "medium": "article",
+          "openLabel": "Open in Reader",
+          "place": "Desk · Phone",
+          "progressLabel": null,
+          "selected": true,
+          "status": "now",
+          "statusLabel": "Now",
+          "sub": "12 min to spare · reading · extracting",
+          "title": "Read me"
+        },
+        {
+          "boarding": false,
+          "canReorder": true,
+          "fits": "9 min",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "inFocus": false,
+          "kind": "Video",
+          "lane": "AI",
+          "medium": "video",
+          "openLabel": "Open",
+          "place": "Desk",
+          "progressLabel": null,
+          "selected": false,
+          "status": "fits",
+          "statusLabel": "Fits",
+          "sub": null,
+          "title": "Watch me"
+        }
+      ],
+      "columns": {
+        "fits": "Fits",
+        "kind": "Kind",
+        "lane": "Lane",
+        "place": "Place",
+        "status": "Status",
+        "title": "Title"
+      },
       "doneLabel": "Mark done",
       "emptyMessage": null,
       "focusButtonLabel": "Focus lane",
@@ -14,21 +60,6 @@
       "guide": {
         "dismissLabel": "Got it",
         "text": "Choose how much time you have and where you are, and the Bench picks what fits. Lanes group your items by topic."
-      },
-      "hero": {
-        "canReorder": false,
-        "fitFraction": 0.20000000298023224,
-        "fitLabel": "3 of your 15 min",
-        "id": "00000000-0000-4000-8000-000000000001",
-        "inFocus": false,
-        "medium": "article",
-        "mediumCaps": "ARTICLE",
-        "openLabel": "Open in Reader",
-        "sectionTag": "AI",
-        "spareLabel": "12 min to spare",
-        "stateCaps": "READING",
-        "statusLine": "extracting",
-        "title": "Read me"
       },
       "hints": [
         {
@@ -44,6 +75,18 @@
           "key": "s"
         },
         {
+          "action": "time",
+          "key": "1–4"
+        },
+        {
+          "action": "place",
+          "key": "d/p/b"
+        },
+        {
+          "action": "Inbox",
+          "key": "i"
+        },
+        {
           "action": "search",
           "key": "⌘K"
         }
@@ -52,11 +95,15 @@
         {
           "chosen": false,
           "count": 2,
-          "id": "00000000-0000-4000-8000-000000000002",
+          "id": "00000000-0000-4000-8000-000000000003",
           "isFocus": false,
           "name": "AI"
         }
       ],
+      "laterBefore": null,
+      "laterLabel": "LONGER THAN 15 MIN",
+      "minutesCaption": "time",
+      "minutesKey": "1–4",
       "minutesOptions": [
         {
           "active": false,
@@ -79,15 +126,18 @@
           "value": ""
         }
       ],
-      "momentFromCalendar": false,
-      "momentKey": "1–4",
-      "momentKeyLead": " · change with ",
-      "momentLabel": "15 min",
+      "momentCaption": null,
       "moveDownLabel": "Move down",
       "moveUpLabel": "Move up",
       "nextLaneLabel": "Next lane",
       "otherLanesBefore": null,
       "otherLanesLabel": "OTHER LANES",
+      "placeCaption": "place",
+      "placeKeys": [
+        "d",
+        "p",
+        "b"
+      ],
       "placeOptions": [
         {
           "active": true,
@@ -105,28 +155,23 @@
           "value": "bed"
         }
       ],
-      "rowOpenLabel": "Open",
-      "rows": [
-        {
-          "canReorder": true,
-          "coverage": 1.0,
-          "coverageHelp": "Fits in your 15 min",
-          "estimate": "9 min",
-          "id": "00000000-0000-4000-8000-000000000003",
-          "medium": "video",
-          "mediumCaps": "VIDEO",
-          "reading": false,
-          "section": "AI",
-          "selected": false,
-          "status": null,
-          "title": "Watch me"
+      "rowActions": {
+        "done": {
+          "action": "mark done",
+          "key": "x"
+        },
+        "open": {
+          "action": "open",
+          "key": "↵"
+        },
+        "snooze": {
+          "action": "snooze",
+          "key": "s"
         }
-      ],
+      },
       "sentenceLead": "15 minutes at the ",
       "sentencePlace": "desk",
-      "snoozeLabel": "Snooze",
-      "thenLabel": "THEN",
-      "upNextLabel": "UP NEXT"
+      "snoozeLabel": "Snooze"
     },
     "capture": {
       "addLabel": "Add",

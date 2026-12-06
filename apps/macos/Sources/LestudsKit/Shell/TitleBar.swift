@@ -1,4 +1,5 @@
-// The 52 pt app-drawn bar: nav tabs with counts, a drag spacer, the search pill, the gear.
+// The 52 pt app-drawn bar: nav tab pills with counts, a drag spacer, the search field, the gear,
+// and a rule beneath.
 import AppKit
 import SwiftUI
 
@@ -19,11 +20,12 @@ struct TitleBar: View {
         .frame(height: Chrome.barHeight)
         // R3: the whole bar drags the window; a double-click follows the system setting.
         .background(Color(hex: p.ground).gesture(WindowDragGesture()))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: p.hairlineGround)).frame(height: 1) }
         .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
     }
 
     private func bar(compactSearch: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Color.clear.frame(width: 8, height: 1)
             NavTab(label: state.nav.benchLabel, active: state.view == .bench, id: "nav-bench") {
                 store.send(.navigate(.bench))
@@ -69,12 +71,12 @@ private struct SearchPill: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
                 Text(label).ty(Ty.meta).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                KeyChip(label: "⌘K", kind: .filled)
+                Text("⌘K").ty(Ty.meta.with(weight: 700)).foregroundStyle(Color(hex: p.text))
             }
             .foregroundStyle(Color(hex: p.muted))
-            .padding(.leading, 12).padding(.trailing, 6)
-            .frame(width: 236, height: 32)
-            .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.inset0)))
+            .padding(.horizontal, 10)
+            .frame(width: 280, height: 30)
+            .overlay(RoundedRectangle(cornerRadius: Radius.md).strokeBorder(Color(hex: p.outline), lineWidth: 1))
             .contentShape(Rectangle())
         }
     }

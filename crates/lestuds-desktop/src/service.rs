@@ -131,7 +131,7 @@ pub struct BenchRow {
 /// The ranked bench plus display rows for its entries.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchSnapshot {
-    /// The core ranking result; `bench.entries` is the ordering authority.
+    /// The core ranking result; `bench.entries` then `bench.later` is the board order.
     pub bench: Bench,
     /// Display rows keyed by item id.
     pub rows: HashMap<ItemId, BenchRow>,
@@ -472,8 +472,7 @@ impl DesktopService {
         let bench = compose(&items, &sections, moment, now, &PlacePolicy::default());
 
         let rows: HashMap<ItemId, BenchRow> = bench
-            .entries
-            .iter()
+            .board()
             .filter_map(|entry| {
                 let item = by_id.get(&entry.item_id)?;
                 let section_name = item
