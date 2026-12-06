@@ -95,7 +95,7 @@ struct BenchState: Codable, Hashable, Sendable {
     let otherLanesBefore: Int?
     let footer: String
     let footerAction: BenchFooterActionState?
-    let hints: [String]
+    let hints: [HintState]
     let emptyMessage: String?
 }
 
@@ -167,7 +167,7 @@ struct InboxState: Codable, Hashable, Sendable {
     let triageLanes: [TriageLaneState]
     let fileLabel: String
     let picker: LanePickerState?
-    let hints: [String]
+    let hints: [HintState]
     let emptyMessage: String?
 }
 
@@ -398,7 +398,7 @@ struct DetailState: Codable, Hashable, Sendable {
     let notice: String?
     let noticeTone: Tone
     let globalError: String?
-    let hints: [String]
+    let hints: [HintState]
     let delete: DeleteControlState
 }
 
@@ -467,7 +467,7 @@ struct ReviewState: Codable, Hashable, Sendable {
     let suggestions: [SuggestionCardState]
     let verdicts: [VerdictCardState]
     let emptyMessage: String?
-    let hints: [String]
+    let hints: [HintState]
 }
 
 // MARK: Settings
@@ -670,7 +670,7 @@ struct PaletteState: Codable, Hashable, Sendable {
     let error: String?
     let notice: String?
     let noticeTone: Tone
-    let hints: String
+    let hints: [HintState]
     let resultsCaps: String
     let openLabel: String?
     let doneLabel: String?
@@ -710,4 +710,10 @@ struct ShortcutsState: Codable, Hashable, Sendable {
     let closeLabel: String
     let footer: String
     let groups: [ShortcutGroupState]
+}
+
+/// One footer key hint: the key as typed (set bold) and what it does.
+struct HintState: Codable, Hashable, Sendable {
+    let key: String
+    let action: String
 }

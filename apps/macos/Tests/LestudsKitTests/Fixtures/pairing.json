@@ -31,10 +31,22 @@
         "title": "Read me"
       },
       "hints": [
-        "↵ open",
-        "x mark done",
-        "s snooze",
-        "⌘K search"
+        {
+          "action": "open",
+          "key": "↵"
+        },
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "snooze",
+          "key": "s"
+        },
+        {
+          "action": "search",
+          "key": "⌘K"
+        }
       ],
       "lanes": [
         {

@@ -39,6 +39,29 @@ use lestuds_core::{ItemState, Medium};
 use crate::app::AppState;
 use crate::controller::View;
 
+/// One footer key hint: the key as typed and what it does, kept apart so the front end can
+/// set the key bold. Keys are written out, never split from a sentence, so a key may hold
+/// spaces (`"Tab or 1/2"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hint {
+    /// The key or keys, e.g. `"x"`, `"j/k"`, `"⌘⌫"`.
+    pub key: String,
+    /// What the key does, e.g. `"mark done"`.
+    pub action: String,
+}
+
+impl Hint {
+    /// A hint from its key and action.
+    #[must_use]
+    pub fn new(key: &str, action: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            action: action.to_owned(),
+        }
+    }
+}
+
 /// The Delete button on a row, header or palette result, and its confirmation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -3543,8 +3543,8 @@ fn palette_does_not_copy_an_unrelated_notice_and_hints_use_cmd() {
     assert!(controller.notice().is_some());
     controller.open_search();
     assert!(controller.search_palette().notice.is_none());
-    assert!(SEARCH_PALETTE_HINTS.contains("⌘T"));
-    assert!(SEARCH_PALETTE_HINTS.contains("⌘X"));
+    assert!(SEARCH_PALETTE_HINTS.iter().any(|(key, _)| *key == "⌘T"));
+    assert!(SEARCH_PALETTE_HINTS.iter().any(|(key, _)| *key == "⌘X"));
 }
 
 #[test]

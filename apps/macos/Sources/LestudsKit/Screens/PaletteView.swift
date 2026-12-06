@@ -49,6 +49,31 @@ extension PaletteView {
     }
 }
 
+/// The palette footer legend: each key bold, its action regular, hints joined by a middle dot.
+struct PaletteHints: View {
+    let hints: [HintState]
+
+    var body: some View {
+        Text(Self.joined(hints))
+            .lineHeight(.exact(points: 18))
+            .accessibilityLabel(hints.map { [$0.key, $0.action].joined(separator: ", ") }.joined(separator: "; "))
+    }
+
+    nonisolated static func joined(_ hints: [HintState]) -> AttributedString {
+        let style = Ty.meta.with(size: 12, line: 18, weight: 400)
+        var out = AttributedString()
+        for (index, hint) in hints.enumerated() {
+            if index > 0 {
+                var divider = AttributedString(" · ")
+                divider.font = .custom(style.postScriptName, fixedSize: style.size)
+                out += divider
+            }
+            out += HintText.attributed(hint, style: style)
+        }
+        return out
+    }
+}
+
 struct PaletteInput: View {
     let store: AppStore
     let palette: PaletteState
@@ -186,7 +211,7 @@ struct PaletteFooter: View {
 
     private var footerRow: some View {
         HStack(spacing: 8) {
-            Text(palette.hints).ty(Ty.meta.with(size: 12, line: 18, weight: 400))
+            PaletteHints(hints: palette.hints)
                 .foregroundStyle(Color(hex: p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {

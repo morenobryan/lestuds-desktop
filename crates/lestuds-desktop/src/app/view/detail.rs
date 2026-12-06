@@ -3,7 +3,7 @@
 use lestuds_core::Medium;
 use serde::Serialize;
 
-use super::state_label;
+use super::{state_label, Hint};
 use crate::app::command::{DetailFieldId, FieldId};
 use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
@@ -127,7 +127,7 @@ pub struct DetailView {
     /// The session error.
     pub global_error: Option<String>,
     /// The key hints for this kind of item, in order.
-    pub hints: Vec<String>,
+    pub hints: Vec<Hint>,
     /// The header's Delete button and its confirmation.
     pub delete: super::DeleteControl,
 }
@@ -137,27 +137,36 @@ pub struct DetailView {
 /// While a field is being edited every letter types into it, so only the
 /// editing keys apply: Enter saves, Esc cancels, and Tab moves between a
 /// book's page and total.
-fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<String> {
+fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
     if editing {
-        let mut hints = vec!["↵ save", "Esc cancel"];
+        let mut hints = vec![Hint::new("↵", "save"), Hint::new("Esc", "cancel")];
         if medium == Medium::Book {
-            hints.push("Tab page or total");
+            hints.push(Hint::new("Tab", "page or total"));
         }
-        return hints.into_iter().map(str::to_owned).collect();
+        return hints;
     }
     let mut hints = Vec::new();
     if has_url {
-        hints.push("o open externally");
+        hints.push(Hint::new("o", "open externally"));
     }
     match medium {
-        Medium::Video => hints.extend(["w mark watched", "h edit position"]),
-        Medium::Paper => hints.extend(["w mark read", "h edit position"]),
-        Medium::Book => hints.push("g edit pages"),
-        Medium::Project => hints.push("n edit notes"),
+        Medium::Video => hints.extend([
+            Hint::new("w", "mark watched"),
+            Hint::new("h", "edit position"),
+        ]),
+        Medium::Paper => {
+            hints.extend([Hint::new("w", "mark read"), Hint::new("h", "edit position")]);
+        }
+        Medium::Book => hints.push(Hint::new("g", "edit pages")),
+        Medium::Project => hints.push(Hint::new("n", "edit notes")),
         Medium::Article => {}
     }
-    hints.extend(["x mark done", "⌫ delete", "Esc back"]);
-    hints.into_iter().map(str::to_owned).collect()
+    hints.extend([
+        Hint::new("x", "mark done"),
+        Hint::new("⌫", "delete"),
+        Hint::new("Esc", "back"),
+    ]);
+    hints
 }
 
 fn line(label: &str, value: String) -> MetadataLine {

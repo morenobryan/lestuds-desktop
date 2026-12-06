@@ -103,22 +103,21 @@ fn group(title: &str, rows: &[(&str, &str)]) -> ShortcutGroup {
     }
 }
 
-/// The search palette's rows, mined from its hint line (`"Enter open · Esc close"`).
+/// The search palette's rows, read from its hint pairs.
 fn search_group() -> ShortcutGroup {
     ShortcutGroup {
         title: "Search".to_owned(),
         rows: SEARCH_PALETTE_HINTS
-            .split(" · ")
-            .filter_map(|part| part.split_once(' '))
+            .iter()
             .map(|(keys, action)| ShortcutRow {
-                keys: sentence_case(keys),
+                keys: (*keys).to_owned(),
                 action: sentence_case(action),
             })
             .collect(),
     }
 }
 
-/// Capitalise the first letter: the palette's hint line is lower case, the sheet is not.
+/// Capitalise the first letter: the palette's hint actions are lower case, the sheet is not.
 fn sentence_case(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {

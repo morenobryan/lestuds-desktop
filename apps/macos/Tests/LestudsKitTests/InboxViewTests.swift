@@ -27,7 +27,7 @@ import Testing
         #expect(row.inBatch == false)
         #expect(row.selected == true)
         #expect(InboxStyle.checkboxSymbol(inBatch: row.inBatch) == nil)
-        #expect(inbox.hints.first == "j/k move")
+        #expect(inbox.hints.first == HintState(key: "j/k", action: "move"))
     }
 
     @Test func triageLabelsComeFromTheFixture() throws {

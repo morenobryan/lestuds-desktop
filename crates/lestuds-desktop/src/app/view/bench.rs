@@ -3,7 +3,7 @@
 use lestuds_core::{ExtractionStatus, ItemId, ItemState, Medium, Place};
 use serde::Serialize;
 
-use super::{medium_caps, status_word, Segment};
+use super::{medium_caps, status_word, Hint, Segment};
 use crate::app::AppState;
 use crate::bench_layout::{
     hero_fit, lane_count, moment_sentence, other_lanes_divider, row_coverage,
@@ -168,7 +168,7 @@ pub struct BenchView {
     /// The tooltip and accessible name of the move-down icon button.
     pub move_down_label: String,
     /// The key hints, in order.
-    pub hints: Vec<String>,
+    pub hints: Vec<Hint>,
     /// Shown when nothing is ranked.
     pub empty_message: Option<String>,
 }
@@ -198,10 +198,15 @@ const BENCH_GUIDE: &str = "Choose how much time you have and where you are, and 
                            what fits. Lanes group your items by topic.";
 
 /// The four keys worth a permanent footer; the rest live in the shortcut sheet.
-const HINTS: [&str; 4] = ["↵ open", "x mark done", "s snooze", "⌘K search"];
+const HINTS: [(&str, &str); 4] = [
+    ("↵", "open"),
+    ("x", "mark done"),
+    ("s", "snooze"),
+    ("⌘K", "search"),
+];
 
 /// What still applies when nothing is ranked.
-const EMPTY_HINTS: [&str; 1] = ["⌘K search"];
+const EMPTY_HINTS: [(&str, &str); 1] = [("⌘K", "search")];
 
 const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
@@ -420,7 +425,7 @@ impl AppState {
                 EMPTY_HINTS.to_vec()
             }
             .into_iter()
-            .map(str::to_owned)
+            .map(|(key, action)| Hint::new(key, action))
             .collect(),
             empty_message: empty.then(|| {
                 "Nothing matches this moment. Try a longer break or another place.".to_owned()

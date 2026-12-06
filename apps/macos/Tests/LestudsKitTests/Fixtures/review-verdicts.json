@@ -42,10 +42,22 @@
       ],
       "heading": "Review",
       "hints": [
-        "j/k move",
-        "a delete",
-        "r dismiss",
-        "Esc back"
+        {
+          "action": "move",
+          "key": "j/k"
+        },
+        {
+          "action": "delete",
+          "key": "a"
+        },
+        {
+          "action": "dismiss",
+          "key": "r"
+        },
+        {
+          "action": "back",
+          "key": "Esc"
+        }
       ],
       "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",

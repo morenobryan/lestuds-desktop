@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::app::command::{DetailFieldId, FieldId};
-use crate::app::view::{RunTone, Segment};
+use crate::app::view::{Hint, RunTone, Segment};
 use crate::{ReviewTab, RunNotice, View};
 use lestuds_core::{Item, ItemId, Medium, NewItem, Section, SectionKind, UuidGen};
 use lestuds_store::{
@@ -167,6 +167,14 @@ fn refreshed(harness: &mut Harness) {
     harness.state.controller.refresh(now).expect("refresh");
 }
 
+/// A hint line as `(key, action)` pairs, to compare against what the screen should show.
+fn pairs(hints: &[Hint]) -> Vec<(&str, &str)> {
+    hints
+        .iter()
+        .map(|hint| (hint.key.as_str(), hint.action.as_str()))
+        .collect()
+}
+
 fn texts(segments: &[Segment]) -> Vec<(&str, bool)> {
     segments
         .iter()
@@ -297,8 +305,13 @@ fn bench_view_matches_the_gpui_labels() {
         "the selected row sits in the focus lane"
     );
     assert_eq!(
-        bench.hints,
-        ["↵ open", "x mark done", "s snooze", "⌘K search"]
+        pairs(&bench.hints),
+        [
+            ("↵", "open"),
+            ("x", "mark done"),
+            ("s", "snooze"),
+            ("⌘K", "search")
+        ]
     );
     assert_eq!(bench.empty_message, None);
 }
@@ -364,7 +377,7 @@ fn an_empty_bench_says_so() {
         bench.then_label, None,
         "no THEN caption without an up-next card"
     );
-    assert_eq!(bench.hints, ["⌘K search"]);
+    assert_eq!(pairs(&bench.hints), [("⌘K", "search")]);
 }
 
 #[test]
@@ -400,13 +413,13 @@ fn inbox_view_labels_and_picker() {
     );
     assert_eq!(inbox.empty_message, None);
     assert_eq!(
-        inbox.hints,
+        pairs(&inbox.hints),
         [
-            "j/k move",
-            "space select",
-            "t file to lane",
-            "↵ file",
-            "⌫ delete"
+            ("j/k", "move"),
+            ("space", "select"),
+            ("t", "file to lane"),
+            ("↵", "file"),
+            ("⌫", "delete")
         ]
     );
     let first = inbox
@@ -925,14 +938,14 @@ fn detail_view_per_medium() {
         "Save shows only while a field is active"
     );
     assert_eq!(
-        detail.hints,
+        pairs(&detail.hints),
         [
-            "o open externally",
-            "w mark watched",
-            "h edit position",
-            "x mark done",
-            "⌫ delete",
-            "Esc back"
+            ("o", "open externally"),
+            ("w", "mark watched"),
+            ("h", "edit position"),
+            ("x", "mark done"),
+            ("⌫", "delete"),
+            ("Esc", "back")
         ]
     );
 
@@ -988,8 +1001,13 @@ fn detail_view_per_medium() {
     assert_eq!(card.fields[0].label, "Notes");
     assert_eq!(card.fields[0].placeholder, "Add notes…");
     assert_eq!(
-        detail.hints,
-        ["n edit notes", "x mark done", "⌫ delete", "Esc back"]
+        pairs(&detail.hints),
+        [
+            ("n", "edit notes"),
+            ("x", "mark done"),
+            ("⌫", "delete"),
+            ("Esc", "back")
+        ]
     );
 
     // While a field is edited, letters type into it: only the editing keys apply.
@@ -998,7 +1016,7 @@ fn detail_view_per_medium() {
         .controller
         .detail_begin_edit(crate::DetailField::Notes);
     let detail = harness.state.view_state().detail.expect("detail");
-    assert_eq!(detail.hints, ["↵ save", "Esc cancel"]);
+    assert_eq!(pairs(&detail.hints), [("↵", "save"), ("Esc", "cancel")]);
     harness.state.controller.detail_cancel_edit();
 
     // Marking read does not apply to a project: the notice says what it works on.
@@ -1019,7 +1037,13 @@ fn detail_view_per_medium() {
     assert!(detail.actions.mark_consumed);
     assert!(detail.actions.open_external);
     assert_eq!(detail.mark_consumed_label, "Mark read");
-    assert_eq!(detail.hints[1], "w mark read");
+    assert_eq!(
+        (
+            detail.hints[1].key.as_str(),
+            detail.hints[1].action.as_str()
+        ),
+        ("w", "mark read")
+    );
 }
 
 #[test]
@@ -1087,8 +1111,13 @@ fn review_view_tabs_links_and_confirm() {
         "Pick a lane to look for new items or check for outdated ones."
     );
     assert_eq!(
-        review.hints,
-        ["j/k move", "a accept", "r reject", "Esc back"]
+        pairs(&review.hints),
+        [
+            ("j/k", "move"),
+            ("a", "accept"),
+            ("r", "reject"),
+            ("Esc", "back")
+        ]
     );
     assert_eq!(review.suggestions.len(), 1);
     let card = &review.suggestions[0];
@@ -1135,8 +1164,13 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(card.accept_label, "Delete…");
     assert_eq!(card.reject_label, "Dismiss");
     assert_eq!(
-        review.hints,
-        ["j/k move", "a delete", "r dismiss", "Esc back"]
+        pairs(&review.hints),
+        [
+            ("j/k", "move"),
+            ("a", "delete"),
+            ("r", "dismiss"),
+            ("Esc", "back")
+        ]
     );
     assert!(card.selected);
     assert_eq!(card.confirm_line, None);
@@ -1404,8 +1438,14 @@ fn palette_view_phases() {
         Some("Type to search your saved items.")
     );
     assert_eq!(
-        palette.hints,
-        "↵ open · ⌘T file · ⌘X mark done · ⌘⌫ delete · Esc close"
+        pairs(&palette.hints),
+        [
+            ("↵", "open"),
+            ("⌘T", "file"),
+            ("⌘X", "mark done"),
+            ("⌘⌫", "delete"),
+            ("Esc", "close")
+        ]
     );
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");

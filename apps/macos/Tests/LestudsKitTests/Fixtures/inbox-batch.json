@@ -32,11 +32,26 @@
       "fileLabel": "File to…",
       "heading": "Inbox · 1 selected",
       "hints": [
-        "j/k move",
-        "space select",
-        "t file to lane",
-        "↵ file",
-        "⌫ delete"
+        {
+          "action": "move",
+          "key": "j/k"
+        },
+        {
+          "action": "select",
+          "key": "space"
+        },
+        {
+          "action": "file to lane",
+          "key": "t"
+        },
+        {
+          "action": "file",
+          "key": "↵"
+        },
+        {
+          "action": "delete",
+          "key": "⌫"
+        }
       ],
       "picker": null,
       "rows": [

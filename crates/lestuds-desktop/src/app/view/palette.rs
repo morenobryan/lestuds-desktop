@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use super::Hint;
 use crate::app::command::FieldId;
 use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
@@ -123,7 +124,7 @@ pub struct PaletteView {
     /// How to colour [`PaletteView::notice`]; palette notices are always warnings.
     pub notice_tone: Tone,
     /// The key legend.
-    pub hints: String,
+    pub hints: Vec<Hint>,
     /// The caps heading above the results.
     pub results_caps: String,
     /// The footer buttons.
@@ -212,7 +213,10 @@ impl AppState {
             } else {
                 Tone::Info
             },
-            hints: SEARCH_PALETTE_HINTS.to_owned(),
+            hints: SEARCH_PALETTE_HINTS
+                .iter()
+                .map(|(key, action)| Hint::new(key, action))
+                .collect(),
             results_caps: "RESULTS".to_owned(),
             open_label: has_rows.then(|| "Open".to_owned()),
             done_label: has_rows.then(|| "Mark done".to_owned()),

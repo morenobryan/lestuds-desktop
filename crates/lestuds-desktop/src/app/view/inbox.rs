@@ -3,7 +3,7 @@
 use lestuds_core::{ExtractionStatus, Medium};
 use serde::Serialize;
 
-use super::medium_caps;
+use super::{medium_caps, Hint};
 use crate::app::flow_delete::DeleteScope;
 use crate::app::AppState;
 
@@ -110,7 +110,7 @@ pub struct InboxView {
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
-    pub hints: Vec<String>,
+    pub hints: Vec<Hint>,
     /// Shown when the inbox is empty.
     pub empty_message: Option<String>,
 }
@@ -318,16 +318,13 @@ impl AppState {
             hints: if no_rows {
                 Vec::new()
             } else {
-                [
-                    "j/k move",
-                    "space select",
-                    "t file to lane",
-                    "↵ file",
-                    "⌫ delete",
+                vec![
+                    Hint::new("j/k", "move"),
+                    Hint::new("space", "select"),
+                    Hint::new("t", "file to lane"),
+                    Hint::new("↵", "file"),
+                    Hint::new("⌫", "delete"),
                 ]
-                .iter()
-                .map(|hint| (*hint).to_owned())
-                .collect()
             },
         }
     }

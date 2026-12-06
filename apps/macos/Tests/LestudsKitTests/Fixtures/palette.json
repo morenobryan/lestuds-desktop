@@ -31,10 +31,22 @@
         "title": "Read me"
       },
       "hints": [
-        "↵ open",
-        "x mark done",
-        "s snooze",
-        "⌘K search"
+        {
+          "action": "open",
+          "key": "↵"
+        },
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "snooze",
+          "key": "s"
+        },
+        {
+          "action": "search",
+          "key": "⌘K"
+        }
       ],
       "lanes": [
         {
@@ -159,7 +171,28 @@
       "doneLabel": "Mark done",
       "error": null,
       "escLabel": "Esc",
-      "hints": "↵ open · ⌘T file · ⌘X mark done · ⌘⌫ delete · Esc close",
+      "hints": [
+        {
+          "action": "open",
+          "key": "↵"
+        },
+        {
+          "action": "file",
+          "key": "⌘T"
+        },
+        {
+          "action": "mark done",
+          "key": "⌘X"
+        },
+        {
+          "action": "delete",
+          "key": "⌘⌫"
+        },
+        {
+          "action": "close",
+          "key": "Esc"
+        }
+      ],
       "message": null,
       "notice": null,
       "noticeTone": "info",
