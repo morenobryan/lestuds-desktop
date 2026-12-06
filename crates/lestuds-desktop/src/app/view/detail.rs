@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::state_label;
 use crate::app::command::{DetailFieldId, FieldId};
+use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
 use crate::app::AppState;
@@ -93,6 +94,8 @@ pub struct DetailCard {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetailView {
+    /// The open item, which the Delete button names.
+    pub id: String,
     /// The back button, `"← Bench"`.
     pub back_label: String,
     /// The `Open externally` button.
@@ -125,6 +128,8 @@ pub struct DetailView {
     pub global_error: Option<String>,
     /// The key hints for this kind of item, in order.
     pub hints: Vec<String>,
+    /// The header's Delete button and its confirmation.
+    pub delete: super::DeleteControl,
 }
 
 /// The keys that work on this item, in the order the footer lists them.
@@ -151,7 +156,7 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<String> {
         Medium::Project => hints.push("n edit notes"),
         Medium::Article => {}
     }
-    hints.extend(["x mark done", "Esc back"]);
+    hints.extend(["x mark done", "⌫ delete", "Esc back"]);
     hints.into_iter().map(str::to_owned).collect()
 }
 
@@ -238,6 +243,7 @@ impl AppState {
             Medium::Article => None,
         };
         Some(DetailView {
+            id: item.id.to_string(),
             back_label: "← Bench".to_owned(),
             open_external_label: "Open externally".to_owned(),
             mark_consumed_label: if item.medium == Medium::Video {
@@ -266,6 +272,7 @@ impl AppState {
             notice: self.controller.notice().map(str::to_owned),
             notice_tone: self.notice_tone(),
             global_error: self.controller.error().map(str::to_owned),
+            delete: self.delete_control(DeleteScope::Detail, item.id),
             hints: hints_for(
                 item.medium,
                 item.url.is_some(),

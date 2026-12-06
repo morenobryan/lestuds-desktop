@@ -65,7 +65,7 @@ enum KeyMap {
         switch editing {
         case .search:
             if key.key == "up" || key.key == "down" { return true }
-            return command && (key.key == "t" || key.key == "x")
+            return command && (key.key == "t" || key.key == "x" || key.key == "backspace")
         case .detail(let field) where field == .page || field == .totalPages:
             return key.key == "tab"
         default:

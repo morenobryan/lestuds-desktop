@@ -177,6 +177,14 @@ struct PaletteFooter: View {
     @Environment(\.palette) private var p
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let line = palette.delete?.confirmLine { DeleteConfirmLine(text: line) }
+            footerRow
+        }
+        .background(Color(hex: p.inset1))
+    }
+
+    private var footerRow: some View {
         HStack(spacing: 8) {
             Text(palette.hints).ty(Ty.meta.with(size: 12, line: 18, weight: 400))
                 .foregroundStyle(Color(hex: p.muted))
@@ -185,11 +193,13 @@ struct PaletteFooter: View {
                 if let openLabel = palette.openLabel, let doneLabel = palette.doneLabel {
                     TextButton(label: openLabel, id: "search-open") { store.send(.searchOpen) }
                     TextButton(label: doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                    if let delete = palette.delete, let id = palette.rows.first(where: \.selected)?.id {
+                        DeleteButton(control: delete, id: "search-delete") { store.send(.deleteItem(id)) }
+                    }
                 }
                 TextButton(label: palette.closeLabel, tone: .muted, id: "search-close") { store.send(.searchClose) }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
-        .background(Color(hex: p.inset1))
     }
 }

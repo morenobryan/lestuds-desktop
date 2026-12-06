@@ -39,7 +39,7 @@ pub struct ShortcutsView {
 const ANYWHERE: &[(&str, &str)] = &[
     ("⌘K", "Search everything"),
     ("⌘,", "Settings"),
-    ("⌘Z", "Undo Done, Snooze or File"),
+    ("⌘Z", "Undo Done, Snooze, File or Delete"),
     ("?", "This list"),
 ];
 const BENCH: &[(&str, &str)] = &[
@@ -59,12 +59,14 @@ const INBOX: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
     ("space", "Select for a batch"),
     ("t", "File to a lane"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("↵", "File to the highlighted lane"),
     ("Esc", "Close the lane list"),
 ];
 const READER: &[(&str, &str)] = &[
     ("x", "Mark done"),
     ("s", "Snooze"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("- / +", "Smaller or larger text"),
     ("[ / ]", "Narrower or wider column"),
     ("Esc", "Back"),
@@ -84,6 +86,7 @@ const DETAIL: &[(&str, &str)] = &[
     ("g", "Edit pages (Tab switches page and total)"),
     ("n", "Edit notes"),
     ("x", "Mark done"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("Esc", "Back"),
 ];
 

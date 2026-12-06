@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::Segment;
+use crate::app::flow_delete::DeleteScope;
 use crate::app::AppState;
 use crate::reader_document::Block;
 use crate::theme::layout::READER_LINE_HEIGHT_FACTOR;
@@ -56,6 +57,8 @@ pub struct ReaderView {
     pub back_label: String,
     /// `"Mark done"`.
     pub done_label: String,
+    /// The header's Delete button and its confirmation.
+    pub delete: super::DeleteControl,
     /// `"End of article"`, the footer line after the last block; absent unless the body loaded.
     pub end_line: Option<String>,
     /// `"TEXT"`, over the size segments.
@@ -166,12 +169,18 @@ impl AppState {
             font_options: font_segments(font, false),
             width_options: width_segments(width, true),
             restore: self.reader_restore(),
-            key_lines: ["− / +  text size", "[ / ]  width", "x  mark done"]
-                .iter()
-                .map(|line| (*line).to_owned())
-                .collect(),
+            key_lines: [
+                "− / +  text size",
+                "[ / ]  width",
+                "x  mark done",
+                "⌫  delete",
+            ]
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect(),
             back_label: "← Bench".to_owned(),
             done_label: "Mark done".to_owned(),
+            delete: self.delete_control(DeleteScope::Reader, snapshot.item.id),
             end_line,
             text_caps: "TEXT".to_owned(),
             width_caps: "WIDTH".to_owned(),

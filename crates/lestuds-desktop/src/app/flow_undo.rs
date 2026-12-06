@@ -1,5 +1,5 @@
 //! Banner bookkeeping: confirmations that clear themselves, dismissing, and the
-//! one-step undo for Done and Snooze.
+//! one-step undo for Done, Snooze, File and Delete.
 //!
 //! Undo is deliberately narrow. It covers only the most recent action and is dropped
 //! as soon as any other write is queued, when its confirmation clears, or when the
@@ -33,6 +33,7 @@ impl UndoAction {
         match self {
             Self::Complete { .. } => "Marked done".to_owned(),
             Self::Snooze { .. } => "Snoozed for a day".to_owned(),
+            Self::Delete { .. } => "Deleted".to_owned(),
             Self::File { lane, filed } if filed.len() > 1 => {
                 format!("Filed {} to {lane}", filed.len())
             }
@@ -44,6 +45,7 @@ impl UndoAction {
         match self {
             Self::Complete { .. } => "Put back on your Bench".to_owned(),
             Self::Snooze { .. } => "Snooze cancelled".to_owned(),
+            Self::Delete { .. } => "Restored".to_owned(),
             Self::File { filed, .. } if restored < filed.len() => {
                 format!("{restored} of {} back in your Inbox", filed.len())
             }
@@ -67,6 +69,7 @@ const fn is_write(label: JobLabel) -> bool {
             | JobLabel::DetailMarkConsumed
             | JobLabel::Complete
             | JobLabel::Snooze
+            | JobLabel::Delete
             | JobLabel::ReviewDecision
             | JobLabel::CloseReader
     )
@@ -75,6 +78,11 @@ const fn is_write(label: JobLabel) -> bool {
 impl AppState {
     /// After every event: retire a stale undo and arm the confirmation timer.
     pub(super) fn after_event(&mut self, output: &mut Output) {
+        // A delete confirmation belongs to the item in front of the user.
+        if !self.delete_arm_is_current() {
+            self.delete_arm = None;
+            output.changed = true;
+        }
         if output.jobs.iter().any(|job| is_write(job.label)) {
             self.undo = None;
         }

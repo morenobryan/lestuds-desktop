@@ -205,6 +205,49 @@ struct PillFace: View {
 
 // MARK: - Quiet buttons
 
+/// Rust's Delete button: its label is `Delete…` until armed, then `Confirm delete` in the
+/// danger colour. The words and the armed state come from the view state.
+struct DeleteButton: View {
+    let control: DeleteControlState
+    var id: String?
+    var action: () -> Void = {}
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        TextButton(label: control.label, tone: .muted, id: id, ink: control.armed ? p.danger : nil, action: action)
+    }
+}
+
+/// The line under a header or row that explains the armed confirmation.
+struct DeleteConfirmLine: View {
+    let text: String
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Text(text).ty(Ty.meta).foregroundStyle(Color(hex: p.danger))
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("delete-confirm-line")
+    }
+}
+
+/// A row's Delete button with its confirmation line beneath.
+struct DeleteControlView: View {
+    let control: DeleteControlState
+    var id: String?
+    var action: () -> Void = {}
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DeleteButton(control: control, id: id, action: action).padding(.leading, -10)
+            if let line = control.confirmLine {
+                Text(line).ty(Ty.meta).foregroundStyle(Color(hex: p.danger))
+            }
+        }
+    }
+}
+
 enum TextTone { case accent, muted, text }
 
 /// A plain text button: accent or muted words, a soft hover and pressed wash, and a

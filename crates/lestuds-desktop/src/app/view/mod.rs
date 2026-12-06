@@ -39,6 +39,18 @@ use lestuds_core::{ItemState, Medium};
 use crate::app::AppState;
 use crate::controller::View;
 
+/// The Delete button on a row, header or palette result, and its confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteControl {
+    /// `"Delete…"`, or `"Confirm delete"` once armed.
+    pub label: String,
+    /// Whether the next press deletes.
+    pub armed: bool,
+    /// The line explaining the confirmation and the undo window, while armed.
+    pub confirm_line: Option<String>,
+}
+
 /// One choice in a segmented control.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Segment {

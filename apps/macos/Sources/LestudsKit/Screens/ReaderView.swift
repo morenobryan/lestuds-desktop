@@ -36,6 +36,7 @@ private struct ReaderContent: View {
             let sideColumns = geometry.size.width >= Layout.readerSideColumnsMin
             VStack(spacing: 0) {
                 controls
+                if let line = reader.delete.confirmLine { DeleteConfirmLine(text: line) }
                 Bar(width: nil, height: 3, fraction: reader.progress, track: p.inset0)
                     .accessibilityIdentifier("reader-progress")
                 scrollBody(sideColumns: sideColumns)
@@ -95,7 +96,10 @@ private struct ReaderContent: View {
     }
 
     private var done: some View {
-        TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-done") { store.send(.completeOpen) }
+        HStack(spacing: 2) {
+            TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-done") { store.send(.completeOpen) }
+            DeleteButton(control: reader.delete, id: "reader-delete") { store.send(.deleteItem(reader.id)) }
+        }
     }
 
     private var settings: some View {

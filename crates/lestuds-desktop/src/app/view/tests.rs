@@ -401,7 +401,13 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.empty_message, None);
     assert_eq!(
         inbox.hints,
-        ["j/k move", "space select", "t file to lane", "↵ file"]
+        [
+            "j/k move",
+            "space select",
+            "t file to lane",
+            "↵ file",
+            "⌫ delete"
+        ]
     );
     let first = inbox
         .rows
@@ -592,7 +598,12 @@ fn reader_view_carries_blocks_typography_and_restore() {
     assert_eq!(reader.font_options[0].value, "s");
     assert_eq!(
         reader.key_lines,
-        ["− / +  text size", "[ / ]  width", "x  mark done"]
+        [
+            "− / +  text size",
+            "[ / ]  width",
+            "x  mark done",
+            "⌫  delete"
+        ]
     );
     assert!(
         reader.restore.is_none(),
@@ -920,6 +931,7 @@ fn detail_view_per_medium() {
             "w mark watched",
             "h edit position",
             "x mark done",
+            "⌫ delete",
             "Esc back"
         ]
     );
@@ -975,7 +987,10 @@ fn detail_view_per_medium() {
     );
     assert_eq!(card.fields[0].label, "Notes");
     assert_eq!(card.fields[0].placeholder, "Add notes…");
-    assert_eq!(detail.hints, ["n edit notes", "x mark done", "Esc back"]);
+    assert_eq!(
+        detail.hints,
+        ["n edit notes", "x mark done", "⌫ delete", "Esc back"]
+    );
 
     // While a field is edited, letters type into it: only the editing keys apply.
     harness
@@ -1388,7 +1403,10 @@ fn palette_view_phases() {
         palette.message.as_deref(),
         Some("Type to search your saved items.")
     );
-    assert_eq!(palette.hints, "↵ open · ⌘T file · ⌘X mark done · Esc close");
+    assert_eq!(
+        palette.hints,
+        "↵ open · ⌘T file · ⌘X mark done · ⌘⌫ delete · Esc close"
+    );
     assert_eq!(palette.placeholder, "Search titles and text…");
     assert_eq!(palette.results_caps, "RESULTS");
     assert_eq!(palette.close_label, "Close");

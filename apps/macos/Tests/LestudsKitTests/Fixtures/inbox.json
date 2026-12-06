@@ -37,12 +37,18 @@
         "j/k move",
         "space select",
         "t file to lane",
-        "↵ file"
+        "↵ file",
+        "⌫ delete"
       ],
       "picker": null,
       "rows": [
         {
           "actions": null,
+          "delete": {
+            "armed": false,
+            "confirmLine": null,
+            "label": "Delete…"
+          },
           "id": "00000000-0000-4000-8000-000000000004",
           "inBatch": false,
           "medium": "project",

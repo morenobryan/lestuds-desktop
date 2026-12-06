@@ -107,6 +107,14 @@ struct BenchFooterActionState: Codable, Hashable, Sendable {
 
 // MARK: Inbox
 
+/// The Delete button and its confirmation, as Rust built them.
+struct DeleteControlState: Codable, Hashable, Sendable {
+    /// `Delete…`, or `Confirm delete` once armed.
+    let label: String
+    let armed: Bool
+    let confirmLine: String?
+}
+
 struct InboxRowState: Codable, Hashable, Sendable {
     let id: ItemId
     let title: String
@@ -118,6 +126,8 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let inBatch: Bool
     /// Recovery actions, only on a row whose extraction failed or is retrying.
     var actions: InboxRowActionsState?
+    /// Delete, only on the cursor row.
+    var delete: DeleteControlState?
 }
 
 struct InboxRowActionsState: Codable, Hashable, Sendable {
@@ -321,6 +331,7 @@ struct ReaderState: Codable, Hashable, Sendable {
     let keyLines: [String]
     let backLabel: String
     let doneLabel: String
+    let delete: DeleteControlState
     /// The footer line after the last block; nil unless the body loaded.
     let endLine: String?
     let textCaps: String
@@ -371,6 +382,7 @@ struct DetailEmptyState: Codable, Hashable, Sendable {
 }
 
 struct DetailState: Codable, Hashable, Sendable {
+    let id: ItemId
     let backLabel: String
     let openExternalLabel: String
     let markConsumedLabel: String
@@ -387,6 +399,7 @@ struct DetailState: Codable, Hashable, Sendable {
     let noticeTone: Tone
     let globalError: String?
     let hints: [String]
+    let delete: DeleteControlState
 }
 
 // MARK: Review
@@ -661,6 +674,7 @@ struct PaletteState: Codable, Hashable, Sendable {
     let resultsCaps: String
     let openLabel: String?
     let doneLabel: String?
+    let delete: DeleteControlState?
     let closeLabel: String
     let escLabel: String
 }

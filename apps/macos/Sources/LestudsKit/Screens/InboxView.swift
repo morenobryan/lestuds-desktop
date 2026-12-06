@@ -134,6 +134,11 @@ private struct InboxRow: View {
                     .padding(.leading, -10)
                     .padding(.top, 2)
                 }
+                if let delete = row.delete {
+                    DeleteControlView(control: delete, id: "inbox-delete-\(row.id.raw)") {
+                        store.send(.deleteItem(row.id))
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             fileMenu

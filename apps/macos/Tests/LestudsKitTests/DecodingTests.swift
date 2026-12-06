@@ -124,6 +124,28 @@ enum FixtureError: Error { case notState(String) }
         #expect(try Fixture.state("bench").0.detail == nil)
     }
 
+    @Test func deleteControlsDecodeOnEveryScreenThatHasOne() throws {
+        let inbox = try #require(try Fixture.state("inbox").0.inbox)
+        let cursor = try #require(inbox.rows.first(where: \.selected)?.delete)
+        #expect(!cursor.armed && cursor.confirmLine == nil && !cursor.label.isEmpty)
+        #expect(inbox.rows.filter { !$0.selected }.allSatisfy { $0.delete == nil })
+        let reader = try #require(try Fixture.state("reader").0.reader)
+        #expect(!reader.delete.armed)
+        let detail = try #require(try Fixture.state("detail").0.detail)
+        #expect(!detail.delete.armed && !detail.id.raw.isEmpty)
+        let palette = try #require(try Fixture.state("palette").0.palette)
+        #expect(palette.delete == nil || palette.delete?.armed == false)
+    }
+
+    @Test func anArmedDeleteControlDecodesItsConfirmLine() throws {
+        let json = #"{"label":"Confirm delete","armed":true,"confirmLine":"Press again."}"#
+        let control = try JSONDecoder().decode(DeleteControlState.self, from: Data(json.utf8))
+        #expect(control.armed && control.confirmLine == "Press again.")
+        let unarmed = #"{"label":"Delete…","armed":false,"confirmLine":null}"#
+        let quiet = try JSONDecoder().decode(DeleteControlState.self, from: Data(unarmed.utf8))
+        #expect(!quiet.armed && quiet.confirmLine == nil)
+    }
+
     @Test func reviewShapes() throws {
         let review = try #require(try Fixture.state("review").0.review)
         #expect(review.tab == .suggestions)

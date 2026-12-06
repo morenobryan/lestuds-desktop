@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::app::command::FieldId;
+use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
 use crate::app::AppState;
@@ -129,6 +130,8 @@ pub struct PaletteView {
     pub open_label: Option<String>,
     /// See `open_label`.
     pub done_label: Option<String>,
+    /// Delete for the selected result, with its confirmation.
+    pub delete: Option<super::DeleteControl>,
     /// See `open_label`.
     pub close_label: String,
     /// The Escape key chip beside the count.
@@ -187,6 +190,7 @@ impl AppState {
             Vec::new()
         };
         let has_rows = !rows.is_empty();
+        let selected = palette.selected.filter(|_| has_rows);
         let error = palette
             .error
             .clone()
@@ -212,6 +216,7 @@ impl AppState {
             results_caps: "RESULTS".to_owned(),
             open_label: has_rows.then(|| "Open".to_owned()),
             done_label: has_rows.then(|| "Mark done".to_owned()),
+            delete: selected.map(|id| self.delete_control(DeleteScope::Palette, id)),
             close_label: "Close".to_owned(),
             esc_label: "Esc".to_owned(),
         })

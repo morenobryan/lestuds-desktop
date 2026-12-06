@@ -151,10 +151,15 @@
     "palette": {
       "closeLabel": "Close",
       "countLabel": "1 result",
+      "delete": {
+        "armed": false,
+        "confirmLine": null,
+        "label": "Delete…"
+      },
       "doneLabel": "Mark done",
       "error": null,
       "escLabel": "Esc",
-      "hints": "↵ open · ⌘T file · ⌘X mark done · Esc close",
+      "hints": "↵ open · ⌘T file · ⌘X mark done · ⌘⌫ delete · Esc close",
       "message": null,
       "notice": null,
       "noticeTone": "info",

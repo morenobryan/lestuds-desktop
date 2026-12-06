@@ -119,8 +119,10 @@ private struct DetailContent: View {
                     }
                 }
                 TextButton(label: detail.doneLabel, tone: .text, key: "x", id: "detail-done") { store.send(.completeOpen) }
+                DeleteButton(control: detail.delete, id: "detail-delete") { store.send(.deleteItem(detail.id)) }
             }
             .padding(.leading, -10)
+            if let line = detail.delete.confirmLine { DeleteConfirmLine(text: line) }
             if let card = detail.card { cardView(card) }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

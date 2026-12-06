@@ -178,7 +178,7 @@
               "keys": "⌘,"
             },
             {
-              "action": "Undo Done, Snooze or File",
+              "action": "Undo Done, Snooze, File or Delete",
               "keys": "⌘Z"
             },
             {
@@ -252,6 +252,10 @@
               "keys": "t"
             },
             {
+              "action": "Delete (press twice)",
+              "keys": "⌫ ⌫"
+            },
+            {
               "action": "File to the highlighted lane",
               "keys": "↵"
             },
@@ -271,6 +275,10 @@
             {
               "action": "Snooze",
               "keys": "s"
+            },
+            {
+              "action": "Delete (press twice)",
+              "keys": "⌫ ⌫"
             },
             {
               "action": "Smaller or larger text",
@@ -343,6 +351,10 @@
               "keys": "x"
             },
             {
+              "action": "Delete (press twice)",
+              "keys": "⌫ ⌫"
+            },
+            {
               "action": "Back",
               "keys": "Esc"
             }
@@ -362,6 +374,10 @@
             {
               "action": "Mark done",
               "keys": "⌘X"
+            },
+            {
+              "action": "Delete",
+              "keys": "⌘⌫"
             },
             {
               "action": "Close",

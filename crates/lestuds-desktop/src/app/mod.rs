@@ -9,6 +9,7 @@
 
 pub mod command;
 pub mod event;
+pub(crate) mod flow_delete;
 mod flow_items;
 mod flow_reader;
 pub mod flow_services;
@@ -131,6 +132,7 @@ pub struct AppState {
     closed: bool,
     scroll_generation: u64,
     undo: Option<flow_undo::UndoEntry>,
+    delete_arm: Option<flow_delete::DeleteArm>,
     notice_seen: Option<String>,
     notice_revision: u64,
     notice_rearm: bool,
@@ -195,6 +197,7 @@ impl AppState {
             closed: false,
             scroll_generation: 0,
             undo: None,
+            delete_arm: None,
             notice_seen: None,
             notice_revision: 0,
             notice_rearm: false,
