@@ -27,6 +27,7 @@ enum BenchEntry: Hashable {
 
 /// Which columns the board draws at a window width, and how wide each is. Below the wide
 /// layout Place goes first, then Kind, then Lane; the Fits, Title and Status columns stay.
+/// Only the widest layout has room for the move buttons beside the actions.
 struct BoardLayout: Equatable {
     var showsLane = true
     var showsKind = true
@@ -42,12 +43,12 @@ struct BoardLayout: Equatable {
     nonisolated static func forWidth(_ width: CGFloat) -> BoardLayout {
         if width >= 1240 { return BoardLayout() }
         if width >= 980 {
-            return BoardLayout(showsPlace: false, fits: 100, lane: 120, kind: 100, status: 380, inset: 40)
+            return BoardLayout(showsPlace: false, fits: 100, lane: 120, kind: 100, status: 332, inset: 40)
         }
         if width >= 820 {
-            return BoardLayout(showsKind: false, showsPlace: false, fits: 100, lane: 120, status: 380, inset: 32)
+            return BoardLayout(showsKind: false, showsPlace: false, fits: 100, lane: 120, status: 332, inset: 32)
         }
-        return BoardLayout(showsLane: false, showsKind: false, showsPlace: false, fits: 90, status: 380, inset: 24)
+        return BoardLayout(showsLane: false, showsKind: false, showsPlace: false, fits: 90, status: 332, inset: 24)
     }
 }
 
