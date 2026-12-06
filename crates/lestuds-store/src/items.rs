@@ -15,7 +15,7 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::error::StoreError;
 use crate::jobs::{enqueue_job_on, recover_extraction, JobKind, DEAD_RUN_AFTER};
-use crate::sections::ensure_section_on;
+use crate::sections::{ensure_section_flagged_on, ensure_section_on};
 use crate::{lock, lock_reader, Store};
 
 /// Default page size when a caller does not specify one.
@@ -106,6 +106,34 @@ struct InsertOptions<'a> {
 struct InsertResult {
     outcome: InsertOutcome,
     section: Option<Section>,
+    section_created: bool,
+    /// The priority the inserted row was given (the item's own on a duplicate).
+    priority: f64,
+}
+
+/// What one capture insert wrote, read from the insert itself rather than from a
+/// later query, so a concurrent edit cannot leak into an undo baseline.
+#[derive(Debug, Clone)]
+pub struct CaptureReceipt {
+    /// Whether a row was created or an existing item matched.
+    pub outcome: InsertOutcome,
+    /// The named section the capture filed into, when one was requested.
+    pub section: Option<Section>,
+    /// Whether this capture created that section.
+    pub section_created: bool,
+    /// The priority the new row was given.
+    pub priority: f64,
+}
+
+impl From<InsertResult> for CaptureReceipt {
+    fn from(result: InsertResult) -> Self {
+        Self {
+            outcome: result.outcome,
+            section: result.section,
+            section_created: result.section_created,
+            priority: result.priority,
+        }
+    }
 }
 
 /// An opaque pagination cursor produced by [`Store::list_items`].
@@ -288,6 +316,20 @@ impl Store {
         item: &Item,
         recover_duplicate: bool,
     ) -> Result<InsertOutcome, StoreError> {
+        self.capture_receipt(item, recover_duplicate)
+            .map(|receipt| receipt.outcome)
+    }
+
+    /// [`Store::insert_capture`], returning what the insert itself wrote.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
+    pub fn capture_receipt(
+        &self,
+        item: &Item,
+        recover_duplicate: bool,
+    ) -> Result<CaptureReceipt, StoreError> {
         let result = self.insert_with_options(
             item,
             InsertOptions {
@@ -297,7 +339,7 @@ impl Store {
                 now: item.added_at,
             },
         )?;
-        Ok(result.outcome)
+        Ok(result.into())
     }
 
     /// Save a capture into the named section, creating that section only after the
@@ -320,6 +362,25 @@ impl Store {
         ids: &dyn IdGen,
         now: OffsetDateTime,
     ) -> Result<(InsertOutcome, Option<Section>), StoreError> {
+        self.capture_receipt_in_named_section(item, section_name, recover_duplicate, ids, now)
+            .map(|receipt| (receipt.outcome, receipt.section))
+    }
+
+    /// [`Store::insert_capture_in_named_section`], returning what the insert wrote,
+    /// including whether it created the section.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn capture_receipt_in_named_section(
+        &self,
+        item: &Item,
+        section_name: &str,
+        recover_duplicate: bool,
+        ids: &dyn IdGen,
+        now: OffsetDateTime,
+    ) -> Result<CaptureReceipt, StoreError> {
         let result = self.insert_with_options(
             item,
             InsertOptions {
@@ -329,7 +390,7 @@ impl Store {
                 now,
             },
         )?;
-        Ok((result.outcome, result.section))
+        Ok(result.into())
     }
 
     // The writer lock spans the duplicate check, section creation, lane allocation
@@ -358,6 +419,8 @@ impl Store {
                 return Ok(InsertResult {
                     outcome: InsertOutcome::Duplicate(existing),
                     section: None,
+                    section_created: false,
+                    priority: item.priority,
                 });
             }
         }
@@ -365,8 +428,10 @@ impl Store {
         // Only a transaction that has passed the duplicate check may create a
         // section. If this fails, the transaction is dropped without committing.
         let mut item = item.clone();
+        let mut section_created = false;
         let section = if let Some((section_name, ids)) = options.named_section {
-            let section = ensure_section_on(&tx, section_name, ids)?;
+            let (section, created) = ensure_section_flagged_on(&tx, section_name, ids)?;
+            section_created = created;
             item.section_id = Some(section.id);
             if item.state == ItemState::Inbox {
                 item.state = ItemState::Queued;
@@ -396,6 +461,8 @@ impl Store {
         Ok(InsertResult {
             outcome: InsertOutcome::Created,
             section,
+            section_created,
+            priority,
         })
     }
 
@@ -1238,6 +1305,54 @@ pub fn insert_item_row_on(
     if enqueue_extract {
         enqueue_job_on(conn, JobKind::Extract, item.id, now)?;
     }
+    Ok(())
+}
+
+/// Insert one item row with every column taken from `item` and an explicit
+/// `url_key`, plus the empty full-text seed. Used to restore a deleted item.
+pub fn insert_item_raw_on(
+    conn: &Connection,
+    item: &Item,
+    url_key: Option<&str>,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO items (id, url, url_key, title, byline, site, medium, section_id, \
+         est_minutes, total_minutes, state, priority, progress, position_hint, \
+         total_pages, snoozed_until, extraction_status, word_count, notes, \
+         added_at, last_opened_at, started_at, finished_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+        params![
+            item.id.to_string(),
+            item.url,
+            url_key,
+            item.title,
+            item.byline,
+            item.site,
+            medium_str(item.medium),
+            item.section_id.map(|s| s.to_string()),
+            item.est_minutes,
+            item.total_minutes,
+            state_str(item.state),
+            item.priority,
+            item.progress,
+            item.position_hint,
+            item.total_pages,
+            item.snoozed_until.map(ts_to_text),
+            extraction_str(item.extraction_status),
+            item.word_count,
+            item.notes,
+            ts_to_text(item.added_at),
+            item.last_opened_at.map(ts_to_text),
+            item.started_at.map(ts_to_text),
+            item.finished_at.map(ts_to_text),
+            ts_to_text(item.updated_at),
+        ],
+    )?;
+    conn.execute(
+        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
+        params![item.id.to_string(), item.title],
+    )?;
     Ok(())
 }
 

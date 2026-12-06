@@ -43,6 +43,7 @@ export function createBackground({
   chromeApi,
   fetchImpl = globalThis.fetch,
   timers = DEFAULT_TIMERS,
+  clientFactory = createClient,
 } = {}) {
   if (!chromeApi?.runtime?.id) {
     throw new TypeError("createBackground needs a chrome runtime");
@@ -157,7 +158,7 @@ export function createBackground({
       return result;
     }
 
-    const client = createClient({
+    const client = clientFactory({
       baseUrl: auth.apiUrl,
       token: auth.token,
       fetchImpl,
@@ -176,7 +177,8 @@ export function createBackground({
               ok: true,
               kind: "created",
               item: saved.item,
-              status: 201,
+              // A missing status must not offer Undo: only an observed 201 does.
+              status: Number.isInteger(saved.status) ? saved.status : 0,
             };
       await flashBadge(result);
       return result;

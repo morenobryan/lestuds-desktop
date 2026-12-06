@@ -12,6 +12,7 @@ import {
   createTokenStore,
   pairingRemainingMs,
 } from "./pairing_watch.js";
+import { createUndo } from "./undo.js";
 import {
   PRIMARY_SAVE_LABEL,
   SAVING_LABEL,
@@ -48,6 +49,10 @@ const el = {
   duplicateRow: document.getElementById("duplicate-row"),
   existingId: document.getElementById("existing-id"),
   duplicateNote: document.getElementById("duplicate-note"),
+  undoRow: document.getElementById("undo-row"),
+  undoButton: document.getElementById("undo-button"),
+  undoHint: document.getElementById("undo-hint"),
+  undoBar: document.getElementById("undo-bar"),
   retryHealth: document.getElementById("retry-health"),
   changeConnection: document.getElementById("change-connection"),
 };
@@ -254,6 +259,35 @@ async function loadSections(generation) {
   }
 }
 
+const undo = createUndo({
+  timers: {
+    setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+    clearTimeout: (handle) => globalThis.clearTimeout(handle),
+  },
+  getClient: () => apiClient,
+  onAuthFailure: (error) => handleAuthFailure(error),
+  view: {
+    show(ms) {
+      el.undoButton.disabled = false;
+      el.undoRow.hidden = false;
+      el.undoHint.textContent = `Available for ${Math.round(ms / 1000)} seconds`;
+      el.undoBar.style.setProperty("--undo-ms", `${ms}ms`);
+      el.undoBar.classList.remove("running");
+      void el.undoBar.offsetWidth; // restart the drain animation
+      el.undoBar.classList.add("running");
+    },
+    hide() {
+      el.undoRow.hidden = true;
+      el.undoBar.classList.remove("running");
+    },
+    setBusy(busy) {
+      el.undoButton.disabled = busy;
+    },
+    message: (text, isError) => showMessage(text, isError),
+  },
+});
+el.undoButton.addEventListener("click", () => void undo.run());
+
 function showMessage(text, isError = false) {
   el.saveMessage.hidden = false;
   el.saveMessage.classList.toggle("error-text", Boolean(isError));
@@ -286,6 +320,7 @@ async function saveTo(sectionId, sectionName) {
   }
 
   saving = true;
+  undo.dismiss();
   let saved = false;
   el.saveInbox.disabled = true;
   el.sectionSelect.disabled = true;
@@ -311,6 +346,7 @@ async function saveTo(sectionId, sectionName) {
           sectionName: sectionId ? sectionName : "",
         });
         showMessage(feedback.text, feedback.isError);
+        undo.offer(result);
       }
     } else if (result.code === "unauthorized" || result.code === "unpaired") {
       await handleAuthFailure({
@@ -335,6 +371,7 @@ async function saveTo(sectionId, sectionName) {
 }
 
 async function handleAuthFailure(error) {
+  undo.dismiss();
   connectedGeneration += 1;
   canSave = false;
   sectionsReady = false;

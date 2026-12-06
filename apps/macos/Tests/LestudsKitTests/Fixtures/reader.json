@@ -45,6 +45,11 @@
         }
       ],
       "columnWidth": 680.0,
+      "delete": {
+        "armed": false,
+        "confirmLine": null,
+        "label": "Delete…"
+      },
       "doneLabel": "Mark done",
       "emptyMessage": null,
       "endLine": "End of article",
@@ -75,7 +80,8 @@
       "keyLines": [
         "− / +  text size",
         "[ / ]  width",
-        "x  mark done"
+        "x  mark done",
+        "⌫  delete"
       ],
       "keysCaps": "KEYS",
       "lineHeight": 27.540000915527344,

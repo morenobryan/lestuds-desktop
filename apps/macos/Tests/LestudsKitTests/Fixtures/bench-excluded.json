@@ -17,7 +17,10 @@
       "guide": null,
       "hero": null,
       "hints": [
-        "⌘K search"
+        {
+          "action": "search",
+          "key": "⌘K"
+        }
       ],
       "lanes": [
         {

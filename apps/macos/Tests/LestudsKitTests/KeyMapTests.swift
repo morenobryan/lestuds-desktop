@@ -83,6 +83,8 @@ import Testing
         #expect(!KeyMap.forward(key("left"), editing: .search))
         #expect(KeyMap.forward(key("t", command: true), editing: .search))
         #expect(KeyMap.forward(key("x", command: true), editing: .search))
+        #expect(KeyMap.forward(key("backspace", command: true), editing: .search))
+        #expect(!KeyMap.forward(key("backspace"), editing: .search))
         #expect(!KeyMap.forward(key("x", command: true), editing: .url))
         #expect(!KeyMap.forward(key("x", command: true), editing: .port))
     }

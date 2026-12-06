@@ -35,13 +35,25 @@
         "saveLabel": "Save",
         "title": "Position"
       },
+      "delete": {
+        "armed": false,
+        "confirmLine": null,
+        "label": "Delete…"
+      },
       "doneLabel": "Mark done",
       "error": null,
       "globalError": null,
       "hints": [
-        "↵ save",
-        "Esc cancel"
+        {
+          "action": "save",
+          "key": "↵"
+        },
+        {
+          "action": "cancel",
+          "key": "Esc"
+        }
       ],
+      "id": "00000000-0000-4000-8000-000000000003",
       "markConsumedLabel": "Mark watched",
       "medium": "video",
       "metadata": [

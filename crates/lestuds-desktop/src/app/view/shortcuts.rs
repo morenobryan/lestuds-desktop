@@ -39,7 +39,7 @@ pub struct ShortcutsView {
 const ANYWHERE: &[(&str, &str)] = &[
     ("⌘K", "Search everything"),
     ("⌘,", "Settings"),
-    ("⌘Z", "Undo Done, Snooze or File"),
+    ("⌘Z", "Undo Done, Snooze, File or Delete"),
     ("?", "This list"),
 ];
 const BENCH: &[(&str, &str)] = &[
@@ -59,12 +59,14 @@ const INBOX: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
     ("space", "Select for a batch"),
     ("t", "File to a lane"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("↵", "File to the highlighted lane"),
     ("Esc", "Close the lane list"),
 ];
 const READER: &[(&str, &str)] = &[
     ("x", "Mark done"),
     ("s", "Snooze"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("- / +", "Smaller or larger text"),
     ("[ / ]", "Narrower or wider column"),
     ("Esc", "Back"),
@@ -84,6 +86,7 @@ const DETAIL: &[(&str, &str)] = &[
     ("g", "Edit pages (Tab switches page and total)"),
     ("n", "Edit notes"),
     ("x", "Mark done"),
+    ("⌫ ⌫", "Delete (press twice)"),
     ("Esc", "Back"),
 ];
 
@@ -100,22 +103,21 @@ fn group(title: &str, rows: &[(&str, &str)]) -> ShortcutGroup {
     }
 }
 
-/// The search palette's rows, mined from its hint line (`"Enter open · Esc close"`).
+/// The search palette's rows, read from its hint pairs.
 fn search_group() -> ShortcutGroup {
     ShortcutGroup {
         title: "Search".to_owned(),
         rows: SEARCH_PALETTE_HINTS
-            .split(" · ")
-            .filter_map(|part| part.split_once(' '))
+            .iter()
             .map(|(keys, action)| ShortcutRow {
-                keys: sentence_case(keys),
+                keys: (*keys).to_owned(),
                 action: sentence_case(action),
             })
             .collect(),
     }
 }
 
-/// Capitalise the first letter: the palette's hint line is lower case, the sheet is not.
+/// Capitalise the first letter: the palette's hint actions are lower case, the sheet is not.
 fn sentence_case(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {

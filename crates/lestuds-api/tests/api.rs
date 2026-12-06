@@ -2740,3 +2740,491 @@ fn failed_actions_do_not_emit_change_events() {
     assert_eq!(rejected_patch.status(), 400);
     assert_no_event(&mut events);
 }
+
+// ---- POST /api/v1/captures/{id}/undo ----
+
+fn undo(handle: &ApiHandle, token: &str, id: &str) -> (u16, serde_json::Value) {
+    capture_item(
+        handle,
+        token,
+        &format!("/api/v1/captures/{id}/undo"),
+        &serde_json::json!({}),
+    )
+}
+
+fn item_status(handle: &ApiHandle, token: &str, id: &str) -> u16 {
+    agent()
+        .get(format!("{}/api/v1/items/{id}", base(handle)))
+        .header("Authorization", bearer(token))
+        .call()
+        .expect("get item")
+        .status()
+        .as_u16()
+}
+
+fn assert_refused(handle: &ApiHandle, token: &str, id: &str) {
+    let (status, body) = undo(handle, token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+    assert_eq!(item_status(handle, token, id), 200, "item must survive");
+}
+
+#[test]
+fn undo_deletes_a_fresh_inbox_capture_and_announces_it() {
+    let (_home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/undo-me", "title": "Undo me" }),
+    );
+    let id = captured["id"].as_str().unwrap().to_string();
+    let mut events = handle.events.subscribe();
+
+    let (status, body) = undo(&handle, &token, &id);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["deleted"], id);
+    assert_eq!(item_status(&handle, &token, &id), 404);
+    assert_event(&mut events, ChangeKind::Deleted, item_id_of(&captured));
+
+    // The URL is free again, and a second undo has nothing to act on.
+    let (status, _) = undo(&handle, &token, &id);
+    assert_eq!(status, 409);
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/undo-me" }),
+    );
+}
+
+#[test]
+fn undo_deletes_a_capture_that_was_auto_filed() {
+    let (_home, handle, token) = start_api();
+    let lane = create_section(&handle, &token, "Reading", None);
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/filed",
+            "section_id": lane["id"],
+        }),
+    );
+    assert_eq!(captured["state"], "queued");
+    let id = captured["id"].as_str().unwrap();
+    assert_eq!(undo(&handle, &token, id).0, 200);
+    assert_eq!(item_status(&handle, &token, id), 404);
+}
+
+#[test]
+fn undo_refuses_a_save_that_matched_an_existing_item() {
+    let (home, handle, token) = start_api();
+    // An item that already existed, so the capture below matches it.
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let existing = ItemId::new();
+    let item = Item::new(
+        existing,
+        NewItem {
+            url: Some("https://example.com/already".to_string()),
+            title: "Already".to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        SystemClock.now(),
+    )
+    .unwrap();
+    store.insert_capture(&item, false).unwrap();
+
+    let (status, _) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({ "url": "https://example.com/already" }),
+    );
+    assert_eq!(status, 409, "plain duplicate");
+    assert_refused(&handle, &token, &existing.to_string());
+
+    let (status, forced) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items?force=true",
+        &serde_json::json!({ "url": "https://example.com/already" }),
+    );
+    assert_eq!(status, 200, "forced duplicate returns the existing item");
+    assert_eq!(item_id_of(&forced), existing);
+    assert_refused(&handle, &token, &existing.to_string());
+}
+
+#[test]
+fn undo_refuses_items_the_capture_route_did_not_create() {
+    let (home, handle, token) = start_api();
+    // Made behind the API's back, as the CLI or the app would.
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let id = ItemId::new();
+    let now = SystemClock.now();
+    let item = Item::new(
+        id,
+        NewItem {
+            url: Some("https://example.com/elsewhere".to_string()),
+            title: "Elsewhere".to_string(),
+            medium: Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .unwrap();
+    store.insert_capture(&item, false).unwrap();
+    assert_refused(&handle, &token, &id.to_string());
+
+    // An id that never existed is the same refusal, not a probe for existence.
+    let (status, body) = undo(&handle, &token, &ItemId::new().to_string());
+    assert_eq!(status, 409);
+    assert_eq!(error_code(&body), "undo_unavailable");
+
+    let (status, body) = undo(&handle, &token, "not-a-uuid");
+    assert_eq!(status, 400);
+    assert_eq!(error_code(&body), "invalid_item_id");
+}
+
+#[test]
+fn undo_refuses_an_item_that_was_used_or_edited_since() {
+    let (home, handle, token) = start_api();
+    let lane = create_section(&handle, &token, "Reading", None);
+    let capture = |name: &str| {
+        let item = capture_with(
+            &handle,
+            &token,
+            &serde_json::json!({
+                "url": format!("https://example.com/{name}"),
+                "section_id": lane["id"],
+            }),
+        );
+        item["id"].as_str().unwrap().to_string()
+    };
+
+    let opened = capture("opened");
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    store
+        .open_item(opened.parse().unwrap(), SystemClock.now())
+        .unwrap();
+    assert_refused(&handle, &token, &opened);
+
+    let noted = capture("noted");
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{noted}"),
+        &serde_json::json!({ "notes": "keep this" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &noted);
+
+    let reprioritised = capture("priority");
+    let response = authorized_patch_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{reprioritised}"),
+        &serde_json::json!({ "priority": 2.5 }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &reprioritised);
+
+    let snoozed = capture("snoozed");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{snoozed}/snooze"),
+        &serde_json::json!({ "until": "2999-01-01T00:00:00Z" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &snoozed);
+
+    let done = capture("done");
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{done}/complete"),
+        &serde_json::json!({}),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &done);
+
+    // Filed out of the inbox since the capture.
+    let inbox = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/inbox" }),
+    );
+    let inbox = inbox["id"].as_str().unwrap().to_string();
+    let response = authorized_post_json(
+        &handle,
+        &token,
+        &format!("/api/v1/items/{inbox}/triage"),
+        &serde_json::json!({ "section_name": "Elsewhere lane" }),
+    );
+    assert_eq!(response.status(), 200);
+    assert_refused(&handle, &token, &inbox);
+}
+
+#[test]
+fn undo_after_the_item_was_deleted_in_the_app_is_the_uniform_refusal() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/gone" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    store.delete_item(item_id_of(&captured)).unwrap();
+
+    let (status, body) = undo(&handle, &token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+}
+
+#[test]
+fn undo_refuses_an_edited_title_or_estimate_but_not_extraction() {
+    let (home, handle, token) = start_api();
+    let capture = |name: &str| {
+        let item = capture_with(
+            &handle,
+            &token,
+            &serde_json::json!({ "url": format!("https://example.com/{name}") }),
+        );
+        item["id"].as_str().unwrap().to_string()
+    };
+    let patch = |id: &str, body: serde_json::Value| {
+        let response =
+            authorized_patch_json(&handle, &token, &format!("/api/v1/items/{id}"), &body);
+        assert_eq!(response.status(), 200);
+    };
+
+    let titled = capture("titled");
+    patch(&titled, serde_json::json!({ "title": "My own title" }));
+    assert_refused(&handle, &token, &titled);
+
+    let estimated = capture("estimated");
+    patch(&estimated, serde_json::json!({ "est_minutes": 42 }));
+    assert_refused(&handle, &token, &estimated);
+
+    // Background extraction rewrites the placeholder title and fills the estimate.
+    let extracted = capture("extracted");
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let wanted: ItemId = extracted.parse().unwrap();
+    let job = loop {
+        let job = store
+            .claim_job(SystemClock.now())
+            .unwrap()
+            .expect("extraction job");
+        if job.item_id == Some(wanted) {
+            break job;
+        }
+    };
+    store
+        .finish_extraction(
+            job.id,
+            wanted,
+            &lestuds_store::ExtractionWrite {
+                source_url: "https://example.com/extracted".to_string(),
+                content: Content {
+                    html: "<p>x</p>".to_string(),
+                    text: "x".to_string(),
+                    word_count: 1,
+                },
+                title: "From the page".to_string(),
+                byline: None,
+                site: None,
+                est_minutes: 6,
+            },
+            SystemClock.now(),
+        )
+        .unwrap();
+    let after = store.get_item(extracted.parse().unwrap()).unwrap().unwrap();
+    assert_eq!(after.title, "From the page");
+    let (status, body) = undo(&handle, &token, &extracted);
+    assert_eq!(status, 200, "{body}");
+}
+
+#[test]
+fn undo_keeps_the_section_the_capture_created_and_restores_the_default_lane() {
+    let (home, handle, token) = start_api();
+    let before = Config::load(home.path()).unwrap().default_section_id;
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/new-lane",
+            "section_name": "Brand new lane",
+        }),
+    );
+    let lane = captured["section_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(lane.parse().unwrap())
+    );
+    let id = captured["id"].as_str().unwrap();
+    assert_eq!(undo(&handle, &token, id).0, 200);
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    assert!(
+        store.get_section(lane.parse().unwrap()).unwrap().is_some(),
+        "undo never deletes a lane"
+    );
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        before
+    );
+}
+
+#[test]
+fn undo_keeps_the_default_lane_when_a_later_capture_filed_into_it() {
+    let (home, handle, token) = start_api();
+    let first = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/first",
+            "section_name": "Shared lane",
+        }),
+    );
+    let lane = first["section_id"].clone();
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/second",
+            "section_id": lane,
+        }),
+    );
+    assert_eq!(undo(&handle, &token, first["id"].as_str().unwrap()).0, 200);
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(lane.as_str().unwrap().parse().unwrap()),
+        "a newer capture relies on the default"
+    );
+}
+
+#[test]
+fn undo_after_a_delete_and_restore_through_another_store_is_refused() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/restored" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let snapshot = store.delete_item_snapshot(item_id_of(&captured)).unwrap();
+    store.restore_item(&snapshot).unwrap();
+
+    let (status, body) = undo(&handle, &token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+    assert!(store.get_item(item_id_of(&captured)).unwrap().is_some());
+}
+
+#[test]
+fn undo_keeps_an_existing_section_and_a_default_lane_the_user_changed() {
+    let (home, handle, token) = start_api();
+    let existing = create_section(&handle, &token, "Existing", None);
+    let other = create_section(&handle, &token, "Other", None);
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/old-lane",
+            "section_id": existing["id"],
+        }),
+    );
+    // A later save into another lane makes that lane the remembered default.
+    let other_id: SectionId = other["id"].as_str().unwrap().parse().unwrap();
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/other-lane",
+            "section_id": other["id"],
+        }),
+    );
+    assert_eq!(
+        undo(&handle, &token, captured["id"].as_str().unwrap()).0,
+        200
+    );
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    assert!(store
+        .get_section(existing["id"].as_str().unwrap().parse().unwrap())
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(other_id),
+        "a default the user moved on to is not reset"
+    );
+}
+
+#[test]
+fn undo_refuses_a_capture_older_than_two_minutes() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/old" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let old = (SystemClock.now() - time::Duration::minutes(3))
+        .format(&Rfc3339)
+        .unwrap();
+    rusqlite::Connection::open(home.path().join("lestuds.db"))
+        .unwrap()
+        .execute("UPDATE items SET added_at = ?1", [old])
+        .unwrap();
+    assert_refused(&handle, &token, id);
+}
+
+#[test]
+fn undo_keeps_the_same_auth_and_origin_checks_as_other_item_routes() {
+    let (_home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/guarded" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let url = format!("{}/api/v1/captures/{id}/undo", base(&handle));
+    let post = |origin: Option<&str>, auth: Option<String>| {
+        let mut request = agent()
+            .post(&url)
+            .header("Content-Type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("Origin", origin);
+        }
+        if let Some(auth) = auth {
+            request = request.header("Authorization", auth);
+        }
+        request.send("{}").expect("undo request")
+    };
+
+    assert_eq!(post(None, None).status(), 401);
+    assert_eq!(post(None, Some(bearer(WRONG_TOKEN))).status(), 403);
+    assert_eq!(post(Some(PAIRED_ORIGIN), None).status(), 401);
+    assert_eq!(
+        post(Some(PAIRED_ORIGIN), Some(bearer(WRONG_TOKEN))).status(),
+        403
+    );
+    assert_eq!(post(Some(WEB_ORIGIN), Some(bearer(&token))).status(), 403);
+    assert_eq!(
+        post(Some(UNPAIRED_ORIGIN), Some(bearer(&token))).status(),
+        403
+    );
+    assert_eq!(item_status(&handle, &token, id), 200, "nothing was deleted");
+
+    let response = post(Some(PAIRED_ORIGIN), Some(bearer(&token)));
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some(PAIRED_ORIGIN)
+    );
+}

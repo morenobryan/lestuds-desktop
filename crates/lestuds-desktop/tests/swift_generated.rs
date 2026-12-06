@@ -95,6 +95,7 @@ mod commands {
             Command::CloseLanePicker => "closeLanePicker",
             Command::CloseReader => "closeReader",
             Command::CompleteOpen => "completeOpen",
+            Command::DeleteItem { .. } => "deleteItem",
             Command::DismissBanner { .. } => "dismissBanner",
             Command::Undo => "undo",
             Command::RetryExtraction { .. } => "retryExtraction",
@@ -217,6 +218,7 @@ mod commands {
             Command::CloseLanePicker,
             Command::CloseReader,
             Command::CompleteOpen,
+            Command::DeleteItem { id: id(B) },
             Command::DismissBanner {
                 kind: BannerKind::Notice,
             },

@@ -2,14 +2,14 @@
 
 use std::str::FromStr;
 
-use lestuds_core::{ItemId, JobId};
+use lestuds_core::{ExtractionStatus, Item, ItemId, ItemState, JobId, SectionId};
 use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::Serialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
-use crate::items::ts_to_text;
+use crate::items::{get_item_on, insert_item_raw_on, ts_to_text};
 use crate::{lock, Store};
 
 /// Upper bound on the number of hits a search may return. Larger limits are
@@ -103,6 +103,14 @@ impl Store {
         let item = item.to_string();
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let was_placeholder: bool = tx
+            .query_row(
+                "SELECT title = '' OR title = url FROM items WHERE id = ?1 AND url = ?2",
+                params![item, result.source_url],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::ExtractionSourceChanged)?;
         let title: String = tx
             .query_row(
                 "UPDATE items SET \
@@ -127,6 +135,13 @@ impl Store {
             .ok_or(StoreError::ExtractionSourceChanged)?;
 
         write_content_on(&tx, &item, &result.content)?;
+        // Remember what extraction itself wrote as the title (nothing when it left
+        // the title alone), so a capture undo can tell it from a user rename.
+        let wrote_title = was_placeholder && !result.title.is_empty();
+        tx.execute(
+            "UPDATE item_content SET extracted_title = ?2 WHERE item_id = ?1",
+            params![item, wrote_title.then_some(result.title.as_str())],
+        )?;
         replace_search_on(&tx, &item, &title, &result.content.text)?;
         complete_item_job_on(&tx, job, &item)?;
         tx.commit()?;
@@ -272,6 +287,119 @@ impl Store {
         Ok(())
     }
 
+    /// Delete an item and return a snapshot that [`Store::restore_item`] can put back.
+    ///
+    /// Snapshot and delete share one immediate transaction, so the snapshot is
+    /// exactly what was removed. Cascades are as in [`Store::delete_item`]: the
+    /// content row, the full-text row and the item's jobs go with the item, and
+    /// pending audit verdicts about it are dismissed. The snapshot records those
+    /// jobs, the verdicts it dismissed and the suggestions that pointed at the
+    /// item, so a restore can undo each of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing, or
+    /// [`StoreError::Sqlite`] if a statement fails. Nothing changes on error.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn delete_item_snapshot(&self, item_id: ItemId) -> Result<DeletedItem, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let snapshot = snapshot_on(&tx, item_id)?;
+        delete_item_on(&tx, item_id)?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    /// Put a deleted item back exactly as [`Store::delete_item_snapshot`] saw it.
+    ///
+    /// One immediate transaction re-inserts the row (every column, so section,
+    /// priority and therefore lane position, progress, notes and timestamps are
+    /// unchanged), its content, its full-text row and its jobs (unleased), then
+    /// re-pends the verdicts the delete dismissed and relinks the suggestions it
+    /// detached, each only if still in the state the delete left it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::UndoUnavailable`] if the id or the URL key is in use
+    /// again (the URL was re-captured) or the item's lane no longer exists or is
+    /// archived; nothing changes. Otherwise [`StoreError::Sqlite`].
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn restore_item(&self, snapshot: &DeletedItem) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        restore_on(&tx, snapshot)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Delete a just-captured item, but only while it is still untouched.
+    ///
+    /// The checks and the delete share one immediate transaction. The item must
+    /// have been added at or after `guard.created_after`, still be where the
+    /// capture left it (`guard.section_id`: inbox when `None`, otherwise queued in
+    /// that lane) and carry no sign of use: not snoozed, opened, started,
+    /// progressed, annotated or re-prioritised. It must not have been restored
+    /// from an app-side delete, and its title and estimate must still be what the
+    /// capture wrote, or what background extraction filled in (see
+    /// [`CaptureGuard::title`]).
+    ///
+    /// The restored marker is read inside the transaction, after the writer lock
+    /// is held, so a restore on any other connection or process is seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::UndoUnavailable`] if any condition fails, or
+    /// [`StoreError::Sqlite`] if a statement fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn delete_untouched_capture(
+        &self,
+        item_id: ItemId,
+        guard: &CaptureGuard,
+    ) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, item_id)?.ok_or(StoreError::NotFound)?;
+        let restored: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM restored_items WHERE item_id = ?1)",
+            [item_id.to_string()],
+            |row| row.get(0),
+        )?;
+        let extracted_title: Option<String> = tx
+            .query_row(
+                "SELECT extracted_title FROM item_content WHERE item_id = ?1",
+                [item_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let expected_state = if guard.section_id.is_some() {
+            ItemState::Queued
+        } else {
+            ItemState::Inbox
+        };
+        let untouched = !restored
+            && item.state == expected_state
+            && item.section_id == guard.section_id
+            && item.added_at >= guard.created_after
+            && item.snoozed_until.is_none()
+            && item.last_opened_at.is_none()
+            && item.started_at.is_none()
+            && item.finished_at.is_none()
+            && item.progress.to_bits() == 0.0_f64.to_bits()
+            && item.notes.is_none()
+            && item.position_hint.is_none()
+            && item.priority.to_bits() == guard.priority.to_bits()
+            && title_unedited(&item, guard, extracted_title.as_deref())
+            && estimate_unedited(&item, guard);
+        if !untouched {
+            return Err(StoreError::UndoUnavailable);
+        }
+        delete_item_on(&tx, item_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Run a single FTS query with the given, already-escaped match expression.
     fn run_search(&self, match_expr: &str, limit: i64) -> Result<Vec<SearchHit>, StoreError> {
         self.with_reader(|conn| {
@@ -298,6 +426,204 @@ impl Store {
             rows.collect()
         })
     }
+}
+
+/// One job row removed with a deleted item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JobRow {
+    id: String,
+    kind: String,
+    attempts: i64,
+    last_error: Option<String>,
+    run_after: String,
+}
+
+/// Everything [`Store::delete_item_snapshot`] removed, so [`Store::restore_item`]
+/// can put it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeletedItem {
+    item: Item,
+    url_key: Option<String>,
+    content: Option<Content>,
+    fts: Option<(String, String)>,
+    jobs: Vec<JobRow>,
+    dismissed_verdicts: Vec<String>,
+    linked_suggestions: Vec<String>,
+}
+
+impl DeletedItem {
+    /// The item as it was when deleted.
+    #[must_use]
+    pub const fn item(&self) -> &Item {
+        &self.item
+    }
+}
+
+/// What a just-captured item must still look like for [`Store::delete_untouched_capture`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureGuard {
+    /// The item must have been added at or after this instant.
+    pub created_after: OffsetDateTime,
+    /// The lane the capture filed it into; `None` means it must still be in the inbox.
+    pub section_id: Option<SectionId>,
+    /// The priority the capture gave it; a changed priority means it was edited.
+    pub priority: f64,
+    /// The title the capture stored.
+    ///
+    /// Extraction only ever writes the title when it is still a placeholder (empty
+    /// or equal to the URL). A title that differs from this is therefore a user
+    /// edit, unless the capture's title was itself a placeholder, extraction
+    /// succeeded, and the current title equals the title extraction recorded in
+    /// `item_content.extracted_title`. Remaining gap: a user rename to exactly
+    /// the extracted title is indistinguishable from extraction, which is
+    /// harmless because the title is then unchanged in effect.
+    pub title: String,
+    /// The estimate the capture stored (`None` when the save gave none).
+    ///
+    /// Extraction only fills an estimate that is unset, and writes it to both
+    /// `est_minutes` and `total_minutes`. So a different estimate is a user edit
+    /// unless the capture had none, extraction succeeded, and the two still match.
+    pub est_minutes: Option<u32>,
+}
+
+fn is_placeholder_title(item: &Item, title: &str) -> bool {
+    title.is_empty() || item.url.as_deref() == Some(title)
+}
+
+fn title_unedited(item: &Item, guard: &CaptureGuard, extracted_title: Option<&str>) -> bool {
+    item.title == guard.title
+        || (is_placeholder_title(item, &guard.title)
+            && item.extraction_status == ExtractionStatus::Ok
+            && extracted_title == Some(item.title.as_str()))
+}
+
+fn estimate_unedited(item: &Item, guard: &CaptureGuard) -> bool {
+    item.est_minutes == guard.est_minutes
+        || (guard.est_minutes.is_none()
+            && item.extraction_status == ExtractionStatus::Ok
+            && item.est_minutes == item.total_minutes)
+}
+
+fn snapshot_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<DeletedItem, StoreError> {
+    let id = item_id.to_string();
+    let item = get_item_on(conn, item_id)?.ok_or(StoreError::NotFound)?;
+    let url_key = conn.query_row("SELECT url_key FROM items WHERE id = ?1", [&id], |row| {
+        row.get::<_, Option<String>>(0)
+    })?;
+    let fts = conn
+        .query_row(
+            "SELECT title, body FROM item_fts WHERE item_id = ?1",
+            [&id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let mut stmt = conn
+        .prepare("SELECT id, kind, attempts, last_error, run_after FROM jobs WHERE item_id = ?1")?;
+    let jobs = stmt
+        .query_map([&id], |row| {
+            Ok(JobRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                attempts: row.get(2)?,
+                last_error: row.get(3)?,
+                run_after: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids = |sql: &str| -> rusqlite::Result<Vec<String>> {
+        conn.prepare(sql)?
+            .query_map([&id], |row| row.get(0))?
+            .collect()
+    };
+    Ok(DeletedItem {
+        item,
+        url_key,
+        content: content_on(conn, item_id)?,
+        fts,
+        jobs,
+        dismissed_verdicts: ids(
+            "SELECT id FROM verdicts WHERE item_id = ?1 AND status = 'pending'",
+        )?,
+        linked_suggestions: ids("SELECT id FROM suggestions WHERE existing_item_id = ?1")?,
+    })
+}
+
+fn restore_on(conn: &rusqlite::Connection, snap: &DeletedItem) -> Result<(), StoreError> {
+    let item = &snap.item;
+    let id = item.id.to_string();
+    let taken = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1 \
+            OR (?2 IS NOT NULL AND url_key = ?2))",
+        params![id, snap.url_key],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if taken {
+        return Err(StoreError::UndoUnavailable);
+    }
+    if let Some(section) = item.section_id {
+        let usable = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sections WHERE id = ?1 AND archived_at IS NULL)",
+            [section.to_string()],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !usable {
+            return Err(StoreError::UndoUnavailable);
+        }
+    }
+    insert_item_raw_on(conn, item, snap.url_key.as_deref())?;
+    // Durable "no longer just captured" marker; prune rows past the undo window.
+    conn.execute(
+        "DELETE FROM restored_items WHERE restored_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO restored_items (item_id, restored_at) \
+         VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [&id],
+    )?;
+    // The row insert seeds an empty full-text row; replace it with the snapshot.
+    conn.execute("DELETE FROM item_fts WHERE item_id = ?1", [&id])?;
+    if let Some((title, body)) = &snap.fts {
+        conn.execute(
+            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
+            params![id, title, body],
+        )?;
+    }
+    if let Some(content) = &snap.content {
+        conn.execute(
+            "INSERT INTO item_content (item_id, html, text, word_count) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id, content.html, content.text, content.word_count],
+        )?;
+    }
+    for job in &snap.jobs {
+        conn.execute(
+            "INSERT INTO jobs (id, kind, item_id, attempts, last_error, run_after, lease_until) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            params![
+                job.id,
+                job.kind,
+                id,
+                job.attempts,
+                job.last_error,
+                job.run_after
+            ],
+        )?;
+    }
+    for verdict in &snap.dismissed_verdicts {
+        conn.execute(
+            "UPDATE verdicts SET status = 'pending' WHERE id = ?1 AND status = 'dismissed'",
+            [verdict],
+        )?;
+    }
+    for suggestion in &snap.linked_suggestions {
+        conn.execute(
+            "UPDATE suggestions SET existing_item_id = ?2 \
+             WHERE id = ?1 AND existing_item_id IS NULL",
+            params![suggestion, id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Delete an item and everything that references it, reusing the caller's

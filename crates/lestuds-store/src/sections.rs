@@ -198,6 +198,15 @@ pub fn ensure_section_on(
     name: &str,
     ids: &dyn IdGen,
 ) -> Result<Section, StoreError> {
+    ensure_section_flagged_on(conn, name, ids).map(|(section, _)| section)
+}
+
+/// Like [`ensure_section_on`], also reporting whether this call created the row.
+pub fn ensure_section_flagged_on(
+    conn: &Connection,
+    name: &str,
+    ids: &dyn IdGen,
+) -> Result<(Section, bool), StoreError> {
     let trimmed = name.trim();
     let name_key = section_name_key(trimmed)?;
     // DEFERRED(M4): archived rows keep their `name_key`, so an archived name is
@@ -213,7 +222,7 @@ pub fn ensure_section_on(
         )
         .optional()?
     {
-        return Ok(existing);
+        return Ok((existing, false));
     }
 
     let section = Section {
@@ -226,7 +235,7 @@ pub fn ensure_section_on(
     };
     insert_section_on(conn, &section, &name_key)?;
 
-    Ok(section)
+    Ok((section, true))
 }
 
 /// Append a section row, reusing the caller's transaction/connection.

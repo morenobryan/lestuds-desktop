@@ -306,6 +306,8 @@ pub enum KeyAction {
     CompleteSelected,
     /// Snooze the selected bench or reader item.
     SnoozeSelected,
+    /// Arm or confirm deleting the selected inbox row, open item or palette result.
+    DeleteSelected,
     /// Flush and close the reader back to the bench.
     CloseReader,
     /// Flush and close the reader straight to the inbox.
@@ -392,8 +394,14 @@ pub enum SearchPalettePhase {
     Results,
 }
 
-/// The palette key hints shown in the native card.
-pub const SEARCH_PALETTE_HINTS: &str = "↵ open · ⌘T file · ⌘X mark done · Esc close";
+/// The palette key hints shown in the native card, as `(key, action)` pairs.
+pub const SEARCH_PALETTE_HINTS: [(&str, &str); 5] = [
+    ("↵", "open"),
+    ("⌘T", "file"),
+    ("⌘X", "mark done"),
+    ("⌘⌫", "delete"),
+    ("Esc", "close"),
+];
 
 /// A human-readable medium label for palette and bench rows.
 #[must_use]
@@ -3399,6 +3407,72 @@ impl Controller {
         true
     }
 
+    /// Apply a delete only if its ticket and moment/filter are still current.
+    ///
+    /// The selection moves to the row that took the deleted one's place, on the
+    /// Bench and in the Inbox alike; pass an old index only when the deleted item
+    /// was the selected row there. A reader or detail screen that shows the
+    /// deleted item is closed to the Bench, the screen a reader or detail is
+    /// opened from; a screen showing any other item is left as it is.
+    pub fn apply_delete_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        deleted: ItemId,
+        old_bench_index: Option<usize>,
+        old_inbox_index: Option<usize>,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        if old_bench_index.is_some() {
+            self.select_bench_successor(old_bench_index);
+        }
+        if let Some(index) = old_inbox_index {
+            let inbox = &self.inbox;
+            self.inbox_selection = inbox
+                .get(index)
+                .or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|previous| inbox.get(previous))
+                })
+                .map(|item| item.id);
+            self.ensure_selections();
+        }
+        // Leave a screen only if it shows the item that went. A reader or detail
+        // for any other item (opened since, or underneath the palette that
+        // deleted this one) keeps its view, its progress and its edits.
+        let reader_shows = self.reader_id() == Some(deleted);
+        let detail_shows = self.detail_item() == Some(deleted);
+        if reader_shows {
+            // Its progress is dropped on purpose: the row it belongs to is gone.
+            self.reader = None;
+        }
+        if detail_shows {
+            self.drop_detail();
+        }
+        if (reader_shows && self.view == View::Reader)
+            || (detail_shows && self.view == View::Detail)
+        {
+            self.set_view(View::Bench);
+        }
+        // An open palette would return to a screen that no longer exists.
+        if (reader_shows && self.palette.previous_view == Some(View::Reader))
+            || (detail_shows && self.palette.previous_view == Some(View::Detail))
+        {
+            self.palette.previous_view = Some(View::Bench);
+        }
+        self.error = None;
+        true
+    }
+
+    /// The position of an inbox row, for choosing its successor after a delete.
+    #[must_use]
+    pub fn inbox_position(&self, id: ItemId) -> Option<usize> {
+        self.inbox.iter().position(|item| item.id == id)
+    }
+
     /// Apply a detail completion performed by a background task.
     pub fn apply_detail_complete(&mut self, refresh: Refresh, old_index: Option<usize>) {
         let generation = self.begin_action();
@@ -4187,6 +4261,9 @@ impl Controller {
                         return KeyAction::None;
                     }
                     "x" => return KeyAction::SearchComplete,
+                    // ⌘⌫ only: Ctrl+⌫ is not a macOS delete gesture, and
+                    // `route_key` keeps the confirmation armed for ⌘⌫ alone.
+                    "backspace" if modifiers.command => return KeyAction::DeleteSelected,
                     _ => {}
                 }
             }
@@ -4477,6 +4554,15 @@ impl Controller {
             "s" => {
                 if matches!(self.view, View::Bench | View::Reader) {
                     KeyAction::SnoozeSelected
+                } else {
+                    KeyAction::None
+                }
+            }
+            // ⌫ (or forward delete) deletes on the screens that name one item to
+            // delete; Bench rows are deleted from the palette or the Inbox.
+            "backspace" | "delete" => {
+                if matches!(self.view, View::Inbox | View::Reader | View::Detail) && !repeat {
+                    KeyAction::DeleteSelected
                 } else {
                     KeyAction::None
                 }

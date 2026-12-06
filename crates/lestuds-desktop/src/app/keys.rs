@@ -9,8 +9,23 @@ use super::command::{KeyInput, NavTarget};
 use super::{AppState, Output};
 use crate::controller::{KeyAction, KeyModifiers, View};
 
-/// Route one key exactly as `Shell::on_key_down` did, in the same branch order.
+/// Route one key, first dropping any armed delete confirmation: only the delete
+/// key itself (⌫, or ⌘⌫ in the palette where ⌫ edits the query) keeps it armed.
 pub(super) fn route_key(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -> Output {
+    let is_delete_key = matches!(input.key.as_str(), "backspace" | "delete")
+        && if state.controller.search_palette_open() {
+            input.modifiers.command
+        } else {
+            !input.modifiers.command
+        };
+    let disarmed = !is_delete_key && state.disarm_delete();
+    let mut output = route_key_inner(state, input, now);
+    output.changed |= disarmed;
+    output
+}
+
+/// Route one key exactly as `Shell::on_key_down` did, in the same branch order.
+fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -> Output {
     let KeyInput {
         key,
         modifiers,
@@ -133,6 +148,7 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         KeyAction::OpenSelected => state.open_selected(now),
         KeyAction::CompleteSelected => state.complete(now),
         KeyAction::SnoozeSelected => state.snooze(now),
+        KeyAction::DeleteSelected => state.delete_selected(now),
         KeyAction::CancelUrlEdit => {
             state.controller.cancel_url_edit();
             Output::default()

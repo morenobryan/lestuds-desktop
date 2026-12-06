@@ -1,7 +1,7 @@
 //! In-process change notifications for the desktop app.
 //!
 //! The API broadcasts an event after a successful mutation: capture, triage, complete,
-//! snooze, progress, item metadata update (`MetadataUpdated`), section creation, a
+//! snooze, progress, capture undo (`Deleted`), item metadata update (`MetadataUpdated`), section creation, a
 //! freshness proposal or run change (`ReviewProposed`) or a review decision
 //! (`ReviewDecided`). The extraction loop also emits `Extracted` after a pass that
 //! processed work. The app subscribes and refreshes the current view without polling.
@@ -23,6 +23,8 @@ pub enum ChangeKind {
     Snoozed,
     /// A section was created.
     SectionCreated,
+    /// An item was deleted: the extension's undo of a just-saved capture.
+    Deleted,
     /// Item metadata was edited.
     MetadataUpdated,
     /// The extraction worker completed a pass that processed work.

@@ -574,6 +574,35 @@ impl DesktopService {
         Ok(self.store.complete_item_prior(id, now)?)
     }
 
+    /// Delete an item for good, returning the snapshot [`DesktopService::restore_item`]
+    /// needs to bring it back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::ItemNotFound`] if the item is already gone, or a
+    /// store error if the transaction fails.
+    pub fn delete_item_snapshot(
+        &self,
+        id: ItemId,
+    ) -> Result<lestuds_store::DeletedItem, DesktopError> {
+        self.store
+            .delete_item_snapshot(id)
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                other => DesktopError::Store(other),
+            })
+    }
+
+    /// Put a deleted item back from its snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's `UndoUnavailable` when the item's URL was captured again
+    /// or its lane is gone.
+    pub fn restore_item(&self, snapshot: &lestuds_store::DeletedItem) -> Result<(), DesktopError> {
+        Ok(self.store.restore_item(snapshot)?)
+    }
+
     /// Snooze an item, returning the `snoozed_until` it had inside the write.
     ///
     /// # Errors

@@ -48,6 +48,7 @@ import Testing
         .closeLanePicker,
         .closeReader,
         .completeOpen,
+        .deleteItem(b),
         .dismissBanner(.notice),
         .undo,
         .retryExtraction(a),

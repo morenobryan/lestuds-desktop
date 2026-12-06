@@ -42,10 +42,22 @@
       ],
       "heading": "Review",
       "hints": [
-        "j/k move",
-        "a accept",
-        "r reject",
-        "Esc back"
+        {
+          "action": "move",
+          "key": "j/k"
+        },
+        {
+          "action": "accept",
+          "key": "a"
+        },
+        {
+          "action": "reject",
+          "key": "r"
+        },
+        {
+          "action": "back",
+          "key": "Esc"
+        }
       ],
       "laneCaps": "LANE",
       "notice": null,

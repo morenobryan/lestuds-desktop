@@ -20,11 +20,12 @@ import Testing
     @Test func bannersAppearInOrder() throws {
         let base = try #require(try Fixture.state("detail").0.detail)
         let detail = DetailState(
-            backLabel: base.backLabel, openExternalLabel: base.openExternalLabel,
+            id: base.id, backLabel: base.backLabel, openExternalLabel: base.openExternalLabel,
             markConsumedLabel: base.markConsumedLabel, doneLabel: base.doneLabel,
             title: base.title, medium: base.medium, capsLine: base.capsLine, byline: base.byline,
             actions: base.actions, metadata: base.metadata,
-            card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hints: base.hints)
+            card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hints: base.hints,
+            delete: base.delete)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
         #expect(banners.map(\.tone) == [.error, .notice, .error])

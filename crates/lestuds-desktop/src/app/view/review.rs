@@ -3,7 +3,7 @@
 use lestuds_store::{VerdictAction, VerdictGrade};
 use serde::Serialize;
 
-use super::Segment;
+use super::{Hint, Segment};
 use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::controller::{ReviewTab, RunNotice};
@@ -152,7 +152,7 @@ pub struct ReviewView {
     /// Shown when the visible tab is empty.
     pub empty_message: Option<String>,
     /// The key legend.
-    pub hints: Vec<String>,
+    pub hints: Vec<Hint>,
 }
 
 /// Links shown for a proposal: its source URL.
@@ -341,24 +341,28 @@ impl AppState {
             hints: {
                 // On Verdicts, `a` does what the selected card's button says.
                 let (accept, reject) = match state.tab {
-                    ReviewTab::Suggestions => ("a accept", "r reject"),
+                    ReviewTab::Suggestions => ("accept", "reject"),
                     ReviewTab::Verdicts => (
                         verdicts
                             .iter()
                             .find(|row| state.selected_verdict == Some(row.verdict.id))
-                            .map_or("a accept", |row| match row.verdict.proposed_action {
-                                VerdictAction::Delete => "a delete",
-                                VerdictAction::Archive => "a archive",
-                                VerdictAction::Replace => "a replace",
-                                VerdictAction::None => "a keep",
+                            .map_or("accept", |row| match row.verdict.proposed_action {
+                                VerdictAction::Delete => "delete",
+                                VerdictAction::Archive => "archive",
+                                VerdictAction::Replace => "replace",
+                                VerdictAction::None => "keep",
                             }),
-                        "r dismiss",
+                        "dismiss",
                     ),
                 };
-                ["j/k move", accept, reject, "Esc back"]
-                    .iter()
-                    .map(|hint| (*hint).to_owned())
-                    .collect()
+                [
+                    Hint::new("j/k", "move"),
+                    Hint::new("a", accept),
+                    Hint::new("r", reject),
+                    Hint::new("Esc", "back"),
+                ]
+                .into_iter()
+                .collect()
             },
         }
     }

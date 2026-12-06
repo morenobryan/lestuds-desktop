@@ -78,7 +78,7 @@ h1 {
 #subtitle {
   margin: 1px 0 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -152,7 +152,7 @@ h2 {
   display: block;
   margin-bottom: 5px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
 }
 
@@ -192,7 +192,7 @@ h2 {
 .hint {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 select {
@@ -266,7 +266,7 @@ button:disabled {
   gap: 8px;
   margin: 10px 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .spinner {
@@ -296,32 +296,104 @@ button:disabled {
   color: #ffd0c9;
 }
 
+.undo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-bottom: 7px;
+}
+
+.undo-button {
+  padding: 3px 10px;
+  border: 1px solid rgba(113, 212, 154, 0.4);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--success);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.undo-button:hover:not(:disabled) {
+  background: rgba(113, 212, 154, 0.14);
+}
+
+.undo-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.undo-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.undo-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The countdown: a thin bar that drains over the Undo window. */
+.undo-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--success);
+  opacity: 0.7;
+  transform-origin: left center;
+}
+
+.undo-bar.running {
+  animation: undo-drain var(--undo-ms, 10s) linear forwards;
+}
+
+@keyframes undo-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .undo-bar {
+    display: none;
+  }
+}
+
 .duplicate {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 6px;
   margin-top: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .duplicate code {
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   overflow-wrap: anywhere;
 }
 
 .duplicate-note {
   flex-basis: 100%;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .error {
   margin: 8px 0 0;
   color: var(--danger);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .footer {
@@ -331,7 +403,7 @@ button:disabled {
   gap: 8px;
   margin-top: 11px;
   color: #7d8290;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .keys {
@@ -348,7 +420,7 @@ kbd {
   background: #202228;
   color: #aeb4c1;
   font-family: inherit;
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.4;
 }
 

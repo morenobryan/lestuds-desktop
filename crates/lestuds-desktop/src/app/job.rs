@@ -23,6 +23,7 @@ pub enum JobLabel {
     SearchOpen,
     Complete,
     Snooze,
+    Delete,
     Undo,
     CloseReader,
     SaveProgress,

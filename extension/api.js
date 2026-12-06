@@ -223,9 +223,25 @@ export function createClient({
       };
     }
     if (result.status >= 200 && result.status < 300) {
-      return { kind: "created", item: result.data };
+      return { kind: "created", status: result.status, item: result.data };
     }
     throw errorFromResponse(result, token);
+  }
+
+  /**
+   * Remove an item this client just captured (the app allows it only for a
+   * short window, and only while the item is untouched).
+   */
+  async function undoCapture(id) {
+    if (typeof id !== "string" || id.trim() === "") {
+      throw new ApiError({ code: "invalid_item_id", message: "no item to undo" });
+    }
+    return ensureOk(
+      await send(`/api/v1/captures/${encodeURIComponent(id)}/undo`, {
+        method: "POST",
+        body: {},
+      }),
+    );
   }
 
   return {
@@ -234,6 +250,7 @@ export function createClient({
     sections,
     save,
     capture: save,
+    undoCapture,
     pair: {
       request({ clientName = "lestuds for Chrome" } = {}) {
         return send("/api/v1/pair/requests", {

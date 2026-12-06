@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
+use super::Hint;
 use crate::app::command::FieldId;
+use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
 use crate::app::AppState;
@@ -122,13 +124,15 @@ pub struct PaletteView {
     /// How to colour [`PaletteView::notice`]; palette notices are always warnings.
     pub notice_tone: Tone,
     /// The key legend.
-    pub hints: String,
+    pub hints: Vec<Hint>,
     /// The caps heading above the results.
     pub results_caps: String,
     /// The footer buttons.
     pub open_label: Option<String>,
     /// See `open_label`.
     pub done_label: Option<String>,
+    /// Delete for the selected result, with its confirmation.
+    pub delete: Option<super::DeleteControl>,
     /// See `open_label`.
     pub close_label: String,
     /// The Escape key chip beside the count.
@@ -187,6 +191,7 @@ impl AppState {
             Vec::new()
         };
         let has_rows = !rows.is_empty();
+        let selected = palette.selected.filter(|_| has_rows);
         let error = palette
             .error
             .clone()
@@ -208,10 +213,14 @@ impl AppState {
             } else {
                 Tone::Info
             },
-            hints: SEARCH_PALETTE_HINTS.to_owned(),
+            hints: SEARCH_PALETTE_HINTS
+                .iter()
+                .map(|(key, action)| Hint::new(key, action))
+                .collect(),
             results_caps: "RESULTS".to_owned(),
             open_label: has_rows.then(|| "Open".to_owned()),
             done_label: has_rows.then(|| "Mark done".to_owned()),
+            delete: selected.map(|id| self.delete_control(DeleteScope::Palette, id)),
             close_label: "Close".to_owned(),
             esc_label: "Esc".to_owned(),
         })

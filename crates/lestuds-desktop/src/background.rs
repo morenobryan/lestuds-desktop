@@ -9,7 +9,7 @@ use std::sync::PoisonError;
 use lestuds_api::ExtractionGate;
 use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock, UrlError};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::{FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
+use lestuds_store::{DeletedItem, FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
 
 use crate::calendar::{
@@ -670,6 +670,11 @@ pub enum UndoAction {
         /// The `finished_at` the completion wrote; the undo applies only while it holds.
         finished_at: OffsetDateTime,
     },
+    /// Put a deleted item back, exactly as it was.
+    Delete {
+        /// Everything the delete removed. Boxed: it carries the item's full content.
+        snapshot: Box<DeletedItem>,
+    },
     /// Cancel a snooze.
     Snooze {
         /// The item.
@@ -726,6 +731,26 @@ pub fn snooze_undoable(
     Ok((collect(service, moment, now)?, undo))
 }
 
+/// Delete an item for good, returning the refreshed collections and the undo that
+/// restores it.
+///
+/// # Errors
+///
+/// Returns [`DesktopError::ItemNotFound`] if the item is already gone, or a store or
+/// read error.
+pub fn delete_undoable(
+    service: &DesktopService,
+    id: ItemId,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(Refresh, Option<UndoAction>), DesktopError> {
+    let snapshot = service.delete_item_snapshot(id)?;
+    let undo = Some(UndoAction::Delete {
+        snapshot: Box::new(snapshot),
+    });
+    Ok((collect(service, moment, now)?, undo))
+}
+
 /// Revert the most recent undoable action, then read the refreshed collections.
 ///
 /// Also returns how many items came back (one for Done and Snooze), so a batch
@@ -756,6 +781,10 @@ pub fn undo(
             until,
         } => {
             service.undo_snooze(*id, *previous, *until, now)?;
+            1
+        }
+        UndoAction::Delete { snapshot } => {
+            service.restore_item(snapshot)?;
             1
         }
     };

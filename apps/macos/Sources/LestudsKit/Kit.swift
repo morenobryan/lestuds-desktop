@@ -205,6 +205,49 @@ struct PillFace: View {
 
 // MARK: - Quiet buttons
 
+/// Rust's Delete button: its label is `Delete…` until armed, then `Confirm delete` in the
+/// danger colour. The words and the armed state come from the view state.
+struct DeleteButton: View {
+    let control: DeleteControlState
+    var id: String?
+    var action: () -> Void = {}
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        TextButton(label: control.label, tone: .muted, id: id, ink: control.armed ? p.danger : nil, action: action)
+    }
+}
+
+/// The line under a header or row that explains the armed confirmation.
+struct DeleteConfirmLine: View {
+    let text: String
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Text(text).ty(Ty.meta).foregroundStyle(Color(hex: p.danger))
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("delete-confirm-line")
+    }
+}
+
+/// A row's Delete button with its confirmation line beneath.
+struct DeleteControlView: View {
+    let control: DeleteControlState
+    var id: String?
+    var action: () -> Void = {}
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DeleteButton(control: control, id: id, action: action).padding(.leading, -10)
+            if let line = control.confirmLine {
+                Text(line).ty(Ty.meta).foregroundStyle(Color(hex: p.danger))
+            }
+        }
+    }
+}
+
 enum TextTone { case accent, muted, text }
 
 /// A plain text button: accent or muted words, a soft hover and pressed wash, and a
@@ -580,21 +623,44 @@ struct Banner: View {
 
 /// `ui::hint_line`: a few muted key hints and, when given, the link to every shortcut.
 struct HintLine: View {
-    let keys: [String]
+    let keys: [HintState]
     /// The trailing "all shortcuts" link: its label from Rust and what it does.
     var more: BannerButton?
     @Environment(\.palette) private var p
     var body: some View {
         Wrap(spacing: 22, lineSpacing: 4, centered: true) {
-            ForEach(Array(keys.enumerated()), id: \.offset) { _, key in Text(key) }
+            ForEach(Array(keys.enumerated()), id: \.offset) { _, hint in
+                HintText(hint: hint, style: Ty.meta.with(size: 13, line: 18, weight: 400))
+            }
             if let more {
                 TextButton(label: more.label, tone: .accent, id: "all-shortcuts", action: more.perform)
             }
         }
-        .ty(Ty.meta.with(size: 13, line: 18, weight: 500))
         .foregroundStyle(Color(hex: p.muted))
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+/// One key hint: the key bold, a space, then the action at the regular weight, in the line's
+/// colour. Both runs use exact Instrument Sans faces so the bold is real, not synthesised.
+struct HintText: View {
+    let hint: HintState
+    let style: TypeStyle
+
+    var body: some View {
+        Text(Self.attributed(hint, style: style))
+            .lineHeight(.exact(points: style.line))
+            // VoiceOver reads "x, mark done" rather than running the two together.
+            .accessibilityLabel([hint.key, hint.action].joined(separator: ", "))
+    }
+
+    nonisolated static func attributed(_ hint: HintState, style: TypeStyle) -> AttributedString {
+        var key = AttributedString(hint.key)
+        key.font = .custom(style.with(weight: 700).postScriptName, fixedSize: style.size)
+        var action = AttributedString(" " + hint.action)
+        action.font = .custom(style.with(weight: 400).postScriptName, fixedSize: style.size)
+        return key + action
     }
 }
 

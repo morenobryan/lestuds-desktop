@@ -95,7 +95,7 @@ struct BenchState: Codable, Hashable, Sendable {
     let otherLanesBefore: Int?
     let footer: String
     let footerAction: BenchFooterActionState?
-    let hints: [String]
+    let hints: [HintState]
     let emptyMessage: String?
 }
 
@@ -106,6 +106,14 @@ struct BenchFooterActionState: Codable, Hashable, Sendable {
 }
 
 // MARK: Inbox
+
+/// The Delete button and its confirmation, as Rust built them.
+struct DeleteControlState: Codable, Hashable, Sendable {
+    /// `Delete…`, or `Confirm delete` once armed.
+    let label: String
+    let armed: Bool
+    let confirmLine: String?
+}
 
 struct InboxRowState: Codable, Hashable, Sendable {
     let id: ItemId
@@ -118,6 +126,8 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let inBatch: Bool
     /// Recovery actions, only on a row whose extraction failed or is retrying.
     var actions: InboxRowActionsState?
+    /// Delete, only on the cursor row.
+    var delete: DeleteControlState?
 }
 
 struct InboxRowActionsState: Codable, Hashable, Sendable {
@@ -157,7 +167,7 @@ struct InboxState: Codable, Hashable, Sendable {
     let triageLanes: [TriageLaneState]
     let fileLabel: String
     let picker: LanePickerState?
-    let hints: [String]
+    let hints: [HintState]
     let emptyMessage: String?
 }
 
@@ -321,6 +331,7 @@ struct ReaderState: Codable, Hashable, Sendable {
     let keyLines: [String]
     let backLabel: String
     let doneLabel: String
+    let delete: DeleteControlState
     /// The footer line after the last block; nil unless the body loaded.
     let endLine: String?
     let textCaps: String
@@ -371,6 +382,7 @@ struct DetailEmptyState: Codable, Hashable, Sendable {
 }
 
 struct DetailState: Codable, Hashable, Sendable {
+    let id: ItemId
     let backLabel: String
     let openExternalLabel: String
     let markConsumedLabel: String
@@ -386,7 +398,8 @@ struct DetailState: Codable, Hashable, Sendable {
     let notice: String?
     let noticeTone: Tone
     let globalError: String?
-    let hints: [String]
+    let hints: [HintState]
+    let delete: DeleteControlState
 }
 
 // MARK: Review
@@ -454,7 +467,7 @@ struct ReviewState: Codable, Hashable, Sendable {
     let suggestions: [SuggestionCardState]
     let verdicts: [VerdictCardState]
     let emptyMessage: String?
-    let hints: [String]
+    let hints: [HintState]
 }
 
 // MARK: Settings
@@ -657,10 +670,11 @@ struct PaletteState: Codable, Hashable, Sendable {
     let error: String?
     let notice: String?
     let noticeTone: Tone
-    let hints: String
+    let hints: [HintState]
     let resultsCaps: String
     let openLabel: String?
     let doneLabel: String?
+    let delete: DeleteControlState?
     let closeLabel: String
     let escLabel: String
 }
@@ -696,4 +710,10 @@ struct ShortcutsState: Codable, Hashable, Sendable {
     let closeLabel: String
     let footer: String
     let groups: [ShortcutGroupState]
+}
+
+/// One footer key hint: the key as typed (set bold) and what it does.
+struct HintState: Codable, Hashable, Sendable {
+    let key: String
+    let action: String
 }

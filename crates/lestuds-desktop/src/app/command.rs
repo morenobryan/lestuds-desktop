@@ -311,6 +311,9 @@ pub enum Command {
     CloseReader,
     /// Complete the open reader or detail item.
     CompleteOpen,
+    /// Delete an item: the first request arms the confirmation, a second for the
+    /// same item deletes it.
+    DeleteItem { id: ItemId },
     /// Close a banner.
     DismissBanner { kind: BannerKind },
     /// Revert the most recent Done or Snooze.

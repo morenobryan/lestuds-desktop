@@ -94,6 +94,7 @@ impl AppState {
                 self.on_bench_row(id, |state| state.move_selected(direction.into(), now))
             }
             Command::CompleteOpen => self.complete(now),
+            Command::DeleteItem { id } => self.delete_item_command(id, now),
             Command::SetMinutes { minutes } => {
                 self.controller.set_minutes_manual(minutes);
                 self.refreshed(now)

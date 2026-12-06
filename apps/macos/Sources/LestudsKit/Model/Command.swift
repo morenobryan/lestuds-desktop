@@ -92,6 +92,7 @@ enum Command: Equatable, Sendable {
     case closeLanePicker
     case closeReader
     case completeOpen
+    case deleteItem(ItemId)
     case dismissBanner(BannerKind)
     case undo
     case retryExtraction(ItemId)
@@ -191,6 +192,7 @@ extension Command: Encodable {
         case .closeLanePicker: return ("closeLanePicker", [:])
         case .closeReader: return ("closeReader", [:])
         case .completeOpen: return ("completeOpen", [:])
+        case .deleteItem(let id): return ("deleteItem", ["id": Field(id)])
         case .dismissBanner(let kind): return ("dismissBanner", ["kind": Field(kind)])
         case .undo: return ("undo", [:])
         case .retryExtraction(let id): return ("retryExtraction", ["id": Field(id)])

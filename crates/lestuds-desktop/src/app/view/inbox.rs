@@ -3,7 +3,8 @@
 use lestuds_core::{ExtractionStatus, Medium};
 use serde::Serialize;
 
-use super::medium_caps;
+use super::{medium_caps, Hint};
+use crate::app::flow_delete::DeleteScope;
 use crate::app::AppState;
 
 /// One captured item.
@@ -28,6 +29,8 @@ pub struct InboxRow {
     pub in_batch: bool,
     /// Recovery actions, only on a row whose extraction failed or is retrying.
     pub actions: Option<InboxRowActions>,
+    /// Delete, only on the cursor row.
+    pub delete: Option<super::DeleteControl>,
 }
 
 /// What a row whose extraction did not succeed can do about it.
@@ -107,7 +110,7 @@ pub struct InboxView {
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
-    pub hints: Vec<String>,
+    pub hints: Vec<Hint>,
     /// Shown when the inbox is empty.
     pub empty_message: Option<String>,
 }
@@ -214,6 +217,7 @@ fn status_line(status: &'static str, minutes: Option<u32>) -> Option<String> {
 }
 
 impl AppState {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn inbox_view(&self) -> InboxView {
         let controller = &self.controller;
         let selected = controller.selected_inbox_id();
@@ -249,6 +253,8 @@ impl AppState {
                     status_line: status_line(status, item.est_minutes),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,
+                    delete: (Some(item.id) == selected)
+                        .then(|| self.delete_control(DeleteScope::Inbox, item.id)),
                     actions: controller.inbox_row_needs_recovery(item.id).then(|| {
                         InboxRowActions {
                             retry_label: "Retry".to_owned(),
@@ -312,10 +318,13 @@ impl AppState {
             hints: if no_rows {
                 Vec::new()
             } else {
-                ["j/k move", "space select", "t file to lane", "↵ file"]
-                    .iter()
-                    .map(|hint| (*hint).to_owned())
-                    .collect()
+                vec![
+                    Hint::new("j/k", "move"),
+                    Hint::new("space", "select"),
+                    Hint::new("t", "file to lane"),
+                    Hint::new("↵", "file"),
+                    Hint::new("⌫", "delete"),
+                ]
             },
         }
     }

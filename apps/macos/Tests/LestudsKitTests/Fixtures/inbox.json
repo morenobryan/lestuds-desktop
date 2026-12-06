@@ -34,15 +34,36 @@
       "fileLabel": "File to…",
       "heading": "Inbox",
       "hints": [
-        "j/k move",
-        "space select",
-        "t file to lane",
-        "↵ file"
+        {
+          "action": "move",
+          "key": "j/k"
+        },
+        {
+          "action": "select",
+          "key": "space"
+        },
+        {
+          "action": "file to lane",
+          "key": "t"
+        },
+        {
+          "action": "file",
+          "key": "↵"
+        },
+        {
+          "action": "delete",
+          "key": "⌫"
+        }
       ],
       "picker": null,
       "rows": [
         {
           "actions": null,
+          "delete": {
+            "armed": false,
+            "confirmLine": null,
+            "label": "Delete…"
+          },
           "id": "00000000-0000-4000-8000-000000000004",
           "inBatch": false,
           "medium": "project",

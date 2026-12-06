@@ -31,6 +31,7 @@ use axum::{
 };
 
 mod auth;
+mod captures;
 mod commands;
 mod config_store;
 mod cors;
@@ -117,6 +118,7 @@ fn router(state: state::AppState) -> Router {
             "/api/v1/items/{id}",
             get(routes::items::get).patch(routes::actions::patch),
         )
+        .route("/api/v1/captures/{id}/undo", post(routes::captures::undo))
         .route("/api/v1/items/{id}/triage", post(routes::actions::triage))
         .route(
             "/api/v1/items/{id}/complete",

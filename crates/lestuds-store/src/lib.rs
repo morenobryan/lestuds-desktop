@@ -28,7 +28,10 @@ pub use backup::{
     local_now, BackupInfo, BackupRun, DEFAULT_BACKUP_RETENTION, MAX_BACKUP_COLLISION_SUFFIX,
 };
 pub use config::{CaptureDestination, Config, ConfigError, Token};
-pub use content::{bracket_snippet, Content, ExtractionWrite, SearchHit, HIT_END, HIT_START};
+pub use content::{
+    bracket_snippet, CaptureGuard, Content, DeletedItem, ExtractionWrite, SearchHit, HIT_END,
+    HIT_START,
+};
 pub use error::StoreError;
 pub use export::{ExportOptions, ExportSummary};
 pub use freshness::{
@@ -39,7 +42,8 @@ pub use freshness::{
     VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
 pub use items::{
-    Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Page,
+    CaptureReceipt, Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection,
+    MoveOutcome, Page,
 };
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
@@ -60,6 +64,7 @@ const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_freshness.sql"),
+    include_str!("migrations/0003_undo_markers.sql"),
 ];
 
 /// A handle to the lestuds SQLite database.
