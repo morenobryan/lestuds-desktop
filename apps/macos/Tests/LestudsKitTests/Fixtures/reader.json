@@ -47,6 +47,7 @@
       "columnWidth": 680.0,
       "doneLabel": "Mark done",
       "emptyMessage": null,
+      "endLine": "End of article",
       "fontOptions": [
         {
           "active": false,

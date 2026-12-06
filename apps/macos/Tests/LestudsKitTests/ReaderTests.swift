@@ -17,6 +17,61 @@ import Testing
         #expect(metrics(.nan).fraction == nil)
     }
 
+    @Test func aLoadedArticleThatFitsReportsFullProgressOnce() {
+        var scroll = ReaderScroll()
+        #expect(scroll.setBodyLoaded(true) == nil)
+        #expect(scroll.update(metrics(0, content: 400)) == .report(1))
+        #expect(scroll.update(metrics(0, content: 410)) == nil)
+        #expect(scroll.setBodyLoaded(true) == nil)
+    }
+
+    @Test func fitReportWaitsForTheBodyAndForLayout() {
+        // Placeholder or error page: fits, but is not an article that was read.
+        var placeholder = ReaderScroll()
+        #expect(placeholder.update(metrics(0, content: 300)) == nil)
+        #expect(placeholder.update(metrics(0, content: 310)) == nil)
+        // Loaded but not laid out yet: nothing to report, not even zero content.
+        var unlaid = ReaderScroll()
+        #expect(unlaid.setBodyLoaded(true) == nil)
+        #expect(unlaid.update(.zero) == nil)
+        #expect(unlaid.update(metrics(0, content: 0)) == nil)
+        // Already loaded when the reader opens, measured first: reports as soon as it is known.
+        var measuredFirst = ReaderScroll()
+        #expect(measuredFirst.update(metrics(0, content: 300)) == nil)
+        #expect(measuredFirst.setBodyLoaded(true) == .report(1))
+        // Body arrives while the reader is open: the last metrics are the placeholder's, so
+        // nothing reports until the body's own layout pass.
+        var late = ReaderScroll()
+        #expect(late.setBodyLoaded(false) == nil)
+        #expect(late.update(metrics(0, content: 300)) == nil)
+        #expect(late.setBodyLoaded(true) == nil)
+        #expect(late.update(metrics(0, content: 420)) == .report(1))
+        // ...and a long body that loads late restores rather than reporting the fit.
+        var longLate = ReaderScroll()
+        _ = longLate.setBodyLoaded(false)
+        _ = longLate.update(metrics(0, content: 300))
+        #expect(longLate.setBodyLoaded(true) == nil)
+        #expect(longLate.update(metrics(0)) == nil)
+    }
+
+    @Test func aFittingArticleDropsItsRestoreAndReportsButScrollableContentRestores() {
+        // Every open carries a restore, and a restore waits for scrollable content. A short
+        // article never scrolls, so the restore is dropped and the full read still reports.
+        var short = ReaderScroll()
+        _ = short.setBodyLoaded(true)
+        short.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(short.update(metrics(0, content: 300)) == .report(1))
+        #expect(!short.isRestorePending)
+        // Content that scrolls restores instead, and never reports the fit.
+        var long = ReaderScroll()
+        _ = long.setBodyLoaded(true)
+        long.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(long.update(metrics(0)) == .scrollTo(750))
+        var tall = ReaderScroll()
+        _ = tall.setBodyLoaded(true)
+        #expect(tall.update(metrics(0)) == nil)
+    }
+
     @Test func restoresOncePerToken() {
         var scroll = ReaderScroll()
         scroll.receive(RestoreState(token: 3, fraction: 0.5))

@@ -47,10 +47,14 @@ private struct ReaderContent: View {
                 throttle = FrameThrottle { store.send(.readerScrolled($0)) }
             }
             apply(scroll.receiveAndUpdate(reader.restore))
+            apply(scroll.setBodyLoaded(reader.endLine != nil))
         }
         .onDisappear { throttle?.flushNow() }
         .onChange(of: reader.restore) { _, restore in
             apply(scroll.receiveAndUpdate(restore))
+        }
+        .onChange(of: reader.endLine != nil) { _, loaded in
+            apply(scroll.setBodyLoaded(loaded))
         }
         .onChange(of: store.readerScroll) { _, request in
             guard let request else { return }
@@ -166,6 +170,7 @@ private struct ReaderContent: View {
                 } else {
                     BlockStack(blocks: reader.blocks, style: style)
                 }
+                if let end = reader.endLine { endOfArticle(end) }
             }
             .frame(maxWidth: reader.columnWidth, alignment: .leading)
         }
@@ -175,6 +180,23 @@ private struct ReaderContent: View {
         .padding(.vertical, 48)
         .frame(maxWidth: reader.columnWidth + 136, alignment: .leading)
         .background(HeroBackground())
+    }
+
+    /// The end of the article: a quiet line and the same Mark done as the header.
+    private func endOfArticle(_ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle().fill(Color(hex: p.hairline)).frame(height: 1)
+            HStack(spacing: 12) {
+                Text(line).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                Spacer(minLength: 0)
+                TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-end-done") {
+                    store.send(.completeOpen)
+                }
+            }
+        }
+        .padding(.top, 24)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reader-end")
     }
 
     private var details: some View {

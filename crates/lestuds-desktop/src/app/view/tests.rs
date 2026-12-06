@@ -260,6 +260,7 @@ fn bench_view_matches_the_gpui_labels() {
         Some("extracting"),
         "queued and 0% are the defaults and stay unsaid"
     );
+    assert_eq!(hero.state_caps, None, "queued has no state word");
     assert_eq!(hero.section_tag, "★ STUDY");
     assert!(hero.in_focus);
     assert_eq!(hero.fit_label.as_deref(), Some("5 of your 15 min"));
@@ -574,6 +575,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
         reader.empty_message.as_deref(),
         Some("Extraction is still pending. The text will appear when it finishes.")
     );
+    assert_eq!(reader.end_line, None, "no footer on a placeholder");
     // Default typography is Medium.
     assert!((reader.font_points - 17.0).abs() < f32::EPSILON);
     assert!((reader.line_height - 17.0 * 1.62).abs() < 1e-4);
@@ -757,6 +759,7 @@ fn reader_view_with_content_has_blocks() {
     let reader = harness.state.view_state().reader.expect("reader");
     assert!(!reader.blocks.is_empty());
     assert_eq!(reader.empty_message, None);
+    assert_eq!(reader.end_line.as_deref(), Some("End of article"));
     let json = serde_json::to_value(&reader.blocks).unwrap();
     assert_eq!(json[0]["type"], "paragraph");
     assert_eq!(
@@ -1723,6 +1726,20 @@ fn scenario() -> Scenario {
     harness.state.controller.open_selected(now).unwrap();
     snap(&mut frames, "reader", &mut harness);
     harness.state.controller.close_reader(now).unwrap();
+    // Back on the Bench the opened item is in progress: the state word joins the caps row
+    // and no longer leads the status line.
+    let bench = harness.state.view_state().bench.expect("bench");
+    let row_hero = bench.hero.expect("hero");
+    if row_hero.title == article.as_ref().unwrap().title {
+        assert_eq!(row_hero.state_caps.as_deref(), Some("READING"));
+        assert!(!row_hero
+            .status_line
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("reading"));
+    } else {
+        panic!("the opened article should lead the Bench");
+    }
 
     // Detail with an active field so the save button shows.
     harness

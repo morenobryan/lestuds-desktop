@@ -60,6 +60,10 @@ import Testing
         #expect(heights[detail] < (heights.max() ?? 0) || heights.filter { $0 == heights.max() }.count > 1)
         #expect(ShortcutsView.columnCount(forWidth: 850) == 3)
         #expect(ShortcutsView.columnCount(forWidth: 600) == 2)
+        #expect(ShortcutsView.columnCount(forWidth: 850, height: 540) == 3)
+        #expect(ShortcutsView.columnCount(forWidth: 850, height: 300) == 1)
+        #expect(BenchView.isCompact(height: 420))
+        #expect(!BenchView.isCompact(height: 660))
     }
 
     @Test func theSheetCommandIsToggleShortcuts() {

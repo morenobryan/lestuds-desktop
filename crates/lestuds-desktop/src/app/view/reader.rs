@@ -56,6 +56,8 @@ pub struct ReaderView {
     pub back_label: String,
     /// `"Mark done"`.
     pub done_label: String,
+    /// `"End of article"`, the footer line after the last block; absent unless the body loaded.
+    pub end_line: Option<String>,
     /// `"TEXT"`, over the size segments.
     pub text_caps: String,
     /// `"WIDTH"`, over the width segments.
@@ -141,6 +143,7 @@ impl AppState {
         let font = controller.reader_font_size();
         let width = controller.reader_line_width();
         let blocks = snapshot.document.blocks.clone();
+        let end_line = (!blocks.is_empty()).then(|| "End of article".to_owned());
         let empty_message = blocks.is_empty().then(|| {
             if snapshot.has_content {
                 "This article has no readable blocks."
@@ -169,6 +172,7 @@ impl AppState {
                 .collect(),
             back_label: "← Bench".to_owned(),
             done_label: "Mark done".to_owned(),
+            end_line,
             text_caps: "TEXT".to_owned(),
             width_caps: "WIDTH".to_owned(),
             side_caps: "ON THE BENCH".to_owned(),

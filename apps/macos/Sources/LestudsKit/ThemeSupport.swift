@@ -154,6 +154,10 @@ extension Chrome {
     /// The smallest content size the window may take (hand-set; not a generated token).
     static let minWindowWidth: CGFloat = 640
     static let minWindowHeight: CGFloat = 480
+    /// Below this content height the Bench uses its compact layout.
+    static let benchCompactHeight: CGFloat = 600
+    /// Below this height the shortcut sheet's list scrolls as one column.
+    static let shortcutsSingleColumnHeight: CGFloat = 460
 
     /// The bar's leading inset: it clears the traffic lights windowed, collapses in full screen.
     static func leadingInset(fullscreen: Bool) -> CGFloat {
