@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lestuds — The Departure Board</title>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Barlow+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#111214;--w:#f4f4f2;--dim:#8b8d90;--amber:#f2a900;--red:#b0413e;--rule:#2a2c30;--raise:#191a1d}
+*{box-sizing:border-box}
+html,body{width:1440px;height:900px;overflow:hidden;margin:0}
+body{background:#000;font:14px/1.4 "Public Sans",-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--w);font-variant-numeric:tabular-nums}
+b{font-weight:700}
+.win{width:1440px;height:900px;background:var(--bg);display:flex;flex-direction:column}
+.top{height:52px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--rule);gap:24px}
+.lights{display:flex;gap:8px;margin-right:12px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}
+.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.tabs{display:flex;gap:4px}
+.tab{height:30px;padding:0 14px;border-radius:7px;display:flex;align-items:center;gap:8px;color:var(--dim);font-weight:500}
+.tab.sel{background:#26282c;color:var(--w)}
+.tab span{color:var(--dim);font-weight:400}
+.search{margin-left:auto;width:280px;height:30px;border:1px solid #34363a;border-radius:7px;display:flex;justify-content:space-between;align-items:center;padding:0 10px;color:var(--dim)}
+.search b{color:var(--w)}
+.page{flex:1;padding:32px 48px 0;display:flex;flex-direction:column}
+.head{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}
+h1{margin:0;font-size:32px;line-height:38px;font-weight:600;letter-spacing:-.015em}
+.ctl{display:flex;gap:20px}
+.seg{display:flex;background:#232529;border-radius:8px;padding:2px}
+.seg span{height:28px;min-width:56px;padding:0 12px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:var(--dim);font-weight:500}
+.seg span.on{background:#4a4d53;color:var(--w);box-shadow:0 1px 2px rgba(0,0,0,.4)}
+.lab{font-size:11px;color:var(--dim);margin:0 0 4px 2px;letter-spacing:.04em}
+.board{width:100%;border-collapse:collapse;table-layout:fixed;border-top:1px solid var(--rule)}
+th{font:600 13px/1 "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);text-align:left;height:36px;padding:0 16px;border-bottom:1px solid var(--rule)}
+td{height:64px;padding:0 16px;border-bottom:1px solid var(--rule);white-space:nowrap}
+.board th:nth-child(1),.board td:nth-child(1){width:110px}
+.board th:nth-child(3),.board td:nth-child(3){width:140px}
+.board th:nth-child(4),.board td:nth-child(4){width:130px}
+.board th:nth-child(5),.board td:nth-child(5){width:130px}
+.board th:nth-child(6),.board td:nth-child(6){width:340px;text-align:right}
+td:nth-child(1){font-size:18px;font-weight:600}
+td:nth-child(2){font-size:16px;font-weight:500;overflow:hidden;text-overflow:ellipsis}
+td:nth-child(3),td:nth-child(4),td:nth-child(5){color:#c9cacc}
+td:last-child{text-align:right}
+tr.now td{background:var(--raise);height:76px}
+tr.now td:first-child{box-shadow:inset 6px 0 0 var(--amber)}
+tr.dim td{color:var(--dim)}
+tr.dim td:nth-child(n){color:#6d6f73}
+.chip{display:inline-block;height:24px;line-height:24px;padding:0 10px;border-radius:5px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.chip.now{background:var(--amber);color:#111214}
+.chip.later{border:1px solid #3a3c40;color:var(--dim)}
+.chip.red{background:var(--red);color:var(--w)}
+.act{display:inline-flex;height:28px;align-items:center;padding:0 9px;border-radius:7px;border:1px solid #3d4045;margin-left:6px;font-size:12.5px;background:#232529;white-space:nowrap}
+.act:first-child{margin-left:0}
+.pct{font-weight:600;color:var(--w)}
+.sub{display:block;font-size:12px;color:var(--dim);font-weight:400}
+.foot{height:44px;border-top:1px solid var(--rule);display:flex;align-items:center;padding:0 48px;color:var(--dim);font-size:13px}
+.foot span{margin-right:22px}.foot b{color:var(--w)}
+</style></head><body><div class="win">
+<header class="top">
+ <div class="lights"><i></i><i></i><i></i></div>
+ <nav class="tabs"><div class="tab sel">Bench</div><div class="tab">Inbox <span>3</span></div><div class="tab">Review <span>2</span></div></nav>
+ <div class="search"><span>Search</span><span><b>⌘K</b> search</span></div>
+</header>
+<main class="page">
+ <div class="head">
+  <h1>15 minutes at the desk</h1>
+  <div class="ctl">
+   <div><p class="lab"><b style="color:var(--w)">1–4</b> time</p><div class="seg"><span>5</span><span class="on">15</span><span>30</span><span>60+</span></div></div>
+   <div><p class="lab"><b style="color:var(--w)">d</b>/<b style="color:var(--w)">p</b>/<b style="color:var(--w)">b</b> place</p><div class="seg"><span class="on">Desk</span><span>Phone</span><span>Bed</span></div></div>
+  </div>
+ </div>
+ <table class="board">
+  <tr><th>Fits</th><th>Title</th><th>Lane</th><th>Kind</th><th>Place</th><th>Status</th></tr>
+  <tr class="now"><td>15 min</td><td>Outdated: Legacy SQL Tuning Notes<span class="sub">fits your 15 min exactly</span></td><td>Systems</td><td>Article</td><td>Desk</td>
+   <td><span class="chip now" style="margin-right:8px">Now</span><span class="act"><b>↵</b>&nbsp;open</span><span class="act"><b>x</b>&nbsp;mark done</span><span class="act"><b>s</b>&nbsp;snooze</span></td></tr>
+  <tr><td>12 min</td><td>Spacing and Rhythm in Interfaces</td><td>Design</td><td>Article</td><td>Desk</td><td><span class="chip later" style="color:var(--w);border-color:#4a4d53">Fits</span></td></tr>
+  <tr class="dim"><td>25 min</td><td>How Rust Async Really Works</td><td>Systems</td><td>Article</td><td>Desk</td><td><span class="pct" style="color:#c9cacc">40%</span> &nbsp;<span class="chip later">Later</span></td></tr>
+  <tr class="dim"><td>45 min</td><td>Scalable Log-Structured Storage</td><td>Systems</td><td>Paper</td><td>Desk</td><td><span class="chip later">Later</span></td></tr>
+  <tr class="dim"><td>10 h</td><td>Build a Tiny Database</td><td>Craft</td><td>Project</td><td>Desk</td><td><span class="chip later">Later</span></td></tr>
+ </table>
+</main>
+<footer class="foot"><span><b>↵</b> open</span><span><b>x</b> mark done</span><span><b>s</b> snooze</span><span><b>⌫</b> delete</span><span><b>1–4</b> time</span><span><b>d</b>/<b>p</b>/<b>b</b> place</span><span><b>i</b> Inbox</span><span><b>⌘K</b> search</span><span style="margin-left:auto;margin-right:0"><b>?</b> all shortcuts</span></footer>
+</div></body></html>
