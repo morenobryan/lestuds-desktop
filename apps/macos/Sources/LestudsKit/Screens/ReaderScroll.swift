@@ -56,10 +56,15 @@ struct ReaderScroll: Equatable {
 
     /// Content that fits the container never scrolls, so no offset change will report it.
     /// Once the laid-out, loaded body fits, that is the whole article read: report 1.0, once.
+    ///
+    /// A restore waits for scrollable content, which a short article never has, so once the
+    /// loaded body is laid out and fits there is no position to restore: the restore is dropped
+    /// rather than left pending, which would otherwise block this report forever.
     private mutating func fitReport() -> Action? {
-        guard bodyLoaded, !fitReported, pending == nil,
+        guard bodyLoaded, !fitReported,
             metrics.content > 0, metrics.container > 0, !metrics.scrollable
         else { return nil }
+        pending = nil
         fitReported = true
         return .report(1)
     }
@@ -72,7 +77,8 @@ struct ReaderScroll: Equatable {
         let previous = self.metrics
         self.metrics = metrics
         if let pending {
-            guard metrics.scrollable else { return nil }
+            // Content that fits never scrolls: the restore is moot, and the fit reports.
+            guard metrics.scrollable else { return fitReport() }
             fitReported = true
             self.pending = nil
             let fraction = pending.fraction.isFinite ? min(max(pending.fraction, 0), 1) : 0

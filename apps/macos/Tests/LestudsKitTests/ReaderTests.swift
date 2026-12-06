@@ -41,11 +41,19 @@ import Testing
         #expect(late.setBodyLoaded(true) == .report(1))
     }
 
-    @Test func fitReportDoesNotFireDuringARestoreOrForScrollableContent() {
-        var scroll = ReaderScroll()
-        _ = scroll.setBodyLoaded(true)
-        scroll.receive(RestoreState(token: 1, fraction: 0.5))
-        #expect(scroll.update(metrics(0, content: 300)) == nil)
+    @Test func aFittingArticleDropsItsRestoreAndReportsButScrollableContentRestores() {
+        // Every open carries a restore, and a restore waits for scrollable content. A short
+        // article never scrolls, so the restore is dropped and the full read still reports.
+        var short = ReaderScroll()
+        _ = short.setBodyLoaded(true)
+        short.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(short.update(metrics(0, content: 300)) == .report(1))
+        #expect(!short.isRestorePending)
+        // Content that scrolls restores instead, and never reports the fit.
+        var long = ReaderScroll()
+        _ = long.setBodyLoaded(true)
+        long.receive(RestoreState(token: 1, fraction: 0.5))
+        #expect(long.update(metrics(0)) == .scrollTo(750))
         var tall = ReaderScroll()
         _ = tall.setBodyLoaded(true)
         #expect(tall.update(metrics(0)) == nil)
