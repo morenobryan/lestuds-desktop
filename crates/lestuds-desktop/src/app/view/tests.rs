@@ -398,7 +398,7 @@ fn bench_view_other_forms() {
 }
 
 #[test]
-fn the_board_marks_the_first_row_now_and_the_rest_fits() {
+fn the_board_marks_now_then_fits_then_later() {
     let mut harness = harness_with(|home| {
         let store = migrated(home);
         let study = lane(&store, "Study");
@@ -438,14 +438,83 @@ fn the_board_marks_the_first_row_now_and_the_rest_fits() {
         .collect();
     assert_eq!(
         statuses,
-        [("Short", BoardStatus::Now), ("Exact", BoardStatus::Fits)],
-        "the core leaves out what is longer than the moment, so Later never reaches the board \
-         while a budget is set"
+        [
+            ("Short", BoardStatus::Now),
+            ("Exact", BoardStatus::Fits),
+            ("Long", BoardStatus::Later)
+        ]
     );
-    assert_eq!(bench.board[1].status_label, "Fits");
+    assert_eq!(bench.board[2].status_label, "Later");
+    assert!(!bench.board[2].boarding);
+    assert!(
+        !bench.board[2].can_reorder,
+        "later rows are not reorderable"
+    );
+    assert_eq!(bench.empty_message, None);
     assert_eq!(
         bench.board[0].sub.as_deref(),
         Some("5 min to spare · extracting")
+    );
+
+    // ↓ walks the board order, later rows included, and can open and act on them.
+    let ids: Vec<String> = bench.board.iter().map(|row| row.id.clone()).collect();
+    harness.state.controller.select_next();
+    harness.state.controller.select_next();
+    let bench = harness.state.view_state().bench.expect("bench");
+    let selected: Vec<&str> = bench
+        .board
+        .iter()
+        .filter(|row| row.selected)
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(selected, [ids[2].as_str()]);
+}
+
+#[test]
+fn only_later_rows_leave_no_boarding_row_and_an_honest_message() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "Long one",
+            Medium::Project,
+            Some(&study),
+            Some(45),
+            None,
+        );
+        item(
+            &store,
+            "Long two",
+            Medium::Project,
+            Some(&study),
+            Some(90),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(bench.board.len(), 2);
+    assert!(bench.board.iter().all(|row| !row.boarding));
+    assert!(bench
+        .board
+        .iter()
+        .all(|row| row.status == BoardStatus::Later));
+    assert_eq!(
+        bench.empty_message.as_deref(),
+        Some("Nothing fits 15 minutes. These need longer:")
+    );
+    assert!(
+        bench.board[0].selected,
+        "the first later row takes the selection"
+    );
+    assert_eq!(bench.board[0].sub, None);
+    assert_eq!(
+        pairs(&bench.hints)[0],
+        ("↵", "open"),
+        "later rows can be opened and acted on"
     );
 }
 

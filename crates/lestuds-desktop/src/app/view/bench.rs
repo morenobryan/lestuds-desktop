@@ -185,7 +185,7 @@ pub struct BenchView {
     pub move_down_label: String,
     /// The key hints, in order.
     pub hints: Vec<Hint>,
-    /// Shown when nothing is ranked.
+    /// Shown when nothing is ranked, or above the Later rows when only they remain.
     pub empty_message: Option<String>,
 }
 
@@ -282,6 +282,13 @@ impl AppState {
             .iter()
             .filter_map(|entry| snapshot.row(entry.item_id).map(|row| (entry.item_id, row)))
             .collect();
+        // The over-long items trail the fitting ones; they never take the boarding row.
+        let later: Vec<(ItemId, &BenchRow)> = snapshot
+            .bench
+            .later
+            .iter()
+            .filter_map(|entry| snapshot.row(entry.item_id).map(|row| (entry.item_id, row)))
+            .collect();
         let moment = controller.moment();
         let sentence = moment_sentence(moment.minutes, moment.place);
         let focused = controller.focus_section().map(|section| section.id);
@@ -296,10 +303,16 @@ impl AppState {
         let policy = PlacePolicy::default();
         let board: Vec<BoardRow> = ranked
             .iter()
+            .map(|entry| (entry, false))
+            .chain(later.iter().map(|entry| (entry, true)))
             .enumerate()
-            .map(|(index, (id, row))| {
-                let boarding = index == 0;
-                let status = board_status(index, moment.minutes, row.est_minutes);
+            .map(|(index, ((id, row), is_later))| {
+                let boarding = index == 0 && !is_later;
+                let status = if is_later {
+                    BoardStatus::Later
+                } else {
+                    board_status(index, moment.minutes, row.est_minutes)
+                };
                 let fit = boarding
                     .then(|| fit_line(moment.minutes, row.est_minutes))
                     .flatten();
@@ -365,7 +378,7 @@ impl AppState {
         .into_iter()
         .map(|(place, label, value)| Segment::new(label, moment.place == place, value))
         .collect();
-        let empty = ranked.is_empty();
+        let empty = board.is_empty();
 
         let guide = controller.bench_guide_visible(!empty).then(|| BenchGuide {
             text: BENCH_GUIDE.to_owned(),
@@ -435,9 +448,16 @@ impl AppState {
                     }
                 }),
             hints: footer_hints(!empty),
-            empty_message: empty.then(|| {
-                "Nothing matches this moment. Try a longer break or another place.".to_owned()
-            }),
+            empty_message: if empty {
+                Some("Nothing matches this moment. Try a longer break or another place.".to_owned())
+            } else if ranked.is_empty() {
+                // Only over-long items remain: say so above them.
+                moment
+                    .minutes
+                    .map(|minutes| format!("Nothing fits {minutes} minutes. These need longer:"))
+            } else {
+                None
+            },
         }
     }
 }

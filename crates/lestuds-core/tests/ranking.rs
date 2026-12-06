@@ -457,3 +457,89 @@ proptest! {
         prop_assert_eq!(before, seen.len());
     }
 }
+
+fn later_ids(bench: &Bench) -> Vec<u128> {
+    bench.later.iter().map(|e| uid(e.item_id)).collect()
+}
+
+#[test]
+fn an_over_long_item_lands_in_later_not_entries() {
+    let sections = vec![section(1, "ai", 0, false)];
+    let items = vec![
+        known(1, 1, Medium::Article, 1.0, 12),
+        known(2, 1, Medium::Article, 2.0, 25),
+    ];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(ids(&bench), vec![1]);
+    assert_eq!(later_ids(&bench), vec![2]);
+    assert_eq!(bench.excluded_by_place, 0);
+}
+
+#[test]
+fn an_open_budget_has_no_later() {
+    let sections = vec![section(1, "ai", 0, false)];
+    let items = vec![known(1, 1, Medium::Article, 1.0, 600)];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(None),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(ids(&bench), vec![1]);
+    assert_eq!(bench.later, vec![]);
+}
+
+#[test]
+fn over_long_items_at_the_wrong_place_or_snoozed_are_not_later() {
+    let sections = vec![section(1, "ai", 0, false)];
+    // A book is wrong at the desk; it is too long as well, so it counts nowhere.
+    let wrong_place = known(1, 1, Medium::Book, 1.0, 90);
+    let mut snoozed = known(2, 1, Medium::Article, 2.0, 90);
+    snoozed.snoozed_until = Some(now() + Duration::hours(1));
+    let bench = compose(
+        &[wrong_place, snoozed],
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(bench.later, vec![]);
+    assert_eq!(bench.excluded_by_place, 0);
+    assert_eq!(bench.snoozed, 1);
+}
+
+#[test]
+fn later_is_capped_at_three_in_entry_order_and_honours_the_lane_filter() {
+    let sections = vec![section(1, "ai", 0, false), section(2, "ux", 1, false)];
+    let items = vec![
+        known(1, 1, Medium::Article, 4.0, 40),
+        known(2, 1, Medium::Article, 1.0, 50),
+        known(3, 1, Medium::Article, 3.0, 60),
+        known(4, 1, Medium::Article, 2.0, 70),
+        known(5, 2, Medium::Article, 1.0, 80),
+    ];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(bench.entries, vec![]);
+    assert_eq!(bench.later.len(), 3);
+    // Lane ai first (priority order 2, 4, 3), one per lane first pass then round-robin.
+    assert_eq!(later_ids(&bench), vec![2, 5, 4]);
+    let filtered = Moment {
+        section: Some(sid(1)),
+        ..desk_moment(Some(15))
+    };
+    let bench = compose(&items, &sections, &filtered, now(), &PlacePolicy::default());
+    assert_eq!(later_ids(&bench), vec![2, 4, 3]);
+}

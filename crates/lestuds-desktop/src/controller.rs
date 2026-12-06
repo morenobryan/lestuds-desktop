@@ -2118,9 +2118,16 @@ impl Controller {
     /// Whether a bench row can be reordered (only queued rows are movable).
     #[must_use]
     pub fn can_reorder(&self, id: ItemId) -> bool {
+        // A later item is not in the ranked run, so it has nowhere to move within.
         self.bench
-            .row(id)
-            .is_some_and(|row| row.state == ItemState::Queued)
+            .bench
+            .entries
+            .iter()
+            .any(|entry| entry.item_id == id)
+            && self
+                .bench
+                .row(id)
+                .is_some_and(|row| row.state == ItemState::Queued)
     }
 
     /// Whether the selected bench row can be reordered.
@@ -4197,13 +4204,7 @@ impl Controller {
 
     /// Select a bench row by stable id, if it is on the current bench.
     pub fn select_bench(&mut self, id: ItemId) {
-        if self
-            .bench
-            .bench
-            .entries
-            .iter()
-            .any(|entry| entry.item_id == id)
-        {
+        if self.bench.bench.board().any(|entry| entry.item_id == id) {
             self.bench_selection = Some(id);
         }
     }
@@ -5443,8 +5444,7 @@ impl Controller {
             View::Bench => self
                 .bench
                 .bench
-                .entries
-                .iter()
+                .board()
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
@@ -5461,15 +5461,11 @@ impl Controller {
     }
 
     fn ensure_selections(&mut self) {
-        let bench_valid = self.bench_selection.is_some_and(|id| {
-            self.bench
-                .bench
-                .entries
-                .iter()
-                .any(|entry| entry.item_id == id)
-        });
+        let bench_valid = self
+            .bench_selection
+            .is_some_and(|id| self.bench.bench.board().any(|entry| entry.item_id == id));
         if !bench_valid {
-            self.bench_selection = self.bench.bench.entries.first().map(|entry| entry.item_id);
+            self.bench_selection = self.bench.bench.board().next().map(|entry| entry.item_id);
         }
 
         let inbox_valid = self
@@ -5525,8 +5521,7 @@ impl Controller {
     fn bench_index(&self, id: ItemId) -> Option<usize> {
         self.bench
             .bench
-            .entries
-            .iter()
+            .board()
             .position(|entry| entry.item_id == id)
     }
 
@@ -5539,7 +5534,7 @@ impl Controller {
             self.ensure_selections();
             return;
         };
-        let entries = &self.bench.bench.entries;
+        let entries: Vec<_> = self.bench.bench.board().collect();
         self.bench_selection = entries
             .get(index)
             .or_else(|| {
@@ -5643,6 +5638,7 @@ fn empty_bench() -> BenchSnapshot {
             entries: Vec::new(),
             excluded_by_place: 0,
             snoozed: 0,
+            later: Vec::new(),
         },
         rows: std::collections::HashMap::new(),
         better_place: None,

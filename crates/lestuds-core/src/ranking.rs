@@ -143,7 +143,24 @@ pub struct Bench {
     pub excluded_by_place: usize,
     /// Items excluded because they are still snoozed.
     pub snoozed: usize,
+    /// Up to three items that pass every condition except the time budget, ranked as
+    /// `entries` are. Never in `entries`; always empty while the budget is open. An
+    /// over-long item at the wrong place appears here and in `excluded_by_place` in
+    /// neither case, and a snoozed one counts only as snoozed.
+    pub later: Vec<BenchEntry>,
 }
+
+impl Bench {
+    /// Every entry in board order: the fitting entries, then the later ones.
+    pub fn board(&self) -> impl Iterator<Item = &BenchEntry> {
+        self.entries.iter().chain(self.later.iter())
+    }
+}
+
+/// How many "later" items the bench shows.
+const LATER_LIMIT: usize = 3;
+/// How many fitting items the bench shows.
+const ENTRY_LIMIT: usize = 5;
 
 /// Whether an item is eligible for the given moment, right now.
 #[must_use]
@@ -163,6 +180,8 @@ enum Eligibility {
     Eligible,
     Snoozed,
     WrongPlace,
+    /// Passes everything except the time budget.
+    TooLong,
     Ineligible,
 }
 
@@ -178,13 +197,14 @@ fn classify(
     if item.snoozed_until.is_some_and(|t| t > now) {
         return Eligibility::Snoozed;
     }
-    if !time_fits(item.est_minutes, moment.minutes) {
-        return Eligibility::Ineligible;
+    let fits = time_fits(item.est_minutes, moment.minutes);
+    let place_ok = policy.allows(item.medium, moment.place);
+    match (fits, place_ok) {
+        (true, true) => Eligibility::Eligible,
+        (true, false) => Eligibility::WrongPlace,
+        (false, true) => Eligibility::TooLong,
+        (false, false) => Eligibility::Ineligible,
     }
-    if !policy.allows(item.medium, moment.place) {
-        return Eligibility::WrongPlace;
-    }
-    Eligibility::Eligible
 }
 
 const fn time_fits(est_minutes: Option<u32>, available: Option<u32>) -> bool {
@@ -206,25 +226,32 @@ pub fn compose(
     let mut excluded_by_place = 0usize;
     let mut snoozed = 0usize;
     let mut eligible: Vec<&Item> = Vec::new();
+    let mut too_long: Vec<&Item> = Vec::new();
 
     for item in items {
         match classify(item, moment, now, policy) {
             Eligibility::Snoozed => snoozed += 1,
             Eligibility::WrongPlace => excluded_by_place += 1,
             Eligibility::Eligible => eligible.push(item),
+            Eligibility::TooLong => too_long.push(item),
             Eligibility::Ineligible => {}
         }
     }
 
-    let entries = moment.section.map_or_else(
-        || compose_unfiltered(&eligible, sections),
-        |section| compose_filtered(&eligible, section),
-    );
+    let rank = |pool: &[&Item], limit: usize| {
+        moment.section.map_or_else(
+            || compose_unfiltered(pool, sections, limit),
+            |section| compose_filtered(pool, section, limit),
+        )
+    };
+    let entries = rank(&eligible, ENTRY_LIMIT);
+    let later = rank(&too_long, LATER_LIMIT);
 
     Bench {
         entries,
         excluded_by_place,
         snoozed,
+        later,
     }
 }
 
@@ -235,7 +262,7 @@ struct LaneEntry {
     reason: RankReason,
 }
 
-fn compose_filtered(eligible: &[&Item], section: SectionId) -> Vec<BenchEntry> {
+fn compose_filtered(eligible: &[&Item], section: SectionId, limit: usize) -> Vec<BenchEntry> {
     let lane_items: Vec<&Item> = eligible
         .iter()
         .copied()
@@ -243,7 +270,7 @@ fn compose_filtered(eligible: &[&Item], section: SectionId) -> Vec<BenchEntry> {
         .collect();
     order_lane(&lane_items)
         .into_iter()
-        .take(5)
+        .take(limit)
         .map(|entry| BenchEntry {
             item_id: entry.item_id,
             section_id: section,
@@ -252,7 +279,7 @@ fn compose_filtered(eligible: &[&Item], section: SectionId) -> Vec<BenchEntry> {
         .collect()
 }
 
-fn compose_unfiltered(eligible: &[&Item], sections: &[Section]) -> Vec<BenchEntry> {
+fn compose_unfiltered(eligible: &[&Item], sections: &[Section], limit: usize) -> Vec<BenchEntry> {
     let ordered = ordered_sections(sections);
     let has_focus = ordered.first().is_some_and(|section| section.is_focus);
 
@@ -268,14 +295,14 @@ fn compose_unfiltered(eligible: &[&Item], sections: &[Section]) -> Vec<BenchEntr
         })
         .collect();
 
-    let mut result: Vec<BenchEntry> = Vec::with_capacity(5);
+    let mut result: Vec<BenchEntry> = Vec::with_capacity(limit);
 
     // First pass: the focus lane (if any) gets up to two slots, every other
     // lane gets up to one.
     for (i, (section_id, lane)) in lanes.iter_mut().enumerate() {
         let quota = if i == 0 && has_focus { 2 } else { 1 };
         for _ in 0..quota {
-            if result.len() >= 5 {
+            if result.len() >= limit {
                 break;
             }
             if let Some(entry) = lane.pop_front() {
@@ -290,12 +317,12 @@ fn compose_unfiltered(eligible: &[&Item], sections: &[Section]) -> Vec<BenchEntr
 
     // Subsequent passes: round-robin, one slot per lane per pass.
     loop {
-        if result.len() >= 5 {
+        if result.len() >= limit {
             break;
         }
         let before = result.len();
         for (section_id, lane) in &mut lanes {
-            if result.len() >= 5 {
+            if result.len() >= limit {
                 break;
             }
             if let Some(entry) = lane.pop_front() {
