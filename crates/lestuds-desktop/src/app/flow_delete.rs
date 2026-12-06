@@ -10,7 +10,7 @@
 //! sticky "Deleted" notice. Once that notice expires the delete is permanent.
 
 use lestuds_core::ItemId;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::view::DeleteControl;
 use super::{AppState, Done, Job, JobLabel, Output};
@@ -27,6 +27,10 @@ const CONFIRM_LINE: &str = "Press ⌫ again to delete for good. ⌘Z undoes it f
 /// The confirmation line in the palette, where ⌫ edits the query.
 const CONFIRM_LINE_PALETTE: &str =
     "Press ⌘⌫ again to delete for good. ⌘Z undoes it for a few seconds.";
+
+/// How long a confirmation must have been armed before it is accepted. A fast
+/// double-click would otherwise arm and delete in one gesture.
+const CONFIRM_DELAY: Duration = Duration::milliseconds(300);
 
 /// Where the item being deleted is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +50,14 @@ pub enum DeleteScope {
 pub struct DeleteArm {
     id: ItemId,
     scope: DeleteScope,
+    /// The event time of the arming press, which the confirm is measured from.
+    armed_at: OffsetDateTime,
+}
+
+impl DeleteArm {
+    fn names(&self, scope: DeleteScope, id: ItemId) -> bool {
+        self.id == id && self.scope == scope
+    }
 }
 
 impl AppState {
@@ -106,13 +118,24 @@ impl AppState {
         if self.controller.item_action_in_flight(id) {
             return Output::default();
         }
-        let arm = DeleteArm { id, scope };
-        if self.delete_arm != Some(arm) {
-            self.delete_arm = Some(arm);
-            return Output::changed();
+        match self.delete_arm {
+            Some(arm) if arm.names(scope, id) => {
+                // Too soon after arming is a double-click or a bounce: stay armed.
+                if now - arm.armed_at < CONFIRM_DELAY {
+                    return Output::default();
+                }
+                self.delete_arm = None;
+                self.delete_now(scope, id, now)
+            }
+            _ => {
+                self.delete_arm = Some(DeleteArm {
+                    id,
+                    scope,
+                    armed_at: now,
+                });
+                Output::changed()
+            }
         }
-        self.delete_arm = None;
-        self.delete_now(scope, id, now)
     }
 
     fn delete_now(&mut self, scope: DeleteScope, id: ItemId, now: OffsetDateTime) -> Output {
@@ -180,7 +203,7 @@ impl AppState {
     /// The delete button and confirmation line for `id` on `scope`, with the label
     /// reading `Confirm delete` while that item is armed.
     pub(super) fn delete_control(&self, scope: DeleteScope, id: ItemId) -> DeleteControl {
-        let armed = self.delete_arm == Some(DeleteArm { id, scope });
+        let armed = self.delete_arm.is_some_and(|arm| arm.names(scope, id));
         DeleteControl {
             label: if armed { CONFIRM_LABEL } else { DELETE_LABEL }.to_owned(),
             armed,

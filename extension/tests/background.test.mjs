@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { MENU_ID, createBackground } from "../background.js";
+import { offersUndo } from "../undo.js";
 
 function jsonResponse(status, body) {
   return {
@@ -411,4 +412,26 @@ test("the popup save result carries the real HTTP status so Undo can tell 201 fr
     assert.equal(result.status, status);
     assert.equal(result.item.id, "item-1");
   }
+});
+
+test("a save result without a status never offers Undo", async () => {
+  const fake = fakeChrome({
+    storage: AUTH,
+    tabs: [{ id: 7, url: "https://example.com/post", title: "T" }],
+    metadata: METADATA,
+  });
+  const background = createBackground({
+    chromeApi: fake.chromeApi,
+    timers: fakeTimers(),
+    clientFactory: () => ({
+      save: async () => ({ kind: "created", item: { id: "item-1" } }),
+    }),
+  });
+  const result = await background.saveTab(
+    { id: 7, url: "https://example.com/post", title: "T" },
+    "",
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 0);
+  assert.equal(offersUndo(result), false);
 });

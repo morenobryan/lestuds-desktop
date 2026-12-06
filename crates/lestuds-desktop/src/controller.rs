@@ -3411,8 +3411,9 @@ impl Controller {
     ///
     /// The selection moves to the row that took the deleted one's place, on the
     /// Bench and in the Inbox alike; pass an old index only when the deleted item
-    /// was the selected row there. Whatever reader or detail screen showed the
-    /// item is closed to the Bench, the screen a reader or detail is opened from.
+    /// was the selected row there. A reader or detail screen that shows the
+    /// deleted item is closed to the Bench, the screen a reader or detail is
+    /// opened from; a screen showing any other item is left as it is.
     pub fn apply_delete_commit(
         &mut self,
         ticket: ActionTicket,
@@ -3439,14 +3440,28 @@ impl Controller {
                 .map(|item| item.id);
             self.ensure_selections();
         }
-        if self.reader_id() == Some(deleted) {
+        // Leave a screen only if it shows the item that went. A reader or detail
+        // for any other item (opened since, or underneath the palette that
+        // deleted this one) keeps its view, its progress and its edits.
+        let reader_shows = self.reader_id() == Some(deleted);
+        let detail_shows = self.detail_item() == Some(deleted);
+        if reader_shows {
+            // Its progress is dropped on purpose: the row it belongs to is gone.
             self.reader = None;
         }
-        if self.detail_item() == Some(deleted) {
+        if detail_shows {
             self.drop_detail();
         }
-        if matches!(self.view, View::Reader | View::Detail) {
+        if (reader_shows && self.view == View::Reader)
+            || (detail_shows && self.view == View::Detail)
+        {
             self.set_view(View::Bench);
+        }
+        // An open palette would return to a screen that no longer exists.
+        if (reader_shows && self.palette.previous_view == Some(View::Reader))
+            || (detail_shows && self.palette.previous_view == Some(View::Detail))
+        {
+            self.palette.previous_view = Some(View::Bench);
         }
         self.error = None;
         true
@@ -4246,7 +4261,9 @@ impl Controller {
                         return KeyAction::None;
                     }
                     "x" => return KeyAction::SearchComplete,
-                    "backspace" => return KeyAction::DeleteSelected,
+                    // ⌘⌫ only: Ctrl+⌫ is not a macOS delete gesture, and
+                    // `route_key` keeps the confirmation armed for ⌘⌫ alone.
+                    "backspace" if modifiers.command => return KeyAction::DeleteSelected,
                     _ => {}
                 }
             }

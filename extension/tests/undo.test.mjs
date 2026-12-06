@@ -264,3 +264,71 @@ test("popup markup has a real Undo button, a polite live region and a decorative
   const css = readFileSync(new URL("../popup.css", import.meta.url), "utf8");
   assert.match(css, /prefers-reduced-motion/);
 });
+
+test("a stale undo completing after a newer save leaves the new offer and message alone", async () => {
+  for (const outcome of ["success", "refused"]) {
+    let settle;
+    const client = {
+      undoCapture: () =>
+        new Promise((resolve, reject) => {
+          settle =
+            outcome === "success"
+              ? resolve
+              : () => reject(new ApiError({ status: 409, code: "undo_unavailable", message: "x" }));
+        }),
+    };
+    const timers = fakeTimers();
+    const view = fakeView();
+    const undo = createUndo({ timers, view, getClient: () => client });
+    undo.offer(created);
+    const stale = undo.run();
+
+    // The user saves another page while the first undo is still in flight.
+    undo.dismiss();
+    assert.equal(undo.offer({ ...created, item: { id: "item-2" } }), true);
+    view.log.length = 0;
+
+    settle({ deleted: "item-1" });
+    await stale;
+    assert.deepEqual(view.log, [], `${outcome}: the stale completion touched the view`);
+    assert.equal(timers.pending.size, 1, "the new offer keeps its timer");
+
+    // The new offer still undoes its own item.
+    const calls = [];
+    const next = createUndo({
+      timers: fakeTimers(),
+      view: fakeView(),
+      getClient: () => ({ undoCapture: async (id) => calls.push(id) }),
+    });
+    next.offer({ ...created, item: { id: "item-2" } });
+    await next.run();
+    assert.deepEqual(calls, ["item-2"]);
+  }
+});
+
+test("the new offer can run its own undo while an older request is still in flight", async () => {
+  const calls = [];
+  let release;
+  const client = {
+    undoCapture: (id) => {
+      calls.push(id);
+      return id === "item-1"
+        ? new Promise((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve({});
+    },
+  };
+  const view = fakeView();
+  const undo = createUndo({ timers: fakeTimers(), view, getClient: () => client });
+  undo.offer(created);
+  const stale = undo.run();
+  undo.dismiss();
+  undo.offer({ ...created, item: { id: "item-2" } });
+  await undo.run();
+  assert.deepEqual(calls, ["item-1", "item-2"]);
+  assert.deepEqual(view.log.at(-1), ["message", UNDONE_MESSAGE, false]);
+  release({});
+  await stale;
+  assert.deepEqual(view.log.at(-1), ["message", UNDONE_MESSAGE, false]);
+});

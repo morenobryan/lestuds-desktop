@@ -41,6 +41,9 @@ export function createUndo({
   let itemId = null;
   let timer = null;
   let busy = false;
+  // Bumped whenever the offer changes (a new offer, or a dismissal). A request
+  // started under an older value is stale: it must not touch the newer offer.
+  let generation = 0;
 
   function clearTimer() {
     if (timer !== null) {
@@ -51,6 +54,8 @@ export function createUndo({
 
   function dismiss() {
     clearTimer();
+    generation += 1;
+    busy = false;
     if (itemId !== null) view.hide();
     itemId = null;
   }
@@ -74,14 +79,20 @@ export function createUndo({
     const client = getClient();
     if (!client) return;
     const id = itemId;
+    const mine = generation;
+    const current = () => mine === generation;
     busy = true;
     clearTimer();
     view.setBusy(true);
     try {
       await client.undoCapture(id);
+      // The user saved again (or the offer went away) while this was in flight:
+      // the newer offer and message are not this request's to overwrite.
+      if (!current()) return;
       dismiss();
       view.message(UNDONE_MESSAGE, false);
     } catch (error) {
+      if (!current()) return;
       dismiss();
       if (error?.status === 401 || error?.status === 403) {
         await onAuthFailure(error);
@@ -91,7 +102,7 @@ export function createUndo({
         view.message(saveErrorMessage(error), true);
       }
     } finally {
-      busy = false;
+      if (current()) busy = false;
     }
   }
 
