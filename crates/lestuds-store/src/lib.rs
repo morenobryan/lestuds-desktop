@@ -42,7 +42,8 @@ pub use freshness::{
     VERDICTS_PER_SECTION, VERDICT_REASON_LIMIT,
 };
 pub use items::{
-    Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection, MoveOutcome, Page,
+    CaptureReceipt, Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection,
+    MoveOutcome, Page,
 };
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 
@@ -74,6 +75,11 @@ pub struct Store {
     writer: Mutex<Connection>,
     readers: Vec<Mutex<Connection>>,
     next_reader: AtomicUsize,
+    /// Items this process restored after a delete. A restored item is no longer
+    /// "just captured", so [`Store::delete_untouched_capture`] refuses it: an app
+    /// delete followed by an app undo must not be undoable again from the
+    /// extension. In memory on purpose, like the capture ledger it protects.
+    restored: Mutex<std::collections::HashSet<lestuds_core::ItemId>>,
 }
 
 impl Store {
@@ -224,6 +230,7 @@ impl Store {
             writer: Mutex::new(writer),
             readers: readers.into_iter().map(Mutex::new).collect(),
             next_reader: AtomicUsize::new(0),
+            restored: Mutex::new(std::collections::HashSet::new()),
         })
     }
 }

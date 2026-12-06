@@ -2967,6 +2967,152 @@ fn undo_refuses_an_item_that_was_used_or_edited_since() {
 }
 
 #[test]
+fn undo_after_the_item_was_deleted_in_the_app_is_the_uniform_refusal() {
+    let (home, handle, token) = start_api();
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({ "url": "https://example.com/gone" }),
+    );
+    let id = captured["id"].as_str().unwrap();
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    store.delete_item(item_id_of(&captured)).unwrap();
+
+    let (status, body) = undo(&handle, &token, id);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(error_code(&body), "undo_unavailable");
+}
+
+#[test]
+fn undo_refuses_an_edited_title_or_estimate_but_not_extraction() {
+    let (home, handle, token) = start_api();
+    let capture = |name: &str| {
+        let item = capture_with(
+            &handle,
+            &token,
+            &serde_json::json!({ "url": format!("https://example.com/{name}") }),
+        );
+        item["id"].as_str().unwrap().to_string()
+    };
+    let patch = |id: &str, body: serde_json::Value| {
+        let response =
+            authorized_patch_json(&handle, &token, &format!("/api/v1/items/{id}"), &body);
+        assert_eq!(response.status(), 200);
+    };
+
+    let titled = capture("titled");
+    patch(&titled, serde_json::json!({ "title": "My own title" }));
+    assert_refused(&handle, &token, &titled);
+
+    let estimated = capture("estimated");
+    patch(&estimated, serde_json::json!({ "est_minutes": 42 }));
+    assert_refused(&handle, &token, &estimated);
+
+    // Background extraction rewrites the placeholder title and fills the estimate.
+    let extracted = capture("extracted");
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    let wanted: ItemId = extracted.parse().unwrap();
+    let job = loop {
+        let job = store
+            .claim_job(SystemClock.now())
+            .unwrap()
+            .expect("extraction job");
+        if job.item_id == Some(wanted) {
+            break job;
+        }
+    };
+    store
+        .finish_extraction(
+            job.id,
+            wanted,
+            &lestuds_store::ExtractionWrite {
+                source_url: "https://example.com/extracted".to_string(),
+                content: Content {
+                    html: "<p>x</p>".to_string(),
+                    text: "x".to_string(),
+                    word_count: 1,
+                },
+                title: "From the page".to_string(),
+                byline: None,
+                site: None,
+                est_minutes: 6,
+            },
+            SystemClock.now(),
+        )
+        .unwrap();
+    let after = store.get_item(extracted.parse().unwrap()).unwrap().unwrap();
+    assert_eq!(after.title, "From the page");
+    let (status, body) = undo(&handle, &token, &extracted);
+    assert_eq!(status, 200, "{body}");
+}
+
+#[test]
+fn undo_removes_the_section_the_capture_created_and_restores_the_default_lane() {
+    let (home, handle, token) = start_api();
+    let before = Config::load(home.path()).unwrap().default_section_id;
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/new-lane",
+            "section_name": "Brand new lane",
+        }),
+    );
+    let lane = captured["section_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(lane.parse().unwrap())
+    );
+    let id = captured["id"].as_str().unwrap();
+    assert_eq!(undo(&handle, &token, id).0, 200);
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    assert!(store.get_section(lane.parse().unwrap()).unwrap().is_none());
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        before
+    );
+}
+
+#[test]
+fn undo_keeps_an_existing_section_and_a_default_lane_the_user_changed() {
+    let (home, handle, token) = start_api();
+    let existing = create_section(&handle, &token, "Existing", None);
+    let other = create_section(&handle, &token, "Other", None);
+    let captured = capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/old-lane",
+            "section_id": existing["id"],
+        }),
+    );
+    // A later save into another lane makes that lane the remembered default.
+    let other_id: SectionId = other["id"].as_str().unwrap().parse().unwrap();
+    capture_with(
+        &handle,
+        &token,
+        &serde_json::json!({
+            "url": "https://example.com/other-lane",
+            "section_id": other["id"],
+        }),
+    );
+    assert_eq!(
+        undo(&handle, &token, captured["id"].as_str().unwrap()).0,
+        200
+    );
+    let store = Store::open(&home.path().join("lestuds.db")).unwrap();
+    assert!(store
+        .get_section(existing["id"].as_str().unwrap().parse().unwrap())
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        Config::load(home.path()).unwrap().default_section_id,
+        Some(other_id),
+        "a default the user moved on to is not reset"
+    );
+}
+
+#[test]
 fn undo_refuses_a_capture_older_than_two_minutes() {
     let (home, handle, token) = start_api();
     let captured = capture_with(

@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use lestuds_core::{Item, ItemId, ItemState, JobId, SectionId};
+use lestuds_core::{ExtractionStatus, Item, ItemId, ItemState, JobId, SectionId};
 use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::Serialize;
@@ -314,6 +314,11 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         restore_on(&tx, snapshot)?;
         tx.commit()?;
+        drop(conn);
+        self.restored
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(snapshot.item.id);
         Ok(())
     }
 
@@ -323,7 +328,13 @@ impl Store {
     /// have been added at or after `guard.created_after`, still be where the
     /// capture left it (`guard.section_id`: inbox when `None`, otherwise queued in
     /// that lane) and carry no sign of use: not snoozed, opened, started,
-    /// progressed, annotated or re-prioritised.
+    /// progressed, annotated or re-prioritised. It must not have been restored
+    /// from an app-side delete, and its title and estimate must still be what the
+    /// capture wrote, or what background extraction filled in (see
+    /// [`CaptureGuard::title`]).
+    ///
+    /// When the delete succeeds and `guard.created_section` names a lane that is
+    /// now empty and unreferenced, that lane is removed in the same transaction.
     ///
     /// # Errors
     ///
@@ -336,6 +347,14 @@ impl Store {
         item_id: ItemId,
         guard: &CaptureGuard,
     ) -> Result<(), StoreError> {
+        if self
+            .restored
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&item_id)
+        {
+            return Err(StoreError::UndoUnavailable);
+        }
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = get_item_on(&tx, item_id)?.ok_or(StoreError::NotFound)?;
@@ -354,11 +373,16 @@ impl Store {
             && item.progress.to_bits() == 0.0_f64.to_bits()
             && item.notes.is_none()
             && item.position_hint.is_none()
-            && item.priority.to_bits() == guard.priority.to_bits();
+            && item.priority.to_bits() == guard.priority.to_bits()
+            && title_unedited(&item, guard)
+            && estimate_unedited(&item, guard);
         if !untouched {
             return Err(StoreError::UndoUnavailable);
         }
         delete_item_on(&tx, item_id)?;
+        if let Some(section) = guard.created_section {
+            delete_section_if_unused_on(&tx, section)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -423,7 +447,7 @@ impl DeletedItem {
 }
 
 /// What a just-captured item must still look like for [`Store::delete_untouched_capture`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CaptureGuard {
     /// The item must have been added at or after this instant.
     pub created_after: OffsetDateTime,
@@ -431,6 +455,56 @@ pub struct CaptureGuard {
     pub section_id: Option<SectionId>,
     /// The priority the capture gave it; a changed priority means it was edited.
     pub priority: f64,
+    /// The title the capture stored.
+    ///
+    /// Extraction only ever writes the title when it is still a placeholder (empty
+    /// or equal to the URL), so a title that differs from this is a user edit
+    /// unless the capture's title was itself a placeholder and extraction has
+    /// since succeeded. In that one case the extracted title is accepted, because
+    /// nothing records whether a later rename came from the page or the user.
+    pub title: String,
+    /// The estimate the capture stored (`None` when the save gave none).
+    ///
+    /// Extraction only fills an estimate that is unset, and writes it to both
+    /// `est_minutes` and `total_minutes`. So a different estimate is a user edit
+    /// unless the capture had none, extraction succeeded, and the two still match.
+    pub est_minutes: Option<u32>,
+    /// A lane this very capture created. It is deleted with the item, but only if
+    /// nothing else has come to use it.
+    pub created_section: Option<SectionId>,
+}
+
+fn is_placeholder_title(item: &Item, title: &str) -> bool {
+    title.is_empty() || item.url.as_deref() == Some(title)
+}
+
+fn title_unedited(item: &Item, guard: &CaptureGuard) -> bool {
+    item.title == guard.title
+        || (is_placeholder_title(item, &guard.title)
+            && item.extraction_status == ExtractionStatus::Ok)
+}
+
+fn estimate_unedited(item: &Item, guard: &CaptureGuard) -> bool {
+    item.est_minutes == guard.est_minutes
+        || (guard.est_minutes.is_none()
+            && item.extraction_status == ExtractionStatus::Ok
+            && item.est_minutes == item.total_minutes)
+}
+
+/// Remove a lane that a capture created, if no item, run or suggestion uses it
+/// and it is not the focus lane.
+fn delete_section_if_unused_on(
+    conn: &rusqlite::Connection,
+    section: SectionId,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "DELETE FROM sections WHERE id = ?1 AND is_focus = 0 \
+           AND NOT EXISTS (SELECT 1 FROM items WHERE section_id = ?1) \
+           AND NOT EXISTS (SELECT 1 FROM runs WHERE section_id = ?1) \
+           AND NOT EXISTS (SELECT 1 FROM suggestions WHERE section_id = ?1)",
+        [section.to_string()],
+    )?;
+    Ok(())
 }
 
 fn snapshot_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<DeletedItem, StoreError> {

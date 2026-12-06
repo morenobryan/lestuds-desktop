@@ -12,11 +12,12 @@ use lestuds_core::{
     canonicalize, Clock, IdGen, Item, ItemId, ItemState, Medium, NewItem, SectionId, SystemClock,
     UuidGen,
 };
-use lestuds_store::{Cursor, ItemFilter};
+use lestuds_store::{CaptureReceipt, Cursor, ItemFilter};
 use serde::Deserialize;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
+    captures::{CaptureRecord, DefaultLaneChange},
     config_store::update_config,
     dto::{CaptureRequest, ContentResponse, ForceQuery, ItemPage, SearchHitDto, SearchPage},
     error::ApiError,
@@ -163,63 +164,59 @@ pub async fn capture(
         // store opens a transaction. The store checks duplicates and only then
         // finds or creates the named section.
         let item = build_item(&request, &ids, None, now)?;
-        let (outcome, section) = state
+        let receipt = state
             .store
-            .insert_capture_in_named_section(&item, section_name, force.force, &ids, now)
+            .capture_receipt_in_named_section(&item, section_name, force.force, &ids, now)
             .map_err(ApiError::from_store)?;
-        return finish_capture(
-            &state,
-            item.id,
-            outcome,
-            section.map(|s| s.id),
-            explicit_section,
-            force.force,
-        )
-        .await;
+        return finish_capture(&state, &item, receipt, explicit_section, force.force).await;
     }
 
     let section_id = choose_section(&state, &request).await?;
     let item = build_item(&request, &ids, section_id, now)?;
-    let outcome = state
+    let receipt = state
         .store
-        .insert_capture(&item, force.force)
+        .capture_receipt(&item, force.force)
         .map_err(ApiError::from_store)?;
-    finish_capture(
-        &state,
-        item.id,
-        outcome,
-        section_id,
-        explicit_section,
-        force.force,
-    )
-    .await
+    finish_capture(&state, &item, receipt, explicit_section, force.force).await
 }
 
 /// Turn an insert outcome into the capture response, emitting only on success.
+///
+/// The undo baseline comes from the insert's own receipt and the item the capture
+/// built, never from a later read, so an edit that lands between the insert and
+/// this function cannot become the thing undo compares against.
 async fn finish_capture(
     state: &AppState,
-    item_id: ItemId,
-    outcome: lestuds_store::InsertOutcome,
-    section_id: Option<SectionId>,
+    item: &Item,
+    receipt: CaptureReceipt,
     explicit_section: bool,
     force: bool,
 ) -> Result<(StatusCode, Json<Item>), ApiError> {
-    match outcome {
+    match receipt.outcome {
         lestuds_store::InsertOutcome::Created => {
+            let section_id = receipt
+                .section
+                .as_ref()
+                .map_or(item.section_id, |s| Some(s.id));
             let stored = state
                 .store
-                .get_item(item_id)
+                .get_item(item.id)
                 .map_err(ApiError::from_store)?
                 .ok_or_else(|| ApiError::internal("internal", "captured item disappeared"))?;
-            if let (true, Some(section)) = (explicit_section, section_id) {
-                remember_default_section(state, section).await;
-            }
-            state.captures.record(
-                stored.id,
-                stored.section_id,
-                stored.priority,
+            let mut record = CaptureRecord::new(
                 SystemClock.now(),
+                section_id,
+                receipt.priority,
+                item.title.clone(),
+                item.est_minutes,
             );
+            if receipt.section_created {
+                record.created_section = section_id;
+            }
+            if let (true, Some(section)) = (explicit_section, section_id) {
+                record.default_lane = remember_default_section(state, section).await;
+            }
+            state.captures.record(item.id, record);
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));
@@ -339,13 +336,25 @@ async fn clear_default_section(state: &AppState, expected: SectionId) {
 }
 
 /// Remember the last explicitly chosen lane, as the settings contract requires.
-async fn remember_default_section(state: &AppState, section: SectionId) {
+///
+/// Returns the change when it actually altered the default, so an undo can put it
+/// back.
+async fn remember_default_section(
+    state: &AppState,
+    section: SectionId,
+) -> Option<DefaultLaneChange> {
     // Best effort: the capture already succeeded, so a config write failure is
     // ignored. DEFERRED(M3): log it once the app has a logging surface.
-    let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {
+    let mut previous = None;
+    let changed = update_config(&state.home, &state.config, &state.config_lock, |config| {
+        previous = config.default_section_id;
         config.default_section_id = Some(section);
     })
     .await;
+    matches!(changed, Ok(true)).then_some(DefaultLaneChange {
+        previous,
+        set: section,
+    })
 }
 
 /// Build the core item from the capture payload, canonicalizing any URL.
