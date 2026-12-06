@@ -176,6 +176,10 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
 impl AppState {
     /// Deny the visible pairing prompt. Synchronous, as in the GPUI shell.
     pub(super) fn deny_pairing(&mut self, now: OffsetDateTime) {
+        // An expired request is already gone from the API: closing is all that is left.
+        if self.pairing_ui.close_expired(now) {
+            return;
+        }
         let Some(prompt) = self.pairing_ui.deny() else {
             return;
         };

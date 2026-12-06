@@ -359,7 +359,7 @@ impl AppState {
         let prompt_changed = self.pairing_inbox.as_ref().is_some_and(|inbox| {
             inbox
                 .take_pending()
-                .is_some_and(|pending| self.pairing_ui.sync(&pending))
+                .is_some_and(|pending| self.pairing_ui.sync(&pending, now))
         });
         // The worker publishes pass failures on a watch channel; surface a changed
         // status in the same banner without waiting for a reset.

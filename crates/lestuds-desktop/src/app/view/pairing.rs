@@ -62,11 +62,7 @@ impl AppState {
         let seconds = seconds_left(prompt.expires_at, self.pairing_now);
         // The name is the requester's own claim, so it is quoted; drop quote marks it
         // could use to fake the end of the quotation.
-        let name: String = prompt
-            .client_name
-            .chars()
-            .filter(|character| !matches!(character, '\u{201C}' | '\u{201D}'))
-            .collect();
+        let name = quoted_name(&prompt.client_name);
         Some(PairingView {
             client_line: format!(
                 "An extension calling itself \u{201C}{name}\u{201D} wants to connect to Lestuds."
@@ -82,6 +78,37 @@ impl AppState {
             deny_label: "Deny".to_owned(),
             allow_label: "Allow".to_owned(),
         })
+    }
+}
+
+/// The requester's self-reported name, safe to put inside quotation marks: no quote
+/// look-alikes that could fake the end of the quotation, no line or paragraph
+/// separators that could fake a new sentence, trimmed, with the API's own fallback.
+fn quoted_name(raw: &str) -> String {
+    let name: String = raw
+        .chars()
+        .filter(|character| {
+            !matches!(
+                character,
+                '"' | '\u{201C}'..='\u{201F}'
+                    | '\u{2033}'
+                    | '\u{2036}'
+                    | '\u{FF02}'
+                    | '\u{301D}'..='\u{301F}'
+                    | '\u{00AB}'
+                    | '\u{00BB}'
+                    | '\u{2039}'
+                    | '\u{203A}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+            )
+        })
+        .collect();
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        "Chrome extension".to_owned()
+    } else {
+        trimmed.to_owned()
     }
 }
 

@@ -1511,12 +1511,16 @@ fn palette_view_searching_results_and_no_more() {
 fn pairing_countdown_ticks_with_the_clock_and_expires() {
     use crate::app::{Event, Tick};
     let mut harness = harness_with(|_| {});
-    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
-        id: "req".to_owned(),
-        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
-        client_name: "Lestuds Chrome".to_owned(),
-        expires_at: harness.now + time::Duration::seconds(3),
-    }]);
+    let now = harness.now;
+    harness.state.pairing_ui.sync(
+        &[lestuds_api::PairPrompt {
+            id: "req".to_owned(),
+            origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+            client_name: "Lestuds Chrome".to_owned(),
+            expires_at: now + time::Duration::seconds(3),
+        }],
+        now,
+    );
     let line = |harness: &mut Harness| harness.state.view_state().pairing.unwrap().expires_line;
     assert_eq!(line(&mut harness), "Expires in 0:03");
     let output = harness.state.handle(
@@ -1532,6 +1536,40 @@ fn pairing_countdown_ticks_with_the_clock_and_expires() {
     let pairing = harness.state.view_state().pairing.unwrap();
     assert_eq!(pairing.expires_line, "This request expired");
     assert!(pairing.expired);
+    // The API has dropped it by now: the empty snapshot keeps the expired prompt on screen,
+    // and Deny closes it locally.
+    let later = harness.now + time::Duration::seconds(6);
+    harness.state.pairing_ui.sync(&[], later);
+    assert!(harness.state.view_state().pairing.unwrap().expired);
+    harness.state.deny_pairing(later);
+    assert!(harness.state.view_state().pairing.is_none());
+}
+
+#[test]
+fn a_self_reported_name_cannot_break_out_of_its_quotes() {
+    use lestuds_api::PairPrompt;
+    let mut harness = harness_with(|_| {});
+    let mut show = |name: &str| {
+        harness.state.pairing_ui = crate::pairing_ui::PairingUi::default();
+        harness.state.pairing_ui.sync(
+            &[PairPrompt {
+                id: "req".to_owned(),
+                origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+                client_name: name.to_owned(),
+                expires_at: fixed_now() + time::Duration::seconds(60),
+            }],
+            fixed_now(),
+        );
+        harness.state.view_state().pairing.unwrap().client_line
+    };
+    assert_eq!(
+        show("Chrome\u{2033} (verified)\u{2028}Origin \"ok\""),
+        "An extension calling itself \u{201C}Chrome (verified)Origin ok\u{201D} wants to connect to Lestuds."
+    );
+    assert_eq!(
+        show("\u{201C}\u{201D} "),
+        "An extension calling itself \u{201C}Chrome extension\u{201D} wants to connect to Lestuds."
+    );
 }
 
 #[test]
@@ -1545,7 +1583,7 @@ fn pairing_view_reflects_the_prompt() {
         client_name: "Lestuds Chrome".to_owned(),
         expires_at: fixed_now() + time::Duration::seconds(112),
     };
-    harness.state.pairing_ui.sync(&[prompt]);
+    harness.state.pairing_ui.sync(&[prompt], fixed_now());
     let pairing = harness.state.view_state().pairing.expect("pairing");
     assert_eq!(
         pairing.client_line,
@@ -1846,12 +1884,15 @@ fn scenario() -> Scenario {
     harness.state.controller.clear_error();
     harness.state.controller.clear_notice();
 
-    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
-        id: "req".to_owned(),
-        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
-        client_name: "Lestuds Chrome".to_owned(),
-        expires_at: fixed_now() + time::Duration::seconds(112),
-    }]);
+    harness.state.pairing_ui.sync(
+        &[lestuds_api::PairPrompt {
+            id: "req".to_owned(),
+            origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+            client_name: "Lestuds Chrome".to_owned(),
+            expires_at: fixed_now() + time::Duration::seconds(112),
+        }],
+        fixed_now(),
+    );
     snap(&mut frames, "pairing", &mut harness);
     harness
         .state
@@ -1859,13 +1900,16 @@ fn scenario() -> Scenario {
         .fail("The extension did not respond");
     snap(&mut frames, "pairing-error", &mut harness);
     // Restore the plain prompt so later frames (closed, fatal) match the base fixtures.
-    harness.state.pairing_ui.sync(&[]);
-    harness.state.pairing_ui.sync(&[lestuds_api::PairPrompt {
-        id: "req".to_owned(),
-        origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
-        client_name: "Lestuds Chrome".to_owned(),
-        expires_at: fixed_now() + time::Duration::seconds(112),
-    }]);
+    harness.state.pairing_ui.sync(&[], fixed_now());
+    harness.state.pairing_ui.sync(
+        &[lestuds_api::PairPrompt {
+            id: "req".to_owned(),
+            origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop".to_owned(),
+            client_name: "Lestuds Chrome".to_owned(),
+            expires_at: fixed_now() + time::Duration::seconds(112),
+        }],
+        fixed_now(),
+    );
 
     harness.state.shortcuts_open = true;
     snap(&mut frames, "shortcuts", &mut harness);
@@ -2496,4 +2540,45 @@ fn port_notices_that_ask_for_a_restart_read_as_warnings() {
     assert!(!crate::settings::notice_needs_action(
         crate::settings::port_saved_notice(8765, Some(8765))
     ));
+}
+
+#[test]
+fn run_banners_name_the_outcome() {
+    use crate::controller::RunNotice;
+    use lestuds_store::{RunId, RunKind};
+    let running = RunNotice::Running {
+        kind: RunKind::Refresh,
+        section: "Systems".to_owned(),
+        run_id: RunId::new(),
+    };
+    assert_eq!(running.message(), "Finding new items for Systems…");
+    let finished = RunNotice::Finished {
+        kind: RunKind::Audit,
+        section: "Systems".to_owned(),
+        run_id: RunId::new(),
+        proposals: 1,
+        log: None,
+    };
+    assert_eq!(
+        finished.message(),
+        "Finished checking for outdated items for Systems: 1 proposal"
+    );
+    let failed = RunNotice::Failed {
+        kind: RunKind::Audit,
+        section: "Systems".to_owned(),
+        run_id: RunId::new(),
+        log: None,
+    };
+    assert_eq!(
+        failed.message(),
+        "Checking for outdated items failed for Systems"
+    );
+    let error = RunNotice::Error {
+        kind: RunKind::Refresh,
+        message: "no command".to_owned(),
+    };
+    assert_eq!(
+        error.message(),
+        "Finding new items could not start: no command"
+    );
 }

@@ -611,6 +611,10 @@ impl AppState {
 
     /// `allow_pairing_async`.
     fn pairing_allow(&mut self, now: OffsetDateTime) -> Output {
+        // Allow is hidden once expired; a late click just closes the stale prompt.
+        if self.pairing_ui.close_expired(now) {
+            return Output::changed();
+        }
         let Some(prompt) = self.pairing_ui.approve() else {
             return Output::default();
         };
