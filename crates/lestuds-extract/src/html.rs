@@ -142,24 +142,71 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
     })
 }
 
+/// Below this many characters of article text, readability is retried without class hints.
+///
+/// Mirrors Readability.js's `charThreshold`.
+const MIN_ARTICLE_CHARS: usize = 500;
+
 /// Run readability and fall back to the document body when it yields nothing.
+///
+/// The `readability` crate deletes every element whose class or id looks "unlikely" (for
+/// example `sidebar-container`) before scoring, which can discard the real article and leave
+/// a related-post card as the winner. Like Readability.js, a short result triggers a second
+/// pass over the document with class and id attributes removed, and the longer article wins.
 ///
 /// Returns the fragment to sanitize together with the article title.
 fn readable_content(html: &str, base: &Url, doc: &Html) -> (String, String) {
-    let mut bytes = html.as_bytes();
-    match extract(&mut bytes, base).ok() {
-        Some(product) if found_article(&product.text, &product.content) => {
-            (product.content, product.title)
-        }
-        _ => {
-            let body = body_inner_html(doc);
-            if body.trim().is_empty() {
-                (String::new(), String::new())
-            } else {
-                (body, fallback_title(doc))
+    let text_len = |article: &(String, String, String)| article.0.trim().chars().count();
+    let mut best = readability_article(html, base);
+    if best
+        .as_ref()
+        .is_none_or(|a| text_len(a) < MIN_ARTICLE_CHARS)
+    {
+        if let Some(retry) = readability_article(&without_class_hints(doc), base) {
+            if best.as_ref().is_none_or(|a| text_len(&retry) > text_len(a)) {
+                best = Some(retry);
             }
         }
     }
+    if let Some((_, content, title)) = best {
+        return (content, title);
+    }
+    let body = body_inner_html(doc);
+    if body.trim().is_empty() {
+        (String::new(), String::new())
+    } else {
+        (body, fallback_title(doc))
+    }
+}
+
+/// Run one readability pass, returning `(text, content, title)` when it isolated an article.
+fn readability_article(html: &str, base: &Url) -> Option<(String, String, String)> {
+    let mut bytes = html.as_bytes();
+    let product = extract(&mut bytes, base).ok()?;
+    found_article(&product.text, &product.content).then_some((
+        product.text,
+        product.content,
+        product.title,
+    ))
+}
+
+/// Serialize `doc` with every `class` and `id` attribute removed.
+///
+/// Without those hints readability scores the page on its text alone, so a wrapper named like
+/// chrome (`sidebar-container`, `comment-area`) can no longer hide the article.
+fn without_class_hints(doc: &Html) -> String {
+    let mut doc = doc.clone();
+    let ids: Vec<_> = doc.tree.nodes().map(|node| node.id()).collect();
+    for id in ids {
+        if let Some(mut node) = doc.tree.get_mut(id) {
+            if let Node::Element(element) = node.value() {
+                element
+                    .attrs
+                    .retain(|(name, _)| &*name.local != "class" && &*name.local != "id");
+            }
+        }
+    }
+    doc.html()
 }
 
 /// Return whether readability isolated a real article rather than the whole document.
