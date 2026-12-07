@@ -1,0 +1,140 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": {
+      "actions": {
+        "markConsumed": true,
+        "openExternal": true
+      },
+      "backLabel": "← Bench",
+      "byline": null,
+      "card": {
+        "fields": [
+          {
+            "active": false,
+            "caption": null,
+            "field": {
+              "field": "positionHint",
+              "type": "detail"
+            },
+            "label": "Stopped at",
+            "placeholder": "For example 12:30 or §3",
+            "value": {
+              "revision": 0,
+              "text": ""
+            }
+          }
+        ],
+        "help": "Where you stopped, so you can pick up again.",
+        "progress": null,
+        "saveHint": null,
+        "saveLabel": null,
+        "title": "Position"
+      },
+      "delete": {
+        "armed": false,
+        "confirmLine": null,
+        "label": "Delete…"
+      },
+      "deleteHint": {
+        "action": "delete",
+        "key": "⌫"
+      },
+      "doneHint": {
+        "action": "mark done",
+        "key": "x"
+      },
+      "doneLabel": "Mark done",
+      "error": null,
+      "globalError": null,
+      "hints": [
+        {
+          "action": "open externally",
+          "key": "o"
+        },
+        {
+          "action": "mark watched",
+          "key": "w"
+        },
+        {
+          "action": "edit position",
+          "key": "h"
+        },
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "delete",
+          "key": "⌫"
+        },
+        {
+          "action": "back",
+          "key": "Esc"
+        }
+      ],
+      "id": "00000000-0000-4000-8000-000000000009",
+      "keysLive": true,
+      "markConsumedHint": {
+        "action": "mark watched",
+        "key": "w"
+      },
+      "markConsumedLabel": "Mark watched",
+      "medium": "video",
+      "metaLine": "Video · 9 min",
+      "metadata": [
+        {
+          "colour": 1,
+          "label": "Lane",
+          "value": "Design"
+        },
+        {
+          "label": "Status",
+          "value": "Queued"
+        },
+        {
+          "label": "Estimate",
+          "value": "9 min"
+        },
+        {
+          "label": "Progress",
+          "value": "0%"
+        }
+      ],
+      "notice": null,
+      "noticeTone": "info",
+      "openExternalHint": {
+        "action": "open externally",
+        "key": "o"
+      },
+      "openExternalLabel": "Open externally",
+      "title": "Design video"
+    },
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "detail",
+    "windowTitle": "Lestuds"
+  }
+}

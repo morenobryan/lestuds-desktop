@@ -43,3 +43,17 @@ Light ground gets a faint warm tint so it reads as paper, not grey: ground ≈ #
 
 Rules: strings from Rust, tests first (lane colour index derivation, contrast), strict clippy,
 re-bless fixtures, throwaway home on 8799 only.
+
+## SDD ledger
+
+- Ruling C1: a lane's line colour follows its position in the controller's `sections()` order
+  (index mod 8), not its id. Archiving or reordering a lane therefore recolours the lanes after
+  it, and lanes 0 and 8 share a colour. Accepted: the lane name always sits beside the swatch,
+  so colour is never the only cue.
+- Ruling C2: wherever a section id exists (bench rows, review suggestions and verdicts, detail,
+  search rows, reader, settings) the colour is looked up by id, so a stale or renamed display
+  name cannot change it.
+- Ruling C3: light `success` / signal green is #1F7340 (the spec's #2E7D4A is 4.02:1 on the warm
+  selected fill); dark is #6FCF8E. The Fits chip uses the `success` token.
+- Ruling C4: native "File to..." menu items carry a non-template swatch image; checked by hand,
+  they render in colour.

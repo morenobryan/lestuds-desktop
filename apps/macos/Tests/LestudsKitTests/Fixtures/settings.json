@@ -99,6 +99,7 @@
         "status": "Running on 127.0.0.1:8765"
       },
       "defaultSection": "Inbox (no lane remembered)",
+      "defaultSectionColour": null,
       "error": null,
       "focusRows": [
         {

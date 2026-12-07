@@ -682,6 +682,8 @@ struct SettingsBodyState: Codable, Hashable, Sendable {
     let origins: [OriginRowState]
     let autoFile: AutoFileState
     let defaultSection: String
+    /// The remembered lane's line colour index; nil when none is remembered.
+    var defaultSectionColour: Int? = nil
     let calendar: CalendarState
     let reader: ReaderSettingsState
     let focusRows: [FocusRowState]

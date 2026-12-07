@@ -186,9 +186,8 @@ impl AppState {
                         title: row.title.clone(),
                         meta: format!("{meta_lead}{meta_lane}{meta_tail}"),
                         lane_colour: row
-                            .section
-                            .as_deref()
-                            .and_then(|name| self.controller.lane_colour_of_name(name)),
+                            .section_id
+                            .and_then(|id| self.controller.lane_colour_of_id(id)),
                         meta_lead,
                         meta_lane,
                         meta_tail,

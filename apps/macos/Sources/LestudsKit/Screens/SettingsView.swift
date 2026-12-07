@@ -350,7 +350,10 @@ struct SettingsContent: View {
                     store.send(.toggleAutoFile)
                 }
             }
-            SettingRow(label: s.labels.defaultSection) { value(s.defaultSection) }
+            SettingRow(label: s.labels.defaultSection) {
+                LaneSwatch(index: s.defaultSectionColour)
+                value(s.defaultSection)
+            }
         }
     }
 

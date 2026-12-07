@@ -1,6 +1,6 @@
 //! The non-article detail screen.
 
-use lestuds_core::Medium;
+use lestuds_core::{Medium, SectionId};
 use serde::Serialize;
 
 use super::inbox::delete_action;
@@ -219,10 +219,10 @@ impl AppState {
     }
 
     /// The rail's Lane line: the lane (or a dash) with its line colour.
-    fn lane_line(&self, section: Option<&str>) -> MetadataLine {
+    fn lane_line(&self, id: Option<SectionId>, name: Option<&str>) -> MetadataLine {
         MetadataLine {
-            colour: section.and_then(|name| self.controller.lane_colour_of_name(name)),
-            ..line("Lane", section.unwrap_or("—").to_owned())
+            colour: id.and_then(|id| self.controller.lane_colour_of_id(id)),
+            ..line("Lane", name.unwrap_or("—").to_owned())
         }
     }
 
@@ -308,7 +308,7 @@ impl AppState {
                 mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
             },
             metadata: vec![
-                self.lane_line(detail.section_name.as_deref()),
+                self.lane_line(item.section_id, detail.section_name.as_deref()),
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),

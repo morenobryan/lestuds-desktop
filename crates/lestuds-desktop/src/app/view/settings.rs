@@ -331,6 +331,8 @@ pub struct SettingsBody {
     pub auto_file: AutoFileView,
     /// The remembered default lane.
     pub default_section: String,
+    /// The remembered lane's line colour index; `None` when none is remembered.
+    pub default_section_colour: Option<u8>,
     /// The calendar row.
     pub calendar: CalendarView,
     /// The reader typography controls.
@@ -549,6 +551,9 @@ impl AppState {
                     button_label: on_off_button(state.auto_file).to_owned(),
                 },
                 default_section,
+                default_section_colour: state
+                    .default_section
+                    .and_then(|id| self.controller.lane_colour_of_id(id)),
                 calendar: CalendarView {
                     status: self.controller.calendar_status(),
                     enabled: calendar_enabled,

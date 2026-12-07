@@ -279,7 +279,7 @@ impl AppState {
                 id: row.suggestion.id.to_string(),
                 title: row.suggestion.title.clone(),
                 lane: row.section_name.clone(),
-                lane_colour: controller.lane_colour_of_name(&row.section_name),
+                lane_colour: controller.lane_colour_of_id(row.suggestion.section_id),
                 kind: crate::medium_label(row.suggestion.medium).to_owned(),
                 length: row
                     .suggestion
@@ -327,9 +327,8 @@ impl AppState {
                         .clone()
                         .unwrap_or_else(|| "No lane".to_owned()),
                     lane_colour: row
-                        .section_name
-                        .as_deref()
-                        .and_then(|name| controller.lane_colour_of_name(name)),
+                        .section_id
+                        .and_then(|id| controller.lane_colour_of_id(id)),
                     kind: grade_label(row.verdict.grade).to_owned(),
                     from: action_label(action).to_owned(),
                     body: row.verdict.reason.clone(),
