@@ -112,6 +112,9 @@ impl AppState {
         if self.controller.search_palette_open() {
             return Some(FieldId::Search);
         }
+        if self.controller.view() == View::Inbox && self.controller.new_lane_editing() {
+            return Some(FieldId::NewLane);
+        }
         if self.controller.view() == View::Settings {
             if self.settings_ui.port_editing {
                 return Some(FieldId::Port);

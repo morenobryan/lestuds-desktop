@@ -178,6 +178,9 @@ mod commands {
             Command::Submit {
                 field: FieldId::Port,
             },
+            Command::Submit {
+                field: FieldId::NewLane,
+            },
             Command::CancelEdit {
                 field: FieldId::Command {
                     section: id(A),

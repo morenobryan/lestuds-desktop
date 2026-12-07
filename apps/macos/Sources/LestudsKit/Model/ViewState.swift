@@ -102,6 +102,7 @@ enum FieldId: Hashable, Sendable {
     case port
     case command(section: SectionId, kind: CommandKind)
     case detail(DetailFieldId)
+    case newLane
 }
 
 extension FieldId: Codable {
@@ -118,6 +119,7 @@ extension FieldId: Codable {
                 section: try c.decode(SectionId.self, forKey: .section),
                 kind: try c.decode(CommandKind.self, forKey: .kind))
         case "detail": self = .detail(try c.decode(DetailFieldId.self, forKey: .field))
+        case "newLane": self = .newLane
         case let other:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown field type \(other)")
@@ -137,6 +139,7 @@ extension FieldId: Codable {
         case .detail(let field):
             try c.encode("detail", forKey: .type)
             try c.encode(field, forKey: .field)
+        case .newLane: try c.encode("newLane", forKey: .type)
         }
     }
 }

@@ -3577,16 +3577,10 @@ fn palette_triage_without_a_lane_restores_the_palette_and_previous_view() {
 fn palette_does_not_copy_an_unrelated_notice_and_hints_use_cmd() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let now = OffsetDateTime::now_utc();
     let mut store = Store::open(&home.join("lestuds.db")).unwrap();
     store.migrate().unwrap();
-    store
-        .insert_capture(
-            &inbox_item("Rust Inbox", "https://example.test/rust", now),
-            false,
-        )
-        .unwrap();
 
+    // `t` on an empty Inbox has nothing to file and leaves a notice behind.
     let mut controller = Controller::open(&home).unwrap();
     controller.set_view(View::Inbox);
     assert_eq!(press(&mut controller, "t", false), KeyAction::None);

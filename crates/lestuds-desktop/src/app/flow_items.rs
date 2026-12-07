@@ -85,6 +85,7 @@ impl AppState {
                 self.controller.set_capture_medium(medium);
                 Output::changed()
             }
+            command if is_new_lane_field(&command) => self.new_lane_command(command, now),
             Command::Capture => self.capture(now),
             Command::Extract => self.extract(now),
             Command::SelectBench { id } => {
@@ -196,6 +197,21 @@ impl AppState {
             false,
         );
         super::keys::dispatch(self, action, now)
+    }
+
+    /// The lane picker's new-lane field: focus, text, Return files, Escape closes.
+    fn new_lane_command(&mut self, command: Command, now: OffsetDateTime) -> Output {
+        match command {
+            Command::BeginEdit { .. } => self.controller.begin_new_lane_edit(),
+            Command::SetText { text, .. } => {
+                self.text.record_sent(FieldId::NewLane, &text);
+                self.controller.set_new_lane_input(&text);
+            }
+            Command::Submit { .. } => return self.triage_batch_into_new_lane(now),
+            Command::CancelEdit { .. } => self.controller.close_lane_picker(),
+            _ => return Output::default(),
+        }
+        Output::changed()
     }
 
     /// `capture_async`: capture the URL field, then extract after the commit.
@@ -421,6 +437,22 @@ impl AppState {
         {
             return Output::changed();
         }
+        self.triage_many_job(ids, name, now)
+    }
+
+    /// File the batch into the lane typed in the picker, creating it when no lane of
+    /// that name (ignoring case) exists. The store resolves the name in the same
+    /// transaction as the filing, so a failed write leaves no empty lane behind.
+    fn triage_batch_into_new_lane(&mut self, now: OffsetDateTime) -> Output {
+        let Some(name) = self.controller.commit_new_lane() else {
+            return Output::changed();
+        };
+        let ids = self.controller.inbox_batch_ids();
+        self.triage_many_job(ids, name, now)
+    }
+
+    /// `triage_batch_async`'s write: file `ids` into the lane named `name`.
+    fn triage_many_job(&mut self, ids: Vec<ItemId>, name: String, now: OffsetDateTime) -> Output {
         let committed = ids.clone();
         let requested_selection = self.controller.selected_inbox_id();
         let request_picker_generation = self.controller.lane_picker_generation();
@@ -751,4 +783,21 @@ impl AppState {
         }));
         output
     }
+}
+
+/// Whether `command` edits the lane picker's new-lane field.
+const fn is_new_lane_field(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::BeginEdit {
+            field: FieldId::NewLane
+        } | Command::SetText {
+            field: FieldId::NewLane,
+            ..
+        } | Command::Submit {
+            field: FieldId::NewLane
+        } | Command::CancelEdit {
+            field: FieldId::NewLane
+        }
+    )
 }
