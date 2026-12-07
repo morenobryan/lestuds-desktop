@@ -110,3 +110,35 @@ fn snapshot_plain_text() {
     let e = extract_html(ARTICLE, BASE_URL).expect("extract");
     insta::assert_snapshot!(e.text);
 }
+
+/// A WordPress-style page whose article sits inside a `sidebar-container` wrapper, next to a
+/// short "related post" card. Readability's unlikely-candidate rule deletes anything whose
+/// class mentions "sidebar", so a single pass keeps only the card (the layout of the logrocket.com blog).
+fn sidebar_wrapped_article() -> String {
+    let paragraph = "An AI harness is the code and configuration around a model that controls \
+        how it works, checks what it produces, and keeps a long task honest across sessions.";
+    let body = format!("<p>{paragraph}</p>").repeat(40);
+    format!(
+        r#"<!DOCTYPE html><html><head><title>Build a harness</title></head><body>
+        <div class="content-max-width"><div class="sidebar-container">
+          <div id="the-content-container"><div class="lr-content">{body}</div></div>
+        </div></div>
+        <div class="related-card"><div class="card-body">
+          <p>Building a Git-driven agentic workflow. Explore Git-driven agentic workflows,
+          covering automation, CI checks, pull requests, and best practices.</p>
+        </div></div>
+        </body></html>"#
+    )
+}
+
+#[test]
+fn recovers_article_wrapped_in_a_sidebar_named_container() {
+    let e = extract_html(sidebar_wrapped_article().as_bytes(), BASE_URL).expect("extract");
+    assert!(
+        e.text.contains("An AI harness is the code"),
+        "text: {}",
+        e.text
+    );
+    assert!(e.word_count >= 40 * 25, "word_count: {}", e.word_count);
+    assert!(e.est_minutes >= 4, "est_minutes: {}", e.est_minutes);
+}
