@@ -228,6 +228,20 @@ impl AppState {
         }
     }
 
+    /// Every card ends with the Estimate field. While it is the active field the card's Save
+    /// is a plain Save, not the card's own (`Save pages`).
+    fn add_estimate_field(&mut self, card: &mut DetailCard) {
+        if self.controller.detail_active() == Some(ControllerField::Estimate) {
+            card.save_label = Some("Save".to_owned());
+            card.save_hint = Some(Hint::new("↵", "save"));
+        }
+        card.fields.push(self.detail_field(
+            ControllerField::Estimate,
+            "Estimate",
+            "Minutes, like 45 or 1h30",
+        ));
+    }
+
     /// The notes card shared by projects and courses.
     fn notes_card(&mut self, medium: Medium, save_visible: bool) -> DetailCard {
         DetailCard {
@@ -290,16 +304,7 @@ impl AppState {
             Medium::Article => None,
         };
         if let Some(card) = card.as_mut() {
-            if self.controller.detail_active() == Some(ControllerField::Estimate) {
-                // The card's Save names its own fields; the estimate is a plain Save.
-                card.save_label = Some("Save".to_owned());
-                card.save_hint = Some(Hint::new("↵", "save"));
-            }
-            card.fields.push(self.detail_field(
-                ControllerField::Estimate,
-                "Estimate",
-                "Minutes, like 45 or 1h30",
-            ));
+            self.add_estimate_field(card);
         }
         let delete = self.delete_control(DeleteScope::Detail, item.id);
         let consumed = if item.medium == Medium::Video {
