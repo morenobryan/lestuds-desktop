@@ -93,6 +93,11 @@ fn pasting_a_link_reads_the_page_and_fills_the_rest() {
     assert_eq!(add.description.text, "About /post");
     assert_eq!(add.medium, Medium::Article);
     assert!(!add.length.text.is_empty(), "an estimate fills the length");
+    assert!(
+        add.length.text.ends_with('m') || add.length.text.ends_with('h'),
+        "the filled length names its unit: {}",
+        add.length.text
+    );
     support::stop_server(&server, handle);
 }
 
@@ -299,9 +304,7 @@ fn a_book_needs_only_a_title_and_lands_in_the_chosen_lane() {
     harness.send(cmd(&json!({"type": "setAddLane", "section": study})));
     set(&mut harness, "title", "Dune");
     set(&mut harness, "description", "A classic");
-    set(&mut harness, "length", "6x0");
-    assert_eq!(sheet(&mut harness).length.text, "60", "digits only");
-    set(&mut harness, "length", "600");
+    set(&mut harness, "length", "10h");
 
     harness.send_and_settle(cmd(&json!({"type": "submitAdd"})));
     assert!(harness.state.view_state().add.is_none());
@@ -332,7 +335,7 @@ fn missing_pieces_are_named_and_nothing_is_saved() {
     harness.send(cmd(&json!({"type": "submitAdd"})));
     assert_eq!(
         sheet(&mut harness).error.as_deref(),
-        Some("Articles, papers and videos need a link. Paste one, or choose Book, Project or Course.")
+        Some("Articles, papers and videos need a link. Paste one, or choose Book, Project, Course or Podcast.")
     );
     set(&mut harness, "link", "not a link at all");
     harness.send(cmd(&json!({"type": "submitAdd"})));
@@ -400,4 +403,26 @@ fn closing_retires_a_running_preview() {
     );
     harness.send(cmd(&json!({"type": "closeAdd"})));
     support::stop_server(&server, handle);
+}
+
+#[test]
+fn the_length_takes_durations_like_the_estimate_sheet_and_rejects_nonsense() {
+    let mut harness = harness();
+    harness.settle();
+    open(&mut harness);
+    harness.send(cmd(&json!({"type": "setAddKind", "medium": "course"})));
+    set(&mut harness, "title", "Rust in depth");
+    set(&mut harness, "length", "6 bananas");
+    harness.send_and_settle(cmd(&json!({"type": "submitAdd"})));
+    let open_sheet = sheet(&mut harness);
+    assert_eq!(
+        open_sheet.error.as_deref(),
+        Some("Use minutes, like 45 or 1h30.")
+    );
+    assert!(items(&harness).is_empty(), "nothing is saved");
+
+    set(&mut harness, "length", "1h 3m");
+    harness.send_and_settle(cmd(&json!({"type": "submitAdd"})));
+    assert!(harness.state.view_state().add.is_none());
+    assert_eq!(items(&harness)[0].est_minutes, Some(63));
 }

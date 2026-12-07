@@ -261,6 +261,32 @@ mod guess_medium {
     }
 
     #[test]
+    fn podcast_hosts_and_spotify_episodes() {
+        for url in [
+            "https://podcasts.apple.com/us/podcast/x/id123",
+            "https://overcast.fm/+abc",
+            "https://pocketcasts.com/podcast/x",
+            "https://pca.st/episode/x",
+            "https://castro.fm/episode/x",
+            "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk",
+            "https://open.spotify.com/show/2MAi0BvDc6GTFvKFPXnkCL",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Podcast, "{url}");
+        }
+    }
+
+    #[test]
+    fn spotify_music_and_apple_music_are_articles() {
+        for url in [
+            "https://open.spotify.com/track/x",
+            "https://open.spotify.com/album/x",
+            "https://music.apple.com/us/album/x",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Article, "{url}");
+        }
+    }
+
+    #[test]
     fn linkedin_outside_learning_and_lookalike_hosts_are_articles() {
         for url in [
             "https://www.linkedin.com/pulse/post",

@@ -423,6 +423,7 @@ pub const fn medium_label(medium: Medium) -> &'static str {
         Medium::Book => "Book",
         Medium::Project => "Project",
         Medium::Course => "Course",
+        Medium::Podcast => "Podcast",
     }
 }
 
@@ -638,7 +639,12 @@ impl DetailState {
     #[must_use]
     pub fn supports(&self, field: DetailField) -> bool {
         match field {
-            DetailField::PositionHint => matches!(self.item.medium, Medium::Video | Medium::Paper),
+            DetailField::PositionHint => {
+                matches!(
+                    self.item.medium,
+                    Medium::Video | Medium::Paper | Medium::Podcast
+                )
+            }
             DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
             DetailField::Notes => matches!(self.item.medium, Medium::Project | Medium::Course),
             DetailField::Estimate => true,
@@ -2951,9 +2957,12 @@ impl Controller {
     /// Whether the open detail item accepts mark watched/read.
     #[must_use]
     pub fn can_mark_consumed(&self) -> bool {
-        self.detail
-            .as_ref()
-            .is_some_and(|detail| matches!(detail.item.medium, Medium::Video | Medium::Paper))
+        self.detail.as_ref().is_some_and(|detail| {
+            matches!(
+                detail.item.medium,
+                Medium::Video | Medium::Paper | Medium::Podcast
+            )
+        })
     }
 
     /// Append pasted text to the active detail field.
@@ -3297,8 +3306,13 @@ impl Controller {
         let Some(detail) = self.detail.as_ref() else {
             return Ok(());
         };
-        if !matches!(detail.item.medium, Medium::Video | Medium::Paper) {
-            self.notice = Some("Mark read or watched works on papers and videos.".to_owned());
+        if !matches!(
+            detail.item.medium,
+            Medium::Video | Medium::Paper | Medium::Podcast
+        ) {
+            self.notice = Some(
+                "Mark read, watched or listened works on papers, videos and podcasts.".to_owned(),
+            );
             return Ok(());
         }
         let id = detail.item.id;
@@ -4950,8 +4964,10 @@ impl Controller {
                 } else if self.can_mark_consumed() {
                     KeyAction::MarkDetailConsumed
                 } else {
-                    self.notice =
-                        Some("Mark read or watched works on papers and videos.".to_owned());
+                    self.notice = Some(
+                        "Mark read, watched or listened works on papers, videos and podcasts."
+                            .to_owned(),
+                    );
                     KeyAction::None
                 }
             }

@@ -93,6 +93,10 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0005_course_kind.sql"),
         rebuild: true,
     },
+    Migration {
+        sql: include_str!("migrations/0006_podcast_kind.sql"),
+        rebuild: true,
+    },
 ];
 
 /// A handle to the lestuds SQLite database.

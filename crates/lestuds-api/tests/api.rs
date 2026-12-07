@@ -1668,7 +1668,7 @@ fn unknown_enum_values_are_400_envelope_errors() {
         &serde_json::json!({
             "url": "https://example.com/unknown-medium",
             "title": "Unknown medium",
-            "medium": "podcast",
+            "medium": "radio",
         }),
     );
     assert_eq!(medium.status(), 400);

@@ -36,6 +36,7 @@ struct TitleActions: View {
         case .book: "book.closed"
         case .project: "square.stack.3d.up"
         case .course: "graduationcap"
+        case .podcast: "headphones"
         }
     }
 }

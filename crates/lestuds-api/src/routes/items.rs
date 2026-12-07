@@ -143,7 +143,7 @@ fn search_page(
     Ok(SearchPage { items, next: None })
 }
 
-/// `POST /api/v1/items` — capture a URL or create a manual book/project/course.
+/// `POST /api/v1/items` — capture a URL or create a manual book/project/course/podcast.
 pub async fn capture(
     State(state): State<AppState>,
     ApiQuery(force): ApiQuery<ForceQuery>,

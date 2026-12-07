@@ -125,6 +125,10 @@
         {
           "label": "Course",
           "medium": "course"
+        },
+        {
+          "label": "Podcast",
+          "medium": "podcast"
         }
       ],
       "lanes": [
@@ -212,7 +216,7 @@
       "snoozeLabel": "Snooze"
     },
     "capture": {
-      "addHelp": "Add a link, book, project or course (a or ⌘N)",
+      "addHelp": "Add a link, book, project, course or podcast (a or ⌘N)",
       "addLabel": "Add",
       "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",

@@ -3,7 +3,7 @@
 //! These functions never touch `chrome.*` and never read page text. Metadata is
 //! limited to the canonical URL, title, byline/site and a video duration.
 
-const MEDIA = new Set(["article", "paper", "video", "book", "project", "course"]);
+const MEDIA = new Set(["article", "paper", "video", "book", "project", "course", "podcast"]);
 
 /** Whether a tab URL is a normal page the extension may capture. */
 export function isSavableUrl(url) {

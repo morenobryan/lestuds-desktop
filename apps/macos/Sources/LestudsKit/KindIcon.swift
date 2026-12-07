@@ -1,5 +1,5 @@
 // The icon for each kind, drawn from the Tabler outline set Tally also uses.
-// Resources/Icons holds only the six SVGs lestuds needs (see its VERSION and LICENSE).
+// Resources/Icons holds only the SVGs lestuds needs (see its VERSION and LICENSE).
 
 import AppKit
 import SwiftUI
@@ -14,6 +14,7 @@ extension Medium {
         case .book: "book"
         case .project: "code"
         case .course: "school"
+        case .podcast: "headphones"
         }
     }
 }

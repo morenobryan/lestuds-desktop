@@ -22,6 +22,8 @@ pub enum Medium {
     Project,
     /// A course (a multi-part programme of study).
     Course,
+    /// A podcast show or episode.
+    Podcast,
 }
 
 impl Medium {

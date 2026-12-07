@@ -77,7 +77,7 @@ pub fn enqueue_job_on(
 
 /// Re-arm a duplicate capture's extraction if it has no active extract job: an
 /// unfinished one, or a finished article or paper (adding a link again means "fetch it
-/// again", which is how a bad first extraction gets fixed). Books, videos, projects and courses
+/// again", which is how a bad first extraction gets fixed). Books, videos, projects, courses and podcasts
 /// have nothing to fetch. A leased or delayed job is still active; dead rows are kept
 /// for inspection.
 pub fn recover_extraction(

@@ -2113,6 +2113,7 @@ pub fn parse_medium(s: &str) -> rusqlite::Result<Medium> {
         "book" => Ok(Medium::Book),
         "project" => Ok(Medium::Project),
         "course" => Ok(Medium::Course),
+        "podcast" => Ok(Medium::Podcast),
         other => Err(unknown_enum("medium", other)),
     }
 }
@@ -2146,6 +2147,7 @@ pub const fn medium_str(medium: Medium) -> &'static str {
         Medium::Book => "book",
         Medium::Project => "project",
         Medium::Course => "course",
+        Medium::Podcast => "podcast",
     }
 }
 
@@ -2178,7 +2180,7 @@ mod tests {
         // Unknown enum strings must yield an error, never panic: the store's
         // CHECK constraints normally prevent them, but the decoder is still
         // written defensively.
-        assert!(parse_medium("podcast").is_err());
+        assert!(parse_medium("radio").is_err());
         assert!(parse_state("queued-forever").is_err());
         assert!(parse_extraction("half-done").is_err());
     }
@@ -2199,7 +2201,7 @@ mod tests {
         conn.execute(
             "INSERT INTO t (id, title, medium, state, priority, progress, extraction_status, \
              added_at, updated_at) \
-             VALUES ('00000000-0000-0000-0000-000000000000', 'x', 'podcast', 'inbox', 1.0, 0.0, \
+             VALUES ('00000000-0000-0000-0000-000000000000', 'x', 'radio', 'inbox', 1.0, 0.0, \
              'pending', '2024-01-01T00:00:00.000000000Z', '2024-01-01T00:00:00.000000000Z')",
             [],
         )
