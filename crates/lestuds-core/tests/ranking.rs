@@ -543,3 +543,77 @@ fn later_is_capped_at_three_in_entry_order_and_honours_the_lane_filter() {
     let bench = compose(&items, &sections, &filtered, now(), &PlacePolicy::default());
     assert_eq!(later_ids(&bench), vec![2, 4, 3]);
 }
+
+fn finished(n: u128, sec: u128, opened: &str) -> Item {
+    let mut item = reading(n, sec, Medium::Article, Some(opened), Some(10));
+    item.progress = 0.95;
+    item
+}
+
+#[test]
+fn finished_items_rank_after_unfinished_ones_that_fit() {
+    let sections = vec![section(1, "ai", 0, false)];
+    let mut half = reading(2, 1, Medium::Article, Some("2026-11-01T00:00:00Z"), Some(10));
+    half.progress = 0.4;
+    let items = vec![
+        finished(1, 1, "2026-11-24T00:00:00Z"),
+        half,
+        known(3, 1, Medium::Article, 1.0, 10),
+    ];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(ids(&bench), vec![2, 3, 1]);
+}
+
+#[test]
+fn a_lone_finished_item_still_boards() {
+    let sections = vec![section(1, "ai", 0, false)];
+    let items = vec![finished(1, 1, "2026-11-24T00:00:00Z")];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(ids(&bench), vec![1]);
+}
+
+#[test]
+fn finished_items_keep_the_focus_quota_among_themselves() {
+    let sections = vec![section(1, "ai", 0, true), section(2, "sf", 1, false)];
+    let items = vec![
+        finished(1, 1, "2026-11-24T00:00:00Z"),
+        known(2, 2, Medium::Article, 1.0, 10),
+        finished(3, 2, "2026-11-24T00:00:00Z"),
+    ];
+    let bench = compose(
+        &items,
+        &sections,
+        &desk_moment(Some(15)),
+        now(),
+        &PlacePolicy::default(),
+    );
+    assert_eq!(ids(&bench), vec![2, 1, 3]);
+}
+
+#[test]
+fn finished_items_trail_the_filtered_lane_too() {
+    let sections = vec![section(1, "ai", 0, true)];
+    let items = vec![
+        finished(1, 1, "2026-11-24T00:00:00Z"),
+        known(2, 1, Medium::Article, 1.0, 10),
+    ];
+    let moment = Moment {
+        minutes: Some(15),
+        place: Place::Desk,
+        section: Some(sid(1)),
+    };
+    let bench = compose(&items, &sections, &moment, now(), &PlacePolicy::default());
+    assert_eq!(ids(&bench), vec![2, 1]);
+}
