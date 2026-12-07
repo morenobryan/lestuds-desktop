@@ -13,6 +13,20 @@ import Testing
         #expect(state.palette == nil && state.pairing == nil)
     }
 
+    @Test func bannerTonesEachTakeTheirOwnFillAndBorder() {
+        for p in [Palette.light, Palette.dark] {
+            let info = BannerColours(tone: .info, palette: p)
+            let notice = BannerColours(tone: .notice, palette: p)
+            let error = BannerColours(tone: .error, palette: p)
+            #expect(info.fill == p.focusTint && info.border == p.lamp && info.ink == p.text)
+            #expect(notice.fill == p.successTint && notice.border == p.success && notice.ink == p.text)
+            #expect(error.border == p.danger && error.ink == p.danger)
+            // Every tone is filled: none of them sits on the bare ground.
+            #expect(Set([info.fill, notice.fill, error.fill]).count == 3)
+            #expect(![info.fill, notice.fill, error.fill].contains(p.ground))
+        }
+    }
+
     @Test func paletteFixtureCarriesResultsAndHints() throws {
         let palette = try #require(try Fixture.state("palette").0.palette)
         #expect(palette.phase == .results)
