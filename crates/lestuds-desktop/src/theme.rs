@@ -688,7 +688,7 @@ mod tests {
     fn the_eight_line_colours_are_distinct_in_each_appearance() {
         for p in BOTH {
             for (i, a) in p.lanes.iter().enumerate() {
-                for b in &p.lanes[i + 1..] {
+                for b in p.lanes.iter().skip(i + 1) {
                     assert_ne!(a, b, "{:?}", p.appearance);
                 }
             }

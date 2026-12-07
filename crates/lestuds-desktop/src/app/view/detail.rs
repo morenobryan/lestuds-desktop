@@ -218,11 +218,18 @@ impl AppState {
         }
     }
 
+    /// The rail's Lane line: the lane (or a dash) with its line colour.
+    fn lane_line(&self, section: Option<&str>) -> MetadataLine {
+        MetadataLine {
+            colour: section.and_then(|name| self.controller.lane_colour_of_name(name)),
+            ..line("Lane", section.unwrap_or("—").to_owned())
+        }
+    }
+
     pub(super) fn detail_view(&mut self) -> Option<DetailView> {
         let detail = self.controller.detail()?.clone();
         let item = &detail.item;
         let medium = crate::medium_label(item.medium);
-        let section = detail.section_name.as_deref().unwrap_or("—");
         let estimate = item
             .est_minutes
             .map_or_else(|| "—".to_owned(), super::duration_label);
@@ -301,13 +308,7 @@ impl AppState {
                 mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
             },
             metadata: vec![
-                MetadataLine {
-                    colour: detail
-                        .section_name
-                        .as_deref()
-                        .and_then(|name| self.controller.lane_colour_of_name(name)),
-                    ..line("Lane", section.to_owned())
-                },
+                self.lane_line(detail.section_name.as_deref()),
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),
