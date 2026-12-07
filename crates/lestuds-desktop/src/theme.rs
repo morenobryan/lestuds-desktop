@@ -695,7 +695,11 @@ mod tests {
         section.colour = Some(6);
         assert_eq!(lane_colour(&section, 3), 6);
         section.colour = Some(9);
-        assert_eq!(lane_colour(&section, 3), 3, "an out-of-range value is ignored");
+        assert_eq!(
+            lane_colour(&section, 3),
+            3,
+            "an out-of-range value is ignored"
+        );
     }
 
     #[test]

@@ -770,7 +770,7 @@ fn sections_create_list_and_reject_duplicates() {
         .collect();
     assert_eq!(
         keys,
-        BTreeSet::from(["id", "name", "kind", "position", "is_focus"])
+        BTreeSet::from(["id", "name", "kind", "position", "is_focus", "colour"])
     );
 
     // Explicitly exercise the request builder so the unused import is meaningful.

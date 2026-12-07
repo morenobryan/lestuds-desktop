@@ -462,6 +462,8 @@ pub struct Refresh {
     pub sections: Vec<Section>,
     /// Extraction status for each inbox row.
     pub inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
+    /// Live (queued or reading) item counts per lane; a lane with none is absent.
+    pub lane_counts: std::collections::HashMap<SectionId, usize>,
     /// Pending freshness rows with display names.
     pub reviews: ReviewSnapshot,
 }
@@ -715,6 +717,7 @@ pub struct Controller {
     inbox: Vec<Item>,
     sections: Vec<Section>,
     inbox_extraction: std::collections::HashMap<ItemId, ExtractionView>,
+    lane_counts: std::collections::HashMap<SectionId, usize>,
     bench_selection: Option<ItemId>,
     inbox_selection: Option<ItemId>,
     inbox_batch: HashSet<ItemId>,
@@ -805,6 +808,7 @@ impl Controller {
             inbox: Vec::new(),
             sections: Vec::new(),
             inbox_extraction: std::collections::HashMap::new(),
+            lane_counts: std::collections::HashMap::new(),
             bench_selection: None,
             inbox_selection: None,
             inbox_batch: HashSet::new(),
@@ -946,6 +950,12 @@ impl Controller {
             .enumerate()
             .find(|(_, section)| section.id == id)
             .map(|(position, section)| crate::theme::lane_colour(section, position))
+    }
+
+    /// How many live (queued or reading) items the lane `id` holds.
+    #[must_use]
+    pub fn lane_item_count(&self, id: SectionId) -> usize {
+        self.lane_counts.get(&id).copied().unwrap_or(0)
     }
 
     /// Extraction state for an inbox row.
@@ -1381,12 +1391,18 @@ impl Controller {
         true
     }
 
+    /// Apply a lane edit's snapshot only if its ticket and filters are current.
+    pub fn apply_lane_commit(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
+        self.apply_action_refresh(ticket, refresh)
+    }
+
     /// Replace session state from a collected snapshot.
     pub fn apply_refresh(&mut self, refresh: Refresh) {
         self.bench = refresh.bench;
         self.inbox = refresh.inbox;
         self.sections = refresh.sections;
         self.inbox_extraction = refresh.inbox_extraction;
+        self.lane_counts = refresh.lane_counts;
         self.review.queue = refresh.reviews;
         self.ensure_selections();
         self.prune_inbox_batch();

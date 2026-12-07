@@ -49,6 +49,7 @@ impl AppState {
     }
 
     /// Route the item intents; anything else is another flow's and does nothing here.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn item_command(&mut self, command: Command, now: OffsetDateTime) -> Output {
         match command {
             Command::ToggleSearch => {
@@ -84,6 +85,9 @@ impl AppState {
             Command::SetCaptureMedium { medium } => {
                 self.controller.set_capture_medium(medium);
                 Output::changed()
+            }
+            command if super::flow_lanes::is_lane_command(&command) => {
+                self.lane_command(command, now)
             }
             command if is_new_lane_field(&command) => self.new_lane_command(command, now),
             Command::Capture => self.capture(now),

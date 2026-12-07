@@ -84,9 +84,10 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
     }
     if state.controller.view() == View::Settings {
         let command_active = state.settings_ui.section_commands.active().is_some();
-        let editing = command_active || state.settings_ui.port_editing;
+        let editing = command_active || state.settings_ui.port_editing || state.lanes_ui.editing();
         if editing && is_escape {
             state.settings_ui.cancel_edits();
+            state.lanes_ui.end_edits();
         } else if !editing && is_escape {
             state.controller.set_view(View::Bench);
         }

@@ -3522,6 +3522,7 @@ fn a_refresh_that_removes_the_palette_triage_lane_restores_the_palette() {
         inbox: controller.inbox().to_vec(),
         sections: Vec::new(),
         inbox_extraction: std::collections::HashMap::new(),
+        lane_counts: std::collections::HashMap::new(),
         reviews: controller.review().queue.clone(),
     };
     controller.apply_refresh(refresh);
@@ -3654,6 +3655,7 @@ fn a_stale_palette_triage_commit_restores_search_and_releases_the_guard() {
         inbox: controller.inbox().to_vec(),
         sections: controller.sections().to_vec(),
         inbox_extraction: std::collections::HashMap::new(),
+        lane_counts: std::collections::HashMap::new(),
         reviews: controller.review().queue.clone(),
     };
     let picker_generation = controller.lane_picker_generation();
@@ -3784,6 +3786,7 @@ fn a_concurrent_batch_commit_does_not_abort_a_palette_triage() {
         inbox: controller.inbox().to_vec(),
         sections: controller.sections().to_vec(),
         inbox_extraction: std::collections::HashMap::new(),
+        lane_counts: std::collections::HashMap::new(),
         reviews: controller.review().queue.clone(),
     };
 
@@ -5454,6 +5457,7 @@ fn a_stale_palette_triage_commit_prunes_the_triaged_row_from_the_restored_state(
         inbox: controller.inbox().to_vec(),
         sections: controller.sections().to_vec(),
         inbox_extraction: std::collections::HashMap::new(),
+        lane_counts: std::collections::HashMap::new(),
         reviews: controller.review().queue.clone(),
     };
     let generation = controller.lane_picker_generation();

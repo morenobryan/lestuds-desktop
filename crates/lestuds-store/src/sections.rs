@@ -203,6 +203,37 @@ pub struct ArchivedSection {
 }
 
 impl Store {
+    /// The number of live (queued or reading) items in each lane that has any.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the query fails.
+    pub fn live_item_counts(&self) -> Result<Vec<(SectionId, usize)>, StoreError> {
+        self.with_reader_store(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT section_id, COUNT(*) FROM items \
+                 WHERE section_id IS NOT NULL AND state IN ('queued', 'reading') \
+                 GROUP BY section_id",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            let mut counts = Vec::new();
+            for row in rows {
+                let (id, count) = row?;
+                let id = SectionId::from_str(&id).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?;
+                counts.push((id, usize::try_from(count).unwrap_or(0)));
+            }
+            Ok(counts)
+        })
+    }
+
     /// Create an empty evergreen lane at the end of the lane order.
     ///
     /// # Errors
@@ -259,11 +290,8 @@ impl Store {
     /// Returns [`StoreError::InvalidColour`] if the index is above 7,
     /// [`StoreError::InvalidSection`] if the lane is unknown or archived, or
     /// [`StoreError::Sqlite`] if the write fails.
-    pub fn set_section_colour(
-        &self,
-        id: SectionId,
-        colour: Option<u8>,
-    ) -> Result<(), StoreError> {
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_section_colour(&self, id: SectionId, colour: Option<u8>) -> Result<(), StoreError> {
         if colour.is_some_and(|c| c > 7) {
             return Err(StoreError::InvalidColour);
         }
@@ -311,7 +339,10 @@ impl Store {
         for (position, section) in order.iter().enumerate() {
             tx.execute(
                 "UPDATE sections SET position = ?2 WHERE id = ?1",
-                params![section.id.to_string(), i32::try_from(position).unwrap_or(i32::MAX)],
+                params![
+                    section.id.to_string(),
+                    i32::try_from(position).unwrap_or(i32::MAX)
+                ],
             )?;
         }
         tx.commit()?;

@@ -34,7 +34,8 @@ pub use review::{
 };
 pub use settings::{
     AutoFileView, BackupView, CalendarView, CommandEditor, CommandRowView, ConnectionView,
-    FocusRow, OriginRow, PortView, ReaderSettingsView, RotateView, SettingsBody, SettingsView,
+    LaneColourOption, LaneRow, LanesView, OriginRow, PortView, ReaderSettingsView, RotateView,
+    SettingsBody, SettingsView,
 };
 pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsView};
 

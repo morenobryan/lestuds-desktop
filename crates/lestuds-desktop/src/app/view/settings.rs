@@ -89,20 +89,79 @@ pub struct ReaderSettingsView {
     pub width_options: Vec<Segment>,
 }
 
-/// One lane in the focus card.
+/// One colour in a lane's colour menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LaneColourOption {
+    /// What `setLaneColour` sends.
+    pub index: u8,
+    /// `Teal`, `Cobalt`, and so on.
+    pub name: String,
+}
+
+/// One lane in the Lanes card.
+// Independent wire flags the front end reads one by one.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FocusRow {
-    /// The lane.
-    pub section: String,
+pub struct LaneRow {
+    /// The lane; what the lane commands send.
+    pub id: String,
     /// The lane's name.
     pub name: String,
+    /// The lane's line colour index as drawn: the chosen one, else its position's.
+    pub colour: u8,
+    /// The name of the drawn colour.
+    pub colour_name: String,
+    /// The chosen colour index; `None` while the lane is on Automatic.
+    pub chosen_colour: Option<u8>,
+    /// Live (queued or reading) items in the lane.
+    pub count: usize,
+    /// `1 item`, `12 items`.
+    pub count_label: String,
     /// Whether it is the focus lane.
     pub focused: bool,
-    /// The lane's line colour index.
-    pub colour: u8,
     /// `Clear focus` or `Focus`.
-    pub button_label: String,
+    pub focus_label: String,
+    /// Whether the up arrow can move it.
+    pub can_move_up: bool,
+    /// Whether the down arrow can move it.
+    pub can_move_down: bool,
+    /// `Remove…` or `Confirm remove`.
+    pub remove_label: String,
+    /// Whether the next remove request removes the lane.
+    pub remove_armed: bool,
+    /// What removing the lane does; shown while the removal is armed.
+    pub remove_confirm_line: Option<String>,
+    /// The name field's text while the lane is being renamed.
+    pub editing: Option<TextValue>,
+}
+
+/// The Lanes card: the rows and the field that adds one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanesView {
+    /// One row per lane, in lane order.
+    pub rows: Vec<LaneRow>,
+    /// The eight colours a lane can take, in index order.
+    pub colours: Vec<LaneColourOption>,
+    /// The menu entry that returns a lane to its position colour.
+    pub automatic_label: String,
+    /// The tooltip and screen-reader name of the swatch menu.
+    pub colour_help: String,
+    /// The "New lane…" field.
+    pub new_lane: TextValue,
+    /// Whether the "New lane…" field owns keyboard input.
+    pub new_lane_editing: bool,
+    /// Shown while the field is empty.
+    pub new_lane_placeholder: String,
+    /// The add button.
+    pub add_label: String,
+    /// The up arrow's tooltip.
+    pub move_up_help: String,
+    /// The down arrow's tooltip.
+    pub move_down_help: String,
+    /// The tooltip that explains clicking a name.
+    pub rename_help: String,
 }
 
 /// The Backup card.
@@ -208,10 +267,10 @@ pub struct SettingsLabels {
     pub text_size: String,
     /// `Line width`
     pub line_width: String,
-    /// `Lane focus`
-    pub section_focus: String,
-    /// `Exactly one lane can be the focus; click`
-    pub focus_help: String,
+    /// `Lanes`
+    pub lanes: String,
+    /// What the Lanes card is for.
+    pub lanes_help: String,
     /// `No lanes yet.`
     pub no_sections: String,
     /// `★ focus`
@@ -279,8 +338,8 @@ impl SettingsLabels {
             reader_help: "Typography applies immediately and is kept across items and restarts.".to_owned(),
             text_size: "Text size".to_owned(),
             line_width: "Line width".to_owned(),
-            section_focus: "Lane focus".to_owned(),
-            focus_help: "One lane can be the focus. Click Clear focus to remove it.".to_owned(),
+            lanes: "Lanes".to_owned(),
+            lanes_help: "Add, rename, colour and reorder your lanes. One lane can be the focus.".to_owned(),
             no_sections: "No lanes yet.".to_owned(),
             focus_tag: "★ focus".to_owned(),
             backup: "Backup".to_owned(),
@@ -337,8 +396,8 @@ pub struct SettingsBody {
     pub calendar: CalendarView,
     /// The reader typography controls.
     pub reader: ReaderSettingsView,
-    /// The focus card's rows.
-    pub focus_rows: Vec<FocusRow>,
+    /// The Lanes card.
+    pub lanes: LanesView,
     /// The Backup card.
     pub backup: BackupView,
     /// The technical detail behind `How commands run`.
@@ -407,6 +466,87 @@ impl AppState {
         })
     }
 
+    /// The Lanes card, with the arm and edit state of this session.
+    fn lanes_view(&mut self) -> LanesView {
+        let sections = self.controller.sections().to_vec();
+        let last = sections.len().saturating_sub(1);
+        let rows = sections
+            .iter()
+            .enumerate()
+            .map(|(position, section)| {
+                let colour = crate::theme::lane_colour(section, position);
+                let armed = self
+                    .lanes_ui
+                    .remove_arm
+                    .is_some_and(|(id, _)| id == section.id);
+                let count = self.controller.lane_item_count(section.id);
+                let editing = self
+                    .lanes_ui
+                    .rename
+                    .as_ref()
+                    .filter(|(id, _)| *id == section.id)
+                    .map(|(_, name)| name.clone())
+                    .map(|name| {
+                        self.text.value(
+                            FieldId::LaneName {
+                                section: section.id,
+                            },
+                            &name,
+                        )
+                    });
+                LaneRow {
+                    id: section.id.to_string(),
+                    name: section.name.clone(),
+                    colour,
+                    colour_name: colour_name(colour).to_owned(),
+                    chosen_colour: section.colour,
+                    count,
+                    count_label: if count == 1 {
+                        "1 item".to_owned()
+                    } else {
+                        format!("{count} items")
+                    },
+                    focused: section.is_focus,
+                    focus_label: if section.is_focus {
+                        "Clear focus"
+                    } else {
+                        "Focus"
+                    }
+                    .to_owned(),
+                    can_move_up: position > 0,
+                    can_move_down: position < last,
+                    remove_label: crate::app::flow_lanes::remove_label(armed).to_owned(),
+                    remove_armed: armed,
+                    remove_confirm_line: armed.then(|| remove_confirm_line(count)),
+                    editing,
+                }
+            })
+            .collect();
+        let new_lane = self
+            .text
+            .value(FieldId::NewLaneSetting, &self.lanes_ui.new_lane.clone());
+        LanesView {
+            rows,
+            colours: crate::app::flow_lanes::LANE_COLOUR_NAMES
+                .iter()
+                .enumerate()
+                .map(|(index, name)| LaneColourOption {
+                    index: u8::try_from(index).unwrap_or(0),
+                    name: (*name).to_owned(),
+                })
+                .collect(),
+            automatic_label: "Automatic".to_owned(),
+            colour_help: "Lane colour".to_owned(),
+            new_lane,
+            new_lane_editing: self.lanes_ui.new_lane_editing,
+            new_lane_placeholder: "New lane…".to_owned(),
+            add_label: "Add".to_owned(),
+            move_up_help: "Move up".to_owned(),
+            move_down_help: "Move down".to_owned(),
+            rename_help: "Click the name to rename".to_owned(),
+        }
+    }
+
     // One declarative pass over every card, as the GPUI view was.
     #[allow(clippy::too_many_lines)]
     pub(super) fn settings_view(&mut self) -> SettingsView {
@@ -463,24 +603,7 @@ impl AppState {
             })
             .collect();
         let calendar_enabled = self.controller.calendar_enabled();
-        let focus_rows = self
-            .controller
-            .sections()
-            .iter()
-            .enumerate()
-            .map(|(position, section)| FocusRow {
-                section: section.id.to_string(),
-                name: section.name.clone(),
-                focused: section.is_focus,
-                colour: crate::theme::lane_colour(section, position),
-                button_label: if section.is_focus {
-                    "Clear focus"
-                } else {
-                    "Focus"
-                }
-                .to_owned(),
-            })
-            .collect();
+        let lanes = self.lanes_view();
         let backup = BackupView {
             last: self.backup_ui.last_backup_label(self.backup_clock.now()),
             retention: if self.backup_ui.retention == 1 {
@@ -563,7 +686,7 @@ impl AppState {
                     font_options: font_segments(self.controller.reader_font_size(), true),
                     width_options: width_segments(self.controller.reader_line_width(), false),
                 },
-                focus_rows,
+                lanes,
                 backup,
                 commands_help: COMMANDS_HELP
                     .iter()
@@ -584,5 +707,22 @@ impl AppState {
                 },
             }),
         }
+    }
+}
+
+/// The name of line colour `index`.
+fn colour_name(index: u8) -> &'static str {
+    crate::app::flow_lanes::LANE_COLOUR_NAMES
+        .get(usize::from(index))
+        .copied()
+        .unwrap_or("Automatic")
+}
+
+/// What removing a lane with `count` live items does.
+fn remove_confirm_line(count: usize) -> String {
+    match count {
+        0 => "Removes the lane. Finished items keep their history.".to_owned(),
+        1 => "Removes the lane. Its 1 item goes back to the Inbox; finished items keep their history.".to_owned(),
+        n => format!("Removes the lane. Its {n} items go back to the Inbox; finished items keep their history."),
     }
 }

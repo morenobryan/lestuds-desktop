@@ -128,6 +128,11 @@ mod commands {
             Command::ToggleAutoFile => "toggleAutoFile",
             Command::ToggleCalendar => "toggleCalendar",
             Command::ToggleSectionFocus { .. } => "toggleSectionFocus",
+            Command::CreateLane { .. } => "createLane",
+            Command::RenameLane { .. } => "renameLane",
+            Command::SetLaneColour { .. } => "setLaneColour",
+            Command::MoveLane { .. } => "moveLane",
+            Command::RemoveLane { .. } => "removeLane",
             Command::SaveCommand { .. } => "saveCommand",
             Command::ClearCommand { .. } => "clearCommand",
             Command::BackupNow => "backupNow",
@@ -180,6 +185,13 @@ mod commands {
             },
             Command::Submit {
                 field: FieldId::NewLane,
+            },
+            Command::BeginEdit {
+                field: FieldId::NewLaneSetting,
+            },
+            Command::SetText {
+                field: FieldId::LaneName { section: id(A) },
+                text: "Go".to_owned(),
             },
             Command::CancelEdit {
                 field: FieldId::Command {
@@ -280,6 +292,26 @@ mod commands {
             Command::ToggleAutoFile,
             Command::ToggleCalendar,
             Command::ToggleSectionFocus { section: id(B) },
+            Command::CreateLane {
+                name: "Go".to_owned(),
+            },
+            Command::RenameLane {
+                section: id(A),
+                name: "Systems".to_owned(),
+            },
+            Command::SetLaneColour {
+                section: id(A),
+                colour: Some(6),
+            },
+            Command::SetLaneColour {
+                section: id(B),
+                colour: None,
+            },
+            Command::MoveLane {
+                section: id(A),
+                direction: Direction::Up,
+            },
+            Command::RemoveLane { section: id(B) },
             Command::SaveCommand {
                 field: FieldId::Detail {
                     field: DetailFieldId::TotalPages,

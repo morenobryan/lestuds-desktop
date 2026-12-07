@@ -77,3 +77,30 @@ Tasks, tests first in each:
 ## SDD ledger
 
 - 2026-12-07: Plan written (no approval pause, per AGENTS.md). D1–D6 above.
+- 2026-12-07 (implementation rulings, where the plan was silent):
+  - R1. Lane item counts: `Store::live_item_counts` (queued + reading, grouped by lane) is read in
+    `background::collect`, so `Refresh` carries `lane_counts` and the render path does no SQLite.
+    Snoozed items stay `queued`, so they count.
+  - R2. The Remove confirm uses the same 300 ms anti-double-click guard as item delete. Any other
+    command (including navigating away) disarms a pending removal; arming another lane moves the arm.
+  - R3. Removing the lane the bench is filtered to resets the bench filter to all lanes before the
+    write, so the bench never filters to a lane that no longer exists.
+  - R4. Errors and confirmations use the Settings error/notice banners (`settings_ui`), not the
+    controller banner: "A lane called X already exists.", "Added the lane X.", "Renamed the lane to
+    X.", "Removed the lane X. N items went back to the Inbox."
+  - R5. Blank names are ignored (Add: nothing happens; rename: the edit just ends). Renaming to the
+    same exact name also just ends the edit. Duplicates are checked on the core thread first (cheap,
+    immediate) and again by the store (race), both giving the same sentence.
+  - R6. `CreateLane { name }` exists for API symmetry and tests; the Swift field's Return and the Add
+    chip send `submit(newLaneSetting)`, which creates from Rust's own buffer.
+  - R7. After create/rename/move/remove, the "Lane commands" rows are rebuilt from the lane list so
+    they follow name and order. Unsaved command text in those rows is dropped by that rebuild
+    (colour changes do not rebuild).
+  - R8. `Section` serialises a new `colour` key, so `GET /api/v1/sections` gains `"colour": null|0..7`
+    (additive); the API test's key set was updated. `StoreError::InvalidColour` maps to 400
+    `invalid_colour`.
+  - R9. Removed lanes are archived with `archived_at` set and the `name_key` suffixed
+    `#archived:{id}`; `list_sections`/`get_section` already hid archived rows, so nothing else
+    changed. Only queued/reading items return to the Inbox (done/archived items keep `section_id`).
+  - R10. Swift reuses `NativeField` for the rename and new-lane fields; `NativeField` now takes focus
+    when it appears already active (a rename starts by replacing the name text with the field).

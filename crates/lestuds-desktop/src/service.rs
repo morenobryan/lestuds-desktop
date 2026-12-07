@@ -9,8 +9,8 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, FiledItem, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run, RunId, Store,
-    StoreError, SuggestionId, VerdictId,
+    paths, ArchivedSection, FiledItem, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run,
+    RunId, Store, StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -278,6 +278,15 @@ impl DesktopService {
     /// Returns an error if the sections cannot be read.
     pub fn sections(&self) -> Result<Vec<Section>, DesktopError> {
         Ok(self.store.list_sections()?)
+    }
+
+    /// Live (queued or reading) item counts per lane; a lane with none is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the counts cannot be read.
+    pub fn lane_counts(&self) -> Result<HashMap<SectionId, usize>, DesktopError> {
+        Ok(self.store.live_item_counts()?.into_iter().collect())
     }
 
     /// Read one item's extraction status and retry state.
@@ -948,6 +957,59 @@ impl DesktopService {
     pub fn set_focus(&self, section: Option<SectionId>) -> Result<(), DesktopError> {
         self.store.set_focus(section)?;
         Ok(())
+    }
+
+    /// Create an empty lane at the end of the lane order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for a blank or duplicate name, or if the
+    /// write fails.
+    pub fn create_lane(&self, name: &str) -> Result<Section, DesktopError> {
+        Ok(self.store.create_section(name, &UuidGen)?)
+    }
+
+    /// Rename a lane.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for a blank or duplicate name, an unknown
+    /// lane, or a failed write.
+    pub fn rename_lane(&self, id: SectionId, name: &str) -> Result<Section, DesktopError> {
+        Ok(self.store.rename_section(id, name)?)
+    }
+
+    /// Choose a lane's colour (`0..=7`), or `None` for the automatic one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for an out-of-range colour, an unknown
+    /// lane, or a failed write.
+    pub fn set_lane_colour(&self, id: SectionId, colour: Option<u8>) -> Result<(), DesktopError> {
+        self.store.set_section_colour(id, colour)?;
+        Ok(())
+    }
+
+    /// Move a lane one place; `false` when it is already at that end.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for an unknown lane or a failed write.
+    pub fn move_lane(&self, id: SectionId, direction: MoveDirection) -> Result<bool, DesktopError> {
+        Ok(self.store.move_section(id, direction)?)
+    }
+
+    /// Remove a lane: its live items return to the Inbox and its history stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] for an unknown lane or a failed write.
+    pub fn remove_lane(
+        &self,
+        id: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<ArchivedSection, DesktopError> {
+        Ok(self.store.archive_section(id, now)?)
     }
 
     /// Move a queued item one row within its estimate group.

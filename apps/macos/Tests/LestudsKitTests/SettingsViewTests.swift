@@ -50,7 +50,7 @@ import Testing
     }
 
     @Test func everydayPanelsComeBeforeTheAdvancedOnes() {
-        #expect(SettingsContent.everydayPanels == [.reader, .capture, .calendar, .focus, .backup])
+        #expect(SettingsContent.everydayPanels == [.reader, .capture, .calendar, .lanes, .backup])
         #expect(SettingsContent.advancedPanels == [.connection, .token, .origins, .commands])
         let all = SettingsContent.everydayPanels + SettingsContent.advancedPanels
         #expect(Set(all).count == 9)

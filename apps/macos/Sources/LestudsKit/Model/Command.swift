@@ -124,6 +124,11 @@ enum Command: Equatable, Sendable {
     case toggleAutoFile
     case toggleCalendar
     case toggleSectionFocus(SectionId)
+    case createLane(String)
+    case renameLane(section: SectionId, name: String)
+    case setLaneColour(section: SectionId, colour: UInt8?)
+    case moveLane(section: SectionId, direction: Direction)
+    case removeLane(SectionId)
     case saveCommand(FieldId)
     case clearCommand(FieldId)
     case backupNow
@@ -226,6 +231,14 @@ extension Command: Encodable {
         case .toggleCalendar: return ("toggleCalendar", [:])
         case .toggleSectionFocus(let section):
             return ("toggleSectionFocus", ["section": Field(section)])
+        case .createLane(let name): return ("createLane", ["name": Field(name)])
+        case .renameLane(let section, let name):
+            return ("renameLane", ["section": Field(section), "name": Field(name)])
+        case .setLaneColour(let section, let colour):
+            return ("setLaneColour", ["section": Field(section), "colour": Field(colour)])
+        case .moveLane(let section, let direction):
+            return ("moveLane", ["section": Field(section), "direction": Field(direction)])
+        case .removeLane(let section): return ("removeLane", ["section": Field(section)])
         case .saveCommand(let field): return ("saveCommand", ["field": Field(field)])
         case .clearCommand(let field): return ("clearCommand", ["field": Field(field)])
         case .backupNow: return ("backupNow", [:])
