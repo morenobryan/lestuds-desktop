@@ -531,6 +531,8 @@ pub enum DetailField {
     Notes,
     /// The estimate, in minutes; every kind has it.
     Estimate,
+    /// A course's progress, in percent.
+    Progress,
 }
 
 /// The interactive state of one non-article detail screen.
@@ -557,6 +559,8 @@ pub struct DetailState {
     pub notes_input: String,
     /// Editable estimate text.
     pub estimate_input: String,
+    /// Editable course progress text, in percent.
+    pub progress_input: String,
     /// A field-level validation or write error.
     pub error: Option<String>,
 }
@@ -574,6 +578,7 @@ impl DetailState {
             total_input: String::new(),
             notes_input: String::new(),
             estimate_input: String::new(),
+            progress_input: String::new(),
             error: None,
         };
         state.reset_inputs();
@@ -602,7 +607,12 @@ impl DetailState {
         })
     }
 
+    fn committed_progress(&self) -> String {
+        format!("{:.0}", self.item.progress * 100.0)
+    }
+
     fn reset_inputs(&mut self) {
+        self.progress_input = self.committed_progress();
         self.position_input = self.item.position_hint.clone().unwrap_or_default();
         self.total_input = self.committed_total();
         self.page_input = self.committed_page();
@@ -622,6 +632,7 @@ impl DetailState {
             DetailField::TotalPages => &self.total_input,
             DetailField::Notes => &self.notes_input,
             DetailField::Estimate => &self.estimate_input,
+            DetailField::Progress => &self.progress_input,
         }
     }
 
@@ -632,6 +643,7 @@ impl DetailState {
             DetailField::TotalPages => &mut self.total_input,
             DetailField::Notes => &mut self.notes_input,
             DetailField::Estimate => &mut self.estimate_input,
+            DetailField::Progress => &mut self.progress_input,
         }
     }
 
@@ -648,6 +660,7 @@ impl DetailState {
             DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
             DetailField::Notes => matches!(self.item.medium, Medium::Project | Medium::Course),
             DetailField::Estimate => true,
+            DetailField::Progress => self.item.medium == Medium::Course,
         }
     }
 }
@@ -670,6 +683,13 @@ pub enum DetailWrite {
         page: u32,
         /// The positive total.
         total: u32,
+    },
+    /// Save a course's progress.
+    Progress {
+        /// The item being edited.
+        id: ItemId,
+        /// Whole percent, 0 to 100.
+        percent: u8,
     },
     /// Save a project's plain-text notes.
     Notes {
@@ -694,6 +714,7 @@ impl DetailWrite {
         match self {
             Self::PositionHint { id, .. }
             | Self::Pages { id, .. }
+            | Self::Progress { id, .. }
             | Self::Notes { id, .. }
             | Self::Estimate { id, .. } => *id,
         }
@@ -3073,6 +3094,7 @@ impl Controller {
                     .est_minutes
                     .map_or_else(String::new, estimate_input_text);
             }
+            DetailField::Progress => detail.progress_input = detail.committed_progress(),
             DetailField::Page | DetailField::TotalPages => {
                 // Page and total are one write: a fresh edit restarts both from
                 // the committed item, but moving between them keeps what was typed.
@@ -3134,7 +3156,10 @@ impl Controller {
                 let other = match field {
                     DetailField::Page => Some(DetailField::TotalPages),
                     DetailField::TotalPages => Some(DetailField::Page),
-                    DetailField::PositionHint | DetailField::Notes | DetailField::Estimate => None,
+                    DetailField::PositionHint
+                    | DetailField::Notes
+                    | DetailField::Estimate
+                    | DetailField::Progress => None,
                 };
                 if let Some(other) = other {
                     self.detail_begin_edit(other);
@@ -3187,6 +3212,9 @@ impl Controller {
             DetailWrite::Pages { id, page, total } => {
                 background::detail_set_pages(&self.service, id, page, total, &self.moment, now)
             }
+            DetailWrite::Progress { id, percent } => {
+                background::detail_set_progress(&self.service, id, percent, &self.moment, now)
+            }
             DetailWrite::Notes { id, notes } => background::detail_set_notes(
                 &self.service,
                 id,
@@ -3219,6 +3247,14 @@ impl Controller {
     /// write on its executor.
     #[must_use]
     pub fn prepare_detail_write(&mut self) -> Option<DetailWrite> {
+        let progress_text = self.detail.as_ref().map_or_default(|detail| {
+            detail
+                .progress_input
+                .trim()
+                .trim_end_matches('%')
+                .trim()
+                .to_owned()
+        });
         let (field, id, hint, notes, page_text, total_text, estimate_text) = {
             let detail = self.detail.as_ref()?;
             (
@@ -3234,6 +3270,13 @@ impl Controller {
         match field {
             DetailField::PositionHint => Some(DetailWrite::PositionHint { id, hint }),
             DetailField::Notes => Some(DetailWrite::Notes { id, notes }),
+            DetailField::Progress => match progress_text.parse::<u8>() {
+                Ok(percent) if percent <= 100 => Some(DetailWrite::Progress { id, percent }),
+                _ => {
+                    self.set_detail_error("Enter a whole percent from 0 to 100.");
+                    None
+                }
+            },
             DetailField::Estimate => {
                 // Empty clears the estimate; anything else must be a duration.
                 let minutes = if estimate_text.is_empty() {
@@ -4979,7 +5022,10 @@ impl Controller {
             }
             "g" => {
                 if self.view == View::Detail {
-                    self.detail_begin_edit(DetailField::Page);
+                    // Books edit their page; courses their percent complete.
+                    if !self.detail_begin_edit(DetailField::Page) {
+                        self.detail_begin_edit(DetailField::Progress);
+                    }
                 }
                 KeyAction::None
             }

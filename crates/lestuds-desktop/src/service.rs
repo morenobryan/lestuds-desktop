@@ -861,6 +861,22 @@ impl DesktopService {
         Ok(())
     }
 
+    /// Persist a course's progress, as a whole percent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's state or missing-row error.
+    pub fn set_course_progress(
+        &self,
+        id: ItemId,
+        percent: u8,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
+        self.store
+            .set_manual_progress(id, f64::from(percent.min(100)) / 100.0, now)?;
+        Ok(())
+    }
+
     /// Persist a project's plain-text notes.
     ///
     /// Done and archived items are refused inside the store write's own

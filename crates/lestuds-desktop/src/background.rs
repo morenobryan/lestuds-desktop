@@ -788,6 +788,22 @@ pub fn detail_set_pages(
     detail(service, id, moment, now)
 }
 
+/// Save a course's progress and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_progress(
+    service: &DesktopService,
+    id: ItemId,
+    percent: u8,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_course_progress(id, percent, now)?;
+    detail(service, id, moment, now)
+}
+
 /// Save project notes and return the refreshed item and collections.
 ///
 /// # Errors

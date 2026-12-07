@@ -3,7 +3,8 @@
 // which carries an action (Undo).
 import SwiftUI
 
-/// The banners under the bar: the board inset, gap 6, 8 clear of the bar above, pb 8.
+/// The banners under the bar, floating over the screen: the board inset, gap 6, 8 clear of
+/// the bar above.
 struct Banners: View {
     let store: AppStore
     let banners: [BannerState]
@@ -16,6 +17,9 @@ struct Banners: View {
                         tone: banner.tone, text: banner.text,
                         action: BannerStyle.action(banner, store: store),
                         dismiss: BannerStyle.dismiss(banner, store: store))
+                    // Floating over the screen: lift it off the content beneath.
+                    .background { ShadowStack(elevation: .e2, corner: Radius.sm) }
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, BoardTier.forWidth(width).inset)
