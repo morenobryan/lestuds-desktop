@@ -591,12 +591,44 @@ struct ReaderSettingsState: Codable, Hashable, Sendable {
     let widthOptions: [SegmentState]
 }
 
-struct FocusRowState: Codable, Hashable, Sendable {
-    let section: SectionId
+struct LaneColourOptionState: Codable, Hashable, Sendable {
+    let index: Int
     let name: String
+}
+
+struct LaneRowState: Codable, Hashable, Sendable {
+    let id: SectionId
+    let name: String
+    /// The colour index as drawn: the chosen one, else the position's.
+    let colour: Int
+    let colourName: String
+    /// The chosen colour index; nil while the lane is on Automatic.
+    let chosenColour: Int?
+    let count: Int
+    let countLabel: String
     let focused: Bool
-    var colour: Int = 0
-    let buttonLabel: String
+    let focusLabel: String
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let removeLabel: String
+    let removeArmed: Bool
+    let removeConfirmLine: String?
+    /// The name field's text while the lane is being renamed.
+    let editing: TextValue?
+}
+
+struct LanesState: Codable, Hashable, Sendable {
+    let rows: [LaneRowState]
+    let colours: [LaneColourOptionState]
+    let automaticLabel: String
+    let colourHelp: String
+    let newLane: TextValue
+    let newLaneEditing: Bool
+    let newLanePlaceholder: String
+    let addLabel: String
+    let moveUpHelp: String
+    let moveDownHelp: String
+    let renameHelp: String
 }
 
 struct BackupState: Codable, Hashable, Sendable {
@@ -650,8 +682,8 @@ struct SettingsLabelsState: Codable, Hashable, Sendable {
     let readerHelp: String
     let textSize: String
     let lineWidth: String
-    let sectionFocus: String
-    let focusHelp: String
+    let lanes: String
+    let lanesHelp: String
     let noSections: String
     let focusTag: String
     let backup: String
@@ -690,7 +722,7 @@ struct SettingsBodyState: Codable, Hashable, Sendable {
     var defaultSectionColour: Int? = nil
     let calendar: CalendarState
     let reader: ReaderSettingsState
-    let focusRows: [FocusRowState]
+    let lanes: LanesState
     let backup: BackupState
     let commandsHelp: [String]
     let commandRows: [CommandRowState]

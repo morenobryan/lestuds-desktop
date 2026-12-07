@@ -1594,14 +1594,14 @@ fn settings_view_cards() {
     assert!(!body.backup.button_label.is_empty());
     assert_eq!(body.calendar.button_label, "Turn on");
     assert!(!body.calendar.enabled);
-    assert_eq!(body.focus_rows.len(), 2);
-    assert_eq!(body.focus_rows[0].button_label, "Focus");
+    assert_eq!(body.lanes.rows.len(), 2);
+    assert_eq!(body.lanes.rows[0].focus_label, "Focus");
     assert_eq!(body.command_rows.len(), 2);
     assert_eq!(body.commands_help.len(), 4);
     let labels = &body.labels;
     assert_eq!(labels.section_commands, "Lane commands");
     assert_eq!(labels.default_section, "Last used lane");
-    assert_eq!(labels.section_focus, "Lane focus");
+    assert_eq!(labels.lanes, "Lanes");
     assert_eq!(labels.no_sections, "No lanes yet.");
     assert_eq!(labels.advanced, "Advanced");
     assert_eq!(labels.commands_how, "How commands run");
@@ -2465,6 +2465,14 @@ fn lanes_library() -> Vec<(&'static str, Value)> {
     harness.state.controller.set_view(View::Settings);
     harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
     harness.settle();
+    // One lane keeps its position colour; the other has a chosen one.
+    harness.send(
+        serde_json::from_value(json!({
+            "type": "setLaneColour", "section": sections[0].id, "colour": 5
+        }))
+        .unwrap(),
+    );
+    harness.settle();
     snap("lanes-settings", &mut harness);
     // The token is random per run: pin its tail so the fixture is stable.
     fn pin_token(value: &mut Value) {
@@ -2554,13 +2562,19 @@ fn lane_colours_reach_every_screen_and_skip_the_unfiled_row() {
     assert!(search("Nowhere")["laneColour"].is_null());
 
     let settings = &frame("lanes-settings")["settings"];
-    let focus: Vec<_> = settings["focusRows"]
+    let lanes: Vec<_> = settings["lanes"]["rows"]
         .as_array()
         .unwrap()
         .iter()
         .map(|row| row["colour"].as_u64().unwrap())
         .collect();
-    assert_eq!(focus, [0, 1]);
+    assert_eq!(
+        lanes,
+        [5, 1],
+        "a chosen colour wins; the other follows position"
+    );
+    assert_eq!(settings["lanes"]["rows"][0]["colourName"], "Steel");
+    assert!(settings["lanes"]["rows"][1]["chosenColour"].is_null());
     assert_eq!(
         settings["defaultSectionColour"], 1,
         "the remembered lane is Design"

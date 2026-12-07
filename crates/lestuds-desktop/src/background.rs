@@ -88,6 +88,7 @@ pub fn collect(
         bench: service.bench(moment, now)?,
         inbox,
         sections: service.sections()?,
+        lane_counts: service.lane_counts()?,
         inbox_extraction,
         reviews: service.reviews()?,
     })
@@ -477,6 +478,65 @@ pub fn set_focus(
 ) -> Result<Refresh, DesktopError> {
     service.set_focus(section)?;
     collect(service, moment, now)
+}
+
+/// One lane edit from Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneWrite {
+    /// Create a lane with this name.
+    Create(String),
+    /// Rename a lane.
+    Rename(SectionId, String),
+    /// Choose a lane's colour, or `None` for automatic.
+    Colour(SectionId, Option<u8>),
+    /// Move a lane one place.
+    Move(SectionId, MoveDirection),
+    /// Remove (archive) a lane.
+    Remove(SectionId),
+}
+
+/// What a [`LaneWrite`] did, for the confirmation line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneOutcome {
+    /// The lane was created.
+    Created,
+    /// The lane was renamed.
+    Renamed,
+    /// The colour was stored.
+    Recoloured,
+    /// The lane moved, or `false` when it was already at that end.
+    Moved(bool),
+    /// The lane was removed and this many items went back to the Inbox.
+    Removed(usize),
+}
+
+/// Apply one lane edit, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns the store error that rejected the edit, or a read error.
+pub fn lane_write(
+    service: &DesktopService,
+    write: LaneWrite,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(LaneOutcome, Refresh), DesktopError> {
+    let outcome = match write {
+        LaneWrite::Create(name) => service.create_lane(&name).map(|_| LaneOutcome::Created)?,
+        LaneWrite::Rename(id, name) => service
+            .rename_lane(id, &name)
+            .map(|_| LaneOutcome::Renamed)?,
+        LaneWrite::Colour(id, colour) => service
+            .set_lane_colour(id, colour)
+            .map(|()| LaneOutcome::Recoloured)?,
+        LaneWrite::Move(id, direction) => {
+            service.move_lane(id, direction).map(LaneOutcome::Moved)?
+        }
+        LaneWrite::Remove(id) => service
+            .remove_lane(id, now)
+            .map(|archived| LaneOutcome::Removed(archived.moved.len()))?,
+    };
+    Ok((outcome, collect(service, moment, now)?))
 }
 
 /// Move one queued item and read the refreshed collections.

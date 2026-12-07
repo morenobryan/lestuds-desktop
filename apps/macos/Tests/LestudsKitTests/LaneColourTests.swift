@@ -59,7 +59,7 @@ import Testing
         #expect(rows.map(\.metaLane) == ["Systems", "Renamed design", "\u{2014}"])
 
         let settings = try #require(Fixture.state("lanes-settings").0.settings?.body)
-        #expect(settings.focusRows.map(\.colour) == [0, 1])
+        #expect(settings.lanes.rows.map(\.colour) == [5, 1])
         #expect(settings.defaultSectionColour == 1)
     }
 

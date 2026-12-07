@@ -33,4 +33,8 @@ pub struct Section {
     pub position: i32,
     /// Whether this section gets special focus treatment.
     pub is_focus: bool,
+    /// Chosen lane colour index (0..=7), or `None` for the automatic
+    /// position colour.
+    #[serde(default)]
+    pub colour: Option<u8>,
 }

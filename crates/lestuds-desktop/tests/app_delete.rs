@@ -31,6 +31,7 @@ fn lane() -> Section {
         kind: SectionKind::Evergreen,
         position: 0,
         is_focus: false,
+        colour: None,
     }
 }
 

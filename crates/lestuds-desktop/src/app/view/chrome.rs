@@ -125,6 +125,12 @@ impl AppState {
                     kind: field.kind.into(),
                 });
             }
+            if let Some((section, _)) = self.lanes_ui.rename {
+                return Some(FieldId::LaneName { section });
+            }
+            if self.lanes_ui.new_lane_editing {
+                return Some(FieldId::NewLaneSetting);
+            }
         }
         if let Some(field) = self.controller.detail_active() {
             return Some(FieldId::Detail {

@@ -101,15 +101,6 @@
       "defaultSection": "Inbox (no lane remembered)",
       "defaultSectionColour": null,
       "error": null,
-      "focusRows": [
-        {
-          "buttonLabel": "Focus",
-          "colour": 0,
-          "focused": false,
-          "name": "AI",
-          "section": "00000000-0000-4000-8000-000000000003"
-        }
-      ],
       "labels": {
         "advanced": "Advanced",
         "api": "API",
@@ -131,8 +122,9 @@
         "copy": "Copy",
         "defaultSection": "Last used lane",
         "edit": "Edit",
-        "focusHelp": "One lane can be the focus. Click Clear focus to remove it.",
         "focusTag": "★ focus",
+        "lanes": "Lanes",
+        "lanesHelp": "Add, rename, colour and reorder your lanes. One lane can be the focus.",
         "lastBackup": "Last backup",
         "lineWidth": "Line width",
         "loopback": "Only this Mac can connect.",
@@ -148,13 +140,79 @@
         "rotate": "Rotate token…",
         "save": "Save",
         "sectionCommands": "Lane commands",
-        "sectionFocus": "Lane focus",
         "subtitle": "Reading, capture and backup preferences",
         "textSize": "Text size",
         "title": "Settings",
         "token": "Token",
         "tokenHelp": "Copy this only into a browser extension or command-line tool you trust. The full token is never shown here.",
         "unsaved": "unsaved"
+      },
+      "lanes": {
+        "addLabel": "Add",
+        "automaticLabel": "Automatic",
+        "colourHelp": "Lane colour",
+        "colours": [
+          {
+            "index": 0,
+            "name": "Teal"
+          },
+          {
+            "index": 1,
+            "name": "Cobalt"
+          },
+          {
+            "index": 2,
+            "name": "Plum"
+          },
+          {
+            "index": 3,
+            "name": "Brick"
+          },
+          {
+            "index": 4,
+            "name": "Olive"
+          },
+          {
+            "index": 5,
+            "name": "Steel"
+          },
+          {
+            "index": 6,
+            "name": "Rose"
+          },
+          {
+            "index": 7,
+            "name": "Indigo"
+          }
+        ],
+        "moveDownHelp": "Move down",
+        "moveUpHelp": "Move up",
+        "newLane": {
+          "revision": 0,
+          "text": ""
+        },
+        "newLaneEditing": false,
+        "newLanePlaceholder": "New lane…",
+        "renameHelp": "Click the name to rename",
+        "rows": [
+          {
+            "canMoveDown": false,
+            "canMoveUp": false,
+            "chosenColour": null,
+            "colour": 0,
+            "colourName": "Teal",
+            "count": 2,
+            "countLabel": "2 items",
+            "editing": null,
+            "focusLabel": "Focus",
+            "focused": false,
+            "id": "00000000-0000-4000-8000-000000000003",
+            "name": "AI",
+            "removeArmed": false,
+            "removeConfirmLine": null,
+            "removeLabel": "Remove…"
+          }
+        ]
       },
       "loading": null,
       "notice": null,

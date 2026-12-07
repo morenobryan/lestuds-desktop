@@ -146,6 +146,13 @@ pub enum FieldId {
     },
     /// The Inbox lane picker's new-lane name.
     NewLane,
+    /// Settings: the name of a lane to create.
+    NewLaneSetting,
+    /// Settings: one lane's name while it is being renamed.
+    LaneName {
+        /// The lane being renamed.
+        section: SectionId,
+    },
 }
 
 impl FieldId {
@@ -378,6 +385,23 @@ pub enum Command {
     ToggleCalendar,
     /// Toggle a lane's focus flag.
     ToggleSectionFocus { section: SectionId },
+    /// Settings: create an empty lane at the end.
+    CreateLane { name: String },
+    /// Settings: rename a lane.
+    RenameLane { section: SectionId, name: String },
+    /// Settings: choose a lane's colour (an index into the eight), or `None` for automatic.
+    SetLaneColour {
+        section: SectionId,
+        colour: Option<u8>,
+    },
+    /// Settings: move a lane one place up or down.
+    MoveLane {
+        section: SectionId,
+        direction: Direction,
+    },
+    /// Settings: remove a lane. The first request arms the confirmation, a second
+    /// for the same lane removes it.
+    RemoveLane { section: SectionId },
     /// Save a section command.
     SaveCommand { field: FieldId },
     /// Clear a section command.

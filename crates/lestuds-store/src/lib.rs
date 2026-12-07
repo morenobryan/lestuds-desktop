@@ -46,6 +46,7 @@ pub use items::{
     MoveOutcome, Page,
 };
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
+pub use sections::ArchivedSection;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -65,6 +66,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_freshness.sql"),
     include_str!("migrations/0003_undo_markers.sql"),
+    include_str!("migrations/0004_lane_colour.sql"),
 ];
 
 /// A handle to the lestuds SQLite database.

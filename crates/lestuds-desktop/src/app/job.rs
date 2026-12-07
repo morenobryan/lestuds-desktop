@@ -13,6 +13,7 @@ pub enum JobLabel {
     Triage,
     TriageMany,
     SetFocus,
+    Lane,
     Move,
     Open,
     OpenDetail,

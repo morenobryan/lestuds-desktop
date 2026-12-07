@@ -1,4 +1,4 @@
-// Settings: everyday panels (reader, capture, calendar, lane focus, backup), then an
+// Settings: everyday panels (reader, capture, calendar, lanes, backup), then an
 // Advanced group (connection, token, paired browsers, lane commands). Mirrors
 // crates/lestuds-desktop/src/app/view/settings.rs; every
 // dynamic string comes from `SettingsBodyState`. Escape (cancel an edit, then return to
@@ -182,7 +182,11 @@ private struct NativeField: View {
             }
         }
         .fixedSize(horizontal: fitsText, vertical: false)
-        .onAppear { model.adopt(value, focused: false) }
+        .onAppear {
+            model.adopt(value, focused: false)
+            // A field that appears already active (a lane being renamed) takes focus.
+            if active { focused = true }
+        }
         .onChange(of: value) { _, new in model.adopt(new, focused: focused) }
         .onChange(of: focused) { _, now in
             if now, !active { store.send(.beginEdit(field)) }
@@ -232,12 +236,12 @@ struct SettingsContent: View {
 
     /// A panel of the Settings scroll.
     enum Panel: Hashable, Sendable {
-        case reader, capture, calendar, focus, backup
+        case reader, capture, calendar, lanes, backup
         case connection, token, origins, commands
     }
 
     /// The panels people reach for every day, in reading order.
-    nonisolated static let everydayPanels: [Panel] = [.reader, .capture, .calendar, .focus, .backup]
+    nonisolated static let everydayPanels: [Panel] = [.reader, .capture, .calendar, .lanes, .backup]
     /// The panels behind the Advanced heading.
     nonisolated static let advancedPanels: [Panel] = [.connection, .token, .origins, .commands]
 
@@ -246,7 +250,7 @@ struct SettingsContent: View {
         case .reader: reader
         case .capture: capture
         case .calendar: calendar
-        case .focus: focus
+        case .lanes: lanes
         case .backup: backup
         case .connection: connection
         case .token: token
@@ -392,18 +396,22 @@ struct SettingsContent: View {
         }
     }
 
-    private var focus: some View {
-        SettingsSection(title: s.labels.sectionFocus) {
-            SettingNote(text: s.labels.focusHelp)
-            if s.focusRows.isEmpty { SettingNote(text: s.labels.noSections) }
-            ForEach(s.focusRows, id: \.section) { row in
-                SettingRow(label: row.name, swatch: row.colour) {
-                    if row.focused { status(s.labels.focusTag, p.starText) }
-                    QuietChip(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
-                        store.send(.toggleSectionFocus(row.section))
-                    }
-                }
+    private var lanes: some View {
+        SettingsSection(title: s.labels.lanes) {
+            SettingNote(text: s.labels.lanesHelp)
+            if s.lanes.rows.isEmpty { SettingNote(text: s.labels.noSections) }
+            ForEach(s.lanes.rows, id: \.id) { row in
+                LaneSettingsRow(store: store, lanes: s.lanes, row: row, focusTag: s.labels.focusTag)
             }
+            HStack(spacing: 8) {
+                NativeField(
+                    store: store, field: .newLaneSetting, value: s.lanes.newLane,
+                    placeholder: s.lanes.newLanePlaceholder, active: s.lanes.newLaneEditing,
+                    id: "new-lane-setting")
+                QuietChip(label: s.lanes.addLabel, id: "add-lane") { store.send(.submit(.newLaneSetting)) }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 12)
         }
     }
 
@@ -501,5 +509,110 @@ private struct RuledField<Content: View>: View {
             .tint(Color(hex: p.text))
             .padding(.horizontal, 10).padding(.vertical, 6)
             .overlay(shape.strokeBorder(Color(hex: focused ? p.text : p.outline), lineWidth: focused ? 2 : 1))
+    }
+}
+
+// MARK: - Lanes
+
+/// One lane in the Lanes panel: colour menu, name (click to rename), count, focus, order and
+/// remove. Rust owns every label and every rule; this only draws and sends commands.
+private struct LaneSettingsRow: View {
+    let store: AppStore
+    let lanes: LanesState
+    let row: LaneRowState
+    let focusTag: String
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 12) {
+                colourMenu
+                name
+                Spacer(minLength: 16)
+                Text(row.countLabel).ty(Ty.body.with(size: 13, line: 18))
+                    .foregroundStyle(Color(hex: p.muted))
+                if row.focused {
+                    Text(focusTag).ty(Ty.body.with(size: 14, line: 20, weight: 600))
+                        .foregroundStyle(Color(hex: p.starText))
+                }
+                QuietChip(label: row.focusLabel, id: "focus-\(row.id.raw)") {
+                    store.send(.toggleSectionFocus(row.id))
+                }
+                IconButton(symbol: "chevron.up", label: lanes.moveUpHelp, id: "lane-up-\(row.id.raw)") {
+                    if row.canMoveUp { store.send(.moveLane(section: row.id, direction: .up)) }
+                }
+                .disabled(!row.canMoveUp).opacity(row.canMoveUp ? 1 : 0.35)
+                IconButton(symbol: "chevron.down", label: lanes.moveDownHelp, id: "lane-down-\(row.id.raw)") {
+                    if row.canMoveDown { store.send(.moveLane(section: row.id, direction: .down)) }
+                }
+                .disabled(!row.canMoveDown).opacity(row.canMoveDown ? 1 : 0.35)
+                QuietChip(
+                    label: row.removeLabel, ink: row.removeArmed ? p.danger : p.muted,
+                    id: "remove-lane-\(row.id.raw)"
+                ) { store.send(.removeLane(row.id)) }
+            }
+            if let line = row.removeConfirmLine {
+                Text(line).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.danger))
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
+    }
+
+    @ViewBuilder private var name: some View {
+        if let editing = row.editing {
+            NativeField(
+                store: store, field: .laneName(section: row.id), value: editing, placeholder: "",
+                active: true, id: "lane-name-\(row.id.raw)")
+        } else {
+            Pressable(id: "rename-lane-\(row.id.raw)", action: {
+                store.send(.beginEdit(.laneName(section: row.id)))
+            }) {
+                Text(row.name).ty(Ty.body.with(size: 15, line: 22, weight: 500))
+                    .foregroundStyle(Color(hex: p.text))
+                    .contentShape(Rectangle())
+            }
+            .focusEffectDisabled()
+            .tooltip(lanes.renameHelp)
+            .accessibilityHint(lanes.renameHelp)
+        }
+    }
+
+    private var colourMenu: some View {
+        Menu {
+            Picker(lanes.colourHelp, selection: Binding(
+                get: { row.chosenColour ?? -1 },
+                set: { choice in
+                    store.send(.setLaneColour(section: row.id, colour: choice < 0 ? nil : UInt8(choice)))
+                }
+            )) {
+                Text(lanes.automaticLabel).tag(-1)
+                ForEach(lanes.colours, id: \.index) { option in
+                    Label {
+                        Text(option.name)
+                    } icon: {
+                        Image(nsImage: .laneSwatch(hex: p.lane(option.index)))
+                    }
+                    .tag(option.index)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                LaneSwatch(index: row.colour, size: 14)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Color(hex: p.muted))
+            }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .tooltip(lanes.colourHelp)
+        .accessibilityLabel(lanes.colourHelp)
+        .accessibilityValue(row.chosenColour == nil ? lanes.automaticLabel : row.colourName)
+        .accessibilityIdentifier("lane-colour-\(row.id.raw)")
     }
 }

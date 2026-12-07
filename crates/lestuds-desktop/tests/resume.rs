@@ -35,6 +35,7 @@ fn fixture(html: &str, body: &str) -> Fixture {
         kind: SectionKind::Evergreen,
         position: 0,
         is_focus: false,
+        colour: None,
     };
     store.insert_section(&section).unwrap();
     let mut item = Item::new(

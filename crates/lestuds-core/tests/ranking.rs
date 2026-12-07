@@ -43,6 +43,7 @@ fn section(n: u128, name: &str, position: i32, is_focus: bool) -> Section {
         kind: SectionKind::Evergreen,
         position,
         is_focus,
+        colour: None,
     }
 }
 

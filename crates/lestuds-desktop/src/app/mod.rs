@@ -11,6 +11,7 @@ pub mod command;
 pub mod event;
 pub(crate) mod flow_delete;
 mod flow_items;
+pub(crate) mod flow_lanes;
 mod flow_reader;
 pub mod flow_services;
 mod flow_undo;
@@ -133,6 +134,7 @@ pub struct AppState {
     scroll_generation: u64,
     undo: Option<flow_undo::UndoEntry>,
     delete_arm: Option<flow_delete::DeleteArm>,
+    lanes_ui: flow_lanes::LanesUi,
     notice_seen: Option<String>,
     notice_revision: u64,
     notice_rearm: bool,
@@ -198,6 +200,7 @@ impl AppState {
             scroll_generation: 0,
             undo: None,
             delete_arm: None,
+            lanes_ui: flow_lanes::LanesUi::default(),
             notice_seen: None,
             notice_revision: 0,
             notice_rearm: false,
@@ -233,7 +236,17 @@ impl AppState {
 
     fn dispatch(&mut self, event: Event, now: OffsetDateTime) -> Output {
         let mut output = match event {
-            Event::Command(command) => self.handle_command(command, now),
+            Event::Command(command) => {
+                // A pending lane removal lives only until the next other request.
+                let keeps_arm = matches!(command, Command::RemoveLane { .. });
+                let disarmed = !keeps_arm && self.lanes_ui.remove_arm.take().is_some();
+                if matches!(command, Command::Navigate { .. }) {
+                    self.lanes_ui.end_edits();
+                }
+                let mut output = self.handle_command(command, now);
+                output.changed |= disarmed;
+                output
+            }
             Event::Done(done) => done.apply(self, now),
             Event::Tick(tick) => self.handle_tick(tick, now),
         };

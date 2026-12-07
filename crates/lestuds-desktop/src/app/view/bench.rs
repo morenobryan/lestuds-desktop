@@ -370,7 +370,7 @@ impl AppState {
                     count,
                     empty: count == 0,
                     chosen: moment.section == Some(section.id),
-                    colour: crate::theme::lane_colour_index(position),
+                    colour: crate::theme::lane_colour(section, position),
                 }
             })
             .collect();

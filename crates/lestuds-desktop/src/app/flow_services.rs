@@ -334,6 +334,7 @@ impl AppState {
     }
 
     fn begin_settings_edit(&mut self, field: FieldId) -> Output {
+        self.lanes_ui.end_edits();
         match field {
             FieldId::Port => self.settings_ui.begin_port_edit(),
             FieldId::Command { .. } => {

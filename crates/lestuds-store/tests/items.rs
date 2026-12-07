@@ -36,6 +36,7 @@ fn insert_section(store: &Store, id: SectionId, name: &str, position: i32) {
         kind: SectionKind::Evergreen,
         position,
         is_focus: false,
+        colour: None,
     };
     store.insert_section(&section).expect("insert section");
 }

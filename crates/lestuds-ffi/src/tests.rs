@@ -248,6 +248,7 @@ fn stop_without_window_closing_flushes() {
             kind: SectionKind::Evergreen,
             position: 0,
             is_focus: false,
+            colour: None,
         };
         store.insert_section(&lane).unwrap();
         let item = Item::new(
