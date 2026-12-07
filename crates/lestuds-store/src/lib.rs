@@ -61,13 +61,38 @@ const READER_COUNT: usize = 4;
 /// URI of the shared-cache in-memory database used by [`Store::open_in_memory`].
 const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
 
+/// One schema migration.
+struct Migration {
+    sql: &'static str,
+    /// A rebuild migration drops and recreates tables that other tables reference. It runs
+    /// with `PRAGMA foreign_keys = OFF` (which cannot change inside a transaction) and must
+    /// pass `PRAGMA foreign_key_check` before it commits; see [`apply_rebuild`].
+    rebuild: bool,
+}
+
 /// Migrations, in the order they must be applied. Entry `i` brings the schema
 /// from version `i` to version `i + 1`.
-const MIGRATIONS: &[&str] = &[
-    include_str!("migrations/0001_init.sql"),
-    include_str!("migrations/0002_freshness.sql"),
-    include_str!("migrations/0003_undo_markers.sql"),
-    include_str!("migrations/0004_lane_colour.sql"),
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        sql: include_str!("migrations/0001_init.sql"),
+        rebuild: false,
+    },
+    Migration {
+        sql: include_str!("migrations/0002_freshness.sql"),
+        rebuild: false,
+    },
+    Migration {
+        sql: include_str!("migrations/0003_undo_markers.sql"),
+        rebuild: false,
+    },
+    Migration {
+        sql: include_str!("migrations/0004_lane_colour.sql"),
+        rebuild: false,
+    },
+    Migration {
+        sql: include_str!("migrations/0005_course_kind.sql"),
+        rebuild: true,
+    },
 ];
 
 /// A handle to the lestuds SQLite database.
@@ -136,24 +161,7 @@ impl Store {
     /// Returns [`StoreError::Migration`] if a migration statement fails, or
     /// [`StoreError::Sqlite`] if the transaction machinery itself fails.
     pub fn migrate(&mut self) -> Result<(), StoreError> {
-        let conn = get_mut(&mut self.writer);
-        let mut current = user_version(conn)?;
-        for (target, sql) in (1_i64..).zip(MIGRATIONS) {
-            if current < target {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                // Another process may have migrated while we waited for the write lock.
-                current = user_version(&tx)?;
-                if current < target {
-                    tx.execute_batch(sql).map_err(|e| {
-                        StoreError::Migration(format!("migration {target} failed: {e}"))
-                    })?;
-                    tx.pragma_update(None, "user_version", target)?;
-                    current = target;
-                }
-                tx.commit()?;
-            }
-        }
-        Ok(())
+        apply_migrations(get_mut(&mut self.writer), MIGRATIONS)
     }
 
     /// The current schema version, read from `PRAGMA user_version`.
@@ -266,6 +274,82 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Apply every migration in `migrations` that the database has not seen yet.
+fn apply_migrations(conn: &mut Connection, migrations: &[Migration]) -> Result<(), StoreError> {
+    let mut current = user_version(conn)?;
+    for (target, migration) in (1_i64..).zip(migrations) {
+        if current < target {
+            current = if migration.rebuild {
+                apply_rebuild(conn, target, migration.sql)?
+            } else {
+                apply_in_transaction(conn, target, migration.sql)?
+            };
+        }
+    }
+    Ok(())
+}
+
+/// Run one ordinary migration and its version bump in a single transaction. Returns the
+/// schema version afterwards.
+fn apply_in_transaction(conn: &mut Connection, target: i64, sql: &str) -> Result<i64, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Another process may have migrated while we waited for the write lock.
+    let mut current = user_version(&tx)?;
+    if current < target {
+        tx.execute_batch(sql)
+            .map_err(|e| StoreError::Migration(format!("migration {target} failed: {e}")))?;
+        tx.pragma_update(None, "user_version", target)?;
+        current = target;
+    }
+    tx.commit()?;
+    Ok(current)
+}
+
+/// Run a rebuild migration following SQLite's 12-step procedure
+/// (<https://sqlite.org/lang_altertable.html>).
+///
+/// `PRAGMA foreign_keys` is a no-op inside a transaction, so it is switched OFF first; with
+/// it ON, dropping a parent table would cascade-delete or null child rows. Inside the
+/// transaction, `PRAGMA foreign_key_check` must return no rows before the commit, otherwise
+/// the migration fails and rolls back. Foreign keys are switched back ON on every path,
+/// including errors.
+fn apply_rebuild(conn: &mut Connection, target: i64, sql: &str) -> Result<i64, StoreError> {
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let outcome = run_rebuild(conn, target, sql);
+    // `run_rebuild` has dropped its transaction (rolling back on error) by now.
+    let restored = conn
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(StoreError::from);
+    let current = outcome?;
+    restored?;
+    Ok(current)
+}
+
+fn run_rebuild(conn: &mut Connection, target: i64, sql: &str) -> Result<i64, StoreError> {
+    let enforced: i64 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    if enforced != 0 {
+        return Err(StoreError::Migration(format!(
+            "migration {target} needs foreign keys off and could not disable them"
+        )));
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut current = user_version(&tx)?;
+    if current < target {
+        tx.execute_batch(sql)
+            .map_err(|e| StoreError::Migration(format!("migration {target} failed: {e}")))?;
+        let violations = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
+        if violations {
+            return Err(StoreError::Migration(format!(
+                "migration {target} failed: foreign_key_check reported violations"
+            )));
+        }
+        tx.pragma_update(None, "user_version", target)?;
+        current = target;
+    }
+    tx.commit()?;
+    Ok(current)
+}
+
 fn user_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
@@ -289,3 +373,6 @@ fn get_mut(mutex: &mut Mutex<Connection>) -> &mut Connection {
         .get_mut()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod migration_tests;
