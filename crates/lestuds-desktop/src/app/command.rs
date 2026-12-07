@@ -3,7 +3,7 @@
 //! Every type here is a plain serde mirror so no core type has to learn about JSON.
 //! A payload that does not parse is dropped by the runtime, never partially applied.
 
-use lestuds_core::{ItemId, Place, SectionId};
+use lestuds_core::{ItemId, Medium, Place, SectionId};
 use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 use lestuds_store::{MoveDirection, RunKind, SuggestionId, VerdictId};
 use serde::{Deserialize, Serialize};
@@ -287,6 +287,8 @@ pub enum Command {
     CycleLane,
     /// Toggle the selected item's lane focus.
     ToggleFocus,
+    /// Choose what the next capture from the URL field is saved as.
+    SetCaptureMedium { medium: Medium },
     /// Capture the URL field.
     Capture,
     /// Run an extraction pass.

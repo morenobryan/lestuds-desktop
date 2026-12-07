@@ -159,6 +159,60 @@ fn add_button_captures_without_editing() {
 }
 
 #[test]
+fn capture_saves_the_chosen_medium_then_resets_to_article() {
+    let (url, server, handle) = support::start_article_server();
+    let mut harness = harness();
+    harness.settle();
+    let strip = harness.state.view_state().capture.expect("capture");
+    assert_eq!(
+        strip.medium,
+        Medium::Article,
+        "captures default to articles"
+    );
+    assert_eq!(
+        strip
+            .mediums
+            .iter()
+            .map(|option| option.medium)
+            .collect::<Vec<_>>(),
+        vec![
+            Medium::Article,
+            Medium::Paper,
+            Medium::Video,
+            Medium::Book,
+            Medium::Project
+        ]
+    );
+
+    harness.send(cmd(&json!({"type": "setCaptureMedium", "medium": "book"})));
+    assert_eq!(
+        harness.state.view_state().capture.expect("capture").medium,
+        Medium::Book
+    );
+    harness.send(cmd(
+        &json!({"type": "setText", "field": {"type": "url"}, "text": format!("{url}/book")}),
+    ));
+    let labels = harness.send(cmd(&json!({"type": "capture"})));
+    assert_eq!(labels, vec![JobLabel::Capture]);
+    harness.settle();
+
+    let mediums: Vec<_> = harness
+        .state
+        .controller()
+        .inbox()
+        .iter()
+        .map(|item| item.medium)
+        .collect();
+    assert_eq!(mediums, vec![Medium::Book]);
+    assert_eq!(
+        harness.state.view_state().capture.expect("capture").medium,
+        Medium::Article,
+        "the next capture is an article again"
+    );
+    support::stop_server(&server, handle);
+}
+
+#[test]
 fn blank_submit_cancels_the_url_edit() {
     let mut harness = harness();
     harness.settle();

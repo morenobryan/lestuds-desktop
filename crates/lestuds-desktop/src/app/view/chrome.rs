@@ -1,11 +1,12 @@
 //! The chrome fields of [`ViewState`]: title, nav, banners, capture strip, focus.
 
+use lestuds_core::Medium;
 use lestuds_store::config::Channel;
 
 use crate::app::command::{BannerKind, FieldId};
-use crate::app::view_state::{Banner, CaptureStrip, Nav, Tone, ViewState};
+use crate::app::view_state::{Banner, CaptureMediumOption, CaptureStrip, Nav, Tone, ViewState};
 use crate::app::AppState;
-use crate::controller::View;
+use crate::controller::{medium_label, View};
 
 impl AppState {
     /// The nav counts, banners, capture strip and focus around the active screen.
@@ -48,6 +49,22 @@ impl AppState {
             extract_help: "Fetch the article text for captured links".to_owned(),
             refresh_help: "Refresh the bench and your calendar".to_owned(),
             extracting_label: "extracting…".to_owned(),
+            medium: self.controller.capture_medium(),
+            mediums: [
+                Medium::Article,
+                Medium::Paper,
+                Medium::Video,
+                Medium::Book,
+                Medium::Project,
+            ]
+            .into_iter()
+            .map(|medium| CaptureMediumOption {
+                medium,
+                label: medium_label(medium).to_owned(),
+            })
+            .collect(),
+            medium_help: "What you are adding: books, videos and projects are not fetched"
+                .to_owned(),
         });
         ViewState {
             view,

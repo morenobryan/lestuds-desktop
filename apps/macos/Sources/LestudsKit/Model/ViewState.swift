@@ -76,6 +76,15 @@ struct CaptureStripState: Codable, Hashable, Sendable {
     let extractHelp: String
     let refreshHelp: String
     let extractingLabel: String
+    /// What the next capture is saved as; `setCaptureMedium` changes it.
+    let medium: Medium
+    let mediums: [CaptureMediumOption]
+    let mediumHelp: String
+}
+
+struct CaptureMediumOption: Codable, Hashable, Sendable {
+    let medium: Medium
+    let label: String
 }
 
 enum CommandKind: String, Codable, Sendable {

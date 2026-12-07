@@ -80,6 +80,7 @@ enum Command: Equatable, Sendable {
     case setLane(SectionId?)
     case cycleLane
     case toggleFocus
+    case setCaptureMedium(Medium)
     case capture
     case extract
     case refresh
@@ -179,6 +180,7 @@ extension Command: Encodable {
         case .setLane(let section): return ("setLane", ["section": Field(section)])
         case .cycleLane: return ("cycleLane", [:])
         case .toggleFocus: return ("toggleFocus", [:])
+        case .setCaptureMedium(let medium): return ("setCaptureMedium", ["medium": Field(medium)])
         case .capture: return ("capture", [:])
         case .extract: return ("extract", [:])
         case .refresh: return ("refresh", [:])

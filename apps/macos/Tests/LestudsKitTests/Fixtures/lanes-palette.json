@@ -190,6 +190,30 @@
       "extractLabel": "Extract",
       "extracting": false,
       "extractingLabel": "extracting…",
+      "medium": "article",
+      "mediumHelp": "What you are adding: books, videos and projects are not fetched",
+      "mediums": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
       "placeholder": "Add a URL",
       "refreshHelp": "Refresh the bench and your calendar",
       "refreshLabel": "Refresh",

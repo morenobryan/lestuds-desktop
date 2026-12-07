@@ -33,6 +33,25 @@ fn desktop_open_migrates_the_cli_database_without_seeding_items() {
 }
 
 #[test]
+fn capture_as_saves_the_given_medium() {
+    let home = tempdir().unwrap();
+    let desktop = DesktopService::open(home.path()).unwrap();
+    assert_eq!(
+        desktop
+            .capture_as("https://example.test/a-book", Medium::Book, NOW)
+            .unwrap(),
+        InsertOutcome::Created
+    );
+    let mediums: Vec<_> = desktop
+        .inbox()
+        .unwrap()
+        .iter()
+        .map(|item| item.medium)
+        .collect();
+    assert_eq!(mediums, vec![Medium::Book]);
+}
+
+#[test]
 fn concurrent_desktop_and_cli_capture_leave_one_canonical_item_and_extract_job() {
     let home = tempdir().unwrap();
     let desktop = DesktopService::open(home.path()).unwrap();

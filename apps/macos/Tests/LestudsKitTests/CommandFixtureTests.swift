@@ -36,6 +36,7 @@ import Testing
         .setLane(nil),
         .cycleLane,
         .toggleFocus,
+        .setCaptureMedium(.book),
         .capture,
         .extract,
         .refresh,

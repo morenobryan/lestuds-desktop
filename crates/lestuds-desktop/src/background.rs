@@ -7,7 +7,7 @@
 use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, ItemState, Moment, Section, SectionId, SystemClock, UrlError};
+use lestuds_core::{ItemId, ItemState, Medium, Moment, Section, SectionId, SystemClock, UrlError};
 use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
 use lestuds_store::{DeletedItem, FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
 use time::OffsetDateTime;
@@ -119,10 +119,11 @@ pub fn review_decision(
 pub fn capture(
     service: &DesktopService,
     url: &str,
+    medium: Medium,
     moment: &Moment,
     now: OffsetDateTime,
 ) -> Result<(InsertOutcome, Refresh), DesktopError> {
-    let outcome = capture_url(service, url, now)?;
+    let outcome = capture_url(service, url, medium, now)?;
     let refresh = collect(service, moment, now)?;
     Ok((outcome, refresh))
 }
@@ -132,14 +133,15 @@ pub fn capture(
 fn capture_url(
     service: &DesktopService,
     input: &str,
+    medium: Medium,
     now: OffsetDateTime,
 ) -> Result<InsertOutcome, DesktopError> {
-    let first = service.capture(input, now);
+    let first = service.capture_as(input, medium, now);
     let result = match first {
         Err(DesktopError::Url(UrlError::Unparsable(ref detail)))
             if looks_like_bare_host(input, detail) =>
         {
-            service.capture(&format!("https://{}", input.trim()), now)
+            service.capture_as(&format!("https://{}", input.trim()), medium, now)
         }
         // `example.com:8080/x` parses as the scheme `example.com`: a dotted
         // "scheme" followed by a port is a host, so it is retried the same way.
@@ -149,7 +151,7 @@ fn capture_url(
                 && !input.contains(char::is_whitespace)
                 && !input.contains('@') =>
         {
-            service.capture(&format!("https://{}", input.trim()), now)
+            service.capture_as(&format!("https://{}", input.trim()), medium, now)
         }
         other => other,
     };
@@ -224,7 +226,7 @@ mod capture_input_tests {
     fn capture_result(input: &str) -> Result<InsertOutcome, DesktopError> {
         let home = tempfile::tempdir().expect("home");
         let service = DesktopService::open(home.path()).expect("service");
-        capture_url(&service, input, OffsetDateTime::UNIX_EPOCH)
+        capture_url(&service, input, Medium::Article, OffsetDateTime::UNIX_EPOCH)
     }
 
     fn error_text(input: &str) -> String {
