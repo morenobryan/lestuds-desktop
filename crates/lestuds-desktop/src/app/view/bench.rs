@@ -1,13 +1,13 @@
 //! The Bench screen.
 
-use lestuds_core::{ExtractionStatus, ItemId, ItemState, Medium, Place, PlacePolicy};
+use lestuds_core::ranking::FINISHED_PROGRESS;
+use lestuds_core::{ExtractionStatus, ItemId, ItemState, Medium, Place};
 use serde::Serialize;
 
 use super::{status_word, Hint, Segment};
 use crate::app::AppState;
 use crate::bench_layout::{
-    board_status, fit_line, lane_count, moment_sentence, other_lanes_divider, places_label,
-    BoardStatus,
+    board_status, fit_line, lane_count, moment_sentence, other_lanes_divider, BoardStatus,
 };
 use crate::calendar::MomentSource;
 use crate::service::BenchRow;
@@ -24,6 +24,8 @@ pub struct LaneTab {
     pub is_focus: bool,
     /// How many ranked rows sit in the lane.
     pub count: usize,
+    /// Whether the lane has no ranked row for this moment (the chip is drawn dimmed).
+    pub empty: bool,
     /// Whether the bench is filtered to this lane.
     pub chosen: bool,
 }
@@ -40,8 +42,6 @@ pub struct BoardColumns {
     pub lane: String,
     /// `"Kind"`: the medium.
     pub kind: String,
-    /// `"Place"`: where the medium fits.
-    pub place: String,
     /// `"Status"`.
     pub status: String,
 }
@@ -71,8 +71,6 @@ pub struct BoardRow {
     pub kind: String,
     /// The medium, for its colour.
     pub medium: Medium,
-    /// The places the medium fits: `"Desk · Phone"`.
-    pub place: String,
     /// Now, Fits or Later.
     pub status: BoardStatus,
     /// The status chip's word.
@@ -237,6 +235,9 @@ fn footer_hints(has_rows: bool) -> Vec<Hint> {
         .collect()
 }
 
+/// The boarding row's line for an item that is all but read; `x` is the Bench's mark-done key.
+const FINISHED_PROMPT: &str = "Finished? Press x to mark it done";
+
 const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
         (ExtractionStatus::Pending, true) => Some("retrying"),
@@ -250,7 +251,9 @@ const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
 fn sub_line(row: &BenchRow, fit: Option<String>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     parts.extend(fit);
-    if row.state == ItemState::Reading {
+    if row.progress >= FINISHED_PROGRESS {
+        parts.push(FINISHED_PROMPT.to_owned());
+    } else if row.state == ItemState::Reading {
         parts.push(status_word(row.state).to_owned());
     }
     if let Some(word) = extraction_word(row) {
@@ -305,7 +308,6 @@ impl AppState {
                 .collect::<Vec<_>>(),
         );
 
-        let policy = PlacePolicy::default();
         let board: Vec<BoardRow> = ranked
             .iter()
             .map(|entry| (entry, false))
@@ -326,7 +328,6 @@ impl AppState {
                     in_focus: focused.is_some() && row.section_id == focused,
                     kind: crate::medium_label(row.medium).to_owned(),
                     medium: row.medium,
-                    place: places_label(&policy, row.medium),
                     status,
                     status_label: status.label().to_owned(),
                     progress_label: progress_label(row.progress),
@@ -346,12 +347,16 @@ impl AppState {
         let lanes = controller
             .sections()
             .iter()
-            .map(|section| LaneTab {
-                id: section.id.to_string(),
-                name: section.name.clone(),
-                is_focus: section.is_focus,
-                count: lane_count(&lane_ids, section.id),
-                chosen: moment.section == Some(section.id),
+            .map(|section| {
+                let count = lane_count(&lane_ids, section.id);
+                LaneTab {
+                    id: section.id.to_string(),
+                    name: section.name.clone(),
+                    is_focus: section.is_focus,
+                    count,
+                    empty: count == 0,
+                    chosen: moment.section == Some(section.id),
+                }
             })
             .collect();
 
@@ -412,7 +417,6 @@ impl AppState {
                 title: "Title".to_owned(),
                 lane: "Lane".to_owned(),
                 kind: "Kind".to_owned(),
-                place: "Place".to_owned(),
                 status: "Status".to_owned(),
             },
             board,

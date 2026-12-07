@@ -553,7 +553,13 @@ fn finished(n: u128, sec: u128, opened: &str) -> Item {
 #[test]
 fn finished_items_rank_after_unfinished_ones_that_fit() {
     let sections = vec![section(1, "ai", 0, false)];
-    let mut half = reading(2, 1, Medium::Article, Some("2026-11-01T00:00:00Z"), Some(10));
+    let mut half = reading(
+        2,
+        1,
+        Medium::Article,
+        Some("2026-11-01T00:00:00Z"),
+        Some(10),
+    );
     half.progress = 0.4;
     let items = vec![
         finished(1, 1, "2026-11-24T00:00:00Z"),

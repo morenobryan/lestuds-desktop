@@ -2147,19 +2147,24 @@ impl Controller {
         true
     }
 
-    /// Whether a bench row can be reordered (only queued rows are movable).
+    /// Whether a bench row can be reordered: it is queued, ranked, and has another
+    /// queued ranked row to swap with.
     #[must_use]
     pub fn can_reorder(&self, id: ItemId) -> bool {
-        // A later item is not in the ranked run, so it has nowhere to move within.
-        self.bench
-            .bench
-            .entries
-            .iter()
-            .any(|entry| entry.item_id == id)
-            && self
-                .bench
-                .row(id)
+        let queued = |entry_id: ItemId| {
+            self.bench
+                .row(entry_id)
                 .is_some_and(|row| row.state == ItemState::Queued)
+        };
+        let entries = &self.bench.bench.entries;
+        // A later item is not in the ranked run, so it has nowhere to move within.
+        entries.iter().any(|entry| entry.item_id == id)
+            && queued(id)
+            && entries
+                .iter()
+                .filter(|entry| entry.item_id != id && queued(entry.item_id))
+                .count()
+                > 0
     }
 
     /// Whether `id` is on the bench only as a "later" item: over-long for the moment.

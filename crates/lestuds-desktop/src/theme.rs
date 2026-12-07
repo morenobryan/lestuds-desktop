@@ -153,16 +153,6 @@ pub struct Palette {
     pub success: Rgb,
     /// Danger.
     pub danger: Rgb,
-    /// Article medium.
-    pub article: Rgb,
-    /// Video medium.
-    pub video: Rgb,
-    /// Paper medium.
-    pub paper: Rgb,
-    /// Book medium.
-    pub book: Rgb,
-    /// Project medium.
-    pub project: Rgb,
     /// Selected tint.
     pub selected: Rgb,
     /// Focus-lane tint.
@@ -252,11 +242,6 @@ pub const LIGHT: Palette = Palette {
     star_text: Rgb(0x8A_5A00),
     success: Rgb(0x1E_7B3A),
     danger: Rgb(0xB3_261E),
-    article: Rgb(0x2F_5E94),
-    video: Rgb(0x9C_3558),
-    paper: Rgb(0x5E_4496),
-    book: Rgb(0x80_570A),
-    project: Rgb(0x1F_6B55),
     selected: Rgb(0xE6_E6E1),
     focus_tint: Rgb(0xFF_F1CF),
     success_tint: Rgb(0xE6_F0E8),
@@ -304,11 +289,6 @@ pub const DARK: Palette = Palette {
     star_text: Rgb(0xF2_A900),
     success: Rgb(0x6F_D58A),
     danger: Rgb(0xE0_7A76),
-    article: Rgb(0x9D_B7D5),
-    video: Rgb(0xD5_9DB0),
-    paper: Rgb(0xB6_A6D6),
-    book: Rgb(0xD6_B27A),
-    project: Rgb(0x86_C4AC),
     selected: Rgb(0x23_2529),
     focus_tint: Rgb(0x2A_2416),
     success_tint: Rgb(0x1B_2A22),
@@ -407,33 +387,6 @@ impl Palette {
     pub const fn focus_ring(&self, parent: Level) -> [(Rgb, f32); 2] {
         [(self.accent, 4.0), (self.surface(parent), 2.0)]
     }
-
-    /// The colour of a medium's caps tag.
-    #[must_use]
-    pub const fn medium(&self, medium: MediumColour) -> Rgb {
-        match medium {
-            MediumColour::Article => self.article,
-            MediumColour::Video => self.video,
-            MediumColour::Paper => self.paper,
-            MediumColour::Book => self.book,
-            MediumColour::Project => self.project,
-        }
-    }
-}
-
-/// The five medium colour roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediumColour {
-    /// Article.
-    Article,
-    /// Video.
-    Video,
-    /// Paper.
-    Paper,
-    /// Book.
-    Book,
-    /// Project.
-    Project,
 }
 
 /// Radii in px.
@@ -658,30 +611,6 @@ mod tests {
             ] {
                 assert_text(&format!("{tag} secondary/{level}"), p.secondary, surface);
                 assert_text(&format!("{tag} danger/{level}"), p.danger, surface);
-            }
-        }
-    }
-
-    #[test]
-    fn the_lowest_medium_colour_meets_four_and_a_half_on_l1_and_the_hero() {
-        for p in BOTH {
-            for colour in [
-                MediumColour::Article,
-                MediumColour::Video,
-                MediumColour::Paper,
-                MediumColour::Book,
-                MediumColour::Project,
-            ] {
-                let fg = p.medium(colour);
-                assert_text(&format!("{:?} {colour:?}/L1", p.appearance), fg, p.card);
-                // The hero card is L2; it is L1 in light, and a step up in dark.
-                assert_text(&format!("{:?} {colour:?}/L2", p.appearance), fg, p.raised);
-                // Selected rows keep text on L1 or the tint; tags sit on the tint.
-                assert_text(
-                    &format!("{:?} {colour:?}/selected", p.appearance),
-                    fg,
-                    p.selected,
-                );
             }
         }
     }

@@ -242,10 +242,9 @@ fn bench_view_matches_the_gpui_labels() {
             bench.columns.title.as_str(),
             bench.columns.lane.as_str(),
             bench.columns.kind.as_str(),
-            bench.columns.place.as_str(),
             bench.columns.status.as_str(),
         ),
-        ("Fits", "Title", "Lane", "Kind", "Place", "Status")
+        ("Fits", "Title", "Lane", "Kind", "Status")
     );
     assert_eq!(
         pairs(&[
@@ -281,6 +280,7 @@ fn bench_view_matches_the_gpui_labels() {
     let work = bench.lanes.iter().find(|tab| tab.name == "Work").unwrap();
     assert_eq!(work.id, work_id.unwrap().to_string());
     assert_eq!(work.count, 1);
+    assert!(!work.empty && !study.empty);
 
     // One board: the boarding row first, then the rest in ranked order.
     assert_eq!(bench.board.len(), 3);
@@ -292,7 +292,6 @@ fn bench_view_matches_the_gpui_labels() {
     assert_eq!(boarding.open_label, "Open in Reader");
     assert_eq!(boarding.fits, "5 min");
     assert_eq!(boarding.kind, "Article");
-    assert_eq!(boarding.place, "Desk · Phone");
     assert_eq!(boarding.lane, "Study");
     assert!(boarding.in_focus);
     assert_eq!(boarding.progress_label, None);
@@ -377,7 +376,6 @@ fn bench_view_other_forms() {
         "an open budget has no fit line, only the non-default words"
     );
     assert_eq!(boarding.kind, "Video");
-    assert_eq!(boarding.place, "Desk");
     assert!(!boarding.in_focus);
     assert_eq!(boarding.lane, "Study");
     assert_eq!(bench.other_lanes_before, None);
@@ -682,14 +680,11 @@ fn inbox_view_labels_and_picker() {
     let with_estimate = inbox.rows.iter().find(|row| row.title == "Second").unwrap();
     assert_eq!(with_estimate.kind, "Project");
     assert_eq!(with_estimate.length, "9 min");
-    assert!(
-        matches!(
-            with_estimate.status_line.as_deref(),
-            Some("Extracting" | "Manual")
-        ),
-        "a URL-less capture is extracting or already manual: {with_estimate:?}"
+    assert_eq!(
+        with_estimate.status_line, None,
+        "a link-less capture has one muted line only"
     );
-    assert_eq!(with_estimate.url_line, "no URL");
+    assert_eq!(with_estimate.url_line, "Manual · no link");
 
     let ids: Vec<ItemId> = harness
         .state
@@ -2991,4 +2986,105 @@ fn run_banners_name_the_outcome() {
         error.message(),
         "Finding new items could not start: no command"
     );
+}
+
+#[test]
+fn a_finished_boarding_row_asks_to_mark_it_done() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        let done = item(
+            &store,
+            "Nearly done",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+        store.open_item(done.id, fixed_now()).expect("open");
+        store
+            .set_progress(done.id, 1.0, fixed_now())
+            .expect("progress");
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert_eq!(
+        bench.board[0].sub.as_deref(),
+        Some("5 min to spare · Finished? Press x to mark it done · extracting"),
+        "the finished prompt replaces the word reading"
+    );
+}
+
+#[test]
+fn a_finished_item_ranks_after_unfinished_ones_that_fit() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        let done = item(
+            &store,
+            "Nearly done",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+        item(
+            &store,
+            "Fresh",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+        store.open_item(done.id, fixed_now()).expect("open");
+        store
+            .set_progress(done.id, 0.97, fixed_now())
+            .expect("progress");
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let titles: Vec<&str> = bench.board.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, ["Fresh", "Nearly done"]);
+}
+
+#[test]
+fn reorder_arrows_need_a_second_queued_row_to_swap_with() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "Only",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    assert!(
+        !bench.board[0].can_reorder,
+        "a lone row has nothing to swap"
+    );
+}
+
+#[test]
+fn a_lane_with_nothing_for_this_moment_is_marked_empty() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        lane(&store, "Quiet");
+        item(&store, "One", Medium::Project, Some(&study), Some(10), None);
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let quiet = bench.lanes.iter().find(|tab| tab.name == "Quiet").unwrap();
+    assert!(quiet.empty && quiet.count == 0);
+    let study = bench.lanes.iter().find(|tab| tab.name == "Study").unwrap();
+    assert!(!study.empty);
 }

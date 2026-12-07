@@ -245,6 +245,11 @@ const fn status_line(status: Option<(ExtractionStatus, bool)>) -> Option<&'stati
     }
 }
 
+/// The muted line under a title: the link, or one word for an item added by hand.
+fn url_line(url: Option<&str>) -> String {
+    url.map_or_else(|| "Manual · no link".to_owned(), str::to_owned)
+}
+
 /// The Length cell: the estimate, or an em dash while there is none.
 fn length_label(minutes: Option<u32>) -> String {
     minutes.map_or_else(|| "—".to_owned(), duration_label)
@@ -287,8 +292,11 @@ impl AppState {
                     medium: item.medium,
                     kind: crate::medium_label(item.medium).to_owned(),
                     length: length_label(item.est_minutes),
-                    url_line: item.url.clone().unwrap_or_else(|| "no URL".to_owned()),
-                    status_line: status_line(extraction).map(str::to_owned),
+                    url_line: url_line(item.url.as_deref()),
+                    // An item with no link has no page to fetch: its one line says so.
+                    status_line: status_line(extraction)
+                        .filter(|_| item.url.is_some())
+                        .map(str::to_owned),
                     failed: matches!(extraction, Some((ExtractionStatus::Failed, _))),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,

@@ -2171,7 +2171,10 @@ fn reorder_is_gated_for_reading_rows_and_store_rejection_is_a_notice() {
     refresh_moment(&mut controller, now);
     controller.select_bench(reading.id);
     assert!(!controller.can_reorder(reading.id));
-    assert!(controller.can_reorder(queued.id));
+    assert!(
+        !controller.can_reorder(queued.id),
+        "the only queued row has nothing to swap with"
+    );
 
     assert_eq!(press_shift(&mut controller, "J"), KeyAction::None);
     assert!(controller.move_selected(MoveDirection::Down, now).is_err());

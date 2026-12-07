@@ -82,9 +82,9 @@
           "length": "—",
           "medium": "project",
           "selected": true,
-          "statusLine": "Manual",
+          "statusLine": null,
           "title": "Inboxed",
-          "urlLine": "no URL"
+          "urlLine": "Manual · no link"
         }
       ],
       "triageLanes": [
