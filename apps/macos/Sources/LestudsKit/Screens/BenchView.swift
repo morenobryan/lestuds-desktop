@@ -165,30 +165,16 @@ struct BenchView: View {
         }
     }
 
-    /// A control with its caption above: the keys bold and off-white, the caption muted.
-    private func controlGroup<Track: View>(
-        keys: String, caption: String, @ViewBuilder track: () -> Track
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HintText(
-                hint: HintState(key: keys, action: caption),
-                style: Ty.meta.with(size: 11, line: 14, weight: 400), keyColour: Color(hex: p.text))
-                .foregroundStyle(Color(hex: p.muted))
-                .padding(.leading, 2)
-            SegTrack { track() }
-        }
-    }
-
     private var pickers: some View {
         HStack(alignment: .bottom, spacing: 20) {
-            controlGroup(keys: bench.minutesKey, caption: bench.minutesCaption) {
+            BoardControl(hint: HintState(key: bench.minutesKey, action: bench.minutesCaption)) {
                 ForEach(bench.minutesOptions, id: \.label) { option in
                     Segment(label: option.label, active: option.active, id: "minutes-\(option.label)") {
                         store.send(.setMinutes(UInt32(option.value)))
                     }
                 }
             }
-            controlGroup(keys: bench.placeKeys.joined(separator: "/"), caption: bench.placeCaption) {
+            BoardControl(hint: HintState(key: bench.placeKeys.joined(separator: "/"), action: bench.placeCaption)) {
                 ForEach(bench.placeOptions, id: \.label) { option in
                     Segment(label: option.label, active: option.active, id: "place-\(option.value)") {
                         if let place = PlaceChoice(rawValue: option.value) { store.send(.setPlace(place)) }

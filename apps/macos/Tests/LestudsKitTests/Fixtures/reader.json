@@ -50,6 +50,14 @@
         "confirmLine": null,
         "label": "Delete…"
       },
+      "deleteHint": {
+        "action": "delete",
+        "key": "⌫"
+      },
+      "doneHint": {
+        "action": "mark done",
+        "key": "x"
+      },
       "doneLabel": "Mark done",
       "emptyMessage": null,
       "endLine": "End of article",
@@ -74,25 +82,52 @@
         }
       ],
       "fontPoints": 17.0,
+      "hints": [
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "snooze",
+          "key": "s"
+        },
+        {
+          "action": "delete",
+          "key": "⌫"
+        },
+        {
+          "action": "text size",
+          "key": "−/+"
+        },
+        {
+          "action": "width",
+          "key": "[/]"
+        },
+        {
+          "action": "back",
+          "key": "Esc"
+        }
+      ],
       "id": "00000000-0000-4000-8000-000000000001",
       "imagePrefix": "[image: ",
       "imageSuffix": "]",
-      "keyLines": [
-        "− / +  text size",
-        "[ / ]  width",
-        "x  mark done",
-        "⌫  delete"
-      ],
       "keysCaps": "KEYS",
       "lineHeight": 27.540000915527344,
-      "metaCaps": "ARTICLE · 3 MIN · 0% READ",
+      "metaLine": "Article · 3 min · 0% read",
       "progress": 0.0,
+      "progressLabel": "0% read",
       "restore": null,
       "sideCaps": "ON THE BENCH",
-      "sideMeta": "Article · 3 min · 0% read",
-      "textCaps": "TEXT",
+      "sideMeta": "Article · 3 min",
+      "textHint": {
+        "action": "text",
+        "key": "−/+"
+      },
       "title": "Read me",
-      "widthCaps": "WIDTH",
+      "widthHint": {
+        "action": "width",
+        "key": "[/]"
+      },
       "widthOptions": [
         {
           "active": false,

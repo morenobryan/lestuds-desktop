@@ -8,7 +8,6 @@ import Testing
         #expect(DetailLayout.isWide(900))
         #expect(DetailLayout.gap(wide: true) == 48)
         #expect(DetailLayout.gap(wide: false) == 20)
-        #expect(DetailLayout.horizontalPadding(wide: true) == 40)
     }
 
     @Test func fixtureHasNoBannersAndOneActiveField() throws {
@@ -22,10 +21,12 @@ import Testing
         let detail = DetailState(
             id: base.id, backLabel: base.backLabel, openExternalLabel: base.openExternalLabel,
             markConsumedLabel: base.markConsumedLabel, doneLabel: base.doneLabel,
-            title: base.title, medium: base.medium, capsLine: base.capsLine, byline: base.byline,
+            title: base.title, medium: base.medium, metaLine: base.metaLine, byline: base.byline,
             actions: base.actions, metadata: base.metadata,
             card: base.card, error: "a", notice: "b", noticeTone: .notice, globalError: "c", hints: base.hints,
-            delete: base.delete)
+            delete: base.delete, openExternalHint: base.openExternalHint,
+            markConsumedHint: base.markConsumedHint, doneHint: base.doneHint,
+            deleteHint: base.deleteHint, keysLive: base.keysLive)
         let banners = DetailLayout.banners(detail)
         #expect(banners.map(\.text) == ["a", "b", "c"])
         #expect(banners.map(\.tone) == [.error, .notice, .error])

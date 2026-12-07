@@ -344,8 +344,9 @@ struct RestoreState: Codable, Hashable, Sendable {
 
 struct ReaderState: Codable, Hashable, Sendable {
     let id: ItemId
-    let metaCaps: String
+    let metaLine: String
     let sideMeta: String
+    let progressLabel: String
     let title: String
     let blocks: [BlockState]
     let emptyMessage: String?
@@ -356,14 +357,16 @@ struct ReaderState: Codable, Hashable, Sendable {
     let fontOptions: [SegmentState]
     let widthOptions: [SegmentState]
     let restore: RestoreState?
-    let keyLines: [String]
+    let hints: [HintState]
     let backLabel: String
     let doneLabel: String
+    let doneHint: HintState
     let delete: DeleteControlState
+    let deleteHint: HintState
     /// The footer line after the last block; nil unless the body loaded.
     let endLine: String?
-    let textCaps: String
-    let widthCaps: String
+    let textHint: HintState
+    let widthHint: HintState
     let sideCaps: String
     let keysCaps: String
     let imagePrefix: String
@@ -402,6 +405,7 @@ struct DetailCardState: Codable, Hashable, Sendable {
     let progress: CardProgressState?
     let fields: [DetailFieldState]
     let saveLabel: String?
+    let saveHint: HintState?
 }
 
 struct DetailEmptyState: Codable, Hashable, Sendable {
@@ -417,7 +421,7 @@ struct DetailState: Codable, Hashable, Sendable {
     let doneLabel: String
     let title: String
     let medium: Medium
-    let capsLine: String
+    let metaLine: String
     let byline: String?
     let actions: DetailActionsState
     let metadata: [MetadataLineState]
@@ -428,6 +432,12 @@ struct DetailState: Codable, Hashable, Sendable {
     let globalError: String?
     let hints: [HintState]
     let delete: DeleteControlState
+    let openExternalHint: HintState
+    let markConsumedHint: HintState
+    let doneHint: HintState
+    let deleteHint: HintState
+    /// False while a field is edited: the chips then show words, not keys.
+    let keysLive: Bool
 }
 
 // MARK: Review
@@ -531,6 +541,8 @@ struct PortState: Codable, Hashable, Sendable {
     let value: TextValue
     let editing: Bool
     let note: String
+    /// True when the note reports a fault (the API is not serving): drawn in the danger ink.
+    let noteIsProblem: Bool
 }
 
 struct RotateState: Codable, Hashable, Sendable {

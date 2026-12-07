@@ -162,6 +162,7 @@
       "port": {
         "editing": false,
         "note": "Restart lestuds to apply the configured port; make sure it is free.",
+        "noteIsProblem": false,
         "value": {
           "revision": 1,
           "text": "0"

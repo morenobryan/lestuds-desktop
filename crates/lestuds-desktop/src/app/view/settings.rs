@@ -25,6 +25,7 @@ pub struct ConnectionView {
 
 /// The port field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PortView {
     /// The field text: the edit buffer while editing, else the configured port.
     pub value: TextValue,
@@ -32,6 +33,8 @@ pub struct PortView {
     pub editing: bool,
     /// What the configured port means for the running server.
     pub note: String,
+    /// Whether the note is a problem (the API is not serving), so it takes the danger colour.
+    pub note_is_problem: bool,
 }
 
 /// The rotate-token control.
@@ -526,6 +529,7 @@ impl AppState {
                     value: port_value,
                     editing: self.settings_ui.port_editing,
                     note: note.to_owned(),
+                    note_is_problem: !serving,
                 },
                 token_display: format!("•••• {}", state.token_tail),
                 token_tail: state.token_tail.clone(),

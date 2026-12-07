@@ -16,11 +16,10 @@ struct PaletteView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {}
                 .accessibilityHidden(true)
-            Overlay {
+            BoardPopover(corner: Radius.lg) {
                 VStack(spacing: 0) {
                     PaletteInput(store: store, palette: palette)
-                    // The one hairline the depth rule allows besides "Other lanes".
-                    Rectangle().fill(Color(hex: p.hairline)).frame(height: 1).padding(.horizontal, 12)
+                    BoardRule()
                     PaletteList(store: store, palette: palette)
                     PaletteMessages(palette: palette)
                     PaletteFooter(store: store, palette: palette)
@@ -91,7 +90,7 @@ struct PaletteInput: View {
             .textFieldStyle(.plain)
             .ty(Ty.body.with(size: 18, line: 26, weight: 500))
             .foregroundStyle(Color(hex: p.text))
-            .tint(Color(hex: p.accent))
+            .tint(Color(hex: p.text))
             .focused($focused)
             .onSubmit { store.send(.submit(.search)) }
             .accessibilityIdentifier("palette-field")
@@ -136,14 +135,17 @@ struct PaletteList: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 2) {
+                VStack(spacing: 0) {
                     if palette.phase == .results {
-                        Caps(label: palette.resultsCaps, colour: Color(hex: p.muted))
-                            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        BoardHead(label: palette.resultsCaps)
+                            .frame(height: 36)
+                        BoardRule()
                         ForEach(palette.rows, id: \.id) { row in
-                            PaletteRow(row: row) { store.send(.searchSelect(row.id)) }
-                                .id(row.id)
+                            VStack(spacing: 0) {
+                                PaletteRow(row: row) { store.send(.searchSelect(row.id)) }
+                                BoardRule()
+                            }
+                            .id(row.id)
                         }
                     } else if let message = palette.message {
                         Text(message).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
@@ -152,7 +154,6 @@ struct PaletteList: View {
                             .accessibilityIdentifier("palette-message")
                     }
                 }
-                .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 10)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
             }
             .frame(height: min(contentHeight, 360))
@@ -167,19 +168,23 @@ private struct PaletteRow: View {
     let row: PaletteRowState
     let action: () -> Void
     @Environment(\.palette) private var p
+    @State private var hover = false
 
     var body: some View {
-        ListRow(id: "search-row-\(row.id)", selected: row.selected, action: action) {
+        Pressable(id: "search-row-\(row.id)", action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title.noHyphenBreak).ty(Ty.title)
+                Text(row.title.noHyphenBreak).ty(Ty.body.with(size: 15, line: 22, weight: 600))
                 Text(row.meta).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 PaletteView.snippetText(row.snippetRuns, muted: Color(hex: p.muted), strong: Color(hex: p.text))
                     .ty(Ty.meta)
             }
             .foregroundStyle(Color(hex: p.text))
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(BoardSelectionBackground(selected: row.selected, hover: hover))
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
         }
     }
 }
@@ -203,10 +208,10 @@ struct PaletteFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            BoardRule()
             if let line = palette.delete?.confirmLine { DeleteConfirmLine(text: line) }
             footerRow
         }
-        .background(Color(hex: p.inset1))
     }
 
     private var footerRow: some View {
@@ -216,13 +221,15 @@ struct PaletteFooter: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 if let openLabel = palette.openLabel, let doneLabel = palette.doneLabel {
-                    TextButton(label: openLabel, id: "search-open") { store.send(.searchOpen) }
-                    TextButton(label: doneLabel, tone: .text, id: "search-done") { store.send(.searchDone) }
+                    QuietChip(label: openLabel, id: "search-open") { store.send(.searchOpen) }
+                    QuietChip(label: doneLabel, id: "search-done") { store.send(.searchDone) }
                     if let delete = palette.delete, let id = palette.rows.first(where: \.selected)?.id {
-                        DeleteButton(control: delete, id: "search-delete") { store.send(.deleteItem(id)) }
+                        QuietChip(label: delete.label, ink: delete.armed ? p.danger : p.muted, id: "search-delete") {
+                            store.send(.deleteItem(id))
+                        }
                     }
                 }
-                TextButton(label: palette.closeLabel, tone: .muted, id: "search-close") { store.send(.searchClose) }
+                QuietChip(label: palette.closeLabel, ink: p.muted, id: "search-close") { store.send(.searchClose) }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 8)

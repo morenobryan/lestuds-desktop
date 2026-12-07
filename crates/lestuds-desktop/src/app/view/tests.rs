@@ -788,12 +788,45 @@ fn reader_copy_matches_gpui_text() {
             Some("Wide column")
         ]
     );
-    assert_eq!(reader.text_caps, "TEXT");
-    assert_eq!(reader.width_caps, "WIDTH");
+    assert_eq!(
+        (
+            reader.text_hint.key.as_str(),
+            reader.text_hint.action.as_str()
+        ),
+        ("−/+", "text")
+    );
+    assert_eq!(
+        (
+            reader.width_hint.key.as_str(),
+            reader.width_hint.action.as_str()
+        ),
+        ("[/]", "width")
+    );
+    assert_eq!(
+        (
+            reader.done_hint.key.as_str(),
+            reader.done_hint.action.as_str()
+        ),
+        ("x", "mark done")
+    );
+    assert_eq!(
+        (
+            reader.delete_hint.key.as_str(),
+            reader.delete_hint.action.as_str()
+        ),
+        ("⌫", "delete")
+    );
     assert_eq!(reader.side_caps, "ON THE BENCH");
     assert_eq!(reader.keys_caps, "KEYS");
     assert_eq!(reader.image_prefix, "[image: ");
     assert_eq!(reader.image_suffix, "]");
+
+    // Armed, the delete chip names its action in words and the control says so too.
+    let id: ItemId = reader.id.parse().expect("item id");
+    harness.send(crate::app::Command::DeleteItem { id });
+    let reader = harness.state.view_state().reader.expect("reader");
+    assert!(reader.delete.armed);
+    assert_eq!(reader.delete_hint.action, "confirm delete");
 }
 
 #[test]
@@ -841,8 +874,9 @@ fn reader_view_carries_blocks_typography_and_restore() {
     let reader = view.reader.expect("reader");
     assert_eq!(reader.id, id.to_string());
     assert_eq!(reader.title, "An Article");
-    assert_eq!(reader.meta_caps, "ARTICLE · 12 MIN · 0% READ");
-    assert_eq!(reader.side_meta, "Article · 12 min · 0% read");
+    assert_eq!(reader.meta_line, "Article · 12 min · 0% read");
+    assert_eq!(reader.side_meta, "Article · 12 min");
+    assert_eq!(reader.progress_label, "0% read");
     assert!(reader.blocks.is_empty());
     assert_eq!(
         reader.empty_message.as_deref(),
@@ -864,12 +898,14 @@ fn reader_view_carries_blocks_typography_and_restore() {
     assert_eq!(reader.width_options[2].value, "wide");
     assert_eq!(reader.font_options[0].value, "s");
     assert_eq!(
-        reader.key_lines,
+        pairs(&reader.hints),
         [
-            "− / +  text size",
-            "[ / ]  width",
-            "x  mark done",
-            "⌫  delete"
+            ("x", "mark done"),
+            ("s", "snooze"),
+            ("⌫", "delete"),
+            ("−/+", "text size"),
+            ("[/]", "width"),
+            ("Esc", "back")
         ]
     );
     assert!(
@@ -1152,7 +1188,22 @@ fn detail_view_per_medium() {
     assert_eq!(view.view, View::Detail);
     let detail = view.detail.expect("detail");
     assert_eq!(detail.title, "A Video");
-    assert_eq!(detail.caps_line, "VIDEO · STUDY");
+    assert_eq!(detail.meta_line, "Video · 20 min");
+    assert!(detail.keys_live);
+    assert_eq!(
+        pairs(&[
+            detail.open_external_hint.clone(),
+            detail.mark_consumed_hint.clone(),
+            detail.done_hint.clone(),
+            detail.delete_hint.clone()
+        ]),
+        [
+            ("o", "open externally"),
+            ("w", "mark watched"),
+            ("x", "mark done"),
+            ("⌫", "delete")
+        ]
+    );
     assert_eq!(detail.back_label, "← Bench");
     assert_eq!(detail.open_external_label, "Open externally");
     assert_eq!(detail.mark_consumed_label, "Mark watched");
@@ -1183,7 +1234,7 @@ fn detail_view_per_medium() {
             field: DetailFieldId::PositionHint
         }
     );
-    assert_eq!(card.fields[0].label, "Position");
+    assert_eq!(card.fields[0].label, "Stopped at");
     assert_eq!(card.fields[0].placeholder, "For example 12:30 or §3");
     assert_eq!(card.fields[0].caption, None);
     assert!(!card.fields[0].active);
@@ -1215,6 +1266,16 @@ fn detail_view_per_medium() {
         Some("Press Enter to save")
     );
     assert_eq!(card.save_label.as_deref(), Some("Save"));
+    assert_eq!(
+        card.save_hint
+            .as_ref()
+            .map(|hint| (hint.key.as_str(), hint.action.as_str())),
+        Some(("↵", "save"))
+    );
+    assert!(
+        !harness.state.view_state().detail.unwrap().keys_live,
+        "letters type into the field, so the chips show no keys"
+    );
 
     // Book: progress line, page and total, Save pages.
     harness.state.controller.close_detail();
@@ -1245,9 +1306,9 @@ fn detail_view_per_medium() {
     open_detail(&mut harness, ids[2].id);
     let detail = harness.state.view_state().detail.expect("detail");
     assert_eq!(detail.metadata[0].value, "—");
-    assert_eq!(detail.caps_line, "PROJECT · —");
+    assert_eq!(detail.meta_line, "Project");
     let card = detail.card.expect("card");
-    assert_eq!(card.title, "Notes");
+    assert_eq!(card.title, "Project notes");
     assert_eq!(
         card.help.as_deref(),
         Some("Plain text notes for this project.")
@@ -1527,6 +1588,7 @@ fn settings_view_cards() {
         body.port.note, "Restart lestuds to apply the configured port; make sure it is free.",
         "the harness configures port 0 but binds an ephemeral port"
     );
+    assert!(!body.port.note_is_problem, "a restart hint is not a fault");
     assert!(body.connection.status.starts_with("Running on 127.0.0.1:"));
     assert_eq!(body.warning, None);
     assert!(!body.port.editing);
@@ -1711,6 +1773,7 @@ fn settings_loading_and_unavailable() {
         body.port.note,
         "The API is not serving. Fix the configured port, then restart lestuds."
     );
+    assert!(body.port.note_is_problem);
     assert!(body.warning.is_some());
     drop(blocker);
 }

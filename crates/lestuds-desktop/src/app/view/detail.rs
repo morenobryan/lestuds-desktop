@@ -3,6 +3,7 @@
 use lestuds_core::Medium;
 use serde::Serialize;
 
+use super::inbox::delete_action;
 use super::{state_label, Hint};
 use crate::app::command::{DetailFieldId, FieldId};
 use crate::app::flow_delete::DeleteScope;
@@ -86,8 +87,10 @@ pub struct DetailCard {
     pub progress: Option<CardProgress>,
     /// The editable fields.
     pub fields: Vec<DetailField>,
-    /// The save button, only while a field is active.
+    /// The save button's full name, only while a field is active.
     pub save_label: Option<String>,
+    /// `↵ save`, the save chip's key and words, present with the label.
+    pub save_hint: Option<Hint>,
 }
 
 /// Everything the detail screen draws.
@@ -108,8 +111,8 @@ pub struct DetailView {
     pub title: String,
     /// The medium, for its colour.
     pub medium: Medium,
-    /// `"VIDEO · LANE"`.
-    pub caps_line: String,
+    /// `"Video · 20 min"`, the muted line under the title.
+    pub meta_line: String,
     /// The byline.
     pub byline: Option<String>,
     /// Which header buttons show.
@@ -130,6 +133,16 @@ pub struct DetailView {
     pub hints: Vec<Hint>,
     /// The header's Delete button and its confirmation.
     pub delete: super::DeleteControl,
+    /// `o open externally`.
+    pub open_external_hint: Hint,
+    /// `w mark watched` or `w mark read`.
+    pub mark_consumed_hint: Hint,
+    /// `x mark done`.
+    pub done_hint: Hint,
+    /// `⌫ delete`, or `⌫ confirm delete` once armed.
+    pub delete_hint: Hint,
+    /// Whether the chips' keys work now: not while a field is being edited, when letters type.
+    pub keys_live: bool,
 }
 
 /// The keys that work on this item, in the order the footer lists them.
@@ -211,6 +224,7 @@ impl AppState {
             .map_or_else(|| "—".to_owned(), super::duration_label);
         let save_visible = self.controller.detail_active().is_some();
         let save = |label: &str| save_visible.then(|| label.to_owned());
+        let save_hint = |action: &str| save_visible.then(|| Hint::new("↵", action));
         let card = match item.medium {
             Medium::Video | Medium::Paper => Some(DetailCard {
                 title: "Position".to_owned(),
@@ -218,10 +232,11 @@ impl AppState {
                 progress: None,
                 fields: vec![self.detail_field(
                     ControllerField::PositionHint,
-                    "Position",
+                    "Stopped at",
                     "For example 12:30 or §3",
                 )],
                 save_label: save("Save"),
+                save_hint: save_hint("save"),
             }),
             Medium::Book => {
                 let read = format!("{:.0}% read", item.progress * 100.0);
@@ -240,31 +255,42 @@ impl AppState {
                         self.detail_field(ControllerField::TotalPages, "Total pages", "e.g. 320"),
                     ],
                     save_label: save("Save pages"),
+                    save_hint: save_hint("save pages"),
                 })
             }
             Medium::Project => Some(DetailCard {
-                title: "Notes".to_owned(),
+                title: "Project notes".to_owned(),
                 help: Some("Plain text notes for this project.".to_owned()),
                 progress: None,
                 fields: vec![self.detail_field(ControllerField::Notes, "Notes", "Add notes…")],
                 save_label: save("Save"),
+                save_hint: save_hint("save"),
             }),
             Medium::Article => None,
+        };
+        let delete = self.delete_control(DeleteScope::Detail, item.id);
+        let consumed = if item.medium == Medium::Video {
+            "Mark watched"
+        } else {
+            "Mark read"
         };
         Some(DetailView {
             id: item.id.to_string(),
             back_label: "← Bench".to_owned(),
             open_external_label: "Open externally".to_owned(),
-            mark_consumed_label: if item.medium == Medium::Video {
-                "Mark watched"
-            } else {
-                "Mark read"
-            }
-            .to_owned(),
+            mark_consumed_label: consumed.to_owned(),
+            mark_consumed_hint: Hint::new("w", &consumed.to_lowercase()),
+            open_external_hint: Hint::new("o", "open externally"),
+            done_hint: Hint::new("x", "mark done"),
+            delete_hint: Hint::new("⌫", &delete_action(&delete.label)),
+            keys_live: !save_visible,
             done_label: "Mark done".to_owned(),
             title: item.title.clone(),
             medium: item.medium,
-            caps_line: format!("{} · {}", medium.to_uppercase(), section.to_uppercase()),
+            meta_line: item.est_minutes.map_or_else(
+                || medium.to_owned(),
+                |minutes| format!("{medium} · {}", super::duration_label(minutes)),
+            ),
             byline: item.byline.clone(),
             actions: DetailActions {
                 open_external: item.url.is_some(),
@@ -281,7 +307,7 @@ impl AppState {
             notice: self.controller.notice().map(str::to_owned),
             notice_tone: self.notice_tone(),
             global_error: self.controller.error().map(str::to_owned),
-            delete: self.delete_control(DeleteScope::Detail, item.id),
+            delete,
             hints: hints_for(
                 item.medium,
                 item.url.is_some(),
