@@ -735,7 +735,6 @@ pub struct Controller {
     reader: Option<ReaderState>,
     url_input: String,
     url_editing: bool,
-    capture_medium: Medium,
     error: Option<String>,
     extraction_pending: bool,
     extraction_failed: bool,
@@ -823,7 +822,6 @@ impl Controller {
             view: View::Bench,
             reader: None,
             url_input: String::new(),
-            capture_medium: Medium::Article,
             url_editing: false,
             error: None,
             extraction_pending: false,
@@ -1157,17 +1155,6 @@ impl Controller {
     #[must_use]
     pub const fn extraction_failed(&self) -> bool {
         self.extraction_failed
-    }
-
-    /// What the next capture from the URL field is saved as.
-    #[must_use]
-    pub const fn capture_medium(&self) -> Medium {
-        self.capture_medium
-    }
-
-    /// Choose what the next capture from the URL field is saved as.
-    pub const fn set_capture_medium(&mut self, medium: Medium) {
-        self.capture_medium = medium;
     }
 
     /// The URL field's text.
@@ -1590,6 +1577,18 @@ impl Controller {
         outcome: InsertOutcome,
         refresh: Refresh,
     ) -> bool {
+        self.apply_capture_commit_of(ticket, outcome, refresh, None)
+    }
+
+    /// [`Self::apply_capture_commit`] for an item whose id is known (the Add sheet),
+    /// so "saved to Inbox" does not depend on a link.
+    pub fn apply_capture_commit_of(
+        &mut self,
+        ticket: ActionTicket,
+        outcome: InsertOutcome,
+        refresh: Refresh,
+        created: Option<ItemId>,
+    ) -> bool {
         // Whether a duplicate was active before this refresh tells "already in
         // your Inbox" apart from "brought back" (the service revives done items).
         let was_active = match outcome {
@@ -1603,20 +1602,25 @@ impl Controller {
         if !current {
             return false;
         }
-        self.notice = Some(self.capture_notice(outcome, was_active));
+        self.notice = Some(self.capture_notice(outcome, was_active, created));
         self.url_input.clear();
         self.url_editing = false;
-        // A book or video is the exception; the next capture is an article again.
-        self.capture_medium = Medium::Article;
         self.error = None;
         true
     }
 
     /// Say where a capture landed, since a new item is usually in the Inbox, out
     /// of sight of the Bench, and a duplicate may be done, snoozed or filed away.
-    fn capture_notice(&self, outcome: InsertOutcome, was_active: bool) -> String {
+    fn capture_notice(
+        &self,
+        outcome: InsertOutcome,
+        was_active: bool,
+        created: Option<ItemId>,
+    ) -> String {
         let in_inbox = |id: ItemId| self.inbox.iter().any(|item| item.id == id);
         let notice = match outcome {
+            InsertOutcome::Created if created.is_some_and(in_inbox) => CAPTURE_SAVED_TO_INBOX,
+            InsertOutcome::Created if created.is_some() => CAPTURE_SAVED,
             InsertOutcome::Created => {
                 let key = lestuds_core::canonicalize(self.url_input.trim())
                     .ok()

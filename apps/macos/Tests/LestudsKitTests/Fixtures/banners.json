@@ -2,6 +2,7 @@
   "effects": [],
   "kind": "state",
   "state": {
+    "add": null,
     "banners": [
       {
         "actionLabel": null,
@@ -221,43 +222,14 @@
       "snoozeLabel": "Snooze"
     },
     "capture": {
+      "addHelp": "Add a link, book or project (a or ⌘N)",
       "addLabel": "Add",
-      "editing": false,
       "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",
       "extracting": false,
       "extractingLabel": "extracting…",
-      "medium": "article",
-      "mediumHelp": "What you are adding: books, videos and projects are not fetched",
-      "mediums": [
-        {
-          "label": "Article",
-          "medium": "article"
-        },
-        {
-          "label": "Paper",
-          "medium": "paper"
-        },
-        {
-          "label": "Video",
-          "medium": "video"
-        },
-        {
-          "label": "Book",
-          "medium": "book"
-        },
-        {
-          "label": "Project",
-          "medium": "project"
-        }
-      ],
-      "placeholder": "Add a URL",
       "refreshHelp": "Refresh the bench and your calendar",
-      "refreshLabel": "Refresh",
-      "url": {
-        "revision": 0,
-        "text": ""
-      }
+      "refreshLabel": "Refresh"
     },
     "detail": null,
     "detailEmpty": null,

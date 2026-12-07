@@ -5,7 +5,7 @@
 
 use time::OffsetDateTime;
 
-use super::command::{KeyInput, NavTarget};
+use super::command::{Command, KeyInput, NavTarget};
 use super::{AppState, Output};
 use crate::controller::{KeyAction, KeyModifiers, View};
 
@@ -41,6 +41,16 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
         }
         return Output::changed();
     }
+    // The Add sheet owns the keyboard: Escape closes it, ⌘Return saves, other keys do nothing
+    // (text goes to its native fields).
+    if state.add.is_open() {
+        if is_escape {
+            state.add.close();
+        } else if key.eq_ignore_ascii_case("enter") && modifiers.command {
+            return state.add_command(Command::SubmitAdd, now);
+        }
+        return Output::changed();
+    }
     // The shortcut sheet owns the keyboard: `?` and Escape close it, other plain keys do nothing.
     if state.shortcuts_open {
         if !modifiers.command {
@@ -53,6 +63,18 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
     } else if key == "?" && !modifiers.command && state.focus().is_none() {
         state.shortcuts_open = true;
         return Output::changed();
+    }
+    // Add anything: `a` (or `u`, as before) on the Bench and Inbox, ⌘N from anywhere.
+    let plain = !modifiers.command && !modifiers.control && !modifiers.alt;
+    let adds = if modifiers.command {
+        !modifiers.shift && !modifiers.control && !modifiers.alt && key.eq_ignore_ascii_case("n")
+    } else {
+        plain
+            && matches!(key.as_str(), "a" | "u")
+            && matches!(state.controller.view(), View::Bench | View::Inbox)
+    };
+    if adds && state.focus().is_none() && !state.controller.search_palette_open() {
+        return state.open_add(None);
     }
     if modifiers.command && key == "," {
         return state.navigate(NavTarget::Settings, now);
@@ -95,16 +117,13 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
         // (`SetText`/`Submit`), so they are inert here.
         return Output::changed();
     }
-    let editing = state.controller.url_editing();
-    let action = state
-        .controller
-        .handle_key(&key, editing, modifiers, repeat);
+    let action = state.controller.handle_key(&key, false, modifiers, repeat);
     dispatch(state, action, now)
 }
 
-/// Pasted text outside a native field: the detail field or the URL field.
+/// Pasted text outside a native field: the detail field, or the Add sheet with the link filled in.
 pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
-    if state.pairing_ui.visible().is_some() {
+    if state.pairing_ui.visible().is_some() || state.add.is_open() {
         return Output::default();
     }
     if state.controller.search_palette_open() {
@@ -117,10 +136,7 @@ pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
     if state.controller.detail_active().is_some() {
         state.controller.append_detail_text(text);
     } else {
-        if !state.controller.url_editing() {
-            state.controller.begin_url_edit();
-        }
-        state.controller.append_url_text(text);
+        return state.open_add(Some(text));
     }
     Output::changed()
 }
@@ -145,15 +161,10 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
             output.jobs.push(state.refresh_job(now));
             output
         }
-        KeyAction::CaptureUrl => state.capture(now),
         KeyAction::OpenSelected => state.open_selected(now),
         KeyAction::CompleteSelected => state.complete(now),
         KeyAction::SnoozeSelected => state.snooze(now),
         KeyAction::DeleteSelected => state.delete_selected(now),
-        KeyAction::CancelUrlEdit => {
-            state.controller.cancel_url_edit();
-            Output::default()
-        }
         KeyAction::MoveSelected(direction) => state.move_selected(direction, now),
         KeyAction::ToggleFocus => state.toggle_focus(now),
         KeyAction::TriageBatch(section) => state.triage_batch(section, false, now),
@@ -172,8 +183,12 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
             let ticket = state.controller.prepare_review_delete();
             state.review_decision_job(ticket, now)
         }
-        // The front end focuses the URL field itself.
-        KeyAction::None | KeyAction::BeginUrlEdit => Output::default(),
+        // The URL field is gone: the Add sheet replaced it, and `a`/`u` open the sheet before
+        // the controller sees them.
+        KeyAction::None
+        | KeyAction::BeginUrlEdit
+        | KeyAction::CancelUrlEdit
+        | KeyAction::CaptureUrl => Output::default(),
         // Handled by `reader_action` above, which returns before this match.
         KeyAction::CloseReader
         | KeyAction::CloseReaderToInbox

@@ -1,0 +1,259 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "add": {
+      "addLabel": "Add",
+      "cancelLabel": "Cancel",
+      "description": {
+        "revision": 1,
+        "text": "Why the bench ranks by the moment."
+      },
+      "descriptionLabel": "Description",
+      "descriptionPlaceholder": "Why it is worth your time (saved as notes)",
+      "error": null,
+      "heading": "Add",
+      "hint": "↵ Add · ⌘↵ from the description · Esc Cancel",
+      "kindLabel": "Kind",
+      "lane": null,
+      "laneLabel": "Lane",
+      "lanes": [
+        {
+          "colour": null,
+          "id": null,
+          "name": "Inbox"
+        },
+        {
+          "colour": 0,
+          "id": "00000000-0000-4000-8000-000000000007",
+          "name": "Study"
+        }
+      ],
+      "length": {
+        "revision": 1,
+        "text": "2"
+      },
+      "lengthLabel": "Length",
+      "lengthPlaceholder": "Minutes",
+      "link": {
+        "revision": 0,
+        "text": "http://127.0.0.1:8080/shape"
+      },
+      "linkLabel": "Link",
+      "linkPlaceholder": "Paste a link, or leave empty for a book or project",
+      "medium": "article",
+      "mediums": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
+      "saving": false,
+      "status": {
+        "busy": false,
+        "text": "Filled in from the page",
+        "tone": "notice"
+      },
+      "title": {
+        "revision": 1,
+        "text": "The Shape of the Moment"
+      },
+      "titleLabel": "Title",
+      "titlePlaceholder": "Defaults to the page title"
+    },
+    "banners": [],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "board": [],
+      "columns": {
+        "fits": "Fits",
+        "kind": "Kind",
+        "lane": "Lane",
+        "status": "Status",
+        "title": "Title"
+      },
+      "doneLabel": "Mark done",
+      "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
+      "focusButtonLabel": "Focus lane",
+      "footer": "",
+      "footerAction": null,
+      "guide": null,
+      "hints": [
+        {
+          "action": "time",
+          "key": "1–4"
+        },
+        {
+          "action": "place",
+          "key": "d/p/b"
+        },
+        {
+          "action": "Inbox",
+          "key": "i"
+        },
+        {
+          "action": "search",
+          "key": "⌘K"
+        }
+      ],
+      "kinds": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "colour": 0,
+          "count": 0,
+          "empty": true,
+          "id": "00000000-0000-4000-8000-000000000007",
+          "isFocus": false,
+          "name": "Study"
+        }
+      ],
+      "laterBefore": null,
+      "laterLabel": "LONGER THAN 15 MIN",
+      "minutesCaption": "time",
+      "minutesKey": "1–4",
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentCaption": null,
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeCaption": "place",
+      "placeKeys": [
+        "d",
+        "p",
+        "b"
+      ],
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowActions": {
+        "done": {
+          "action": "mark done",
+          "key": "x"
+        },
+        "open": {
+          "action": "open",
+          "key": "↵"
+        },
+        "snooze": {
+          "action": "snooze",
+          "key": "s"
+        }
+      },
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze"
+    },
+    "capture": {
+      "addHelp": "Add a link, book or project (a or ⌘N)",
+      "addLabel": "Add",
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh"
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "focus": {
+      "field": "link",
+      "type": "add"
+    },
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": null,
+      "inboxLabel": "Inbox",
+      "reviewCount": null,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

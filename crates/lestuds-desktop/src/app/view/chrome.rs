@@ -3,13 +3,13 @@
 use lestuds_store::config::Channel;
 
 use crate::app::command::{BannerKind, FieldId};
-use crate::app::view_state::{kind_options, Banner, CaptureStrip, Nav, Tone, ViewState};
+use crate::app::view_state::{Banner, CaptureStrip, Nav, Tone, ViewState};
 use crate::app::AppState;
 use crate::controller::View;
 
 impl AppState {
     /// The nav counts, banners, capture strip and focus around the active screen.
-    pub(crate) fn chrome(&mut self) -> ViewState {
+    pub(crate) fn chrome(&self) -> ViewState {
         let view = self.controller.view();
         let dismiss = || Some("Dismiss".to_owned());
         let banners = self
@@ -38,20 +38,14 @@ impl AppState {
             }))
             .collect();
         let capture = matches!(view, View::Bench | View::Inbox).then(|| CaptureStrip {
-            url: self.text.value(FieldId::Url, self.controller.url_input()),
-            editing: self.controller.url_editing(),
             extracting: self.controller.extraction_running(),
-            placeholder: "Add a URL".to_owned(),
             add_label: "Add".to_owned(),
+            add_help: "Add a link, book or project (a or ⌘N)".to_owned(),
             extract_label: "Extract".to_owned(),
             refresh_label: "Refresh".to_owned(),
             extract_help: "Fetch the article text for captured links".to_owned(),
             refresh_help: "Refresh the bench and your calendar".to_owned(),
             extracting_label: "extracting…".to_owned(),
-            medium: self.controller.capture_medium(),
-            mediums: kind_options(),
-            medium_help: "What you are adding: books, videos and projects are not fetched"
-                .to_owned(),
         });
         ViewState {
             view,
@@ -79,6 +73,7 @@ impl AppState {
             settings: None,
             palette: None,
             pairing: None,
+            add: None,
             shortcuts: None,
             focus: self.focus(),
         }
@@ -96,6 +91,11 @@ impl AppState {
 
     /// Which native field should hold focus.
     pub(crate) fn focus(&self) -> Option<FieldId> {
+        if self.add.is_open() {
+            return Some(FieldId::Add {
+                field: self.add.focus(),
+            });
+        }
         if self.controller.search_palette_open() {
             return Some(FieldId::Search);
         }
@@ -119,11 +119,10 @@ impl AppState {
                 return Some(FieldId::NewLaneSetting);
             }
         }
-        if let Some(field) = self.controller.detail_active() {
-            return Some(FieldId::Detail {
+        self.controller
+            .detail_active()
+            .map(|field| FieldId::Detail {
                 field: field.into(),
-            });
-        }
-        self.controller.url_editing().then_some(FieldId::Url)
+            })
     }
 }

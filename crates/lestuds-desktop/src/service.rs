@@ -9,8 +9,8 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, ArchivedSection, FiledItem, InsertOutcome, ItemFilter, MoveDirection, MoveOutcome, Run,
-    RunId, Store, StoreError, SuggestionId, VerdictId,
+    paths, ArchivedSection, ExtractionWrite, FiledItem, InsertOutcome, ItemFilter, MoveDirection,
+    MoveOutcome, NewCapture, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -193,6 +193,27 @@ pub struct DesktopService {
     reviews: ReviewService,
 }
 
+/// What the Add sheet saves.
+#[derive(Debug, Clone)]
+pub struct NewEntry {
+    /// The id the item gets, chosen by the caller so it can find the row afterwards.
+    pub id: ItemId,
+    /// A web address (already normalised), absent for books and projects.
+    pub link: Option<String>,
+    /// The title; blank falls back to the link.
+    pub title: String,
+    /// Saved as the item's notes.
+    pub notes: Option<String>,
+    /// The kind.
+    pub medium: Medium,
+    /// A length the user typed; later extractions keep it.
+    pub est_minutes: Option<u32>,
+    /// A lane the user chose; `None` follows the capture destination (auto-file).
+    pub section: Option<SectionId>,
+    /// A previewed page stored with an article or paper so it is not fetched twice.
+    pub content: Option<ExtractionWrite>,
+}
+
 impl DesktopService {
     /// Open and migrate the same database that the CLI uses in `home`.
     ///
@@ -260,6 +281,63 @@ impl DesktopService {
             self.bring_back_to_inbox(existing, now)?;
         }
         Ok(outcome)
+    }
+
+    /// Create an item from the Add sheet in one store transaction.
+    ///
+    /// A duplicate link returns the existing item's id, brought back to the inbox when
+    /// it was finished, and re-arms its extraction like any re-capture.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the link is unsupported, the title is blank without a link,
+    /// the medium needs a link that is missing, or the item cannot be saved.
+    pub fn create_entry(
+        &self,
+        entry: NewEntry,
+        now: OffsetDateTime,
+    ) -> Result<InsertOutcome, DesktopError> {
+        let canonical = entry.link.as_deref().map(canonicalize).transpose()?;
+        let config = Config::load(&self.home)?;
+        let destination = config.capture_destination(&self.store)?;
+        let title = match (entry.title.trim(), &canonical) {
+            ("", Some(canonical)) => canonical.url.clone(),
+            (title, _) => title.to_owned(),
+        };
+        let mut item = Item::new(
+            entry.id,
+            NewItem {
+                url: entry.link.clone(),
+                title,
+                medium: entry.medium,
+                section_id: entry.section.or(destination.section_id),
+                est_minutes: entry.est_minutes,
+            },
+            now,
+        )?;
+        item.notes = entry.notes.filter(|notes| !notes.trim().is_empty());
+        let receipt = self.store.create_item(&NewCapture {
+            item,
+            content: entry.content,
+            recover_duplicate: true,
+        })?;
+        if let InsertOutcome::Duplicate(existing) = receipt.outcome {
+            self.bring_back_to_inbox(existing, now)?;
+        }
+        Ok(receipt.outcome)
+    }
+
+    /// The saved item with this link, if any: its id and title.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the link is not a web address or the store cannot be read.
+    pub fn saved_item_for(&self, link: &str) -> Result<Option<(ItemId, String)>, DesktopError> {
+        let canonical = canonicalize(link)?;
+        Ok(self
+            .store
+            .find_by_url_key(&canonical.key)?
+            .map(|item| (item.id, item.title)))
     }
 
     /// List inbox items, newest update first.

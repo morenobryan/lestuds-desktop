@@ -71,26 +71,16 @@ impl AppState {
                 Output::changed()
             }
             Command::Submit {
-                field: FieldId::Url,
-            } => self.submit_url(now),
-            Command::Submit {
                 field: FieldId::Detail { .. },
             } => self.key_if_detail_active("enter", now),
             Command::CancelEdit {
-                field: FieldId::Url,
-            } => self.key_in_url_edit("escape", now),
-            Command::CancelEdit {
                 field: FieldId::Detail { .. },
             } => self.key_if_detail_active("escape", now),
-            Command::SetCaptureMedium { medium } => {
-                self.controller.set_capture_medium(medium);
-                Output::changed()
-            }
+            command if super::flow_add::is_add_command(&command) => self.add_command(command, now),
             command if super::flow_lanes::is_lane_command(&command) => {
                 self.lane_command(command, now)
             }
             command if is_new_lane_field(&command) => self.new_lane_command(command, now),
-            Command::Capture => self.capture(now),
             Command::Extract => self.extract(now),
             Command::SelectBench { id } => {
                 self.controller.select_bench(id);
@@ -179,21 +169,6 @@ impl AppState {
         output
     }
 
-    /// Enter in the URL field: the controller decides between capture and cancel.
-    fn submit_url(&mut self, now: OffsetDateTime) -> Output {
-        self.key_in_url_edit("enter", now)
-    }
-
-    fn key_in_url_edit(&mut self, key: &str, now: OffsetDateTime) -> Output {
-        let action = self.controller.handle_key(
-            key,
-            true,
-            crate::controller::KeyModifiers::default(),
-            false,
-        );
-        super::keys::dispatch(self, action, now)
-    }
-
     /// Enter or Escape in a detail field; nothing when no field is active, so the
     /// key can never fall through to a bench shortcut.
     fn key_if_detail_active(&mut self, key: &str, now: OffsetDateTime) -> Output {
@@ -222,43 +197,6 @@ impl AppState {
             _ => return Output::default(),
         }
         Output::changed()
-    }
-
-    /// `capture_async`: capture the URL field, then extract after the commit.
-    pub(super) fn capture(&mut self, now: OffsetDateTime) -> Output {
-        let url = self.controller.url_input().trim().to_owned();
-        if url.is_empty() {
-            self.controller.cancel_url_edit();
-            return Output::changed();
-        }
-        if !self.controller.begin_capture() {
-            return Output::changed();
-        }
-        let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
-        let moment = self.controller.moment();
-        let medium = self.controller.capture_medium();
-        let mut output = Output::changed();
-        output.jobs.push(Job::new(JobLabel::Capture, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::capture(&service, &url, medium, &moment, now));
-            Done::new(JobLabel::Capture, move |state, now| match result {
-                Ok((outcome, refresh)) => {
-                    state
-                        .controller
-                        .apply_capture_commit(generation, outcome, refresh);
-                    state.rearm_notice();
-                    let mut output = Output::changed();
-                    output.jobs.push(state.extract_job(now));
-                    output
-                }
-                Err(error) => {
-                    state.controller.fail_capture(generation, &error);
-                    Output::changed()
-                }
-            })
-        }));
-        output
     }
 
     /// Retry one inbox row's extraction: re-queue it and run a pass.
@@ -315,7 +253,7 @@ impl AppState {
         output
     }
 
-    fn extract_job(&mut self, now: OffsetDateTime) -> Job {
+    pub(super) fn extract_job(&mut self, now: OffsetDateTime) -> Job {
         let generation = self.controller.begin_extraction();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();

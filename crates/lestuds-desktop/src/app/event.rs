@@ -39,6 +39,11 @@ pub enum Tick {
         /// The scroll generation the timer was armed for.
         generation: u64,
     },
+    /// The Add sheet's link has been quiet long enough to read the page.
+    AddPreview {
+        /// The link revision the timer was armed for.
+        revision: u64,
+    },
     /// Poll one running section command.
     RunPoll {
         /// The run being watched.

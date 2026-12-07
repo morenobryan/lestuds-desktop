@@ -2,6 +2,7 @@
   "effects": [],
   "kind": "state",
   "state": {
+    "add": null,
     "banners": [],
     "bench": {
       "allLanesChosen": true,
@@ -11,7 +12,7 @@
           "boarding": true,
           "canReorder": false,
           "fits": "3 min",
-          "id": "00000000-0000-4000-8000-000000000008",
+          "id": "00000000-0000-4000-8000-000000000009",
           "inFocus": false,
           "kind": "Article",
           "lane": "Systems",
@@ -19,7 +20,7 @@
           "medium": "article",
           "openLabel": "Open in Reader",
           "progressLabel": null,
-          "section": "00000000-0000-4000-8000-000000000009",
+          "section": "00000000-0000-4000-8000-000000000010",
           "selected": true,
           "status": "now",
           "statusLabel": "Now",
@@ -30,7 +31,7 @@
           "boarding": false,
           "canReorder": false,
           "fits": "9 min",
-          "id": "00000000-0000-4000-8000-000000000010",
+          "id": "00000000-0000-4000-8000-000000000011",
           "inFocus": false,
           "kind": "Video",
           "lane": "Design",
@@ -38,7 +39,7 @@
           "medium": "video",
           "openLabel": "Open",
           "progressLabel": null,
-          "section": "00000000-0000-4000-8000-000000000011",
+          "section": "00000000-0000-4000-8000-000000000012",
           "selected": false,
           "status": "fits",
           "statusLabel": "Fits",
@@ -120,7 +121,7 @@
           "colour": 0,
           "count": 1,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000009",
+          "id": "00000000-0000-4000-8000-000000000010",
           "isFocus": false,
           "name": "Systems"
         },
@@ -129,7 +130,7 @@
           "colour": 1,
           "count": 1,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000011",
+          "id": "00000000-0000-4000-8000-000000000012",
           "isFocus": false,
           "name": "Design"
         }
@@ -208,43 +209,14 @@
       "snoozeLabel": "Snooze"
     },
     "capture": {
+      "addHelp": "Add a link, book or project (a or ⌘N)",
       "addLabel": "Add",
-      "editing": false,
       "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",
       "extracting": false,
       "extractingLabel": "extracting…",
-      "medium": "article",
-      "mediumHelp": "What you are adding: books, videos and projects are not fetched",
-      "mediums": [
-        {
-          "label": "Article",
-          "medium": "article"
-        },
-        {
-          "label": "Paper",
-          "medium": "paper"
-        },
-        {
-          "label": "Video",
-          "medium": "video"
-        },
-        {
-          "label": "Book",
-          "medium": "book"
-        },
-        {
-          "label": "Project",
-          "medium": "project"
-        }
-      ],
-      "placeholder": "Add a URL",
       "refreshHelp": "Refresh the bench and your calendar",
-      "refreshLabel": "Refresh",
-      "url": {
-        "revision": 0,
-        "text": ""
-      }
+      "refreshLabel": "Refresh"
     },
     "detail": null,
     "detailEmpty": null,

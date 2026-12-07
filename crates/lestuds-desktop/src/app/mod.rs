@@ -9,6 +9,7 @@
 
 pub mod command;
 pub mod event;
+pub(crate) mod flow_add;
 pub(crate) mod flow_delete;
 mod flow_items;
 pub(crate) mod flow_lanes;
@@ -139,6 +140,7 @@ pub struct AppState {
     notice_revision: u64,
     notice_rearm: bool,
     shortcuts_open: bool,
+    add: flow_add::AddSheet,
 }
 
 impl AppState {
@@ -205,6 +207,7 @@ impl AppState {
             notice_revision: 0,
             notice_rearm: false,
             shortcuts_open: false,
+            add: flow_add::AddSheet::default(),
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -315,7 +318,7 @@ impl AppState {
                     // The sheet owns the keys: it must not stack over the palette
                     // or a focused text field.
                     self.controller.close_search();
-                    self.controller.cancel_url_edit();
+                    self.add.close();
                 }
                 Output::changed()
             }
@@ -335,20 +338,6 @@ impl AppState {
                     .extend(self.calendar_prefill_job(CalendarTrigger::Refresh, now));
                 output
             }
-            Command::BeginEdit {
-                field: FieldId::Url,
-            } => {
-                self.controller.begin_url_edit();
-                Output::changed()
-            }
-            Command::SetText {
-                field: FieldId::Url,
-                text,
-            } => {
-                self.text.record_sent(FieldId::Url, &text);
-                self.controller.set_url_input(&text);
-                Output::changed()
-            }
             Command::Key(input) => keys::route_key(self, input, now),
             Command::Paste { text } => keys::paste(self, &text),
             // The remaining intents land with the flows that own them.
@@ -363,6 +352,7 @@ impl AppState {
             Tick::NoticeExpire { revision } => self.notice_expired(revision),
             Tick::SearchDebounce { .. } | Tick::ScrollTick { .. } => self.reader_tick(tick, now),
             Tick::RunPoll { run_id, started } => self.run_poll(run_id, started, now),
+            Tick::AddPreview { revision } => self.add_preview_due(revision),
         }
     }
 

@@ -3,6 +3,7 @@
 //! Every label, count, hint and enabled flag the GPUI views computed is computed
 //! here, so the front end only draws what it is handed.
 
+mod add;
 mod bench;
 mod chrome;
 mod detail;
@@ -16,6 +17,7 @@ mod shortcuts;
 
 use serde::Serialize;
 
+pub use add::{AddLaneOption, AddSheetView, AddStatus};
 pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
@@ -177,6 +179,7 @@ impl AppState {
         }
         state.palette = self.palette_view();
         state.pairing = self.pairing_view();
+        state.add = self.add_view();
         state.shortcuts = self.shortcuts_open.then(shortcuts::shortcuts_view);
         state
     }

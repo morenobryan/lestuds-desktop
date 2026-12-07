@@ -118,6 +118,20 @@ impl From<DetailField> for DetailFieldId {
     }
 }
 
+/// One text field of the Add sheet, in focus order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AddFieldId {
+    /// The link; first, and focused when the sheet opens.
+    Link,
+    /// The title.
+    Title,
+    /// The description, saved as the item's notes.
+    Description,
+    /// The length in minutes.
+    Length,
+}
+
 /// A native text field the front end owns while it is focused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(
@@ -126,8 +140,11 @@ impl From<DetailField> for DetailFieldId {
     rename_all_fields = "camelCase"
 )]
 pub enum FieldId {
-    /// The capture URL field.
-    Url,
+    /// One field of the Add sheet.
+    Add {
+        /// Which field.
+        field: AddFieldId,
+    },
     /// The ⌘K palette query.
     Search,
     /// The Settings port field.
@@ -270,6 +287,8 @@ pub enum Command {
     ShowBenchGuide,
     /// A native field gained focus.
     BeginEdit { field: FieldId },
+    /// A native field lost focus.
+    EndEdit { field: FieldId },
     /// A native field's text changed.
     SetText { field: FieldId, text: String },
     /// Return in a native field.
@@ -300,10 +319,16 @@ pub enum Command {
     CycleLane,
     /// Toggle the selected item's lane focus.
     ToggleFocus,
-    /// Choose what the next capture from the URL field is saved as.
-    SetCaptureMedium { medium: Medium },
-    /// Capture the URL field.
-    Capture,
+    /// Open the Add sheet (the Add button, `a`, ⌘N).
+    OpenAdd,
+    /// Close the Add sheet without saving.
+    CloseAdd,
+    /// Choose the Add sheet's kind.
+    SetAddKind { medium: Medium },
+    /// Choose the Add sheet's lane; `None` is the Inbox.
+    SetAddLane { section: Option<SectionId> },
+    /// Save the Add sheet.
+    SubmitAdd,
     /// Run an extraction pass.
     Extract,
     /// Refresh the bench.

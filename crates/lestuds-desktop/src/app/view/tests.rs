@@ -832,7 +832,7 @@ fn an_empty_inbox_says_so() {
     let inbox = harness.state.view_state().inbox.expect("inbox");
     assert_eq!(
         inbox.empty_message.as_deref(),
-        Some("Inbox empty. Add a URL above to capture an article.")
+        Some("Inbox empty. Press a, or choose Add, to capture something.")
     );
     assert!(inbox.hints.is_empty());
     let view = harness.state.view_state();
@@ -996,24 +996,30 @@ fn live_flows_reach_the_view_state() {
     });
     refreshed(&mut harness);
 
-    // Capture field: focus, text and revision follow the commands.
-    harness.send(Command::BeginEdit {
-        field: FieldId::Url,
-    });
-    harness.settle();
+    // Add sheet: focus starts on the link; text and revision follow the commands.
+    harness.send(Command::OpenAdd);
     let view = harness.state.view_state();
-    assert_eq!(view.focus, Some(FieldId::Url));
-    let before = view.capture.expect("capture").url.revision;
-    harness.send(Command::SetText {
-        field: FieldId::Url,
-        text: "https://example.com".to_owned(),
-    });
-    let capture = harness.state.view_state().capture.expect("capture");
-    assert_eq!(capture.url.text, "https://example.com");
     assert_eq!(
-        capture.url.revision, before,
+        view.focus,
+        Some(FieldId::Add {
+            field: crate::app::command::AddFieldId::Link
+        })
+    );
+    let before = view.add.expect("add sheet").title.revision;
+    harness.send(Command::SetText {
+        field: FieldId::Add {
+            field: crate::app::command::AddFieldId::Title,
+        },
+        text: "A title".to_owned(),
+    });
+    let add = harness.state.view_state().add.expect("add sheet");
+    assert_eq!(add.title.text, "A title");
+    assert_eq!(
+        add.title.revision, before,
         "an echo does not bump the revision"
     );
+    harness.send(Command::CloseAdd);
+    assert!(harness.state.view_state().add.is_none());
 
     // Typography save chain ends in the reader view.
     let id = harness.state.controller.bench().bench.entries[0].item_id;
@@ -2070,7 +2076,7 @@ fn view_state_serialises_camel_case_and_never_contains_the_token() {
     assert_eq!(bench["bench"]["board"][0]["status"], "now");
     assert!(bench["bench"]["columns"]["fits"].is_string());
     assert!(bench["bench"]["otherLanesBefore"].is_null());
-    assert!(bench["capture"]["placeholder"].is_string());
+    assert!(bench["capture"]["addLabel"].is_string());
     assert!(bench["inbox"].is_null());
     let settings = &screens[3]["settings"];
     assert!(settings["tokenTail"].is_string());
@@ -2643,6 +2649,9 @@ fn view_state_fixtures_are_current() {
     loading.state.controller.set_view(View::Settings);
     let state = serde_json::to_value(loading.state.view_state()).unwrap();
     out.push(("settings-loading".to_owned(), envelope(state, vec![])));
+    // The Add sheet open on the Bench, filled in from a page read over loopback.
+    let add = add_sheet_frame();
+    out.push(("add-sheet".to_owned(), envelope(add, vec![])));
     // A bench with an item the place hides, so the footer carries its action.
     let mut excluded = harness_with(|home| {
         let store = migrated(home);
@@ -2698,6 +2707,46 @@ fn view_state_fixtures_are_current() {
             assert!(committed == text, "{} is stale; bless it", path.display());
         }
     }
+}
+
+/// One frame with the Add sheet open and a preview filled in, the page served once from
+/// loopback. The port is rewritten to a fixed one so the fixture is stable.
+fn add_sheet_frame() -> Value {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 2048];
+        let _ = stream.read(&mut request);
+        let body = format!(
+            "<html><head><title>The Shape of the Moment</title>\
+             <meta property=\"og:description\" content=\"Why the bench ranks by the moment.\">\
+             </head><body><article><p>{}</p></article></body></html>",
+            "A sentence of several words. ".repeat(60)
+        );
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        lane(&store, "Study");
+    });
+    refreshed(&mut harness);
+    harness.send(crate::app::Command::OpenAdd);
+    harness.send(crate::app::Command::SetText {
+        field: FieldId::Add {
+            field: crate::app::command::AddFieldId::Link,
+        },
+        text: format!("http://127.0.0.1:{port}/shape"),
+    });
+    harness.settle();
+    server.join().unwrap();
+    let text = serde_json::to_string(&harness.state.view_state()).unwrap();
+    serde_json::from_str(&text.replace(&port.to_string(), "8080")).unwrap()
 }
 
 /// Replaces every UUID in `text` with a counter-based one, in order of first
@@ -2770,7 +2819,7 @@ fn the_shortcut_sheet_opens_on_question_mark_and_closes_on_escape() {
     assert!(harness.state.view_state().shortcuts.is_none());
 
     // While a native field is being edited, `?` is a character, not a shortcut.
-    harness.state.controller.begin_url_edit();
+    harness.send(crate::app::Command::ToggleSearch);
     harness.send(key("?"));
     assert!(harness.state.view_state().shortcuts.is_none());
 }

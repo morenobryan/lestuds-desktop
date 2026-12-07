@@ -408,7 +408,7 @@ impl AppState {
             }),
             empty_message: rows
                 .is_empty()
-                .then(|| "Inbox empty. Add a URL above to capture an article.".to_owned()),
+                .then(|| "Inbox empty. Press a, or choose Add, to capture something.".to_owned()),
             rows,
             triage_lanes,
             file_label: "File to…".to_owned(),
