@@ -65,8 +65,8 @@ struct ReviewLayout: Equatable {
     var showsKind = true
     var showsLength = true
     var showsFrom = true
-    var lane: CGFloat = 130
-    var kind: CGFloat = 110
+    var lane: CGFloat = 200
+    var kind: CGFloat = 100
     var length: CGFloat = 100
     var from: CGFloat = 180
     var decision: CGFloat = 330
@@ -76,11 +76,11 @@ struct ReviewLayout: Equatable {
         let tier = BoardTier.forWidth(width)
         switch tier {
         case .wide: return ReviewLayout(tier: tier)
-        case .roomy: return ReviewLayout(showsFrom: false, lane: 120, kind: 100, length: 90, decision: 300, tier: tier)
-        case .narrow: return ReviewLayout(showsKind: false, showsFrom: false, lane: 120, length: 90, decision: 300, tier: tier)
+        case .roomy: return ReviewLayout(showsFrom: false, lane: 180, kind: 90, length: 90, decision: 300, tier: tier)
+        case .narrow: return ReviewLayout(showsKind: false, showsFrom: false, lane: 170, length: 90, decision: 300, tier: tier)
         case .tight:
             return ReviewLayout(
-                showsKind: false, showsLength: false, showsFrom: false, lane: 110, decision: 300, tier: tier)
+                showsKind: false, showsLength: false, showsFrom: false, lane: 150, decision: 300, tier: tier)
         }
     }
 }

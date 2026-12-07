@@ -124,13 +124,10 @@ private struct ReaderContent: View {
 
     private func actions(keyOnly: Bool) -> some View {
         HStack(spacing: 6) {
-            ActionChip(hint: reader.doneHint, label: reader.doneLabel, keyOnly: keyOnly, id: "reader-done") {
-                store.send(.completeOpen)
-            }
-            // Armed, the delete chip always shows its words.
-            ActionChip(
-                hint: reader.deleteHint, label: reader.delete.label, keyOnly: keyOnly && !reader.delete.armed,
-                ink: reader.delete.armed ? p.danger : nil, id: "reader-delete"
+            // Words, not keys: the keys live in the footer.
+            QuietChip(label: reader.doneLabel, id: "reader-done") { store.send(.completeOpen) }
+            QuietChip(
+                label: reader.delete.label, ink: reader.delete.armed ? p.danger : nil, id: "reader-delete"
             ) { store.send(.deleteItem(reader.id)) }
         }
     }

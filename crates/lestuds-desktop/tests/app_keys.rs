@@ -344,3 +344,45 @@ fn repeat_and_modified_destructive_keys_are_inert() {
     assert!(labels.is_empty());
     assert!(harness.pending.is_empty());
 }
+
+// ---- ⌘← back to the list --------------------------------------------------------
+
+fn command_left() -> Command {
+    key_with("left", &json!({"command": true}), false)
+}
+
+#[test]
+fn command_left_returns_from_an_item_screen_to_the_bench() {
+    let (mut harness, seed) = bench_harness();
+    harness.send(cmd(
+        &json!({"type": "selectBench", "id": seed.project.id.to_string()}),
+    ));
+    harness.send_and_settle(key("enter"));
+    assert_eq!(harness.state.controller().view(), View::Detail);
+    harness.send_and_settle(command_left());
+    assert_eq!(harness.state.controller().view(), View::Bench);
+}
+
+#[test]
+fn command_left_closes_the_reader_back_to_the_bench() {
+    let (mut harness, _) = bench_harness();
+    harness.send_and_settle(key("enter"));
+    assert_eq!(harness.state.controller().view(), View::Reader);
+    harness.send_and_settle(command_left());
+    assert_eq!(harness.state.controller().view(), View::Bench);
+}
+
+#[test]
+fn command_left_leaves_an_active_item_field_alone() {
+    let (mut harness, seed) = bench_harness();
+    harness.send(cmd(
+        &json!({"type": "selectBench", "id": seed.project.id.to_string()}),
+    ));
+    harness.send_and_settle(key("enter"));
+    harness.send(cmd(
+        &json!({"type": "beginEdit", "field": {"type": "detail", "field": "notes"}}),
+    ));
+    harness.send_and_settle(command_left());
+    assert_eq!(harness.state.controller().view(), View::Detail);
+    assert!(harness.state.controller().detail_active().is_some());
+}

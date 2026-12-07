@@ -147,6 +147,14 @@ pub(crate) const fn state_label(state: ItemState) -> &'static str {
 }
 
 /// An estimate in words: minutes under two hours, then hours (`"2 h 30 min"`).
+/// The reader's and item screen's back button: the list they return to.
+pub(crate) fn back_label(list: crate::controller::View) -> String {
+    match list {
+        crate::controller::View::Inbox => "← Inbox".to_owned(),
+        _ => "← Bench".to_owned(),
+    }
+}
+
 pub(crate) fn duration_label(minutes: u32) -> String {
     if minutes < 120 {
         return format!("{minutes} min");

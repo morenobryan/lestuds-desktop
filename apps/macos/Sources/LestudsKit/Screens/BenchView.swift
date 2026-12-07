@@ -34,9 +34,11 @@ struct BoardLayout: Equatable {
     var showsLane = true
     var showsKind = true
     var fits: CGFloat = 110
-    var lane: CGFloat = 140
-    var kind: CGFloat = 130
-    var status: CGFloat = 400
+    // Lane names run long ("Engineering Management" plus swatch and star); kinds are one
+    // short word, so Lane gets the room.
+    var lane: CGFloat = 210
+    var kind: CGFloat = 100
+    var status: CGFloat = 380
     /// The board's leading and trailing page inset.
     var inset: CGFloat = 48
     /// Below the widest layout the action chips shrink to their keys; the words are the tooltip.
@@ -45,10 +47,10 @@ struct BoardLayout: Equatable {
     nonisolated static func forWidth(_ width: CGFloat) -> BoardLayout {
         if width >= 1240 { return BoardLayout() }
         if width >= 980 {
-            return BoardLayout(fits: 100, lane: 120, kind: 100, status: 332, inset: 40, keyOnlyActions: true)
+            return BoardLayout(fits: 100, lane: 180, kind: 90, status: 320, inset: 40, keyOnlyActions: true)
         }
         if width >= 820 {
-            return BoardLayout(showsKind: false, fits: 100, lane: 120, status: 332, inset: 32, keyOnlyActions: true)
+            return BoardLayout(showsKind: false, fits: 100, lane: 170, status: 320, inset: 32, keyOnlyActions: true)
         }
         return BoardLayout(showsLane: false, showsKind: false, fits: 90, status: 332, inset: 24, keyOnlyActions: true)
     }

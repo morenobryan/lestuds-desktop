@@ -70,7 +70,7 @@ const READER: &[(&str, &str)] = &[
     ("⌫ ⌫", "Delete (press twice)"),
     ("- / +", "Smaller or larger text"),
     ("[ / ]", "Narrower or wider column"),
-    ("Esc", "Back"),
+    ("Esc / ⌘←", "Back to the list"),
 ];
 const REVIEW: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
@@ -85,9 +85,10 @@ const DETAIL: &[(&str, &str)] = &[
     ("h", "Edit the position hint"),
     ("g", "Edit pages (Tab switches page and total)"),
     ("n", "Edit notes"),
+    ("e", "Edit the estimate"),
     ("x", "Mark done"),
     ("⌫ ⌫", "Delete (press twice)"),
-    ("Esc", "Back"),
+    ("Esc / ⌘←", "Back to the list"),
 ];
 
 fn group(title: &str, rows: &[(&str, &str)]) -> ShortcutGroup {

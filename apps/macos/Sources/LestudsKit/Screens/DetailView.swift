@@ -78,16 +78,13 @@ private struct DetailContent: View {
     // MARK: Top bar
 
     /// The Reader's pattern: back on the left, the item's actions as chips on the right. The
-    /// chips carry their keys only while the keys work; while a field is edited they say words.
+    /// chips always say what they do; their keys live in the footer.
     private func topBar(tier: BoardTier) -> some View {
         HStack(spacing: 12) {
             TextButton(label: detail.backLabel, tone: .muted, id: "detail-back") { store.send(.detailBack) }
                 .padding(.leading, -10)
             Spacer(minLength: 12)
-            ViewThatFits(in: .horizontal) {
-                actions(keyOnly: tier.keyOnlyActions)
-                actions(keyOnly: true)
-            }
+            actions
         }
         .padding(.horizontal, tier.inset)
         .padding(.vertical, 12)
@@ -95,35 +92,20 @@ private struct DetailContent: View {
         .background(Color(hex: p.ground))
     }
 
-    private func actions(keyOnly: Bool) -> some View {
+    private var actions: some View {
         HStack(spacing: 6) {
             if detail.actions.openExternal {
-                chip(detail.openExternalHint, label: detail.openExternalLabel, keyOnly: keyOnly, id: "detail-open-external") {
-                    store.send(.detailOpenExternal)
-                }
+                QuietChip(label: detail.openExternalLabel, id: "detail-open-external") { store.send(.detailOpenExternal) }
             }
             if detail.actions.markConsumed {
-                chip(detail.markConsumedHint, label: detail.markConsumedLabel, keyOnly: keyOnly, id: "detail-mark-consumed") {
-                    store.send(.detailMarkConsumed)
-                }
+                QuietChip(label: detail.markConsumedLabel, id: "detail-mark-consumed") { store.send(.detailMarkConsumed) }
             }
-            chip(detail.doneHint, label: detail.doneLabel, keyOnly: keyOnly, id: "detail-done") { store.send(.completeOpen) }
-            chip(
-                detail.deleteHint, label: detail.delete.label, keyOnly: keyOnly && !detail.delete.armed,
-                ink: detail.delete.armed ? p.danger : nil, id: "detail-delete"
+            QuietChip(label: detail.doneLabel, id: "detail-done") { store.send(.completeOpen) }
+            QuietChip(
+                label: detail.delete.label, ink: detail.delete.armed ? p.danger : nil, id: "detail-delete"
             ) { store.send(.deleteItem(detail.id)) }
         }
-    }
-
-    @ViewBuilder private func chip(
-        _ hint: HintState, label: String, keyOnly: Bool, ink: UInt32? = nil, id: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        if detail.keysLive {
-            ActionChip(hint: hint, label: label, keyOnly: keyOnly, ink: ink, id: id, action: action)
-        } else {
-            QuietChip(label: label, ink: ink, id: id, action: action)
-        }
+        .fixedSize()
     }
 
     // MARK: Body

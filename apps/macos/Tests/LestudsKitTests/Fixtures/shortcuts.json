@@ -404,8 +404,8 @@
               "keys": "[ / ]"
             },
             {
-              "action": "Back",
-              "keys": "Esc"
+              "action": "Back to the list",
+              "keys": "Esc / ⌘←"
             }
           ],
           "title": "Reader"
@@ -458,6 +458,10 @@
               "keys": "n"
             },
             {
+              "action": "Edit the estimate",
+              "keys": "e"
+            },
+            {
               "action": "Mark done",
               "keys": "x"
             },
@@ -466,8 +470,8 @@
               "keys": "⌫ ⌫"
             },
             {
-              "action": "Back",
-              "keys": "Esc"
+              "action": "Back to the list",
+              "keys": "Esc / ⌘←"
             }
           ],
           "title": "Detail"
