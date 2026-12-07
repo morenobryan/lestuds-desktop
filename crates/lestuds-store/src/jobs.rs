@@ -75,8 +75,11 @@ pub fn enqueue_job_on(
     Ok(id)
 }
 
-/// Re-arm an unfinished capture only if it has no active extract job.
-/// A leased or delayed job is still active; dead rows are kept for inspection.
+/// Re-arm a duplicate capture's extraction if it has no active extract job: an
+/// unfinished one, or a finished article or paper (adding a link again means "fetch it
+/// again", which is how a bad first extraction gets fixed). Books, videos and projects
+/// have nothing to fetch. A leased or delayed job is still active; dead rows are kept
+/// for inspection.
 pub fn recover_extraction(
     conn: &Connection,
     item_id: ItemId,
@@ -84,7 +87,9 @@ pub fn recover_extraction(
 ) -> Result<(), StoreError> {
     let changed = conn.execute(
         "UPDATE items SET extraction_status = 'pending', updated_at = ?2 \
-         WHERE id = ?1 AND extraction_status IN ('pending', 'failed') \
+         WHERE id = ?1 AND (extraction_status IN ('pending', 'failed') \
+              OR (extraction_status = 'ok' AND medium IN ('article', 'paper') \
+                  AND url IS NOT NULL)) \
          AND NOT EXISTS (SELECT 1 FROM jobs WHERE item_id = ?1 AND kind = 'extract' \
                          AND run_after != ?3)",
         params![item_id.to_string(), ts_to_text(now), DEAD_RUN_AFTER],

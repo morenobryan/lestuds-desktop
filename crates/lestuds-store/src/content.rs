@@ -116,7 +116,11 @@ impl Store {
                 "UPDATE items SET \
                      title = CASE WHEN ?3 != '' AND (title = '' OR title = url) THEN ?3 ELSE title END, \
                      byline = COALESCE(?4, byline), site = COALESCE(?5, site), \
-                     est_minutes = COALESCE(est_minutes, ?6), total_minutes = ?6, \
+                     est_minutes = CASE WHEN est_minutes IS NULL OR est_minutes = total_minutes \
+                                        THEN ?6 ELSE est_minutes END, \
+                     total_minutes = ?6, \
+                     progress = CASE WHEN word_count > 0 AND ABS(?7 - word_count) * 4 > word_count \
+                                     THEN 0 ELSE progress END, \
                      word_count = ?7, extraction_status = 'ok', updated_at = MAX(updated_at, ?8) \
                  WHERE id = ?1 AND url = ?2 RETURNING title",
                 params![
