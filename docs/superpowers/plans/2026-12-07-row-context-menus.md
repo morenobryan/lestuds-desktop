@@ -41,3 +41,19 @@ from the Inbox, and its kind (medium) can never change after capture.
 ## SDD ledger
 
 - 2026-12-07: Plan written; D1–D3.
+- 2026-12-07 (implementation rulings, plan silent):
+  - `set_medium` refuses a URL-less item becoming article/paper/video (`StoreError::MediumNeedsUrl`,
+    the core `requires_url` invariant); `refile_item` refuses non-queued/reading items with
+    `RefileNotAllowed(state)`. Both map to HTTP errors in `lestuds-api` (`refile_not_allowed` 409,
+    `medium_needs_url` 400). No HTTP endpoints added.
+  - Extract queueing on a switch to article/paper only when the item has a URL, no `item_content`
+    row, and no live extract job; a `manual`/`failed` status becomes `pending`. Settling for
+    video/book/project deletes live (non-dead) extract jobs; dead rows are kept.
+  - Desktop: `SetItemLane`/`SetItemMedium` accept bench rows and inbox rows (unknown ids inert);
+    the store's refusal for an inbox item shows as a notice, not a banner error. The success
+    notice is transient ("Moved to Books", "Now a Video"/"Now an Article"); a switch to
+    article/paper also kicks an extract pass. Job label `Retag` retires a pending undo.
+  - View state: bench rows gain `section` (lane id string); `BenchView.kinds` and
+    `InboxView.kinds` reuse `CaptureMediumOption` (shared `kind_options()` with the capture strip).
+  - Known wart: a kind change can make a row disappear from the bench when the current place
+    hides that kind (for example Book at the Desk); the notice still confirms.

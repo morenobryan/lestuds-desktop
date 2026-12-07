@@ -32,6 +32,8 @@ import Testing
         .completeItem(a),
         .snoozeItem(a),
         .moveItem(id: a, direction: .down),
+        .setItemLane(id: a, section: b),
+        .setItemMedium(id: b, medium: .video),
         .setMinutes(15),
         .setMinutes(nil),
         .setPlace(.bed),
