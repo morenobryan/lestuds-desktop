@@ -472,7 +472,7 @@ impl AppState {
                 section: section.id.to_string(),
                 name: section.name.clone(),
                 focused: section.is_focus,
-                colour: crate::theme::lane_colour_index(position),
+                colour: crate::theme::lane_colour(section, position),
                 button_label: if section.is_focus {
                     "Clear focus"
                 } else {

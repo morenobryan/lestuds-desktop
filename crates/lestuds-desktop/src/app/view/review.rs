@@ -269,7 +269,7 @@ impl AppState {
                         state.section_filter == Some(section.id),
                         section.id.to_string(),
                     )
-                    .with_colour(crate::theme::lane_colour_index(position))
+                    .with_colour(crate::theme::lane_colour(section, position))
                 }),
         );
 

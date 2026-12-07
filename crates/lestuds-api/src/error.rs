@@ -119,6 +119,9 @@ impl ApiError {
             StoreError::InvalidSectionName => {
                 Self::bad_request("invalid_section_name", "section name cannot be empty")
             }
+            StoreError::InvalidColour => {
+                Self::bad_request("invalid_colour", "lane colour must be between 0 and 7")
+            }
             StoreError::InvalidCursor => Self::bad_request("invalid_cursor", "invalid cursor"),
             StoreError::InvalidProgress => {
                 Self::bad_request("invalid_progress", "reading progress must be finite")

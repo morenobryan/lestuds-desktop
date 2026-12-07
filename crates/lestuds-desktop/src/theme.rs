@@ -120,6 +120,16 @@ pub const fn lane_colour_index(position: usize) -> u8 {
     }
 }
 
+/// The line colour index of `section` at `position` in the lane order: the
+/// colour chosen for it, or the position colour when it is automatic.
+#[must_use]
+pub fn lane_colour(section: &lestuds_core::Section, position: usize) -> u8 {
+    section
+        .colour
+        .filter(|&colour| usize::from(colour) < LANE_COLOURS)
+        .unwrap_or_else(|| lane_colour_index(position))
+}
+
 /// A rgba fill: a colour and an alpha.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgba {
@@ -669,6 +679,23 @@ mod tests {
             ("inset1", p.inset1),
             ("focus-tint", p.focus_tint),
         ]
+    }
+
+    #[test]
+    fn a_stored_lane_colour_wins_over_position() {
+        let mut section = lestuds_core::Section {
+            id: lestuds_core::SectionId::new(),
+            name: "Rust".to_owned(),
+            kind: lestuds_core::SectionKind::Evergreen,
+            position: 0,
+            is_focus: false,
+            colour: None,
+        };
+        assert_eq!(lane_colour(&section, 3), 3);
+        section.colour = Some(6);
+        assert_eq!(lane_colour(&section, 3), 6);
+        section.colour = Some(9);
+        assert_eq!(lane_colour(&section, 3), 3, "an out-of-range value is ignored");
     }
 
     #[test]

@@ -729,6 +729,7 @@ fn a_version_two_database_upgrades_to_the_latest_keeping_its_data() {
         conn.execute_batch(
             "DROP TABLE restored_items; \
              ALTER TABLE item_content DROP COLUMN extracted_title; \
+             ALTER TABLE sections DROP COLUMN colour; \
              PRAGMA user_version = 2;",
         )
         .expect("rewind");
@@ -740,6 +741,8 @@ fn a_version_two_database_upgrades_to_the_latest_keeping_its_data() {
     let conn = Connection::open(&path).expect("raw");
     conn.execute("SELECT item_id, restored_at FROM restored_items", [])
         .expect("table exists");
+    conn.execute("SELECT colour FROM sections", [])
+        .expect("lane colour column exists");
     conn.execute("SELECT extracted_title FROM item_content", [])
         .expect("column exists");
 }

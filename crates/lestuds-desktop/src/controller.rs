@@ -927,14 +927,15 @@ impl Controller {
         &self.sections
     }
 
-    /// The line colour index of the lane `name`: its position in [`Self::sections`] mod 8.
+    /// The line colour index of the lane `name`: its chosen colour, else its position in [`Self::sections`] mod 8.
     /// `None` when no such lane exists (an unfiled item, or a dash).
     #[must_use]
     pub fn lane_colour_of_name(&self, name: &str) -> Option<u8> {
         self.sections
             .iter()
-            .position(|section| section.name == name)
-            .map(crate::theme::lane_colour_index)
+            .enumerate()
+            .find(|(_, section)| section.name == name)
+            .map(|(position, section)| crate::theme::lane_colour(section, position))
     }
 
     /// The line colour index of the lane with `id`.
@@ -942,8 +943,9 @@ impl Controller {
     pub fn lane_colour_of_id(&self, id: SectionId) -> Option<u8> {
         self.sections
             .iter()
-            .position(|section| section.id == id)
-            .map(crate::theme::lane_colour_index)
+            .enumerate()
+            .find(|(_, section)| section.id == id)
+            .map(|(position, section)| crate::theme::lane_colour(section, position))
     }
 
     /// Extraction state for an inbox row.

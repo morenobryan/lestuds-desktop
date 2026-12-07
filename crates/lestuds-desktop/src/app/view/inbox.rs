@@ -355,7 +355,7 @@ impl AppState {
                     id: lane.id.to_string(),
                     name: lane.name.clone(),
                     highlighted: index == Some(position),
-                    colour: crate::theme::lane_colour_index(position),
+                    colour: crate::theme::lane_colour(lane, position),
                 })
                 .collect();
             let single_title = single.and_then(|id| {
@@ -371,20 +371,23 @@ impl AppState {
                 new_lane,
             )
         });
-        let names: Vec<String> = if lanes.is_empty() {
-            vec!["Study".to_owned()]
+        let triage_lanes = if lanes.is_empty() {
+            vec![TriageLane {
+                label: "Study".to_owned(),
+                name: "Study".to_owned(),
+                colour: crate::theme::lane_colour_index(0),
+            }]
         } else {
-            lanes.iter().map(|lane| lane.name.clone()).collect()
+            lanes
+                .iter()
+                .enumerate()
+                .map(|(position, lane)| TriageLane {
+                    label: lane.name.clone(),
+                    name: lane.name.clone(),
+                    colour: crate::theme::lane_colour(lane, position),
+                })
+                .collect()
         };
-        let triage_lanes = names
-            .into_iter()
-            .enumerate()
-            .map(|(position, name)| TriageLane {
-                label: name.clone(),
-                name,
-                colour: crate::theme::lane_colour_index(position),
-            })
-            .collect();
         InboxView {
             heading: "Inbox".to_owned(),
             count_line: (!no_rows).then(|| format!("{} to file", rows.len())),
