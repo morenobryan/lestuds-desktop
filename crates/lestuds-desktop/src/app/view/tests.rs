@@ -877,7 +877,6 @@ fn reader_view_carries_blocks_typography_and_restore() {
     assert_eq!(reader.meta_line, "Article · 12 min · 0% read");
     assert_eq!(reader.side_meta, "Article · 12 min");
     assert_eq!(reader.progress_label, "0% read");
-    assert_eq!(reader.byline, None);
     assert!(reader.blocks.is_empty());
     assert_eq!(
         reader.empty_message.as_deref(),
@@ -1589,6 +1588,7 @@ fn settings_view_cards() {
         body.port.note, "Restart lestuds to apply the configured port; make sure it is free.",
         "the harness configures port 0 but binds an ephemeral port"
     );
+    assert!(!body.port.note_is_problem, "a restart hint is not a fault");
     assert!(body.connection.status.starts_with("Running on 127.0.0.1:"));
     assert_eq!(body.warning, None);
     assert!(!body.port.editing);
@@ -1773,6 +1773,7 @@ fn settings_loading_and_unavailable() {
         body.port.note,
         "The API is not serving. Fix the configured port, then restart lestuds."
     );
+    assert!(body.port.note_is_problem);
     assert!(body.warning.is_some());
     drop(blocker);
 }

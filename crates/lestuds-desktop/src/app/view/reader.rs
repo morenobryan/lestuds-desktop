@@ -36,8 +36,6 @@ pub struct ReaderView {
     pub progress_label: String,
     /// The title.
     pub title: String,
-    /// The byline, when the item has one.
-    pub byline: Option<String>,
     /// The document.
     pub blocks: Vec<Block>,
     /// Shown when there are no blocks.
@@ -173,7 +171,6 @@ impl AppState {
             side_meta,
             progress_label,
             title: snapshot.item.title.clone(),
-            byline: snapshot.item.byline.clone(),
             blocks,
             empty_message,
             progress,

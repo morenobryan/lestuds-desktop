@@ -348,7 +348,6 @@ struct ReaderState: Codable, Hashable, Sendable {
     let sideMeta: String
     let progressLabel: String
     let title: String
-    let byline: String?
     let blocks: [BlockState]
     let emptyMessage: String?
     let progress: Double
@@ -542,6 +541,8 @@ struct PortState: Codable, Hashable, Sendable {
     let value: TextValue
     let editing: Bool
     let note: String
+    /// True when the note reports a fault (the API is not serving): drawn in the danger ink.
+    let noteIsProblem: Bool
 }
 
 struct RotateState: Codable, Hashable, Sendable {

@@ -353,7 +353,7 @@ struct BoardSectionHead: View {
     }
 }
 
-/// A thin progress line: a hairline track with a text-colour fill. Never the accent.
+/// A thin progress line: a hairline track with a quiet-ink fill. Never the accent, never loud.
 struct BoardProgress: View {
     let fraction: Double
     var height: CGFloat = 2
@@ -363,7 +363,7 @@ struct BoardProgress: View {
         Rectangle().fill(Color(hex: p.hairlineGround))
             .overlay(alignment: .leading) {
                 GeometryReader { geometry in
-                    Rectangle().fill(Color(hex: p.text))
+                    Rectangle().fill(Color(hex: p.muted))
                         .frame(width: geometry.size.width * min(max(fraction, 0), 1))
                 }
             }

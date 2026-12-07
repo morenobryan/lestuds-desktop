@@ -76,6 +76,7 @@ private struct SettingRow<Control: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            BoardRule()
             HStack(alignment: .center, spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).ty(Ty.body.with(size: 15, line: 22, weight: 500))
@@ -90,7 +91,6 @@ private struct SettingRow<Control: View>: View {
             }
             .padding(.vertical, 12)
             .frame(minHeight: 56)
-            BoardRule()
         }
     }
 }
@@ -102,11 +102,11 @@ private struct SettingNote: View {
     @Environment(\.palette) private var p
     var body: some View {
         VStack(spacing: 0) {
+            BoardRule()
             Text(text).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: ink ?? p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 12)
-            BoardRule()
         }
     }
 }
@@ -272,7 +272,7 @@ struct SettingsContent: View {
             SettingRow(label: s.labels.api) {
                 status(s.connection.status, s.connection.running ? p.success : p.danger)
             }
-            SettingRow(label: s.labels.port, detail: s.port.note.isEmpty ? nil : s.port.note) {
+            SettingRow(label: s.labels.port) {
                 NativeField(
                     store: store, field: .port, value: s.port.value, placeholder: "",
                     active: s.port.editing, fitsText: true, mono: true, id: "settings-port")
@@ -282,6 +282,9 @@ struct SettingsContent: View {
                 } else {
                     QuietChip(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
                 }
+            }
+            if !s.port.note.isEmpty {
+                SettingNote(text: s.port.note, ink: s.port.noteIsProblem ? p.danger : p.text)
             }
             SettingNote(text: s.labels.loopback)
         }
@@ -295,6 +298,7 @@ struct SettingsContent: View {
             }
             SettingNote(text: s.labels.tokenHelp)
             if s.rotate.confirming {
+                BoardRule()
                 VStack(alignment: .leading, spacing: 10) {
                     Text(s.rotate.confirmation).ty(Ty.body.with(size: 14, line: 20))
                         .foregroundStyle(Color(hex: p.danger))
@@ -305,7 +309,6 @@ struct SettingsContent: View {
                 }
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                BoardRule()
             } else {
                 SettingRow(label: s.labels.rotate) {
                     QuietChip(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) }
@@ -332,7 +335,7 @@ struct SettingsContent: View {
         SettingsSection(title: s.labels.capture) {
             SettingRow(label: s.labels.autoFile, detail: s.labels.captureHelp) {
                 status(s.autoFile.label, s.autoFile.on ? p.text : p.muted)
-                SettingSwitch(on: s.autoFile.on, label: s.autoFile.buttonLabel, id: "toggle-auto-file") {
+                SettingSwitch(on: s.autoFile.on, label: s.labels.autoFile, id: "toggle-auto-file") {
                     store.send(.toggleAutoFile)
                 }
             }
@@ -344,7 +347,7 @@ struct SettingsContent: View {
         SettingsSection(title: s.labels.calendar) {
             SettingRow(label: s.labels.calendarLabel, detail: s.labels.calendarHelp) {
                 status(s.calendar.status, s.calendar.enabled ? p.text : p.muted)
-                SettingSwitch(on: s.calendar.enabled, label: s.calendar.buttonLabel, id: "toggle-calendar") {
+                SettingSwitch(on: s.calendar.enabled, label: s.labels.calendarLabel, id: "toggle-calendar") {
                     store.send(.toggleCalendar)
                 }
             }
@@ -408,6 +411,7 @@ struct SettingsContent: View {
     private var commands: some View {
         SettingsSection(title: s.labels.sectionCommands) {
             SettingNote(text: s.labels.commandsSummary)
+            BoardRule()
             DisclosureGroup(isExpanded: $showHow) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in
@@ -421,9 +425,9 @@ struct SettingsContent: View {
             }
             .padding(.vertical, 12)
             .accessibilityIdentifier("commands-how")
-            BoardRule()
             if s.commandRows.isEmpty { SettingNote(text: s.labels.noSections) }
             ForEach(s.commandRows, id: \.section) { row in
+                BoardRule()
                 VStack(alignment: .leading, spacing: 10) {
                     Text(row.name).ty(Ty.body.with(size: 15, line: 22, weight: 600))
                         .foregroundStyle(Color(hex: p.text))
@@ -438,7 +442,6 @@ struct SettingsContent: View {
                 }
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                BoardRule()
             }
         }
     }

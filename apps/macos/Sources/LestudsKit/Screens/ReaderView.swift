@@ -161,21 +161,17 @@ private struct ReaderContent: View {
         let style = ReaderStyle(
             points: reader.fontPoints, line: reader.lineHeight,
             imagePrefix: reader.imagePrefix, imageSuffix: reader.imageSuffix)
-        return ScrollView(.vertical) {
-            HStack(alignment: .top, spacing: 40) {
-                if sideColumns { details.frame(width: 184, alignment: .topLeading) }
-                article(style: style)
-                if sideColumns { keys.frame(width: 184, alignment: .topLeading) }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, tier.inset)
-            .padding(.top, 32).padding(.bottom, 56)
-            .textSelection(.enabled)
-            .environment(\.openURL, OpenURLAction { url in
-                // R11: every link goes to Rust, which gates what may open.
-                store.send(.openLink(url.absoluteString))
-                return .handled
-            })
+        let articleScroll = ScrollView(.vertical) {
+            article(style: style)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, sideColumns ? 0 : tier.inset)
+                .padding(.top, 32).padding(.bottom, 56)
+                .textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    // R11: every link goes to Rust, which gates what may open.
+                    store.send(.openLink(url.absoluteString))
+                    return .handled
+                })
         }
         .scrollPosition($position)
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
@@ -190,9 +186,16 @@ private struct ReaderContent: View {
         .onScrollPhaseChange { _, phase in
             if phase == .idle { throttle?.flushNow() }
         }
+        // Only the article scrolls; the side columns stay put so the keys stay in view.
+        return HStack(alignment: .top, spacing: 40) {
+            if sideColumns { details.frame(width: 184, alignment: .topLeading).padding(.top, 32) }
+            articleScroll
+            if sideColumns { keys.frame(width: 184, alignment: .topLeading).padding(.top, 32) }
+        }
+        .padding(.horizontal, sideColumns ? tier.inset : 0)
     }
 
-    /// The article straight on the ground: a muted meta line, the title, the byline, the text.
+    /// The article straight on the ground: a muted meta line, the title, the text.
     private func article(style: ReaderStyle) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 12) {
@@ -201,10 +204,6 @@ private struct ReaderContent: View {
                 Text(reader.title.noHyphenBreak)
                     .ty(Ty.heading.with(size: 46, line: 50, weight: 600))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let byline = reader.byline {
-                    Text(byline).ty(Ty.title.with(size: 18, line: 26, weight: 400))
-                        .foregroundStyle(Color(hex: p.secondary))
-                }
             }
             VStack(alignment: .leading, spacing: 20) {
                 if reader.blocks.isEmpty, let message = reader.emptyMessage {
