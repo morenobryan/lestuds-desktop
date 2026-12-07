@@ -33,6 +33,7 @@ struct RootView: View {
                 if let pairing = state.pairing { PairingView(store: store, pairing: pairing) }
             }
         }
+        .overlayPreferenceValue(TooltipKey.self) { request in TooltipLayer(request: request) }
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.palette, palette)
         .background(WindowConfigurator(title: store.state?.windowTitle, fullscreen: $fullscreen))

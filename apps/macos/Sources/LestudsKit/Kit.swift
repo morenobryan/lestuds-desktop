@@ -311,8 +311,113 @@ struct IconButton: View {
     var body: some View {
         Pressable(id: id, action: action) { IconButtonFace(symbol: symbol, tone: tone) }
             .focusEffectDisabled()
-            .help(label)
+            .tooltip(label)
             .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Tooltips
+
+/// How long the pointer rests on an icon-only control before its tooltip shows. The system
+/// `.help` delay is about a second and cannot be changed, so icon controls use `tooltip(_:)`.
+let tooltipDelay: Duration = .milliseconds(200)
+
+/// A visible tooltip: its text and the bounds of the control it names.
+struct TooltipRequest: Equatable {
+    let text: String
+    let anchor: Anchor<CGRect>
+}
+
+/// Carries the visible tooltip up to `TooltipLayer` at the root of the window.
+struct TooltipKey: PreferenceKey {
+    static var defaultValue: TooltipRequest? { nil }
+    static func reduce(value: inout TooltipRequest?, nextValue: () -> TooltipRequest?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    /// Name an icon-only control: after `tooltipDelay` of hover, `TooltipLayer` shows `text`
+    /// under it. Clicking hides it until the pointer leaves and returns.
+    func tooltip(_ text: String) -> some View { modifier(TooltipModifier(text: text)) }
+}
+
+private struct TooltipModifier: ViewModifier {
+    let text: String
+    @State private var shown = false
+    @State private var pending: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                pending?.cancel()
+                shown = false
+                guard inside, !text.isEmpty else { return }
+                pending = Task {
+                    try? await Task.sleep(for: tooltipDelay)
+                    if !Task.isCancelled { shown = true }
+                }
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                pending?.cancel()
+                shown = false
+            })
+            .onDisappear {
+                pending?.cancel()
+                shown = false
+            }
+            .anchorPreference(key: TooltipKey.self, value: .bounds) { anchor in
+                shown ? TooltipRequest(text: text, anchor: anchor) : nil
+            }
+    }
+}
+
+/// Draws the one visible tooltip above everything, under its control and kept inside the window.
+struct TooltipLayer: View {
+    let request: TooltipRequest?
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let request {
+                let rect = proxy[request.anchor]
+                let container = proxy.size
+                let bubble = Text(request.text).ty(Ty.meta).foregroundStyle(Color(hex: p.text))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.raised)))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.outline), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                bubble
+                    .alignmentGuide(.leading) { size in
+                        -Self.originX(controlMidX: rect.midX, width: size.width, container: container.width)
+                    }
+                    .alignmentGuide(.top) { size in
+                        -Self.originY(control: rect, height: size.height, container: container.height)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(.easeOut(duration: 0.08), value: request?.text)
+    }
+
+    /// Centre the bubble on the control, kept at least 6 pt inside the window's sides.
+    nonisolated static func originX(controlMidX: CGFloat, width: CGFloat, container: CGFloat) -> CGFloat {
+        let inset: CGFloat = 6
+        let centred = controlMidX - width / 2
+        return max(inset, min(centred, container - width - inset))
+    }
+
+    /// Sit 6 pt below the control, or above it when there is no room below.
+    nonisolated static func originY(control: CGRect, height: CGFloat, container: CGFloat) -> CGFloat {
+        let gap: CGFloat = 6
+        let below = control.maxY + gap
+        return below + height <= container ? below : max(0, control.minY - gap - height)
     }
 }
 

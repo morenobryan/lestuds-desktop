@@ -106,6 +106,7 @@ private struct GearButton: View {
     let action: () -> Void
     var body: some View {
         Pressable(id: "open-settings", action: action) { GearFace(label: label, active: active) }
+            .tooltip(label)
     }
 }
 
