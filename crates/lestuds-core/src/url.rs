@@ -10,6 +10,8 @@ use std::fmt;
 
 use url::Url;
 
+use crate::item::Medium;
+
 /// Errors that can occur while canonicalizing a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlError {
@@ -177,4 +179,48 @@ pub fn titles_similar(a: &str, b: &str) -> bool {
 
     // 10 * |A ∩ B| >= 9 * |A ∪ B| is equivalent to Jaccard >= 0.9 in integers.
     10 * intersection >= 9 * union
+}
+
+/// Hosts (and their subdomains) that serve video.
+const VIDEO_HOSTS: &[&str] = &[
+    "youtube.com",
+    "youtu.be",
+    "vimeo.com",
+    "twitch.tv",
+    "dailymotion.com",
+];
+
+/// Hosts (and their subdomains) that serve academic papers.
+const PAPER_HOSTS: &[&str] = &["arxiv.org", "doi.org", "openreview.net"];
+
+/// Guess the medium of a link: video hosts are `Video`, PDFs and paper hosts are `Paper`,
+/// everything else (including unparsable input) is `Article`.
+///
+/// A bare host such as `youtube.com/watch?v=1` is treated as `https`.
+#[must_use]
+pub fn guess_medium(raw: &str) -> Medium {
+    let trimmed = raw.trim();
+    let parsed = Url::parse(trimmed)
+        .ok()
+        .filter(|url| url.has_host())
+        .or_else(|| Url::parse(&format!("https://{trimmed}")).ok());
+    let Some(url) = parsed else {
+        return Medium::Article;
+    };
+    let Some(host) = url.host_str() else {
+        return Medium::Article;
+    };
+    let host = host.to_ascii_lowercase();
+    let on = |hosts: &[&str]| {
+        hosts
+            .iter()
+            .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+    };
+    if on(VIDEO_HOSTS) {
+        Medium::Video
+    } else if on(PAPER_HOSTS) || url.path().to_ascii_lowercase().ends_with(".pdf") {
+        Medium::Paper
+    } else {
+        Medium::Article
+    }
 }

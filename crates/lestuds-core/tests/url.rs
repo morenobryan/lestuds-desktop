@@ -219,3 +219,54 @@ proptest! {
         prop_assert_eq!(ab, ba);
     }
 }
+
+mod guess_medium {
+    use lestuds_core::{url::guess_medium, Medium};
+
+    #[test]
+    fn video_hosts() {
+        for url in [
+            "https://www.youtube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://m.youtube.com/watch?v=abc",
+            "https://vimeo.com/123",
+            "https://www.twitch.tv/videos/1",
+            "https://www.dailymotion.com/video/x1",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Video, "{url}");
+        }
+    }
+
+    #[test]
+    fn paper_hosts_and_pdfs() {
+        for url in [
+            "https://arxiv.org/abs/2401.00001",
+            "https://export.arxiv.org/pdf/2401.00001",
+            "https://doi.org/10.1000/xyz",
+            "https://example.com/files/paper.PDF",
+            "https://example.com/files/paper.pdf?download=1",
+            "https://openreview.net/forum?id=x",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Paper, "{url}");
+        }
+    }
+
+    #[test]
+    fn everything_else_is_an_article() {
+        for url in [
+            "https://example.com/post",
+            "https://notyoutube.com/x",
+            "https://example.com/pdf-guide",
+            "not a url",
+            "",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Article, "{url}");
+        }
+    }
+
+    #[test]
+    fn bare_hosts_are_guessed_too() {
+        assert_eq!(guess_medium("youtube.com/watch?v=1"), Medium::Video);
+        assert_eq!(guess_medium("arxiv.org/abs/1"), Medium::Paper);
+    }
+}
