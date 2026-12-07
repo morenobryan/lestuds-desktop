@@ -967,6 +967,42 @@ impl Store {
         Ok(())
     }
 
+    /// Set the progress a person reports by hand, such as a course's share completed.
+    ///
+    /// Unlike [`Store::set_progress`] (the reader's scroll position, reading items only),
+    /// queued items may record progress too, without changing state. Only `progress` and
+    /// `updated_at` are written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidProgress`] if `fraction` is not finite,
+    /// [`StoreError::NotFound`] if the item is missing,
+    /// [`StoreError::ProgressNotAllowed`] unless it is queued or reading, or
+    /// [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn set_manual_progress(
+        &self,
+        id: ItemId,
+        fraction: f64,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        if !fraction.is_finite() {
+            return Err(StoreError::InvalidProgress);
+        }
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let item = get_item_on(&tx, id)?.ok_or(StoreError::NotFound)?;
+        if !matches!(item.state, ItemState::Queued | ItemState::Reading) {
+            return Err(StoreError::ProgressNotAllowed(item.state));
+        }
+        tx.execute(
+            "UPDATE items SET progress = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+            params![id.to_string(), fraction.clamp(0.0, 1.0), ts_to_text(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Move a queued item one place up or down within its estimate group.
     ///
     /// The neighbour is found in the same order [`Store::lane_items`] uses:

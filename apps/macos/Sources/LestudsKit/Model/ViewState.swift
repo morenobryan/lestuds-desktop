@@ -162,7 +162,7 @@ enum CommandKind: String, Codable, Sendable {
 }
 
 enum DetailFieldId: String, Codable, Sendable {
-    case positionHint, page, totalPages, notes, estimate
+    case positionHint, page, totalPages, notes, estimate, progress
 }
 
 /// A native text field the front end owns while it is focused.

@@ -96,6 +96,8 @@ pub enum DetailFieldId {
     Notes,
     /// The estimate, on every kind.
     Estimate,
+    /// A course's progress, in percent.
+    Progress,
 }
 
 impl From<DetailFieldId> for DetailField {
@@ -106,6 +108,7 @@ impl From<DetailFieldId> for DetailField {
             DetailFieldId::TotalPages => Self::TotalPages,
             DetailFieldId::Notes => Self::Notes,
             DetailFieldId::Estimate => Self::Estimate,
+            DetailFieldId::Progress => Self::Progress,
         }
     }
 }
@@ -118,6 +121,7 @@ impl From<DetailField> for DetailFieldId {
             DetailField::TotalPages => Self::TotalPages,
             DetailField::Notes => Self::Notes,
             DetailField::Estimate => Self::Estimate,
+            DetailField::Progress => Self::Progress,
         }
     }
 }

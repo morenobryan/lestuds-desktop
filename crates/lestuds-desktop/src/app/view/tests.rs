@@ -1137,7 +1137,7 @@ fn open_detail(harness: &mut Harness, id: ItemId) {
 }
 
 #[test]
-fn course_detail_is_a_notes_card_like_a_project() {
+fn course_detail_has_progress_and_notes() {
     let mut course_id = None;
     let mut harness = harness_with(|home| {
         let store = migrated(home);
@@ -1148,13 +1148,15 @@ fn course_detail_is_a_notes_card_like_a_project() {
     let detail = harness.state.view_state().detail.expect("detail");
     assert_eq!(detail.meta_line, "Course");
     let card = detail.card.expect("card");
-    assert_eq!(card.title, "Course notes");
+    assert_eq!(card.title, "Course progress");
     assert_eq!(
-        card.help.as_deref(),
-        Some("Plain text notes for this course.")
+        card.progress.as_ref().map(|p| p.label.as_str()),
+        Some("0% complete")
     );
-    assert_eq!(card.fields[0].label, "Notes");
-    assert_eq!(pairs(&detail.hints)[0], ("n", "edit notes"));
+    assert_eq!(card.fields[0].label, "Progress (%)");
+    assert_eq!(card.fields[1].label, "Notes");
+    assert_eq!(pairs(&detail.hints)[0], ("g", "edit progress"));
+    assert_eq!(pairs(&detail.hints)[1], ("n", "edit notes"));
 }
 
 #[test]

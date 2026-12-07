@@ -4372,6 +4372,53 @@ fn video_detail_opens_external_marks_watched_and_saves_a_hint() {
 }
 
 #[test]
+fn course_detail_saves_a_percent_while_queued_and_rejects_out_of_range() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+    store.migrate().unwrap();
+    let lane = section("Study", 0);
+    store.insert_section(&lane).unwrap();
+    let course = queued_medium_item("A Course", Medium::Course, None, &lane, 600, 1.0, now);
+    store.insert_item(&course).unwrap();
+
+    let mut controller = Controller::open(&home).unwrap();
+    controller.set_minutes_manual(None);
+    controller.set_place(Place::Desk);
+    refresh_moment(&mut controller, now);
+    controller.select_bench(course.id);
+    controller.open_selected(now).unwrap();
+    assert_eq!(press(&mut controller, "g", false), KeyAction::None);
+    assert_eq!(controller.detail_active(), Some(DetailField::Progress));
+    controller.detail_mut().unwrap().progress_input = "40%".to_owned();
+    controller
+        .detail_save_active(now + Duration::seconds(1))
+        .unwrap();
+
+    let saved = store.get_item(course.id).unwrap().expect("course");
+    assert!((saved.progress - 0.4).abs() < 1e-9);
+    assert_eq!(
+        saved.state,
+        ItemState::Queued,
+        "progress does not change state"
+    );
+    assert!((controller.detail().unwrap().item.progress - 0.4).abs() < 1e-9);
+
+    controller.detail_begin_edit(DetailField::Progress);
+    controller.detail_mut().unwrap().progress_input = "140".to_owned();
+    controller
+        .detail_save_active(now + Duration::seconds(2))
+        .unwrap();
+    assert_eq!(
+        controller.detail().unwrap().error.as_deref(),
+        Some("Enter a whole percent from 0 to 100.")
+    );
+    let unchanged = store.get_item(course.id).unwrap().expect("course");
+    assert!((unchanged.progress - 0.4).abs() < 1e-9);
+}
+
+#[test]
 fn book_detail_saves_page_progress_and_rejects_invalid_bounds() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");

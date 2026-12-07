@@ -714,6 +714,9 @@ impl AppState {
                 DetailWrite::Pages { id, page, total } => {
                     background::detail_set_pages(service, id, page, total, moment, now)
                 }
+                DetailWrite::Progress { id, percent } => {
+                    background::detail_set_progress(service, id, percent, moment, now)
+                }
                 DetailWrite::Notes { id, notes } => {
                     background::detail_set_notes(service, id, Some(notes.as_str()), moment, now)
                 }

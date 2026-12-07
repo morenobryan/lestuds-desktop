@@ -179,7 +179,11 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
             hints.extend([Hint::new("w", "mark read"), Hint::new("h", "edit position")]);
         }
         Medium::Book => hints.push(Hint::new("g", "edit pages")),
-        Medium::Project | Medium::Course => hints.push(Hint::new("n", "edit notes")),
+        Medium::Project => hints.push(Hint::new("n", "edit notes")),
+        Medium::Course => hints.extend([
+            Hint::new("g", "edit progress"),
+            Hint::new("n", "edit notes"),
+        ]),
         Medium::Article => {}
     }
     hints.push(Hint::new("e", "edit estimate"));
@@ -246,6 +250,24 @@ impl AppState {
         ));
     }
 
+    /// A course's card: how far along it is, then its notes.
+    fn course_card(&mut self, progress: f64, save_visible: bool) -> DetailCard {
+        let mut card = self.notes_card(Medium::Course, save_visible);
+        "Course progress".clone_into(&mut card.title);
+        card.help = None;
+        #[allow(clippy::cast_possible_truncation)] // A share in 0..=1.
+        let fraction = progress as f32;
+        card.progress = Some(CardProgress {
+            fraction,
+            label: format!("{:.0}% complete", progress * 100.0),
+        });
+        card.fields.insert(
+            0,
+            self.detail_field(ControllerField::Progress, "Progress (%)", "e.g. 40"),
+        );
+        card
+    }
+
     /// The notes card shared by projects and courses.
     fn notes_card(&mut self, medium: Medium, save_visible: bool) -> DetailCard {
         DetailCard {
@@ -304,7 +326,8 @@ impl AppState {
                     save_hint: save_hint("save pages"),
                 })
             }
-            Medium::Project | Medium::Course => Some(self.notes_card(item.medium, save_visible)),
+            Medium::Project => Some(self.notes_card(item.medium, save_visible)),
+            Medium::Course => Some(self.course_card(item.progress, save_visible)),
             Medium::Article => None,
         };
         if let Some(card) = card.as_mut() {
