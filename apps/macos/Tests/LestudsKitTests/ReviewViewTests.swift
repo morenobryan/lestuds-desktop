@@ -12,6 +12,7 @@ import Testing
         #expect(cards[0].acceptLabel == "Accept")
         #expect(cards[0].length != nil)
         #expect(cards[0].accept == HintState(key: "a", action: "accept"))
+        #expect(cards[0].destructive == false)
         #expect(cards[0].links.first?.url == "https://example.test/p")
         if case .suggestion = cards[0].target {} else { Issue.record("wrong target") }
     }
@@ -22,6 +23,7 @@ import Testing
         let cards = reviewCards(review)
         #expect(cards.first?.rejectLabel == "Dismiss")
         #expect(cards.first?.length == nil)
+        #expect(cards.first?.destructive == true)
         #expect(cards.first?.reject == HintState(key: "r", action: "dismiss"))
         if case .verdict = cards[0].target {} else { Issue.record("wrong target") }
     }
@@ -71,6 +73,13 @@ import Testing
         #expect(!ReviewLayout.forWidth(1100).showsFrom && ReviewLayout.forWidth(1100).showsKind)
         #expect(!ReviewLayout.forWidth(900).showsKind && ReviewLayout.forWidth(900).showsLength)
         #expect(!ReviewLayout.forWidth(700).showsLength)
+    }
+
+    @Test func noticesReadInTheirToneInk() {
+        let p = Palette.dark
+        #expect(ReviewStyle.noticeInk(.notice, p) == p.success)
+        #expect(ReviewStyle.noticeInk(.info, p) == p.text)
+        #expect(ReviewStyle.noticeInk(.error, p) == p.danger)
     }
 
     @Test func emptyStatePaddingIs24() { #expect(ReviewView.emptyPadding == 24) }

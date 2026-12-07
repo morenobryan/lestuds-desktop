@@ -34,13 +34,9 @@ struct CaptureStripView: View {
         .onChange(of: strip) { sync() }
     }
 
-    /// Where the screen below starts its content: the board's page inset on the Bench, and
-    /// the Inbox's 40 pt inside its centred 1040 pt column.
+    /// Where the screen below starts its content: both board screens use the page inset.
     nonisolated static func leadingInset(screen: Screen, width: CGFloat) -> CGFloat {
-        switch screen {
-        case .bench: BoardLayout.forWidth(width).inset
-        default: 40 + max(0, (width - 1040) / 2)
-        }
+        BoardTier.forWidth(width).inset
     }
 
     private var urlField: some View {

@@ -193,7 +193,7 @@ struct InboxState: Codable, Hashable, Sendable {
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
     let fileLabel: String
-    let fileHint: HintState
+    let fileHint: HintState?
     let picker: LanePickerState?
     let hints: [HintState]
     let emptyMessage: String?
@@ -465,6 +465,8 @@ struct SuggestionCardState: Codable, Hashable, Sendable {
     let rejectLabel: String
     let accept: HintState
     let reject: HintState
+    /// Accepting deletes or archives: its chip keeps its words at every width.
+    let destructive: Bool
     let confirmLine: String?
 }
 
@@ -481,6 +483,8 @@ struct VerdictCardState: Codable, Hashable, Sendable {
     let rejectLabel: String
     let accept: HintState
     let reject: HintState
+    /// Accepting deletes or archives: its chip keeps its words at every width.
+    let destructive: Bool
     let confirmLine: String?
 }
 

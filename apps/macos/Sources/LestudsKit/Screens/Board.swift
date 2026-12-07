@@ -91,6 +91,7 @@ struct BoardCheckbox: View {
 /// The shell of every chip: 28 pt tall, a 1 pt outline, the inset fill.
 struct ChipFace<Content: View>: View {
     var minWidth: CGFloat?
+    var height: CGFloat = 28
     var ink: UInt32?
     @ViewBuilder let content: Content
     @Environment(\.palette) private var p
@@ -104,7 +105,7 @@ struct ChipFace<Content: View>: View {
             .foregroundStyle(Color(hex: ink ?? p.text))
             .padding(.horizontal, 10)
             .frame(minWidth: minWidth)
-            .frame(height: 28)
+            .frame(height: height)
             .background(shape.fill(Color(hex: pressed ? p.pressed(.l0) : hover ? p.hover(.l1) : p.inset1)))
             .overlay(shape.strokeBorder(Color(hex: p.outline), lineWidth: 1))
             .overlay { if focused { shape.strokeBorder(Color(hex: p.accent), lineWidth: 2) } }
@@ -156,11 +157,13 @@ struct ActionChipFace: View {
 struct QuietChip: View {
     let label: String
     var ink: UInt32?
+    /// A 24 pt chip for a row's sub-line.
+    var compact = false
     var id: String?
     let action: () -> Void
 
     var body: some View {
-        Pressable(id: id, action: action) { QuietChipFace(label: label, ink: ink) }
+        Pressable(id: id, action: action) { QuietChipFace(label: label, ink: ink, compact: compact) }
             .focusEffectDisabled()
     }
 }
@@ -168,9 +171,12 @@ struct QuietChip: View {
 struct QuietChipFace: View {
     let label: String
     var ink: UInt32?
+    var compact = false
 
     var body: some View {
-        ChipFace(ink: ink) { Text(label).ty(Ty.meta.with(size: 12.5, line: 16, weight: 500)) }
+        ChipFace(height: compact ? 24 : 28, ink: ink) {
+            Text(label).ty(Ty.meta.with(size: compact ? 12 : 12.5, line: 16, weight: 500))
+        }
     }
 }
 

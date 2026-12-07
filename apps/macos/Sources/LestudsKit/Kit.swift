@@ -568,7 +568,8 @@ struct BannerButton {
     let perform: () -> Void
 }
 
-/// `ui::banner`: a tinted rounded line, no border.
+/// A banner: a flat ruled strip, no fill, no shadow. The ink carries the tone: text for a
+/// warning or a confirmation, danger for an error. Never amber, which belongs to the lamp.
 struct Banner: View {
     let tone: Tone
     let text: String
@@ -580,18 +581,13 @@ struct Banner: View {
     var dismiss: BannerButton?
     @Environment(\.palette) private var p
     var body: some View {
-        let (fill, ink): (UInt32, UInt32) = switch tone {
-        case .info: (p.focusTint, p.starText)
-        case .notice: (p.inset1, p.text)
-        case .error: (p.inset1, p.danger)
-        }
-        let actionInk = tone == .notice ? p.accent : ink
+        let ink: UInt32 = tone == .error ? p.danger : p.text
         HStack(spacing: 12) {
-            Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta)
+            Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta.with(weight: 600))
                 .foregroundStyle(Color(hex: ink))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action {
-                TextButton(label: action.label, id: "banner-action", ink: actionInk, action: action.perform)
+                TextButton(label: action.label, tone: .text, id: "banner-action", ink: ink, action: action.perform)
             }
             if let dismiss {
                 IconButton(symbol: "xmark", label: dismiss.label, tone: .text, id: "banner-dismiss", action: dismiss.perform)
@@ -601,7 +597,7 @@ struct Banner: View {
         .padding(.trailing, (action ?? dismiss) == nil ? (settings ? 12 : 14) : 8)
         .padding(.vertical, settings ? 8 : (action ?? dismiss) == nil ? 10 : 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: fill)))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.outline), lineWidth: 1))
     }
 }
 

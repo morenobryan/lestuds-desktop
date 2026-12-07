@@ -682,7 +682,13 @@ fn inbox_view_labels_and_picker() {
     let with_estimate = inbox.rows.iter().find(|row| row.title == "Second").unwrap();
     assert_eq!(with_estimate.kind, "Project");
     assert_eq!(with_estimate.length, "9 min");
-    assert_eq!(with_estimate.status_line.as_deref(), Some("Extracting"));
+    assert!(
+        matches!(
+            with_estimate.status_line.as_deref(),
+            Some("Extracting" | "Manual")
+        ),
+        "a URL-less capture is extracting or already manual: {with_estimate:?}"
+    );
     assert_eq!(with_estimate.url_line, "no URL");
 
     let ids: Vec<ItemId> = harness

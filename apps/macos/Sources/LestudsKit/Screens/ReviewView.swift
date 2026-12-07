@@ -20,6 +20,7 @@ struct ReviewCardModel: Identifiable {
     let selected: Bool
     let acceptLabel, rejectLabel: String
     let accept, reject: HintState
+    let destructive: Bool
     let confirmLine: String?
 }
 
@@ -31,7 +32,8 @@ func reviewCards(_ review: ReviewState) -> [ReviewCardModel] {
                 id: $0.id.raw, target: .suggestion($0.id), title: $0.title, lane: $0.lane,
                 kind: $0.kind, from: $0.from, body: $0.body, length: $0.length, links: $0.links,
                 selected: $0.selected, acceptLabel: $0.acceptLabel, rejectLabel: $0.rejectLabel,
-                accept: $0.accept, reject: $0.reject, confirmLine: $0.confirmLine)
+                accept: $0.accept, reject: $0.reject, destructive: $0.destructive,
+                confirmLine: $0.confirmLine)
         }
     case .verdicts:
         review.verdicts.map {
@@ -39,7 +41,19 @@ func reviewCards(_ review: ReviewState) -> [ReviewCardModel] {
                 id: $0.id.raw, target: .verdict($0.id), title: $0.title, lane: $0.lane,
                 kind: $0.kind, from: $0.from, body: $0.body, length: nil, links: $0.links,
                 selected: $0.selected, acceptLabel: $0.acceptLabel, rejectLabel: $0.rejectLabel,
-                accept: $0.accept, reject: $0.reject, confirmLine: $0.confirmLine)
+                accept: $0.accept, reject: $0.reject, destructive: $0.destructive,
+                confirmLine: $0.confirmLine)
+        }
+    }
+}
+
+enum ReviewStyle {
+    /// A confirmation reads in the success ink, a warning plainly, an error in danger.
+    static func noticeInk(_ tone: Tone, _ p: Palette) -> UInt32 {
+        switch tone {
+        case .notice: p.success
+        case .info: p.text
+        case .error: p.danger
         }
     }
 }
@@ -61,11 +75,11 @@ struct ReviewLayout: Equatable {
         let tier = BoardTier.forWidth(width)
         switch tier {
         case .wide: return ReviewLayout(tier: tier)
-        case .roomy: return ReviewLayout(showsFrom: false, lane: 120, kind: 100, length: 90, decision: 250, tier: tier)
-        case .narrow: return ReviewLayout(showsKind: false, showsFrom: false, lane: 120, length: 90, decision: 250, tier: tier)
+        case .roomy: return ReviewLayout(showsFrom: false, lane: 120, kind: 100, length: 90, decision: 300, tier: tier)
+        case .narrow: return ReviewLayout(showsKind: false, showsFrom: false, lane: 120, length: 90, decision: 300, tier: tier)
         case .tight:
             return ReviewLayout(
-                showsKind: false, showsLength: false, showsFrom: false, lane: 110, decision: 230, tier: tier)
+                showsKind: false, showsLength: false, showsFrom: false, lane: 110, decision: 300, tier: tier)
         }
     }
 }
@@ -181,7 +195,7 @@ struct ReviewView: View {
                     BoardNote(ink: p.danger) { Text(error).ty(Ty.meta) }
                 }
                 if let notice = review.notice {
-                    BoardNote { Text(notice).ty(Ty.meta) }
+                    BoardNote(ink: ReviewStyle.noticeInk(review.noticeTone, p)) { Text(notice).ty(Ty.meta) }
                 }
                 if let run = review.run { runNote(run) }
             }
@@ -322,7 +336,8 @@ private struct ReviewRow: View {
                     id: "review-reject-\(card.id)"
                 ) { store.send(.reviewReject(target: card.target)) }
                 FilledChip(
-                    hint: card.accept, label: card.acceptLabel, keyOnly: layout.tier.keyOnlyActions,
+                    hint: card.accept, label: card.acceptLabel,
+                    keyOnly: layout.tier.keyOnlyActions && !card.destructive,
                     id: "review-accept-\(card.id)"
                 ) { store.send(.reviewAccept(target: card.target)) }
             } else {

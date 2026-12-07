@@ -206,9 +206,24 @@ private struct InboxRow: View {
             Text(row.urlLine).ty(Ty.meta.with(size: 12, line: 16, weight: 400))
                 .foregroundStyle(Color(hex: p.muted))
                 .lineLimit(1).truncationMode(.middle)
-            if let status = row.statusLine {
-                Text(status).ty(Ty.meta.with(size: 12, line: 16, weight: row.failed ? 600 : 400))
-                    .foregroundStyle(Color(hex: row.failed ? p.danger : p.muted))
+            if row.statusLine != nil || row.actions != nil {
+                // The status, and on a row that can recover, the way out, right beside it.
+                HStack(spacing: 8) {
+                    if let status = row.statusLine {
+                        Text(status).ty(Ty.meta.with(size: 12, line: 16, weight: row.failed ? 600 : 400))
+                            .foregroundStyle(Color(hex: row.failed ? p.danger : p.muted))
+                    }
+                    if let actions = row.actions {
+                        QuietChip(label: actions.retryLabel, compact: true, id: "retry-\(row.id.raw)") {
+                            store.send(.retryExtraction(row.id))
+                        }
+                        if let openLink = actions.openLinkLabel {
+                            QuietChip(label: openLink, compact: true, id: "open-link-\(row.id.raw)") {
+                                store.send(.openInboxLink(row.id))
+                            }
+                        }
+                    }
+                }
             }
             if let line = row.delete?.confirmLine {
                 Text(line).ty(Ty.meta.with(size: 12, line: 16, weight: 400))
@@ -219,21 +234,11 @@ private struct InboxRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Selected row: its recovery chips, the file menu with its key, delete. A hovered row
-    /// shows the file menu alone. The menu stays in the tree at every row so VoiceOver can
-    /// always reach triage.
+    /// The file menu, with its key on the cursor row when Rust offers one, and delete. A
+    /// hovered row shows the file menu alone. The menu stays in the tree at every row so
+    /// VoiceOver can always reach triage.
     private var actionCell: some View {
         HStack(spacing: 6) {
-            if row.selected, let actions = row.actions {
-                QuietChip(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
-                    store.send(.retryExtraction(row.id))
-                }
-                if let openLink = actions.openLinkLabel {
-                    QuietChip(label: openLink, id: "open-link-\(row.id.raw)") {
-                        store.send(.openInboxLink(row.id))
-                    }
-                }
-            }
             fileMenu
             if let delete = row.delete, let hint = row.deleteHint {
                 ActionChip(
@@ -247,15 +252,15 @@ private struct InboxRow: View {
 
     private var fileMenu: some View {
         let shown = row.selected || hover
-        let keyed = row.selected && !row.inBatch
+        let fileHint = row.selected && !row.inBatch ? state.fileHint : nil
         return Menu {
             ForEach(state.triageLanes, id: \.name) { lane in
                 Button(lane.label) { store.send(InboxStyle.triageItem(row, lane)) }
                     .accessibilityIdentifier("triage-\(row.id.raw)-\(lane.name)")
             }
         } label: {
-            if keyed {
-                ActionChipFace(hint: state.fileHint, keyOnly: layout.tier.keyOnlyActions)
+            if let fileHint {
+                ActionChipFace(hint: fileHint, keyOnly: layout.tier.keyOnlyActions)
             } else {
                 QuietChipFace(label: state.fileLabel)
             }
@@ -264,7 +269,7 @@ private struct InboxRow: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(keyed && layout.tier.keyOnlyActions ? state.fileHint.action : "")
+        .help(fileHint != nil && layout.tier.keyOnlyActions ? fileHint?.action ?? "" : "")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .accessibilityLabel(state.fileLabel)

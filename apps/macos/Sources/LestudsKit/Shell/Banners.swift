@@ -3,10 +3,11 @@
 // which carries an action (Undo).
 import SwiftUI
 
-/// The banners under the bar: px 20, gap 6, pb 8.
+/// The banners under the bar: the board inset, gap 6, pb 8.
 struct Banners: View {
     let store: AppStore
     let banners: [BannerState]
+    @State private var width: CGFloat = 1280
     var body: some View {
         if !banners.isEmpty {
             VStack(spacing: 6) {
@@ -17,8 +18,9 @@ struct Banners: View {
                         dismiss: BannerStyle.dismiss(banner, store: store))
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, BoardTier.forWidth(width).inset)
             .padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
     }
 }

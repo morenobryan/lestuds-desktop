@@ -6275,11 +6275,13 @@ fn a_dead_extraction_names_the_one_page_that_failed() {
     )
     .unwrap();
     failed.extraction_status = lestuds_core::ExtractionStatus::Failed;
+    // Opening re-arms failed pages, so the failure is stored after it.
+    let mut controller = Controller::open(&home).unwrap();
     Store::open_existing(&home.join("lestuds.db"))
         .unwrap()
         .insert_item(&failed)
         .unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+
     let moment = controller.moment();
     let snapshot = background::collect(&service, &moment, now).unwrap();
     let ticket = controller.begin_extraction();
