@@ -44,7 +44,7 @@ pub use freshness::{
 };
 pub use items::{
     CaptureReceipt, Cursor, FiledItem, InsertOutcome, ItemFilter, MetadataPatch, MoveDirection,
-    MoveOutcome, Page,
+    MoveOutcome, NewCapture, Page,
 };
 pub use jobs::{Job, JobKind, JobOutcome, DEAD_RUN_AFTER};
 pub use sections::ArchivedSection;

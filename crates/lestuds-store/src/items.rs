@@ -13,6 +13,7 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Tra
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
+use crate::content::{store_preview_on, ExtractionWrite};
 use crate::error::StoreError;
 use crate::jobs::{enqueue_job_on, recover_extraction, JobKind, DEAD_RUN_AFTER};
 use crate::sections::{ensure_section_flagged_on, ensure_section_on};
@@ -99,6 +100,8 @@ struct InsertOptions<'a> {
     named_section: Option<(&'a str, &'a dyn IdGen)>,
     /// The request instant, used for the extraction job and section creation.
     now: OffsetDateTime,
+    /// Previewed content stored with the item instead of queueing extraction.
+    content: Option<&'a ExtractionWrite>,
 }
 
 /// The internal result of an insert, including a section created in the same
@@ -134,6 +137,17 @@ impl From<InsertResult> for CaptureReceipt {
             priority: result.priority,
         }
     }
+}
+
+/// What the Add sheet saves: the item, plus the content a preview already fetched.
+#[derive(Debug, Clone)]
+pub struct NewCapture {
+    /// The item to create (title, notes, medium, lane and length already set).
+    pub item: Item,
+    /// Previewed content, stored with the item for an article or paper link.
+    pub content: Option<ExtractionWrite>,
+    /// Re-arm a duplicate's extraction when it has no live job.
+    pub recover_duplicate: bool,
 }
 
 /// An opaque pagination cursor produced by [`Store::list_items`].
@@ -299,6 +313,7 @@ impl Store {
                 recover_duplicate: false,
                 named_section: None,
                 now: item.added_at,
+                content: None,
             },
         )?;
         Ok(result.outcome)
@@ -337,6 +352,7 @@ impl Store {
                 recover_duplicate,
                 named_section: None,
                 now: item.added_at,
+                content: None,
             },
         )?;
         Ok(result.into())
@@ -388,6 +404,7 @@ impl Store {
                 recover_duplicate,
                 named_section: Some((section_name, ids)),
                 now,
+                content: None,
             },
         )?;
         Ok(result.into())
@@ -428,6 +445,17 @@ impl Store {
         // Only a transaction that has passed the duplicate check may create a
         // section. If this fails, the transaction is dropped without committing.
         let mut item = item.clone();
+        let content = options.content.filter(|_| {
+            item.url.is_some() && matches!(item.medium, Medium::Article | Medium::Paper)
+        });
+        if let Some(write) = content {
+            item.extraction_status = ExtractionStatus::Ok;
+            item.word_count = Some(write.content.word_count);
+            item.total_minutes = Some(write.est_minutes);
+            item.est_minutes = item.est_minutes.or(Some(write.est_minutes));
+            item.byline = write.byline.clone().or(item.byline);
+            item.site = write.site.clone().or(item.site);
+        }
         let mut section_created = false;
         let section = if let Some((section_name, ids)) = options.named_section {
             let (section, created) = ensure_section_flagged_on(&tx, section_name, ids)?;
@@ -453,9 +481,12 @@ impl Store {
             &item,
             canonical.as_ref(),
             priority,
-            options.capture,
+            options.capture && content.is_none(),
             options.now,
         )?;
+        if let Some(write) = content {
+            store_preview_on(&tx, &item, write)?;
+        }
 
         tx.commit()?;
         Ok(InsertResult {
@@ -464,6 +495,30 @@ impl Store {
             section_created,
             priority,
         })
+    }
+
+    /// Create an item from the Add sheet in one transaction.
+    ///
+    /// Article and paper links with previewed `content` are stored with it (extraction
+    /// `ok`, nothing queued), so the page is not fetched twice; anything else queues
+    /// extraction as a capture does. A canonical-URL duplicate returns the existing id
+    /// and writes nothing (re-arming its extraction when `recover_duplicate`).
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if validation, allocation or any database write fails.
+    pub fn create_item(&self, new: &NewCapture) -> Result<CaptureReceipt, StoreError> {
+        let result = self.insert_with_options(
+            &new.item,
+            InsertOptions {
+                capture: true,
+                recover_duplicate: new.recover_duplicate,
+                named_section: None,
+                now: new.item.added_at,
+                content: new.content.as_ref(),
+            },
+        )?;
+        Ok(result.into())
     }
 
     /// Return persisted extraction status and whether an extraction retry is pending.

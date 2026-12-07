@@ -660,6 +660,24 @@ pub fn delete_item_keeping_verdict_on(
     Ok(())
 }
 
+/// Store a preview's content for a freshly inserted item: the body, the search row and the
+/// extracted title (so a capture undo can tell extraction from a rename).
+pub fn store_preview_on(
+    tx: &Transaction<'_>,
+    item: &Item,
+    write: &ExtractionWrite,
+) -> Result<(), StoreError> {
+    let id = item.id.to_string();
+    write_content_on(tx, &id, &write.content)?;
+    let extracted = (!write.title.is_empty() && write.title == item.title).then_some(&write.title);
+    tx.execute(
+        "UPDATE item_content SET extracted_title = ?2 WHERE item_id = ?1",
+        params![id, extracted],
+    )?;
+    replace_search_on(tx, &id, &item.title, &write.content.text)?;
+    Ok(())
+}
+
 fn write_content_on(tx: &Transaction<'_>, item: &str, content: &Content) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO item_content (item_id, html, text, word_count) \

@@ -202,7 +202,7 @@ pub fn guess_medium(raw: &str) -> Medium {
     let trimmed = raw.trim();
     let parsed = Url::parse(trimmed)
         .ok()
-        .filter(|url| url.has_host())
+        .filter(Url::has_host)
         .or_else(|| Url::parse(&format!("https://{trimmed}")).ok());
     let Some(url) = parsed else {
         return Medium::Article;
