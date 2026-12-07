@@ -20,12 +20,12 @@ pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
-pub use inbox::{InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane, TriageLane};
+pub use inbox::{BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane, TriageLane};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};
 pub use review::{
-    log_tail, suggestion_links, verdict_links, LinkTarget, ReviewTrigger, ReviewView, RunTone,
+    log_tail, suggestion_links, verdict_links, LinkTarget, ReviewColumns, ReviewTrigger, ReviewView, RunTone,
     RunView, SuggestionCard, VerdictCard,
 };
 pub use settings::{
@@ -34,7 +34,7 @@ pub use settings::{
 };
 pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsView};
 
-use lestuds_core::{ItemState, Medium};
+use lestuds_core::ItemState;
 
 use crate::app::AppState;
 use crate::controller::View;
@@ -137,11 +137,6 @@ pub(crate) fn duration_label(minutes: u32) -> String {
         (hours, 0) => format!("{hours} h"),
         (hours, rest) => format!("{hours} h {rest} min"),
     }
-}
-
-/// The medium's upper-case caption.
-pub(crate) fn medium_caps(medium: Medium) -> String {
-    crate::medium_label(medium).to_uppercase()
 }
 
 impl AppState {

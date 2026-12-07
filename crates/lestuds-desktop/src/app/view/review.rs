@@ -3,7 +3,7 @@
 use lestuds_store::{VerdictAction, VerdictGrade};
 use serde::Serialize;
 
-use super::{Hint, Segment};
+use super::{duration_label, Hint, Segment};
 use crate::app::view_state::Tone;
 use crate::app::AppState;
 use crate::controller::{ReviewTab, RunNotice};
@@ -69,8 +69,14 @@ pub struct SuggestionCard {
     pub id: String,
     /// The proposal's title.
     pub title: String,
-    /// `"Study · Article · 12 min · source"`.
-    pub meta: String,
+    /// The lane name.
+    pub lane: String,
+    /// `"Article"`, `"Paper"` and so on.
+    pub kind: String,
+    /// The estimate: `"12 min"`, or an em dash while unknown.
+    pub length: String,
+    /// Where it came from: the source, or an em dash.
+    pub from: String,
     /// The rationale.
     pub body: String,
     /// Links with an Open button each.
@@ -81,6 +87,10 @@ pub struct SuggestionCard {
     pub accept_label: String,
     /// `Reject`.
     pub reject_label: String,
+    /// The selected row's accept chip: `a accept`.
+    pub accept: Hint,
+    /// The selected row's reject chip: `r reject`.
+    pub reject: Hint,
     /// Always `None` for suggestions.
     pub confirm_line: Option<String>,
 }
@@ -93,8 +103,12 @@ pub struct VerdictCard {
     pub id: String,
     /// The audited item's title.
     pub title: String,
-    /// `"Study · Dated · proposed Replace"`.
-    pub meta: String,
+    /// The lane name, or `"No lane"`.
+    pub lane: String,
+    /// How current the audit found the item: `"Dated"`.
+    pub kind: String,
+    /// What accepting would do: `"Suggests replacing"`.
+    pub from: String,
     /// The reason.
     pub body: String,
     /// Links with an Open button each.
@@ -105,8 +119,30 @@ pub struct VerdictCard {
     pub accept_label: String,
     /// `Dismiss`.
     pub reject_label: String,
+    /// The selected row's accept chip: `a delete…`, `a confirm delete`.
+    pub accept: Hint,
+    /// The selected row's dismiss chip: `r dismiss`.
+    pub reject: Hint,
     /// The delete confirmation line, while armed.
     pub confirm_line: Option<String>,
+}
+
+/// The table's column heads. Verdicts have no length, so theirs is absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewColumns {
+    /// `"Title"`.
+    pub title: String,
+    /// `"Lane"`.
+    pub lane: String,
+    /// `"Kind"` for suggestions, `"Finding"` for verdicts.
+    pub kind: String,
+    /// `"Length"`, absent on the Verdicts tab.
+    pub length: Option<String>,
+    /// `"From"` for suggestions, `"Proposes"` for verdicts.
+    pub from: String,
+    /// `"Decision"`.
+    pub decision: String,
 }
 
 /// Everything the Review screen draws.
@@ -115,8 +151,8 @@ pub struct VerdictCard {
 pub struct ReviewView {
     /// `"Review"`.
     pub heading: String,
-    /// `"LANE"`.
-    pub lane_caps: String,
+    /// The column heads for the visible tab.
+    pub columns: ReviewColumns,
     /// `"Find new items"`.
     pub refresh_label: String,
     /// `"Check for outdated"`.
@@ -227,23 +263,24 @@ impl AppState {
             .map(|row| SuggestionCard {
                 id: row.suggestion.id.to_string(),
                 title: row.suggestion.title.clone(),
-                meta: format!(
-                    "{} · {:?} · {} min · {}",
-                    row.section_name,
-                    row.suggestion.medium,
-                    row.suggestion
-                        .est_minutes
-                        .map_or_else(|| "—".to_owned(), |minutes| minutes.to_string()),
-                    row.suggestion
-                        .source
-                        .as_deref()
-                        .map_or_else(|| "no source".to_owned(), |source| format!("from {source}")),
-                ),
+                lane: row.section_name.clone(),
+                kind: crate::medium_label(row.suggestion.medium).to_owned(),
+                length: row
+                    .suggestion
+                    .est_minutes
+                    .map_or_else(|| "—".to_owned(), duration_label),
+                from: row
+                    .suggestion
+                    .source
+                    .clone()
+                    .unwrap_or_else(|| "—".to_owned()),
                 body: row.suggestion.rationale.clone(),
                 links: suggestion_links(row),
                 selected: state.selected_suggestion == Some(row.suggestion.id),
                 accept_label: "Accept".to_owned(),
                 reject_label: "Reject".to_owned(),
+                accept: Hint::new("a", "accept"),
+                reject: Hint::new("r", "reject"),
                 confirm_line: None,
             })
             .collect();
@@ -256,30 +293,31 @@ impl AppState {
                 let confirm = selected
                     && matches!(action, VerdictAction::Delete | VerdictAction::Archive)
                     && state.confirm_delete_for == Some(id);
+                let accept_label = match (confirm, action) {
+                    (true, VerdictAction::Archive) => "Confirm archive",
+                    (true, _) => "Confirm delete",
+                    (false, VerdictAction::Delete) => "Delete…",
+                    (false, VerdictAction::Archive) => "Archive…",
+                    (false, VerdictAction::Replace) => "Replace",
+                    (false, VerdictAction::None) => "Keep",
+                }
+                .to_owned();
                 VerdictCard {
                     id: id.to_string(),
                     title: row.item_title.clone(),
-                    meta: format!(
-                        "{} · {} · {}",
-                        row.section_name
-                            .clone()
-                            .unwrap_or_else(|| "No lane".to_owned()),
-                        grade_label(row.verdict.grade),
-                        action_label(action)
-                    ),
+                    lane: row
+                        .section_name
+                        .clone()
+                        .unwrap_or_else(|| "No lane".to_owned()),
+                    kind: grade_label(row.verdict.grade).to_owned(),
+                    from: action_label(action).to_owned(),
                     body: row.verdict.reason.clone(),
                     links: verdict_links(row),
                     selected,
-                    accept_label: match (confirm, action) {
-                        (true, VerdictAction::Archive) => "Confirm archive",
-                        (true, _) => "Confirm delete",
-                        (false, VerdictAction::Delete) => "Delete…",
-                        (false, VerdictAction::Archive) => "Archive…",
-                        (false, VerdictAction::Replace) => "Replace",
-                        (false, VerdictAction::None) => "Keep",
-                    }
-                    .to_owned(),
+                    accept_label: accept_label.clone(),
                     reject_label: "Dismiss".to_owned(),
+                    accept: Hint::new("a", &accept_label.to_lowercase()),
+                    reject: Hint::new("r", "dismiss"),
                     confirm_line: confirm.then(|| {
                         if action == VerdictAction::Archive {
                             "Archiving needs confirmation: press a or click Confirm archive again."
@@ -307,7 +345,24 @@ impl AppState {
 
         ReviewView {
             heading: "Review".to_owned(),
-            lane_caps: "LANE".to_owned(),
+            columns: match state.tab {
+                ReviewTab::Suggestions => ReviewColumns {
+                    title: "Title".to_owned(),
+                    lane: "Lane".to_owned(),
+                    kind: "Kind".to_owned(),
+                    length: Some("Length".to_owned()),
+                    from: "From".to_owned(),
+                    decision: "Decision".to_owned(),
+                },
+                ReviewTab::Verdicts => ReviewColumns {
+                    title: "Title".to_owned(),
+                    lane: "Lane".to_owned(),
+                    kind: "Finding".to_owned(),
+                    length: None,
+                    from: "Proposes".to_owned(),
+                    decision: "Decision".to_owned(),
+                },
+            },
             refresh_label: "Find new items".to_owned(),
             audit_label: "Check for outdated".to_owned(),
             open_label: "Open".to_owned(),
@@ -381,10 +436,10 @@ const fn grade_label(grade: VerdictGrade) -> &'static str {
 /// Plain wording for what accepting a verdict would do.
 const fn action_label(action: VerdictAction) -> &'static str {
     match action {
-        VerdictAction::None => "suggests keeping it",
-        VerdictAction::Archive => "suggests archiving",
-        VerdictAction::Delete => "suggests deleting",
-        VerdictAction::Replace => "suggests replacing",
+        VerdictAction::None => "Suggests keeping it",
+        VerdictAction::Archive => "Suggests archiving",
+        VerdictAction::Delete => "Suggests deleting",
+        VerdictAction::Replace => "Suggests replacing",
     }
 }
 

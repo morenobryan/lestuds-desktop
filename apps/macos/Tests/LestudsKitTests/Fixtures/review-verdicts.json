@@ -26,6 +26,14 @@
     "review": {
       "auditLabel": "Check for outdated",
       "chooseLaneCaption": "Pick a lane to look for new items or check for outdated ones.",
+      "columns": {
+        "decision": "Decision",
+        "from": "Proposes",
+        "kind": "Finding",
+        "lane": "Lane",
+        "length": null,
+        "title": "Title"
+      },
       "emptyMessage": null,
       "error": null,
       "filters": [
@@ -59,7 +67,6 @@
           "key": "Esc"
         }
       ],
-      "laneCaps": "LANE",
       "notice": "Press d or click Confirm delete again to confirm.",
       "noticeTone": "info",
       "openLabel": "Open",
@@ -68,10 +75,18 @@
       "run": null,
       "suggestions": [
         {
+          "accept": {
+            "action": "accept",
+            "key": "a"
+          },
           "acceptLabel": "Accept",
           "body": "because",
           "confirmLine": null,
+          "from": "—",
           "id": "00000000-0000-4000-8000-000000000005",
+          "kind": "Article",
+          "lane": "AI",
+          "length": "7 min",
           "links": [
             {
               "label": "Proposal",
@@ -79,7 +94,10 @@
               "url": "https://example.test/p"
             }
           ],
-          "meta": "AI · Article · 7 min · no source",
+          "reject": {
+            "action": "reject",
+            "key": "r"
+          },
           "rejectLabel": "Reject",
           "selected": true,
           "title": "Proposal"
@@ -90,10 +108,17 @@
       "trigger": null,
       "verdicts": [
         {
+          "accept": {
+            "action": "confirm delete",
+            "key": "a"
+          },
           "acceptLabel": "Confirm delete",
           "body": "stale",
           "confirmLine": "Delete needs confirmation: press d or click Confirm delete again.",
+          "from": "Suggests deleting",
           "id": "00000000-0000-4000-8000-000000000006",
+          "kind": "Dated",
+          "lane": "AI",
           "links": [
             {
               "label": "Audited item",
@@ -101,7 +126,10 @@
               "url": "https://example.test/Watch-me"
             }
           ],
-          "meta": "AI · Dated · suggests deleting",
+          "reject": {
+            "action": "dismiss",
+            "key": "r"
+          },
           "rejectLabel": "Dismiss",
           "selected": true,
           "title": "Watch me"
