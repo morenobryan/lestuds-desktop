@@ -3,7 +3,7 @@
 // which carries an action (Undo).
 import SwiftUI
 
-/// The banners under the bar: the board inset, gap 6, pb 8.
+/// The banners under the bar: the board inset, gap 6, 8 clear of the bar above, pb 8.
 struct Banners: View {
     let store: AppStore
     let banners: [BannerState]
@@ -19,6 +19,7 @@ struct Banners: View {
                 }
             }
             .padding(.horizontal, BoardTier.forWidth(width).inset)
+            .padding(.top, 8)
             .padding(.bottom, 8)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }

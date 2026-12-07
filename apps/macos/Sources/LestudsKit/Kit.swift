@@ -570,6 +570,29 @@ struct BannerButton {
 
 /// A banner: a flat ruled strip, no fill, no shadow. The ink carries the tone: text for a
 /// warning or a confirmation, danger for an error. Never amber, which belongs to the lamp.
+/// A banner's fill, border and text colour by tone, so each one reads at a glance: info
+/// takes the lamp's amber, notice the success green, error the danger red.
+struct BannerColours: Equatable {
+    let fill, border, ink: UInt32
+
+    init(tone: Tone, palette p: Palette) {
+        switch tone {
+        case .info: (fill, border, ink) = (p.focusTint, p.lamp, p.text)
+        case .notice: (fill, border, ink) = (p.successTint, p.success, p.text)
+        case .error: (fill, border, ink) = (Self.mix(p.danger, over: p.ground, p.isDark ? 0.16 : 0.10), p.danger, p.danger)
+        }
+    }
+
+    /// `top` laid over `base` at `alpha`, as an opaque colour.
+    static func mix(_ top: UInt32, over base: UInt32, _ alpha: Double) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let t = Double((top >> shift) & 0xFF), b = Double((base >> shift) & 0xFF)
+            return UInt32((t * alpha + b * (1 - alpha)).rounded()) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
+    }
+}
+
 struct Banner: View {
     let tone: Tone
     let text: String
@@ -581,7 +604,8 @@ struct Banner: View {
     var dismiss: BannerButton?
     @Environment(\.palette) private var p
     var body: some View {
-        let ink: UInt32 = tone == .error ? p.danger : p.text
+        let colours = BannerColours(tone: tone, palette: p)
+        let ink = colours.ink
         HStack(spacing: 12) {
             Text(text).ty(settings ? Ty.body.with(size: 14, line: 22, weight: 400) : Ty.meta.with(weight: 600))
                 .foregroundStyle(Color(hex: ink))
@@ -597,7 +621,8 @@ struct Banner: View {
         .padding(.trailing, (action ?? dismiss) == nil ? (settings ? 12 : 14) : 8)
         .padding(.vertical, settings ? 8 : (action ?? dismiss) == nil ? 10 : 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.outline), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: colours.fill)))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: colours.border).opacity(0.6), lineWidth: 1))
     }
 }
 
