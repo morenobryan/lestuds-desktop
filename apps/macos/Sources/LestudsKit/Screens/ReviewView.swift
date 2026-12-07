@@ -53,8 +53,8 @@ struct ReviewLayout: Equatable {
     var lane: CGFloat = 130
     var kind: CGFloat = 110
     var length: CGFloat = 100
-    var from: CGFloat = 150
-    var decision: CGFloat = 340
+    var from: CGFloat = 180
+    var decision: CGFloat = 330
     var tier = BoardTier.wide
 
     nonisolated static func forWidth(_ width: CGFloat) -> ReviewLayout {
