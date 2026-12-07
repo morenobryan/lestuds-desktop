@@ -250,8 +250,8 @@
         "confirmation": "Rotate the token? Extensions using the old token must pair again.",
         "confirming": false
       },
-      "tokenDisplay": "•••• MVYM",
-      "tokenTail": "MVYM",
+      "tokenDisplay": "•••• abcd",
+      "tokenTail": "abcd",
       "warning": null
     },
     "shortcuts": null,

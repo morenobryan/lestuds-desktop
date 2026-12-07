@@ -2466,6 +2466,25 @@ fn lanes_library() -> Vec<(&'static str, Value)> {
     harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
     harness.settle();
     snap("lanes-settings", &mut harness);
+    // The token is random per run: pin its tail so the fixture is stable.
+    fn pin_token(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    match key.as_str() {
+                        "tokenTail" => *inner = json!("abcd"),
+                        "tokenDisplay" => *inner = json!("•••• abcd"),
+                        _ => pin_token(inner),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(pin_token),
+            _ => {}
+        }
+    }
+    for (_, frame) in &mut frames {
+        pin_token(frame);
+    }
     frames
 }
 
