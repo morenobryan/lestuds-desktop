@@ -494,16 +494,24 @@ struct Segment: View {
     var id: String?
     /// The full name behind a compact label: the tooltip and the VoiceOver name.
     var help: String?
+    /// Draws this kind's icon in place of the label; the label becomes the tooltip.
+    var icon: Medium?
     let action: () -> Void
 
     var body: some View {
         let face = Pressable(id: id, action: action) {
-            SegmentFace(label: label, active: active, size: size)
+            SegmentFace(label: label, active: active, size: size, icon: icon)
         }
         .accessibilityLabel(help ?? label)
         .accessibilityAddTraits(active ? .isSelected : [])
-        // A tooltip only where Rust gave a fuller name than the visible label.
-        if let help { face.help(help) } else { face }
+        if icon != nil {
+            face.tooltip(help ?? label)
+        } else if let help {
+            // A tooltip only where Rust gave a fuller name than the visible label.
+            face.help(help)
+        } else {
+            face
+        }
     }
 }
 
@@ -511,10 +519,17 @@ private struct SegmentFace: View {
     let label: String
     let active: Bool
     let size: SegSize
+    var icon: Medium?
     @Environment(\.palette) private var p
     @State private var hover = false
     var body: some View {
-        Text(label).ty(Ty.label.with(size: size.labelSize, line: size.labelLine, weight: 500))
+        Group {
+            if let icon {
+                KindIcon(medium: icon, size: 16)
+            } else {
+                Text(label).ty(Ty.label.with(size: size.labelSize, line: size.labelLine, weight: 500))
+            }
+        }
             .foregroundStyle(Color(hex: active || hover ? p.text : p.muted))
             .padding(.horizontal, size.horizontalPadding)
             .frame(minWidth: size.minWidth, minHeight: size.height, maxHeight: size.height)

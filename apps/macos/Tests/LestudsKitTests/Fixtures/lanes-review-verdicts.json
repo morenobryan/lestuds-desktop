@@ -105,6 +105,7 @@
               "url": "https://example.test/d"
             }
           ],
+          "medium": "article",
           "reject": {
             "action": "reject",
             "key": "r"

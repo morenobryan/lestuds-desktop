@@ -97,7 +97,7 @@ struct AddSheetView: View {
                 ForEach(sheet.mediums, id: \.medium) { option in
                     Segment(
                         label: option.label, active: option.medium == sheet.medium, size: .small,
-                        id: "add-kind-\(option.medium.rawValue)"
+                        id: "add-kind-\(option.medium.rawValue)", icon: option.medium
                     ) { store.send(.setAddKind(option.medium)) }
                 }
             }

@@ -24,7 +24,8 @@ enum InboxStyle {
 struct InboxLayout: Equatable {
     var showsKind = true
     var showsLength = true
-    var kind: CGFloat = 130
+    /// Kind is an icon with its name as the tooltip.
+    var kind: CGFloat = 64
     var length: CGFloat = 110
     var action: CGFloat = 420
     var tier = BoardTier.wide
@@ -33,7 +34,7 @@ struct InboxLayout: Equatable {
         let tier = BoardTier.forWidth(width)
         switch tier {
         case .wide: return InboxLayout(tier: tier)
-        case .roomy: return InboxLayout(kind: 100, length: 100, action: 290, tier: tier)
+        case .roomy: return InboxLayout(length: 100, action: 290, tier: tier)
         case .narrow: return InboxLayout(showsKind: false, length: 100, action: 290, tier: tier)
         case .tight: return InboxLayout(showsKind: false, showsLength: false, action: 290, tier: tier)
         }
@@ -166,7 +167,7 @@ private struct InboxRow: View {
             .padding(.leading, 12).padding(.trailing, 4)
             titleCell
             if layout.showsKind {
-                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
+                KindCellIcon(medium: row.medium, label: row.kind)
                     .foregroundStyle(Color(hex: p.secondary))
                     .padding(.horizontal, 16)
                     .frame(width: layout.kind, alignment: .leading)

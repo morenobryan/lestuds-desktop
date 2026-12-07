@@ -16,7 +16,7 @@ let package = Package(
         .target(
             name: "LestudsKit",
             dependencies: ["CLestuds"],
-            resources: [.copy("Resources/Fonts")],
+            resources: [.copy("Resources/Fonts"), .copy("Resources/Icons")],
             swiftSettings: [.treatAllWarnings(as: .error)],
             linkerSettings: [
                 .unsafeFlags(["-L\(ffiDir)"]),
