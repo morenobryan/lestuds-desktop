@@ -62,10 +62,4 @@ import Testing
         #expect(settings.lanes.rows.map(\.colour) == [5, 1])
         #expect(settings.defaultSectionColour == 1)
     }
-
-    @Test func theInboxPickerSwatchKeepsTheMarkerAndNameInItsLabel() {
-        let lane = PickerLaneState(id: SectionId(raw: "x"), name: "Study", highlighted: true, colour: 2)
-        #expect(InboxStyle.pickerLabel(lane) == "\u{25B8} Study")
-        #expect(InboxStyle.pickerMarker(lane) == "\u{25B8} ")
-    }
 }

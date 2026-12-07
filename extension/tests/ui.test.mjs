@@ -21,7 +21,6 @@ test("pairing view state hides the port and action while waiting", () => {
   assert.equal(pending.waiting, true);
   assert.equal(pending.showPort, false);
   assert.equal(pending.showAction, false);
-  assert.equal(pending.dot, "waiting");
   assert.match(pending.copy.detail, new RegExp(ORIGIN));
 
   const requesting = pairingViewState({ status: "requesting", origin: ORIGIN });
@@ -140,4 +139,16 @@ test("pending shows the time left to approve", () => {
   assert.equal(view.progressLabel, "Approve in lestuds · 1:32 left");
   const unknown = pairingViewState({ status: "pending", origin: ORIGIN });
   assert.equal(unknown.progressLabel, "Approve the request in lestuds…");
+});
+
+test("the connected card is the one indicator and turns off when the app is unreachable", () => {
+  const ok = connectedViewState({ apiUrl: "http://127.0.0.1:8765" }, { healthOk: true });
+  assert.equal(ok.connectionLabel, "Connected");
+  assert.equal(ok.connectionDot, "on");
+  assert.equal(ok.connectionUrl, "127.0.0.1:8765");
+  const down = connectedViewState({ apiUrl: "http://127.0.0.1:8765" }, { healthOk: false });
+  assert.equal(down.connectionLabel, "Can't reach lestuds");
+  assert.equal(down.connectionDot, "off");
+  assert.equal(down.showChangeConnection, true);
+  assert.doesNotMatch(ok.subtitle + down.subtitle, /local/i);
 });

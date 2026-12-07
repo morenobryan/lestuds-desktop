@@ -43,13 +43,12 @@ export function pairingViewState(state = {}, { remainingMs = null } = {}) {
     showPort: !waiting,
     showAction: !waiting && Boolean(copy.action),
     actionLabel: copy.action ?? "",
-    dot: waiting ? "waiting" : state.status === "approved" ? "on" : "",
     subtitle:
       state.status === "pending"
         ? "Waiting for approval"
         : state.status === "requesting"
           ? "Connecting…"
-          : "Capture to your local library",
+          : "Save pages to read later",
   };
 }
 
@@ -57,7 +56,10 @@ export function pairingViewState(state = {}, { remainingMs = null } = {}) {
 export function connectedViewState(stored = {}, { healthOk = true } = {}) {
   return {
     connectionUrl: String(stored.apiUrl ?? "").replace(/^https?:\/\//, ""),
-    subtitle: healthOk ? "Connected to your local library" : "Connection unreachable",
+    subtitle: "Save pages to read later",
+    // The card's dot and label are the one connection indicator.
+    connectionLabel: healthOk ? "Connected" : "Can't reach lestuds",
+    connectionDot: healthOk ? "on" : "off",
     showChangeConnection: !healthOk,
     changeConnectionLabel: CHANGE_CONNECTION_LABEL,
   };
