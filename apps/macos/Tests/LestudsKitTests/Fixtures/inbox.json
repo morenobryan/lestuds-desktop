@@ -86,6 +86,28 @@
           "key": "⌫"
         }
       ],
+      "kinds": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
       "picker": null,
       "rows": [
         {

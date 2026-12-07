@@ -103,6 +103,24 @@ pub struct CaptureMediumOption {
     pub label: String,
 }
 
+/// The five kinds, in menu order, for the capture field and the row context menus.
+#[must_use]
+pub fn kind_options() -> Vec<CaptureMediumOption> {
+    [
+        Medium::Article,
+        Medium::Paper,
+        Medium::Video,
+        Medium::Book,
+        Medium::Project,
+    ]
+    .into_iter()
+    .map(|medium| CaptureMediumOption {
+        medium,
+        label: crate::controller::medium_label(medium).to_owned(),
+    })
+    .collect()
+}
+
 /// Everything the front end needs to draw one frame.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

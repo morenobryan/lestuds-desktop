@@ -75,6 +75,8 @@ enum Command: Equatable, Sendable {
     case completeItem(ItemId)
     case snoozeItem(ItemId)
     case moveItem(id: ItemId, direction: Direction)
+    case setItemLane(id: ItemId, section: SectionId)
+    case setItemMedium(id: ItemId, medium: Medium)
     case setMinutes(UInt32?)
     case setPlace(PlaceChoice)
     case setLane(SectionId?)
@@ -180,6 +182,10 @@ extension Command: Encodable {
         case .snoozeItem(let id): return ("snoozeItem", ["id": Field(id)])
         case .moveItem(let id, let direction):
             return ("moveItem", ["id": Field(id), "direction": Field(direction)])
+        case .setItemLane(let id, let section):
+            return ("setItemLane", ["id": Field(id), "section": Field(section)])
+        case .setItemMedium(let id, let medium):
+            return ("setItemMedium", ["id": Field(id), "medium": Field(medium)])
         case .setMinutes(let minutes): return ("setMinutes", ["minutes": Field(minutes)])
         case .setPlace(let place): return ("setPlace", ["place": Field(place)])
         case .setLane(let section): return ("setLane", ["section": Field(section)])

@@ -102,6 +102,12 @@ impl AppState {
             Command::MoveItem { id, direction } => {
                 self.on_bench_row(id, |state| state.move_selected(direction.into(), now))
             }
+            Command::SetItemLane { id, section } => {
+                self.retag_item(id, background::Retag::Lane(section), now)
+            }
+            Command::SetItemMedium { id, medium } => {
+                self.retag_item(id, background::Retag::Medium(medium), now)
+            }
             Command::CompleteOpen => self.complete(now),
             Command::DeleteItem { id } => self.delete_item_command(id, now),
             Command::SetMinutes { minutes } => {
@@ -609,6 +615,72 @@ impl AppState {
                     }
                 }
                 Output::changed()
+            })
+        }));
+        output
+    }
+
+    /// Change one row's lane or kind on a worker, then confirm in a notice.
+    fn retag_item(&mut self, id: ItemId, change: background::Retag, now: OffsetDateTime) -> Output {
+        let known = self.controller.bench_position(id).is_some()
+            || self.controller.inbox().iter().any(|item| item.id == id);
+        if !known {
+            return Output::default();
+        }
+        let notice = match change {
+            background::Retag::Lane(section) => {
+                let Some(name) = self
+                    .controller
+                    .sections()
+                    .iter()
+                    .find(|lane| lane.id == section)
+                    .map(|lane| lane.name.clone())
+                else {
+                    return Output::default();
+                };
+                format!("Moved to {name}")
+            }
+            background::Retag::Medium(medium) => {
+                let label = crate::medium_label(medium);
+                let article = if medium == Medium::Article { "an" } else { "a" };
+                format!("Now {article} {label}")
+            }
+        };
+        let ticket = self.controller.begin_action();
+        let home = self.controller.home().to_path_buf();
+        let moment = self.controller.moment();
+        let mut output = Output::changed();
+        output.jobs.push(Job::new(JobLabel::Retag, move || {
+            let result = DesktopService::open(&home)
+                .and_then(|service| background::retag_item(&service, id, change, &moment, now));
+            Done::new(JobLabel::Retag, move |state, now| {
+                let mut output = Output::changed();
+                match result {
+                    Ok((changed, refresh)) => {
+                        let text = changed.then_some(notice.as_str());
+                        if state.controller.apply_retag_commit(ticket, refresh, text) {
+                            if changed {
+                                state.rearm_notice();
+                            }
+                        } else {
+                            output.jobs.push(state.refresh_job(now));
+                        }
+                        if changed
+                            && matches!(
+                                change,
+                                background::Retag::Medium(Medium::Article | Medium::Paper)
+                            )
+                        {
+                            output.jobs.push(state.extract_job(now));
+                        }
+                    }
+                    Err(error) => {
+                        if state.controller.report_retag_error(ticket, &error) {
+                            state.rearm_notice();
+                        }
+                    }
+                }
+                output
             })
         }));
         output

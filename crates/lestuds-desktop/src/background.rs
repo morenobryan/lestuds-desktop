@@ -555,6 +555,36 @@ pub fn move_item(
     Ok((outcome, collect(service, moment, now)?))
 }
 
+/// One right-click change to an item's lane or kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retag {
+    /// Move to this lane.
+    Lane(SectionId),
+    /// Become this kind.
+    Medium(Medium),
+}
+
+/// Apply one lane or kind change, then read the refreshed collections.
+///
+/// The bool says whether anything changed.
+///
+/// # Errors
+///
+/// Returns the store error that rejected the change, or a read error.
+pub fn retag_item(
+    service: &DesktopService,
+    id: ItemId,
+    change: Retag,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(bool, Refresh), DesktopError> {
+    let changed = match change {
+        Retag::Lane(section) => service.refile_item(id, section, now)?,
+        Retag::Medium(medium) => service.set_medium(id, medium, now)?,
+    };
+    Ok((changed, collect(service, moment, now)?))
+}
+
 /// Run one palette search off the render thread.
 ///
 /// # Errors

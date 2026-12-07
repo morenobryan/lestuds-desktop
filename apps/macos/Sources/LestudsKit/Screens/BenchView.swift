@@ -338,12 +338,18 @@ struct BenchView: View {
                 .foregroundStyle(secondary)
                 .padding(.horizontal, 16)
                 .frame(width: layout.lane, alignment: .leading)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .contextMenu { laneMenu(row) }
             }
             if layout.showsKind {
                 Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
                     .foregroundStyle(secondary)
                     .padding(.horizontal, 16)
                     .frame(width: layout.kind, alignment: .leading)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .contextMenu { kindMenu(row) }
             }
             statusCell(row)
                 .padding(.horizontal, 16)
@@ -360,6 +366,39 @@ struct BenchView: View {
         .simultaneousGesture(TapGesture().onEnded { store.send(.selectBench(row.id)) })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(row.boarding ? "bench-boarding" : "bench-row")
+    }
+
+    /// Right-click on a Lane cell: every lane, the item's own checked. Rust refuses the
+    /// move for an item that is not queued or reading and says why in the notice.
+    @ViewBuilder
+    private func laneMenu(_ row: BoardRowState) -> some View {
+        ForEach(bench.lanes, id: \.id) { lane in
+            Button {
+                store.send(.setItemLane(id: row.id, section: lane.id))
+            } label: {
+                if lane.id == row.section {
+                    Label(lane.name, systemImage: "checkmark")
+                } else {
+                    Text(lane.name)
+                }
+            }
+        }
+    }
+
+    /// Right-click on a Kind cell: the five kinds, the item's own checked.
+    @ViewBuilder
+    private func kindMenu(_ row: BoardRowState) -> some View {
+        ForEach(bench.kinds, id: \.medium) { kind in
+            Button {
+                store.send(.setItemMedium(id: row.id, medium: kind.medium))
+            } label: {
+                if kind.medium == row.medium {
+                    Label(kind.label, systemImage: "checkmark")
+                } else {
+                    Text(kind.label)
+                }
+            }
+        }
     }
 
     /// The Status cell: the chip, or the selected row's own actions in its place. The boarding

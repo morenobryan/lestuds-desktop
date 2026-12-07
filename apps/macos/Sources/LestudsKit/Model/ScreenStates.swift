@@ -57,6 +57,8 @@ struct BoardRowState: Codable, Hashable, Sendable {
     let lane: String
     /// The lane's line colour index; nil for an unfiled item.
     var laneColour: Int? = nil
+    /// The lane's id, for the Lane cell's context menu; nil for an unfiled item.
+    var section: SectionId? = nil
     let inFocus: Bool
     let kind: String
     let medium: Medium
@@ -91,6 +93,8 @@ struct BenchState: Codable, Hashable, Sendable {
     let minutesOptions: [SegmentState]
     let placeOptions: [SegmentState]
     let lanes: [LaneTabState]
+    /// The kinds the Kind cell's context menu offers.
+    var kinds: [CaptureMediumOption] = []
     let minutesCaption: String
     let minutesKey: String
     let placeCaption: String
@@ -205,6 +209,8 @@ struct InboxState: Codable, Hashable, Sendable {
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
     let fileLabel: String
+    /// The kinds the Kind cell's context menu offers.
+    var kinds: [CaptureMediumOption] = []
     let fileHint: HintState?
     let picker: LanePickerState?
     let hints: [HintState]

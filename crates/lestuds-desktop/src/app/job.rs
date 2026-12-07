@@ -15,6 +15,7 @@ pub enum JobLabel {
     SetFocus,
     Lane,
     Move,
+    Retag,
     Open,
     OpenDetail,
     DetailWrite,

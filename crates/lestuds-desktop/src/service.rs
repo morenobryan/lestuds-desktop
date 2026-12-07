@@ -1030,6 +1030,36 @@ impl DesktopService {
         Ok(self.store.move_item(id, direction)?)
     }
 
+    /// Move a queued or reading item to another lane; `false` when it is already there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] when the item or lane is gone or the item
+    /// is not queued or reading.
+    pub fn refile_item(
+        &self,
+        id: ItemId,
+        section: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<bool, DesktopError> {
+        Ok(self.store.refile_item(id, section, now)?)
+    }
+
+    /// Change an item's kind; `false` when it already has that kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::Store`] when the item is gone or the kind needs a
+    /// URL the item lacks.
+    pub fn set_medium(
+        &self,
+        id: ItemId,
+        medium: Medium,
+        now: OffsetDateTime,
+    ) -> Result<bool, DesktopError> {
+        Ok(self.store.set_medium(id, medium, now)?)
+    }
+
     /// File a batch of inbox items into one section in a single transaction.
     ///
     /// Every item must still be in the inbox; one invalid id rolls the whole

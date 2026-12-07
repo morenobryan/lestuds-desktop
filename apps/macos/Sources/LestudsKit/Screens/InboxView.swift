@@ -170,6 +170,21 @@ private struct InboxRow: View {
                     .foregroundStyle(Color(hex: p.secondary))
                     .padding(.horizontal, 16)
                     .frame(width: layout.kind, alignment: .leading)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        ForEach(state.kinds, id: \.medium) { kind in
+                            Button {
+                                store.send(.setItemMedium(id: row.id, medium: kind.medium))
+                            } label: {
+                                if kind.medium == row.medium {
+                                    Label(kind.label, systemImage: "checkmark")
+                                } else {
+                                    Text(kind.label)
+                                }
+                            }
+                        }
+                    }
             }
             if layout.showsLength {
                 Text(row.length).ty(Ty.body.with(size: 14, line: 20, weight: 400)).monospacedDigit()

@@ -286,6 +286,10 @@ pub enum Command {
     SnoozeItem { id: ItemId },
     /// Reorder an item within its group.
     MoveItem { id: ItemId, direction: Direction },
+    /// Move a queued or reading item to another lane (right-click on its lane).
+    SetItemLane { id: ItemId, section: SectionId },
+    /// Change an item's kind (right-click on its kind).
+    SetItemMedium { id: ItemId, medium: Medium },
     /// Set the moment's minutes; `None` means 60+.
     SetMinutes { minutes: Option<u32> },
     /// Set the moment's place.

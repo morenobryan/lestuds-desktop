@@ -4,6 +4,7 @@ use lestuds_core::{ExtractionStatus, ItemId, ItemState, Medium, Place};
 use serde::Serialize;
 
 use super::{status_word, Hint, Segment};
+use crate::app::view_state::{kind_options, CaptureMediumOption};
 use crate::app::AppState;
 use crate::bench_layout::{
     board_status, fit_line, lane_count, moment_sentence, other_lanes_divider, BoardStatus,
@@ -68,6 +69,8 @@ pub struct BoardRow {
     pub lane: String,
     /// The lane's line colour index; `None` for an unfiled item.
     pub lane_colour: Option<u8>,
+    /// The lane's id, for the lane menu's checkmark and `setItemLane`.
+    pub section: Option<String>,
     /// Whether the item is in the focus lane.
     pub in_focus: bool,
     /// `"Article"`, `"Paper"` and so on.
@@ -147,8 +150,10 @@ pub struct BenchView {
     pub place_caption: String,
     /// The keys of the place choices, in order: `["d", "p", "b"]`.
     pub place_keys: Vec<String>,
-    /// One tab per lane.
+    /// One tab per lane; the Lane cell's context menu lists the same lanes.
     pub lanes: Vec<LaneTab>,
+    /// The kinds the Kind cell's context menu offers.
+    pub kinds: Vec<CaptureMediumOption>,
     /// Whether no lane filter is set.
     pub all_lanes_chosen: bool,
     /// The cycle button's label.
@@ -338,6 +343,7 @@ impl AppState {
                     lane_colour: row
                         .section_id
                         .and_then(|section| controller.lane_colour_of_id(section)),
+                    section: row.section_id.map(|section| section.to_string()),
                     in_focus: focused.is_some() && row.section_id == focused,
                     kind: crate::medium_label(row.medium).to_owned(),
                     medium: row.medium,
@@ -419,6 +425,7 @@ impl AppState {
             place_caption: "place".to_owned(),
             place_keys: PLACE_KEYS.iter().map(|key| (*key).to_owned()).collect(),
             lanes,
+            kinds: kind_options(),
             all_lanes_chosen: moment.section.is_none(),
             next_lane_label: "Next lane".to_owned(),
             focus_button_label: if focus_is_target {

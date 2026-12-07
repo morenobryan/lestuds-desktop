@@ -1391,6 +1391,50 @@ impl Controller {
         true
     }
 
+    /// Apply a lane or kind change's snapshot, then show its confirmation.
+    ///
+    /// Returns whether the snapshot was current.
+    pub fn apply_retag_commit(
+        &mut self,
+        ticket: ActionTicket,
+        refresh: Refresh,
+        notice: Option<&str>,
+    ) -> bool {
+        if !self.apply_action_refresh(ticket, refresh) {
+            return false;
+        }
+        self.error = None;
+        if let Some(text) = notice {
+            self.set_transient_notice(text);
+        }
+        true
+    }
+
+    /// Show a lane or kind change's failure as a sentence.
+    pub fn report_retag_error(&mut self, ticket: ActionTicket, error: &DesktopError) -> bool {
+        if !self.action_is_current(ticket) {
+            return false;
+        }
+        let text = match error {
+            DesktopError::Store(StoreError::RefileNotAllowed(_)) => {
+                Some("Only queued or reading items can change lane.")
+            }
+            DesktopError::Store(StoreError::InvalidSection) => Some("That lane no longer exists."),
+            DesktopError::Store(StoreError::MediumNeedsUrl) => {
+                Some("An item without a link cannot be an article, paper or video.")
+            }
+            DesktopError::Store(StoreError::NotFound) => Some("That item no longer exists."),
+            _ => None,
+        };
+        if let Some(text) = text {
+            self.set_transient_notice(text);
+            self.error = None;
+        } else {
+            self.report_error(error);
+        }
+        true
+    }
+
     /// Apply a lane edit's snapshot only if its ticket and filters are current.
     pub fn apply_lane_commit(&mut self, ticket: ActionTicket, refresh: Refresh) -> bool {
         self.apply_action_refresh(ticket, refresh)

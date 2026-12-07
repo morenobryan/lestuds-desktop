@@ -7,6 +7,7 @@ use super::{duration_label, Hint};
 use crate::app::command::FieldId;
 use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
+use crate::app::view_state::{kind_options, CaptureMediumOption};
 use crate::app::AppState;
 
 /// One captured item.
@@ -154,6 +155,8 @@ pub struct InboxView {
     pub file_hint: Option<Hint>,
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
+    /// The kinds the Kind cell's context menu offers.
+    pub kinds: Vec<CaptureMediumOption>,
     /// The key hints.
     pub hints: Vec<Hint>,
     /// Shown when the inbox is empty.
@@ -409,6 +412,7 @@ impl AppState {
             rows,
             triage_lanes,
             file_label: "File to…".to_owned(),
+            kinds: kind_options(),
             file_hint: (batch_count == 0).then(|| Hint::new("t", "file to lane")),
             picker,
             hints: if no_rows {

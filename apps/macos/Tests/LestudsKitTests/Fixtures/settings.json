@@ -55,7 +55,7 @@
             "dirty": false,
             "field": {
               "kind": "audit",
-              "section": "00000000-0000-4000-8000-000000000003",
+              "section": "00000000-0000-4000-8000-000000000002",
               "type": "command"
             },
             "label": "Audit",
@@ -74,7 +74,7 @@
             "dirty": false,
             "field": {
               "kind": "refresh",
-              "section": "00000000-0000-4000-8000-000000000003",
+              "section": "00000000-0000-4000-8000-000000000002",
               "type": "command"
             },
             "label": "Refresh",
@@ -85,7 +85,7 @@
               "text": ""
             }
           },
-          "section": "00000000-0000-4000-8000-000000000003"
+          "section": "00000000-0000-4000-8000-000000000002"
         }
       ],
       "commandsHelp": [
@@ -206,7 +206,7 @@
             "editing": null,
             "focusLabel": "Focus",
             "focused": false,
-            "id": "00000000-0000-4000-8000-000000000003",
+            "id": "00000000-0000-4000-8000-000000000002",
             "name": "AI",
             "removeArmed": false,
             "removeConfirmLine": null,
