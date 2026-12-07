@@ -370,14 +370,23 @@ struct BoardPopover<Content: View>: View {
 struct BoardSectionHead: View {
     let label: String
     var trailing: String?
+    /// Boards use small caps column heads; Settings uses a sentence-case serif title so its
+    /// heads stand clear of the rows beneath them.
+    var titled = false
     @Environment(\.palette) private var p
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             BoardRule()
             HStack(spacing: 12) {
-                Text(label).textCase(.uppercase).ty(Ty.column)
-                    .foregroundStyle(Color(hex: p.muted))
+                Group {
+                    if titled {
+                        Text(label).ty(Ty.title).foregroundStyle(Color(hex: p.text))
+                    } else {
+                        Text(label).textCase(.uppercase).ty(Ty.column)
+                            .foregroundStyle(Color(hex: p.muted))
+                    }
+                }
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let trailing {
@@ -385,7 +394,7 @@ struct BoardSectionHead: View {
                         .foregroundStyle(Color(hex: p.muted))
                 }
             }
-            .padding(.top, 12).padding(.bottom, 10)
+            .padding(.top, titled ? 20 : 12).padding(.bottom, titled ? 8 : 10)
         }
         .accessibilityAddTraits(.isHeader)
     }

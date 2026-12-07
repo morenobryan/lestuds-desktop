@@ -60,7 +60,7 @@ private struct SettingsSection<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            BoardSectionHead(label: title)
+            BoardSectionHead(label: title, titled: true)
             // One rule above the head; inside, a rule only between neighbours, so the head
             // and what it introduces share no line.
             Group(subviews: content) { subviews in
@@ -469,7 +469,7 @@ struct SettingsContent: View {
     private func editor(_ e: CommandEditorState, slug: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(e.label).textCase(.uppercase).ty(Ty.column).foregroundStyle(Color(hex: p.muted))
+                Text(e.label).ty(Ty.label).foregroundStyle(Color(hex: p.text))
                 if e.dirty {
                     Text(s.labels.unsaved).ty(Ty.body.with(size: 13, line: 18, weight: 600))
                         .foregroundStyle(Color(hex: p.text))
