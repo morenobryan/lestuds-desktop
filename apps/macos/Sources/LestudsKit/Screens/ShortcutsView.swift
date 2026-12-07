@@ -15,10 +15,10 @@ struct ShortcutsView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { store.send(.toggleShortcuts) }
                 .accessibilityHidden(true)
-            Overlay {
+            BoardPopover(corner: Radius.lg) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text(sheet.title).ty(Ty.section.with(size: 22, line: 28))
+                        Text(sheet.title).ty(Ty.board.with(size: 24, line: 30))
                             .foregroundStyle(Color(hex: p.text))
                         Spacer(minLength: 8)
                         IconButton(symbol: "xmark", label: sheet.closeLabel, id: "shortcuts-close") {
@@ -45,6 +45,7 @@ struct ShortcutsView: View {
                         } action: { _, more in moreBelow = more }
                         .overlay(alignment: .bottom) { fade }
                     }
+                    BoardRule().padding(.horizontal, 24)
                     Text(sheet.footer).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                         .padding(.horizontal, 24).padding(.vertical, 12)
                 }
@@ -110,13 +111,17 @@ struct ShortcutsView: View {
     }
 
     private func groupView(_ group: ShortcutGroupState) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Caps(label: group.title.uppercased(), colour: Color(hex: p.muted))
-            ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    KeyChip(label: row.keys, kind: .card)
-                    Text(row.action).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.text))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            BoardSectionHead(label: group.title)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(row.keys).ty(Ty.meta.with(size: 13, line: 18, weight: 700))
+                            .foregroundStyle(Color(hex: p.text))
+                            .frame(width: 96, alignment: .leading)
+                        Text(row.action).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
         }

@@ -227,6 +227,41 @@ private struct FilledChipFace: View {
     }
 }
 
+/// The one filled chip a dialog may carry for its primary action: words only, text colour on
+/// the ground colour. For actions that have no key.
+struct PrimaryChip: View {
+    let label: String
+    var id: String?
+    let action: () -> Void
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Pressable(id: id, action: action) { PrimaryChipFace(label: label) }
+            .focusEffectDisabled()
+    }
+}
+
+private struct PrimaryChipFace: View {
+    let label: String
+    @Environment(\.palette) private var p
+    @Environment(\.pressed) private var pressed
+    @Environment(\.isFocused) private var focused
+    @State private var hover = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.sm)
+        Text(label).ty(Ty.meta.with(size: 12.5, line: 16, weight: 600))
+            .foregroundStyle(Color(hex: p.ground))
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(shape.fill(Color(hex: p.text).opacity(pressed ? 0.78 : hover ? 0.9 : 1)))
+            .overlay { if focused { shape.strokeBorder(Color(hex: p.accent), lineWidth: 2) } }
+            .contentShape(shape)
+            .onHover { hover = $0 }
+            .fixedSize()
+    }
+}
+
 /// A lane filter chip: the chosen one is outlined, the focus lane carries the tint.
 struct LaneChipFace<Content: View>: View {
     let focus: Bool

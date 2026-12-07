@@ -13,10 +13,10 @@ struct PairingView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {}
                 .accessibilityHidden(true)
-            Overlay {
+            BoardPopover(corner: Radius.lg) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text(pairing.title).ty(Ty.section.with(size: 22, line: 28))
+                        Text(pairing.title).ty(Ty.board.with(size: 24, line: 30))
                         Spacer(minLength: 8)
                         if !pairing.busy {
                             IconButton(symbol: "xmark", label: pairing.denyLabel, id: "pair-close") { store.send(.pairingDeny) }
@@ -27,21 +27,19 @@ struct PairingView: View {
                         .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                     Text(pairing.expiresLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                         .accessibilityIdentifier("pair-expires")
-                    Text(pairing.origin).ty(Ty.meta)
-                        .foregroundStyle(Color(hex: p.starText))
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.inset1)))
-                        .accessibilityIdentifier("pair-origin")
+                    BoardNote {
+                        Text(pairing.origin).font(.system(size: 13, design: .monospaced))
+                    }
+                    .accessibilityIdentifier("pair-origin")
                     if let notice = pairing.notice { Banner(tone: .error, text: notice) }
                     if pairing.busy {
                         Text(pairing.waitingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                     } else {
                         HStack(spacing: 8) {
                             Spacer(minLength: 0)
-                            TextButton(label: pairing.denyLabel, tone: .muted, id: "pair-deny") { store.send(.pairingDeny) }
+                            QuietChip(label: pairing.denyLabel, ink: p.muted, id: "pair-deny") { store.send(.pairingDeny) }
                             if !pairing.expired {
-                                PillButton(label: pairing.allowLabel, id: "pair-allow") {
+                                PrimaryChip(label: pairing.allowLabel, id: "pair-allow") {
                                     store.send(.pairingAllow)
                                 }
                             }
