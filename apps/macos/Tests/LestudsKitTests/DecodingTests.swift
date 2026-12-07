@@ -102,8 +102,9 @@ enum FixtureError: Error { case notState(String) }
         let inbox = try #require(try Fixture.state("inbox-batch").0.inbox)
         #expect(inbox.batchCount == 1)
         let bar = try #require(inbox.batchBar)
-        #expect(bar.fileLabel == "File 1 to…")
-        #expect(bar.clearLabel == "Clear selection")
+        #expect(bar.countLine == "1 selected")
+        #expect(bar.file == HintState(key: "t", action: "file"))
+        #expect(bar.clearLabel == "Clear")
         #expect(try Fixture.state("inbox").0.inbox?.batchBar == nil)
     }
 
@@ -271,8 +272,12 @@ enum FixtureError: Error { case notState(String) }
     @Test func theCaptureStripLinesUpWithTheScreenBelow() {
         #expect(CaptureStripView.leadingInset(screen: .bench, width: 1040) == BoardLayout.forWidth(1040).inset)
         #expect(CaptureStripView.leadingInset(screen: .bench, width: 1440) == 48)
-        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 900) == 40)
-        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 1440) == 240)
+        for width: CGFloat in [640, 900, 1040, 1300, 1440] {
+            #expect(
+                CaptureStripView.leadingInset(screen: .inbox, width: width)
+                    == CaptureStripView.leadingInset(screen: .bench, width: width))
+        }
+        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 1440) == 48)
     }
 
     @Test func theBoardDropsPlaceThenKindThenLaneAsTheWindowNarrows() {

@@ -291,6 +291,13 @@ impl KeyModifiers {
     }
 }
 
+/// The start of the notice when a captured page could not be fetched.
+const EXTRACTION_FAILED: &str = "Couldn't fetch";
+/// The notice while a failed fetch is being retried.
+const EXTRACTION_RETRYING: &str = "Retrying the fetch";
+/// How much of a title the failed-fetch notice quotes.
+const FAILED_TITLE_CHARS: usize = 28;
+
 /// What a key press asks the native shell to do off the UI thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -1183,7 +1190,7 @@ impl Controller {
         // A capture whose extraction failed or is retrying is not plain success.
         let capture_ok = self.capture_confirmation().is_some()
             && text.split_once(" · ").is_none_or(|(_, extraction)| {
-                !extraction.contains("fail") && !extraction.contains("retry")
+                !extraction.starts_with(EXTRACTION_FAILED) && extraction != EXTRACTION_RETRYING
             });
         capture_ok || text == "capturing…" || self.confirmed_notice.as_deref() == Some(text)
     }
@@ -1223,7 +1230,9 @@ impl Controller {
     pub fn notice_is_transient(&self) -> bool {
         self.notice.as_deref().is_some_and(|text| {
             self.transient_notice.as_deref() == Some(text)
-                || (!text.ends_with('…') && !text.contains("failed"))
+                || (!text.ends_with('…')
+                    && !text.contains("failed")
+                    && !text.contains(EXTRACTION_FAILED))
         })
     }
 
@@ -1545,6 +1554,28 @@ impl Controller {
     }
 
     /// Show an extraction outcome without hiding a capture confirmation.
+    /// `Couldn't fetch “Title”` when exactly one captured page failed, else the plain words.
+    fn extraction_failed_words(&self) -> String {
+        let mut failed = self
+            .inbox
+            .iter()
+            .filter(|item| item.extraction_status == lestuds_core::ExtractionStatus::Failed);
+        match (failed.next(), failed.next()) {
+            (Some(item), None) => {
+                let title = item.title.trim();
+                if title.chars().count() > FAILED_TITLE_CHARS {
+                    format!(
+                        "{EXTRACTION_FAILED} “{}…”",
+                        crate::app::view::cut_at_grapheme(title, FAILED_TITLE_CHARS)
+                    )
+                } else {
+                    format!("{EXTRACTION_FAILED} “{title}”")
+                }
+            }
+            _ => format!("{EXTRACTION_FAILED} the page"),
+        }
+    }
+
     fn set_extraction_notice(&mut self, extraction: &str) {
         self.notice = Some(self.capture_confirmation().map_or_else(
             || extraction.to_owned(),
@@ -1627,9 +1658,10 @@ impl Controller {
         match report {
             Ok(report) => {
                 if report.dead > 0 {
-                    self.set_extraction_notice("extraction failed");
+                    let words = self.extraction_failed_words();
+                    self.set_extraction_notice(&words);
                 } else if report.retried > 0 {
-                    self.set_extraction_notice("extraction retrying");
+                    self.set_extraction_notice(EXTRACTION_RETRYING);
                 } else {
                     // A clean pass drops its own suffix but keeps a confirmation.
                     self.notice = self.capture_confirmation().map(str::to_owned);
@@ -5337,9 +5369,9 @@ impl Controller {
         self.review.notice_confirmed = false;
         self.review.notice = Some(
             if action == VerdictAction::Archive {
-                "Press a or click Confirm archive again to confirm."
+                "Press a or click Confirm archive again to archive."
             } else {
-                "Press d or click Confirm delete again to confirm."
+                "Press a or click Confirm delete again to delete."
             }
             .to_owned(),
         );

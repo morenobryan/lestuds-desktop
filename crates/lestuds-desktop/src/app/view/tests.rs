@@ -647,33 +647,47 @@ fn inbox_view_labels_and_picker() {
             ("j/k", "move"),
             ("space", "select"),
             ("t", "file to lane"),
-            ("↵", "file"),
             ("⌫", "delete")
         ]
+    );
+    assert_eq!(inbox.count_line.as_deref(), Some("2 to file"));
+    assert_eq!(
+        (
+            inbox.columns.title.as_str(),
+            inbox.columns.kind.as_str(),
+            inbox.columns.length.as_str(),
+            inbox.columns.action.as_str()
+        ),
+        ("Title", "Kind", "Length", "Action")
+    );
+    let file_hint = inbox.file_hint.as_ref().expect("file hint");
+    assert_eq!(
+        (file_hint.key.as_str(), file_hint.action.as_str()),
+        ("t", "file to lane")
     );
     let first = inbox
         .rows
         .iter()
         .find(|row| row.title == "Captured")
         .unwrap();
-    assert_eq!(first.medium_caps, "ARTICLE");
-    assert!(
-        first
-            .status_line
-            .as_deref()
-            .unwrap_or("")
-            .ends_with("· no estimate"),
+    assert_eq!(first.kind, "Article");
+    assert_eq!(first.length, "—");
+    assert!(!first.failed);
+    assert_eq!(
+        first.status_line.as_deref(),
+        Some("Extracting"),
         "{first:?}"
     );
     assert_eq!(first.url_line, "https://example.test/a");
     let with_estimate = inbox.rows.iter().find(|row| row.title == "Second").unwrap();
+    assert_eq!(with_estimate.kind, "Project");
+    assert_eq!(with_estimate.length, "9 min");
     assert!(
-        with_estimate
-            .status_line
-            .as_deref()
-            .unwrap_or("")
-            .ends_with("· 9 min"),
-        "{with_estimate:?}"
+        matches!(
+            with_estimate.status_line.as_deref(),
+            Some("Extracting" | "Manual")
+        ),
+        "a URL-less capture is extracting or already manual: {with_estimate:?}"
     );
     assert_eq!(with_estimate.url_line, "no URL");
 
@@ -688,8 +702,19 @@ fn inbox_view_labels_and_picker() {
     controller.toggle_batch(ids[0]);
     controller.toggle_batch(ids[1]);
     let inbox = harness.state.view_state().inbox.expect("inbox");
-    assert_eq!(inbox.heading, "Inbox · 2 selected");
+    assert_eq!(inbox.heading, "Inbox");
     assert_eq!(inbox.batch_count, 2);
+    let bar = inbox.batch_bar.as_ref().expect("batch bar");
+    assert!(
+        inbox.file_hint.is_none(),
+        "with a batch, t files the batch and the bar says so"
+    );
+    assert_eq!(bar.count_line, "2 selected");
+    assert_eq!(
+        (bar.file.key.as_str(), bar.file.action.as_str()),
+        ("t", "file")
+    );
+    assert_eq!(bar.clear_label, "Clear");
     assert!(inbox.rows.iter().all(|row| row.in_batch && !row.selected));
 
     // Lane picker with a lane present.
@@ -1351,14 +1376,40 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.suggestions.len(), 1);
     let card = &review.suggestions[0];
     assert_eq!(card.title, "Proposal");
-    assert_eq!(card.meta, "AI · Article · 7 min · from feed");
+    assert_eq!(
+        (
+            card.lane.as_str(),
+            card.kind.as_str(),
+            card.length.as_str(),
+            card.from.as_str()
+        ),
+        ("AI", "Article", "7 min", "feed")
+    );
+    assert_eq!(
+        (card.accept.key.as_str(), card.accept.action.as_str()),
+        ("a", "accept")
+    );
+    assert_eq!(
+        (card.reject.key.as_str(), card.reject.action.as_str()),
+        ("r", "reject")
+    );
     assert_eq!(card.body, "because");
     assert_eq!(card.links.len(), 1);
     assert_eq!(card.links[0].label, "Proposal");
     assert_eq!(card.links[0].url, "https://example.test/p");
     assert_eq!(card.links[0].text, "Proposal: https://example.test/p");
     assert_eq!(review.heading, "Review");
-    assert_eq!(review.lane_caps, "LANE");
+    assert_eq!(
+        (
+            review.columns.title.as_str(),
+            review.columns.lane.as_str(),
+            review.columns.kind.as_str(),
+            review.columns.length.as_deref(),
+            review.columns.from.as_str(),
+            review.columns.decision.as_str()
+        ),
+        ("Title", "Lane", "Kind", Some("Length"), "From", "Decision")
+    );
     assert_eq!(review.refresh_label, "Find new items");
     assert_eq!(review.audit_label, "Check for outdated");
     assert_eq!(review.open_label, "Open");
@@ -1387,7 +1438,12 @@ fn review_view_tabs_links_and_confirm() {
     let review = harness.state.view_state().review.unwrap();
     let card = &review.verdicts[0];
     assert_eq!(card.title, "Audited");
-    assert_eq!(card.meta, "AI · Dated · suggests deleting");
+    assert_eq!(
+        (card.lane.as_str(), card.kind.as_str(), card.from.as_str()),
+        ("AI", "Dated", "Suggests deleting")
+    );
+    assert_eq!(card.accept.action, "delete…");
+    assert_eq!(card.reject.action, "dismiss");
     assert_eq!(card.body, "stale");
     assert_eq!(card.links[0].label, "Audited item");
     assert_eq!(card.accept_label, "Delete…");
@@ -1412,13 +1468,17 @@ fn review_view_tabs_links_and_confirm() {
     let review = harness.state.view_state().review.unwrap();
     let card = &review.verdicts[0];
     assert_eq!(card.accept_label, "Confirm delete");
+    assert_eq!(card.accept.action, "confirm delete");
+    assert_eq!(review.columns.length, None, "verdicts have no length");
+    assert_eq!(review.columns.kind, "Finding");
+    assert_eq!(review.columns.from, "Proposes");
     assert_eq!(
         card.confirm_line.as_deref(),
-        Some("Delete needs confirmation: press d or click Confirm delete again.")
+        Some("Delete needs confirmation: press a or click Confirm delete again.")
     );
-    // The arm prompt warns, so it keeps the amber style.
-    assert_eq!(review.notice_tone, crate::app::view_state::Tone::Info);
-    assert!(review.notice.is_some());
+    assert!(card.destructive, "a delete keeps its words at every width");
+    // The row says it; the same words are not repeated in a note above the table.
+    assert_eq!(review.notice, None);
 }
 
 #[test]
@@ -2556,8 +2616,8 @@ fn the_batch_bar_files_or_clears_the_selection() {
         .expect("inbox")
         .batch_bar
         .expect("bar");
-    assert_eq!(bar.file_label, "File 1 to…");
-    assert_eq!(bar.clear_label, "Clear selection");
+    assert_eq!(bar.count_line, "1 selected");
+    assert_eq!(bar.clear_label, "Clear");
     harness.send(Command::ToggleBatch { id: beta });
     harness.send(Command::OpenLanePicker);
     let inbox = harness.state.view_state().inbox.expect("inbox");
@@ -2812,7 +2872,7 @@ fn a_capture_with_a_failed_extraction_stays_amber() {
     harness
         .state
         .controller
-        .set_transient_notice("Saved to Inbox · extraction failed");
+        .set_transient_notice("Saved to Inbox · Couldn't fetch the page");
     assert_eq!(harness.state.view_state().banners[0].tone, Tone::Info);
 }
 

@@ -276,7 +276,7 @@ struct BenchView: View {
 
     // MARK: Board
 
-    private var rule: some View { Rectangle().fill(Color(hex: p.hairlineGround)).frame(height: 1) }
+    private var rule: some View { BoardRule() }
 
     private var board: some View {
         let rowTransition: AnyTransition = reduceMotion
@@ -316,12 +316,7 @@ struct BenchView: View {
     }
 
     private func head(_ label: String, width: CGFloat? = nil, trailing: Bool = false) -> some View {
-        Text(label).textCase(.uppercase).ty(Ty.column)
-            .foregroundStyle(Color(hex: p.muted))
-            .lineLimit(1)
-            .padding(.horizontal, 16)
-            .frame(width: width, alignment: trailing ? .trailing : .leading)
-            .frame(maxWidth: width == nil ? .infinity : nil, alignment: trailing ? .trailing : .leading)
+        BoardHead(label: label, width: width, trailing: trailing)
     }
 
     private var columnHeads: some View {
@@ -485,84 +480,5 @@ private struct StatusPill: View {
         case .fits: p.text
         case .later: p.muted
         }
-    }
-}
-
-/// A quiet action chip: the key bold, the action regular, 28 pt tall with a 1 pt border.
-private struct ActionChip: View {
-    let hint: HintState
-    /// The action's full name for VoiceOver.
-    let label: String
-    /// Draw the key alone; the action's words become the tooltip.
-    let keyOnly: Bool
-    let id: String
-    let action: () -> Void
-
-    var body: some View {
-        Pressable(id: id, action: action) { ActionChipFace(hint: hint, keyOnly: keyOnly) }
-            .focusEffectDisabled()
-            .accessibilityLabel(label)
-            .help(keyOnly ? hint.action : "")
-    }
-}
-
-private struct ActionChipFace: View {
-    let hint: HintState
-    let keyOnly: Bool
-    @Environment(\.palette) private var p
-    @Environment(\.pressed) private var pressed
-    @Environment(\.isFocused) private var focused
-    @State private var hover = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.sm)
-        Group {
-            if keyOnly {
-                Text(hint.key).ty(Ty.meta.with(size: 12.5, line: 16, weight: 700))
-            } else {
-                HintText(
-                    hint: hint, style: Ty.meta.with(size: 12.5, line: 16, weight: 400),
-                    keyColour: Color(hex: p.text))
-            }
-        }
-            .foregroundStyle(Color(hex: p.text))
-            .padding(.horizontal, keyOnly ? 10 : 9)
-            .frame(minWidth: keyOnly ? 32 : nil)
-            .frame(height: 28)
-            .background(shape.fill(Color(hex: pressed ? p.pressed(.l0) : hover ? p.hover(.l1) : p.inset1)))
-            .overlay(shape.strokeBorder(Color(hex: p.outline), lineWidth: 1))
-            .overlay { if focused { shape.strokeBorder(Color(hex: p.accent), lineWidth: 2) } }
-            .contentShape(shape)
-            .onHover { hover = $0 }
-            .fixedSize()
-    }
-}
-
-private struct LaneChipFace<Content: View>: View {
-    let focus: Bool
-    let chosen: Bool
-    @ViewBuilder let content: Content
-    @Environment(\.palette) private var p
-    @State private var hover = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.sm)
-        content
-            .ty(Ty.label.with(size: 13, line: 18, weight: chosen ? 600 : 500))
-            .foregroundStyle(Color(hex: focus || chosen ? p.text : p.muted))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background {
-                if focus {
-                    shape.fill(Color(hex: p.focusTint))
-                } else if chosen {
-                    shape.fill(Color(hex: p.inset1))
-                } else if hover {
-                    shape.fill(Color(hex: p.hover(.l0)))
-                }
-            }
-            .overlay { if chosen { shape.strokeBorder(Color(hex: p.outline), lineWidth: 1) } }
-            .contentShape(Rectangle())
-            .onHover { hover = $0 }
     }
 }

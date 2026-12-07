@@ -130,15 +130,20 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let id: ItemId
     let title: String
     let medium: Medium
-    let mediumCaps: String
+    let kind: String
+    let length: String
     let urlLine: String
     let statusLine: String?
+    /// Extraction failed: the status line is drawn as a problem.
+    let failed: Bool
     let selected: Bool
     let inBatch: Bool
     /// Recovery actions, only on a row whose extraction failed or is retrying.
     var actions: InboxRowActionsState?
     /// Delete, only on the cursor row.
     var delete: DeleteControlState?
+    /// The cursor row's delete chip.
+    var deleteHint: HintState?
 }
 
 struct InboxRowActionsState: Codable, Hashable, Sendable {
@@ -158,6 +163,7 @@ struct LanePickerState: Codable, Hashable, Sendable {
     let empty: Bool
     let emptyMessage: String?
     let cancelLabel: String
+    let hints: [HintState]
 }
 
 struct TriageLaneState: Codable, Hashable, Sendable {
@@ -166,17 +172,28 @@ struct TriageLaneState: Codable, Hashable, Sendable {
 }
 
 struct BatchBarState: Codable, Hashable, Sendable {
-    let fileLabel: String
+    let countLine: String
+    let file: HintState
     let clearLabel: String
+}
+
+struct InboxColumnsState: Codable, Hashable, Sendable {
+    let title: String
+    let kind: String
+    let length: String
+    let action: String
 }
 
 struct InboxState: Codable, Hashable, Sendable {
     let heading: String
+    let countLine: String?
+    let columns: InboxColumnsState
     let batchCount: Int
     let batchBar: BatchBarState?
     let rows: [InboxRowState]
     let triageLanes: [TriageLaneState]
     let fileLabel: String
+    let fileHint: HintState?
     let picker: LanePickerState?
     let hints: [HintState]
     let emptyMessage: String?
@@ -437,30 +454,52 @@ struct LinkTargetState: Codable, Hashable, Sendable {
 struct SuggestionCardState: Codable, Hashable, Sendable {
     let id: SuggestionId
     let title: String
-    let meta: String
+    let lane: String
+    let kind: String
+    let length: String
+    let from: String
     let body: String
     let links: [LinkTargetState]
     let selected: Bool
     let acceptLabel: String
     let rejectLabel: String
+    let accept: HintState
+    let reject: HintState
+    /// Accepting deletes or archives: its chip keeps its words at every width.
+    let destructive: Bool
     let confirmLine: String?
 }
 
 struct VerdictCardState: Codable, Hashable, Sendable {
     let id: VerdictId
     let title: String
-    let meta: String
+    let lane: String
+    let kind: String
+    let from: String
     let body: String
     let links: [LinkTargetState]
     let selected: Bool
     let acceptLabel: String
     let rejectLabel: String
+    let accept: HintState
+    let reject: HintState
+    /// Accepting deletes or archives: its chip keeps its words at every width.
+    let destructive: Bool
     let confirmLine: String?
+}
+
+struct ReviewColumnsState: Codable, Hashable, Sendable {
+    let title: String
+    let lane: String
+    let kind: String
+    let length: String?
+    let from: String
+    let decision: String
 }
 
 struct ReviewState: Codable, Hashable, Sendable {
     let heading: String
-    let laneCaps: String
+    let columns: ReviewColumnsState
     let refreshLabel: String
     let auditLabel: String
     let openLabel: String

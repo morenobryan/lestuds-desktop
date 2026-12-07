@@ -419,7 +419,7 @@ fn delete_verdict_requires_the_confirmation_key_twice() {
     assert!(controller.review().confirm_delete);
     assert_eq!(
         controller.review().notice.as_deref(),
-        Some("Press d or click Confirm delete again to confirm.")
+        Some("Press a or click Confirm delete again to delete.")
     );
     assert!(
         controller
@@ -1238,7 +1238,7 @@ fn accepting_an_archive_verdict_asks_for_confirmation_first() {
     assert_eq!(controller.review().confirm_delete_for, Some(archive_id));
     assert_eq!(
         controller.review().notice.as_deref(),
-        Some("Press a or click Confirm archive again to confirm.")
+        Some("Press a or click Confirm archive again to archive.")
     );
 
     controller.select_verdict(archive_id);

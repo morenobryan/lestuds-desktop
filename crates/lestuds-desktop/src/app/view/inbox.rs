@@ -3,7 +3,7 @@
 use lestuds_core::{ExtractionStatus, Medium};
 use serde::Serialize;
 
-use super::{medium_caps, Hint};
+use super::{duration_label, Hint};
 use crate::app::flow_delete::DeleteScope;
 use crate::app::AppState;
 
@@ -17,12 +17,17 @@ pub struct InboxRow {
     pub title: String,
     /// The medium, for its colour.
     pub medium: Medium,
-    /// The medium's upper-case caption.
-    pub medium_caps: String,
+    /// `"Article"`, `"Paper"` and so on.
+    pub kind: String,
+    /// The estimate: `"12 min"`, or an em dash while unknown.
+    pub length: String,
     /// The source URL, or `no URL`.
     pub url_line: String,
-    /// `"Extracting · no estimate"`, `"9 min"` once extracted, or none.
+    /// What extraction is doing when it is not done: `"Extracting"`, `"Couldn't fetch the
+    /// page"`; none once the page is ready.
     pub status_line: Option<String>,
+    /// Whether extraction failed, so the status line is drawn as a problem.
+    pub failed: bool,
     /// Whether the row is the cursor row (never while it is in the batch).
     pub selected: bool,
     /// Whether the row is in the triage batch.
@@ -31,6 +36,8 @@ pub struct InboxRow {
     pub actions: Option<InboxRowActions>,
     /// Delete, only on the cursor row.
     pub delete: Option<super::DeleteControl>,
+    /// The cursor row's delete chip: `⌫ delete`, or `⌫ confirm delete` once armed.
+    pub delete_hint: Option<Hint>,
 }
 
 /// What a row whose extraction did not succeed can do about it.
@@ -69,6 +76,8 @@ pub struct LanePicker {
     pub empty_message: Option<String>,
     /// `"Cancel"`, on the open lane picker.
     pub cancel_label: String,
+    /// The keys the open picker answers to.
+    pub hints: Vec<Hint>,
 }
 
 /// One per-row triage button: the lane to send to and the button's label.
@@ -81,22 +90,42 @@ pub struct TriageLane {
     pub label: String,
 }
 
-/// The bar under the heading while rows are selected.
+/// The strip above the table while rows are selected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchBar {
-    /// `"File 2 to…"`: opens the lane picker.
-    pub file_label: String,
-    /// `"Clear selection"`.
+    /// `"2 selected"`.
+    pub count_line: String,
+    /// `t file`: opens the lane picker for the batch.
+    pub file: Hint,
+    /// `"Clear"`.
     pub clear_label: String,
+}
+
+/// The table's column heads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxColumns {
+    /// `"Title"`.
+    pub title: String,
+    /// `"Kind"`.
+    pub kind: String,
+    /// `"Length"`.
+    pub length: String,
+    /// `"Action"`.
+    pub action: String,
 }
 
 /// Everything the Inbox screen draws.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxView {
-    /// `"Inbox · 2 selected"`.
+    /// `"Inbox"`.
     pub heading: String,
+    /// `"3 to file"`, none while the inbox is empty.
+    pub count_line: Option<String>,
+    /// The column heads.
+    pub columns: InboxColumns,
     /// How many rows are in the batch.
     pub batch_count: usize,
     /// The batch actions, only while rows are selected.
@@ -107,6 +136,9 @@ pub struct InboxView {
     pub triage_lanes: Vec<TriageLane>,
     /// The per-row menu button, `"File to…"`.
     pub file_label: String,
+    /// The cursor row's file chip, `t file to lane`; none while rows are checked, when `t`
+    /// files the batch instead.
+    pub file_hint: Option<Hint>,
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
@@ -148,7 +180,8 @@ const fn is_regional_indicator(c: char) -> bool {
 
 /// The first `max` characters of `title`, without splitting a cluster (joined emoji,
 /// flags, skin tones, combining marks), trimmed of trailing space.
-fn cut_at_grapheme(title: &str, max: usize) -> String {
+#[must_use]
+pub fn cut_at_grapheme(title: &str, max: usize) -> String {
     let chars: Vec<char> = title.chars().collect();
     let mut end = max.min(chars.len());
     // Back off while the next character attaches to the last kept one, or the last
@@ -185,35 +218,41 @@ fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
         empty,
         empty_message: empty.then(|| "No lanes yet.".to_owned()),
         cancel_label: "Cancel".to_owned(),
+        hints: if empty {
+            vec![Hint::new("Esc", "cancel")]
+        } else {
+            vec![
+                Hint::new("j/k", "choose"),
+                Hint::new("↵", "file here"),
+                Hint::new("Esc", "cancel"),
+            ]
+        },
     }
 }
 
 const RETRYING: &str = "Couldn't fetch the page yet · retrying";
 const FAILED: &str = "Couldn't fetch the page";
-const OK: &str = "Ready";
 
-const fn extraction_word(status: Option<(ExtractionStatus, bool)>) -> &'static str {
+/// What extraction is doing, when it is not finished: a finished or unrecorded
+/// extraction has nothing to say.
+const fn status_line(status: Option<(ExtractionStatus, bool)>) -> Option<&'static str> {
     match status {
-        Some((ExtractionStatus::Pending, true)) => RETRYING,
-        Some((ExtractionStatus::Pending, false)) => "Extracting",
-        Some((ExtractionStatus::Failed, _)) => FAILED,
-        Some((ExtractionStatus::Manual, _)) => "Manual",
-        Some((ExtractionStatus::Ok, _)) => OK,
-        None => "Unknown",
+        Some((ExtractionStatus::Pending, true)) => Some(RETRYING),
+        Some((ExtractionStatus::Pending, false)) => Some("Extracting"),
+        Some((ExtractionStatus::Failed, _)) => Some(FAILED),
+        Some((ExtractionStatus::Manual, _)) => Some("Manual"),
+        Some((ExtractionStatus::Ok, _)) | None => None,
     }
 }
 
-/// `"Extracting · no estimate"`, `"9 min"` when extraction is done (the status word is
-/// dropped; a missing estimate there leaves no line), or just the plain failure words
-/// when extraction has not produced an estimate (a missing estimate there is noise).
-fn status_line(status: &'static str, minutes: Option<u32>) -> Option<String> {
-    match (minutes, status) {
-        (Some(minutes), OK) => Some(format!("{minutes} min")),
-        (None, OK) => None,
-        (Some(minutes), _) => Some(format!("{status} · {minutes} min")),
-        (None, RETRYING | FAILED) => Some(status.to_owned()),
-        (None, _) => Some(format!("{status} · no estimate")),
-    }
+/// The Length cell: the estimate, or an em dash while there is none.
+fn length_label(minutes: Option<u32>) -> String {
+    minutes.map_or_else(|| "—".to_owned(), duration_label)
+}
+
+/// The delete chip's action word: the control's label in lower case, without its ellipsis.
+fn delete_action(label: &str) -> String {
+    label.trim_end_matches('…').to_lowercase()
 }
 
 impl AppState {
@@ -239,20 +278,24 @@ impl AppState {
             .iter()
             .map(|item| {
                 let in_batch = single != Some(item.id) && controller.inbox_batch_contains(item.id);
-                let status = extraction_word(
-                    controller
-                        .inbox_extraction(item.id)
-                        .map(|view| (view.status, view.retrying)),
-                );
+                let extraction = controller
+                    .inbox_extraction(item.id)
+                    .map(|view| (view.status, view.retrying));
                 InboxRow {
                     id: item.id.to_string(),
                     title: item.title.clone(),
                     medium: item.medium,
-                    medium_caps: medium_caps(item.medium),
+                    kind: crate::medium_label(item.medium).to_owned(),
+                    length: length_label(item.est_minutes),
                     url_line: item.url.clone().unwrap_or_else(|| "no URL".to_owned()),
-                    status_line: status_line(status, item.est_minutes),
+                    status_line: status_line(extraction).map(str::to_owned),
+                    failed: matches!(extraction, Some((ExtractionStatus::Failed, _))),
                     selected: Some(item.id) == selected && !in_batch,
                     in_batch,
+                    delete_hint: (Some(item.id) == selected).then(|| {
+                        let control = self.delete_control(DeleteScope::Inbox, item.id);
+                        Hint::new("⌫", &delete_action(&control.label))
+                    }),
                     delete: (Some(item.id) == selected)
                         .then(|| self.delete_control(DeleteScope::Inbox, item.id)),
                     actions: controller.inbox_row_needs_recovery(item.id).then(|| {
@@ -298,15 +341,19 @@ impl AppState {
             })
             .collect();
         InboxView {
-            heading: if batch_count == 0 {
-                "Inbox".to_owned()
-            } else {
-                format!("Inbox · {batch_count} selected")
+            heading: "Inbox".to_owned(),
+            count_line: (!no_rows).then(|| format!("{} to file", rows.len())),
+            columns: InboxColumns {
+                title: "Title".to_owned(),
+                kind: "Kind".to_owned(),
+                length: "Length".to_owned(),
+                action: "Action".to_owned(),
             },
             batch_count,
             batch_bar: (batch_count > 0 && picker.is_none()).then(|| BatchBar {
-                file_label: picker_title(batch_count, None),
-                clear_label: "Clear selection".to_owned(),
+                count_line: format!("{batch_count} selected"),
+                file: Hint::new("t", "file"),
+                clear_label: "Clear".to_owned(),
             }),
             empty_message: rows
                 .is_empty()
@@ -314,6 +361,7 @@ impl AppState {
             rows,
             triage_lanes,
             file_label: "File to…".to_owned(),
+            file_hint: (batch_count == 0).then(|| Hint::new("t", "file to lane")),
             picker,
             hints: if no_rows {
                 Vec::new()
@@ -322,7 +370,6 @@ impl AppState {
                     Hint::new("j/k", "move"),
                     Hint::new("space", "select"),
                     Hint::new("t", "file to lane"),
-                    Hint::new("↵", "file"),
                     Hint::new("⌫", "delete"),
                 ]
             },
@@ -332,32 +379,35 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_picker, picker_title, status_line, FAILED, OK, RETRYING};
+    use super::{
+        build_picker, delete_action, length_label, picker_title, status_line, FAILED, RETRYING,
+    };
+    use lestuds_core::ExtractionStatus;
 
     #[test]
-    fn failed_and_retrying_rows_drop_the_missing_estimate() {
+    fn status_line_names_only_unfinished_extraction() {
+        let pending = |retrying| Some((ExtractionStatus::Pending, retrying));
+        assert_eq!(status_line(pending(false)), Some("Extracting"));
+        assert_eq!(status_line(pending(true)), Some(RETRYING));
         assert_eq!(
-            status_line(FAILED, None).as_deref(),
-            Some("Couldn't fetch the page")
+            status_line(Some((ExtractionStatus::Failed, false))),
+            Some(FAILED)
         );
-        assert_eq!(
-            status_line(RETRYING, None).as_deref(),
-            Some("Couldn't fetch the page yet · retrying")
-        );
-        assert_eq!(
-            status_line("Extracting", None).as_deref(),
-            Some("Extracting · no estimate")
-        );
-        assert_eq!(
-            status_line(FAILED, Some(4)).as_deref(),
-            Some("Couldn't fetch the page · 4 min")
-        );
+        assert_eq!(status_line(Some((ExtractionStatus::Ok, false))), None);
+        assert_eq!(status_line(None), None);
     }
 
     #[test]
-    fn an_extracted_row_shows_only_the_estimate() {
-        assert_eq!(status_line(OK, Some(1)).as_deref(), Some("1 min"));
-        assert_eq!(status_line(OK, None), None);
+    fn length_is_an_estimate_or_a_dash() {
+        assert_eq!(length_label(Some(12)), "12 min");
+        assert_eq!(length_label(Some(150)), "2 h 30 min");
+        assert_eq!(length_label(None), "—");
+    }
+
+    #[test]
+    fn the_delete_chip_names_its_action_without_the_ellipsis() {
+        assert_eq!(delete_action("Delete…"), "delete");
+        assert_eq!(delete_action("Confirm delete"), "confirm delete");
     }
 
     #[test]
@@ -366,5 +416,19 @@ mod tests {
         assert!(picker.empty);
         assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
         assert_eq!(picker.title, "File 2 to…");
+        let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();
+        assert_eq!(keys, ["Esc"], "nothing to choose or file into");
+    }
+
+    #[test]
+    fn a_picker_with_lanes_names_its_keys() {
+        let lane = super::PickerLane {
+            id: "1".to_owned(),
+            name: "Study".to_owned(),
+            highlighted: true,
+        };
+        let picker = build_picker(picker_title(1, None), vec![lane]);
+        let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();
+        assert_eq!(keys, ["j/k", "↵", "Esc"]);
     }
 }

@@ -24,13 +24,25 @@
     "focus": null,
     "inbox": {
       "batchBar": {
-        "clearLabel": "Clear selection",
-        "fileLabel": "File 1 to…"
+        "clearLabel": "Clear",
+        "countLine": "1 selected",
+        "file": {
+          "action": "file",
+          "key": "t"
+        }
       },
       "batchCount": 1,
+      "columns": {
+        "action": "Action",
+        "kind": "Kind",
+        "length": "Length",
+        "title": "Title"
+      },
+      "countLine": "1 to file",
       "emptyMessage": null,
+      "fileHint": null,
       "fileLabel": "File to…",
-      "heading": "Inbox · 1 selected",
+      "heading": "Inbox",
       "hints": [
         {
           "action": "move",
@@ -43,10 +55,6 @@
         {
           "action": "file to lane",
           "key": "t"
-        },
-        {
-          "action": "file",
-          "key": "↵"
         },
         {
           "action": "delete",
@@ -62,12 +70,18 @@
             "confirmLine": null,
             "label": "Delete…"
           },
+          "deleteHint": {
+            "action": "delete",
+            "key": "⌫"
+          },
+          "failed": false,
           "id": "00000000-0000-4000-8000-000000000004",
           "inBatch": true,
+          "kind": "Project",
+          "length": "—",
           "medium": "project",
-          "mediumCaps": "PROJECT",
           "selected": false,
-          "statusLine": "Manual · no estimate",
+          "statusLine": "Manual",
           "title": "Inboxed",
           "urlLine": "no URL"
         }
