@@ -1375,7 +1375,7 @@ fn detail_view_per_medium() {
         .expect("no-op");
     assert_eq!(
         harness.state.controller.notice(),
-        Some("Mark read or watched works on papers and videos.")
+        Some("Mark read, watched or listened works on papers, videos and podcasts.")
     );
 
     // Paper behaves like video for the header buttons.

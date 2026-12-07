@@ -102,9 +102,11 @@ test("only http and https pages are savable", () => {
   assert.equal(isSavableUrl(""), false);
 });
 
-test("a course medium passes through and an unknown one falls back to article", () => {
+test("course and podcast media pass through and an unknown one falls back to article", () => {
   const course = buildCapturePayload({ url: "https://www.udemy.com/course/x", medium: "course" });
   assert.equal(course.medium, "course");
-  const unknown = buildCapturePayload({ url: "https://example.com/x", medium: "podcast" });
+  const podcast = buildCapturePayload({ url: "https://overcast.fm/+abc", medium: "podcast" });
+  assert.equal(podcast.medium, "podcast");
+  const unknown = buildCapturePayload({ url: "https://example.com/x", medium: "radio" });
   assert.equal(unknown.medium, "article");
 });

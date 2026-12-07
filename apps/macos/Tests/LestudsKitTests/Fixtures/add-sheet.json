@@ -31,16 +31,16 @@
       ],
       "length": {
         "revision": 1,
-        "text": "2"
+        "text": "2m"
       },
       "lengthLabel": "Length",
-      "lengthPlaceholder": "Minutes",
+      "lengthPlaceholder": "45m or 1h 30m",
       "link": {
         "revision": 0,
         "text": "http://127.0.0.1:8080/shape"
       },
       "linkLabel": "Link",
-      "linkPlaceholder": "Paste a link, or leave empty for a book, project or course",
+      "linkPlaceholder": "Paste a link, or leave empty for a book, project, course or podcast",
       "medium": "article",
       "mediums": [
         {
@@ -66,6 +66,10 @@
         {
           "label": "Course",
           "medium": "course"
+        },
+        {
+          "label": "Podcast",
+          "medium": "podcast"
         }
       ],
       "saving": false,
@@ -167,6 +171,10 @@
         {
           "label": "Course",
           "medium": "course"
+        },
+        {
+          "label": "Podcast",
+          "medium": "podcast"
         }
       ],
       "lanes": [
@@ -254,7 +262,7 @@
       "snoozeLabel": "Snooze"
     },
     "capture": {
-      "addHelp": "Add a link, book, project or course (a or ⌘N)",
+      "addHelp": "Add a link, book, project, course or podcast (a or ⌘N)",
       "addLabel": "Add",
       "extractHelp": "Fetch the article text for captured links",
       "extractLabel": "Extract",

@@ -110,13 +110,15 @@ fn bench_row(harness: &mut Harness, id: ItemId) -> Value {
 }
 
 #[test]
-fn the_frame_carries_the_lane_ids_and_the_six_kinds() {
+fn the_frame_carries_the_lane_ids_and_the_seven_kinds() {
     let mut s = seeded();
     let view = frame(&mut s.harness);
     let kinds = view["bench"]["kinds"].as_array().unwrap();
-    assert_eq!(kinds.len(), 6);
+    assert_eq!(kinds.len(), 7);
     assert_eq!(kinds[5]["label"], "Course");
     assert_eq!(kinds[5]["medium"], "course");
+    assert_eq!(kinds[6]["label"], "Podcast");
+    assert_eq!(kinds[6]["medium"], "podcast");
     assert_eq!(kinds[0]["label"], "Article");
     assert_eq!(kinds[3]["medium"], "book");
     let row = bench_row(&mut s.harness, s.queued);
@@ -158,7 +160,7 @@ fn an_inbox_item_is_not_refiled_by_the_lane_command() {
         .send_and_settle(cmd(&json!({"type": "navigate", "view": "inbox"})));
     let view = frame(&mut s.harness);
     assert_eq!(view["inbox"]["rows"].as_array().unwrap().len(), 1);
-    assert_eq!(view["inbox"]["kinds"].as_array().unwrap().len(), 6);
+    assert_eq!(view["inbox"]["kinds"].as_array().unwrap().len(), 7);
 }
 
 #[test]

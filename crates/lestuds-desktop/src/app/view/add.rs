@@ -149,7 +149,7 @@ impl AppState {
             heading: "Add".to_owned(),
             link_label: "Link".to_owned(),
             link,
-            link_placeholder: "Paste a link, or leave empty for a book, project or course"
+            link_placeholder: "Paste a link, or leave empty for a book, project, course or podcast"
                 .to_owned(),
             status,
             title_label: "Title".to_owned(),
@@ -163,7 +163,7 @@ impl AppState {
             mediums: kind_options(),
             length_label: "Length".to_owned(),
             length,
-            length_placeholder: "Minutes".to_owned(),
+            length_placeholder: "45m or 1h 30m".to_owned(),
             lane_label: "Lane".to_owned(),
             lane: self.add.lane().map(|id| id.to_string()),
             lanes,

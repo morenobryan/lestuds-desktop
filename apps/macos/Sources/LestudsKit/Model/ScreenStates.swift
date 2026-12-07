@@ -5,7 +5,7 @@
 import Foundation
 
 enum Medium: String, Codable, Sendable {
-    case article, paper, video, book, project, course
+    case article, paper, video, book, project, course, podcast
 }
 
 /// A labelled choice. `value` is the wire spelling: decimal minutes ("" = 60+), a place,

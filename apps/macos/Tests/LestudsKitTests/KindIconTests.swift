@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct KindIconTests {
     @Test func everyKindHasABundledTemplateIcon() {
-        for medium in [Medium.article, .paper, .video, .book, .project, .course] {
+        for medium in [Medium.article, .paper, .video, .book, .project, .course, .podcast] {
             let image = KindIcons.image(medium)
             #expect(image != nil, "missing icon for \(medium)")
             #expect(image?.isTemplate == true)
@@ -14,7 +14,7 @@ struct KindIconTests {
     }
 
     @Test func kindsUseDistinctIcons() {
-        let names = [Medium.article, .paper, .video, .book, .project, .course].map(\.tablerIcon)
+        let names = [Medium.article, .paper, .video, .book, .project, .course, .podcast].map(\.tablerIcon)
         #expect(Set(names).count == names.count)
     }
 }

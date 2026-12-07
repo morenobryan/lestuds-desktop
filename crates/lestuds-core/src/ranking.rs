@@ -54,6 +54,7 @@ pub struct PlacePolicy {
     book: Places,
     project: Places,
     course: Places,
+    podcast: Places,
 }
 
 impl Default for PlacePolicy {
@@ -89,6 +90,12 @@ impl Default for PlacePolicy {
                 phone: false,
                 bed: false,
             },
+            // Listening works anywhere.
+            podcast: Places {
+                desk: true,
+                phone: true,
+                bed: true,
+            },
         }
     }
 }
@@ -104,6 +111,7 @@ impl PlacePolicy {
             Medium::Book => self.book,
             Medium::Project => self.project,
             Medium::Course => self.course,
+            Medium::Podcast => self.podcast,
         };
         match place {
             Place::Desk => places.desk,

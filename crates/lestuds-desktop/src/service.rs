@@ -198,7 +198,7 @@ pub struct DesktopService {
 pub struct NewEntry {
     /// The id the item gets, chosen by the caller so it can find the row afterwards.
     pub id: ItemId,
-    /// A web address (already normalised), absent for books, projects and courses.
+    /// A web address (already normalised), absent for books, projects, courses and podcasts.
     pub link: Option<String>,
     /// The title; blank falls back to the link.
     pub title: String,
@@ -249,7 +249,7 @@ impl DesktopService {
     /// Capture `url` as `medium`, landing where [`Self::capture`] would.
     ///
     /// Articles and papers are fetched by the extraction pass; videos, books,
-    /// projects and courses are kept as manual items with no fetched text or estimate.
+    /// projects, courses and podcasts are kept as manual items with no fetched text or estimate.
     ///
     /// # Errors
     ///
@@ -931,7 +931,7 @@ impl DesktopService {
     /// items, [`DesktopError::ItemNotFound`] when missing, or a store error.
     pub fn mark_consumed(&self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
         let item = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
-        if !matches!(item.medium, Medium::Video | Medium::Paper) {
+        if !matches!(item.medium, Medium::Video | Medium::Paper | Medium::Podcast) {
             return Err(DesktopError::DetailActionNotAllowed(item.medium));
         }
         self.store

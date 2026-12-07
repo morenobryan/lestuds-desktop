@@ -171,6 +171,10 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
             Hint::new("w", "mark watched"),
             Hint::new("h", "edit position"),
         ]),
+        Medium::Podcast => hints.extend([
+            Hint::new("w", "mark listened"),
+            Hint::new("h", "edit position"),
+        ]),
         Medium::Paper => {
             hints.extend([Hint::new("w", "mark read"), Hint::new("h", "edit position")]);
         }
@@ -268,7 +272,7 @@ impl AppState {
         let save = |label: &str| save_visible.then(|| label.to_owned());
         let save_hint = |action: &str| save_visible.then(|| Hint::new("↵", action));
         let mut card = match item.medium {
-            Medium::Video | Medium::Paper => Some(DetailCard {
+            Medium::Video | Medium::Paper | Medium::Podcast => Some(DetailCard {
                 title: "Position".to_owned(),
                 help: Some("Where you stopped, so you can pick up again.".to_owned()),
                 progress: None,
@@ -307,10 +311,10 @@ impl AppState {
             self.add_estimate_field(card);
         }
         let delete = self.delete_control(DeleteScope::Detail, item.id);
-        let consumed = if item.medium == Medium::Video {
-            "Mark watched"
-        } else {
-            "Mark read"
+        let consumed = match item.medium {
+            Medium::Video => "Mark watched",
+            Medium::Podcast => "Mark listened",
+            _ => "Mark read",
         };
         Some(DetailView {
             id: item.id.to_string(),
@@ -332,7 +336,10 @@ impl AppState {
             byline: item.byline.clone(),
             actions: DetailActions {
                 open_external: item.url.is_some(),
-                mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
+                mark_consumed: matches!(
+                    item.medium,
+                    Medium::Video | Medium::Paper | Medium::Podcast
+                ),
             },
             metadata: vec![
                 self.lane_line(item.section_id, detail.section_name.as_deref()),

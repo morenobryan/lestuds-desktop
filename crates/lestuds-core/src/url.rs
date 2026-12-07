@@ -210,8 +210,24 @@ const COURSE_HOSTS: &[&str] = &[
     "codecademy.com",
 ];
 
-/// Guess the medium of a link: video hosts are `Video`, course platforms are `Course`, PDFs
-/// and paper hosts are `Paper`, everything else (including unparsable input) is `Article`.
+/// Hosts (and their subdomains) that serve podcasts. Spotify is matched by path instead,
+/// since most of it is music.
+const PODCAST_HOSTS: &[&str] = &[
+    "podcasts.apple.com",
+    "overcast.fm",
+    "pocketcasts.com",
+    "pca.st",
+    "castro.fm",
+    "castbox.fm",
+    "podbean.com",
+    "podcastaddict.com",
+];
+
+/// Guess the medium of a link from its host and path.
+///
+/// Video hosts are `Video`, podcast apps (and Spotify episodes and shows) are `Podcast`,
+/// course platforms are `Course`, PDFs and paper hosts are `Paper`, everything else
+/// (including unparsable input) is `Article`.
 ///
 /// A bare host such as `youtube.com/watch?v=1` is treated as `https`.
 #[must_use]
@@ -235,8 +251,13 @@ pub fn guess_medium(raw: &str) -> Medium {
     };
     let linkedin_learning = on(&["linkedin.com"])
         && (url.path() == "/learning" || url.path().to_ascii_lowercase().starts_with("/learning/"));
+    let path = url.path().to_ascii_lowercase();
+    let spotify_podcast =
+        on(&["open.spotify.com"]) && (path.starts_with("/episode/") || path.starts_with("/show/"));
     if on(VIDEO_HOSTS) {
         Medium::Video
+    } else if on(PODCAST_HOSTS) || spotify_podcast {
+        Medium::Podcast
     } else if on(COURSE_HOSTS) || linkedin_learning {
         Medium::Course
     } else if on(PAPER_HOSTS) || url.path().to_ascii_lowercase().ends_with(".pdf") {

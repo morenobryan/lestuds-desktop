@@ -190,7 +190,7 @@ fn version_four_database_upgrades_to_five_without_losing_anything() {
 
     apply_migrations(&mut conn, MIGRATIONS).unwrap();
 
-    assert_eq!(version(&conn), 5);
+    assert_eq!(version(&conn), 6);
     assert_eq!(foreign_keys(&conn), 1, "foreign keys restored");
     assert_eq!(
         dump_rows(&conn),
@@ -248,10 +248,23 @@ fn version_four_database_upgrades_to_five_without_losing_anything() {
         .collect();
     assert_eq!(parents, ["items"]);
 
-    // New behaviour: course accepted in both tables, unknown medium still rejected.
+    // New behaviour: course (0005) and podcast (0006) accepted in both tables, unknown
+    // medium still rejected.
     conn.execute(
         "INSERT INTO items (id, title, medium, state, extraction_status, added_at, updated_at) \
          VALUES ('c', 't', 'course', 'inbox', 'manual', 'x', 'x')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, title, medium, state, extraction_status, added_at, updated_at) \
+         VALUES ('p', 't', 'podcast', 'inbox', 'manual', 'x', 'x')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO suggestions (id, run_id, section_id, url, url_key, title, medium, rationale, \
+         status, created_at) VALUES ('gp', 'r1', 's1', 'u2', 'k2', 't', 'podcast', 'r', 'pending', 'x')",
         [],
     )
     .unwrap();

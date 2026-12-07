@@ -94,9 +94,9 @@ fn verdict(item_id: ItemId, action: VerdictAction, replacement: Option<&str>) ->
 #[test]
 fn migration_reaches_the_latest_version_and_is_idempotent() {
     let (dir, mut store) = migrated_store();
-    assert_eq!(store.schema_version().expect("version"), 5);
+    assert_eq!(store.schema_version().expect("version"), 6);
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 5);
+    assert_eq!(store.schema_version().expect("version"), 6);
 
     for table in ["runs", "suggestions", "verdicts"] {
         let found: i64 = store
@@ -162,7 +162,7 @@ fn schema_checks_reject_invalid_freshness_values() {
             "s2",
             refresh.id.to_string(),
             section.to_string(),
-            "podcast",
+            "radio",
             "pending",
             created
         ],

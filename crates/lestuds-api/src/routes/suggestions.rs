@@ -250,6 +250,7 @@ fn parse_medium(input: &str) -> Result<Medium, ApiError> {
         "book" => Ok(Medium::Book),
         "project" => Ok(Medium::Project),
         "course" => Ok(Medium::Course),
+        "podcast" => Ok(Medium::Podcast),
         _ => Err(ApiError::bad_request(
             "invalid_suggestion",
             format!("unknown medium {input:?}"),

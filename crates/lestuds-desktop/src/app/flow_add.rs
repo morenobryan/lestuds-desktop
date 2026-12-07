@@ -17,8 +17,8 @@ use crate::service::{DesktopService, NewEntry};
 
 /// How long the link must be quiet before typing reads the page.
 const PREVIEW_IDLE: Duration = Duration::from_millis(500);
-/// The longest length, in digits, the Length field takes.
-const LENGTH_DIGITS: usize = 4;
+/// The longest text the Length field takes (`10000m`, `1h 30m`, `1:30`).
+const LENGTH_CHARS: usize = 16;
 
 /// What the line under the link says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -149,22 +149,23 @@ impl AddSheet {
             return;
         }
         self.length = match (&self.page, self.takes_length()) {
-            (Some(page), true) if page.est_minutes > 0 => page.est_minutes.to_string(),
+            (Some(page), true) if page.est_minutes > 0 => {
+                crate::controller::estimate_input_text(page.est_minutes)
+            }
             _ => String::new(),
         };
     }
 
-    /// The saved length: only a number the user typed or the page filled for this kind.
+    /// The saved length, read like every other estimate in the app: `45`, `45m`, `1h 30m`,
+    /// `1:30` or `1.5h`.
     fn minutes(&self) -> Result<Option<u32>, &'static str> {
         let text = self.length.trim();
         if text.is_empty() {
             return Ok(None);
         }
-        match text.parse::<u32>() {
-            Ok(0) => Ok(None),
-            Ok(minutes) => Ok(Some(minutes)),
-            Err(_) => Err("Length is a number of minutes."),
-        }
+        lestuds_core::parse_duration_minutes(text)
+            .map(Some)
+            .ok_or(crate::controller::ESTIMATE_HELP)
     }
 }
 
@@ -286,8 +287,8 @@ impl AppState {
             AddFieldId::Length => {
                 self.add.length = text
                     .chars()
-                    .filter(char::is_ascii_digit)
-                    .take(LENGTH_DIGITS)
+                    .filter(|c| !c.is_control())
+                    .take(LENGTH_CHARS)
                     .collect();
                 self.add.dirty.length = true;
             }
@@ -490,7 +491,7 @@ impl AppState {
                 return Err("Add a title, or paste a link.");
             }
             if matches!(add.medium, Medium::Article | Medium::Paper | Medium::Video) {
-                return Err("Articles, papers and videos need a link. Paste one, or choose Book, Project or Course.");
+                return Err("Articles, papers and videos need a link. Paste one, or choose Book, Project, Course or Podcast.");
             }
         }
         let est_minutes = add.minutes()?.filter(|_| add.dirty.length);

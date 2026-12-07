@@ -154,7 +154,7 @@ impl Store {
 
     /// Complete a job without fetching for a manually consumed item.
     ///
-    /// Only a currently pending video, book, project, or course is marked manual.
+    /// Only a currently pending video, book, project, course, or podcast is marked manual.
     /// The status update and job removal share one immediate transaction.
     /// If the item is now a pending article or paper, the same job is instead
     /// released with a short delay so it can be dispatched again.
@@ -177,7 +177,7 @@ impl Store {
         let marked = tx.execute(
             "UPDATE items SET extraction_status = 'manual', updated_at = MAX(updated_at, ?2) \
              WHERE id = ?1 AND extraction_status = 'pending' \
-               AND medium IN ('video', 'book', 'project', 'course')",
+               AND medium IN ('video', 'book', 'project', 'course', 'podcast')",
             params![item, ts_to_text(now)],
         )?;
         let pending_fetch = marked == 0
