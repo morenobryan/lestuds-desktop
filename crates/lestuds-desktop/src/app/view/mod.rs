@@ -92,6 +92,9 @@ pub struct Segment {
     /// label is a compact letter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
+    /// A lane choice's line colour index; absent for every other segment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
 }
 
 impl Segment {
@@ -101,7 +104,13 @@ impl Segment {
             active,
             value: value.into(),
             help: None,
+            colour: None,
         }
+    }
+
+    pub(crate) const fn with_colour(mut self, colour: u8) -> Self {
+        self.colour = Some(colour);
+        self
     }
 
     pub(crate) fn with_help(mut self, help: impl Into<String>) -> Self {

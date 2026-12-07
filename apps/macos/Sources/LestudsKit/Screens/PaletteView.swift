@@ -165,7 +165,16 @@ private struct PaletteRow: View {
         Pressable(id: "search-row-\(row.id)", action: action) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title.noHyphenBreak).ty(Ty.body.with(size: 15, line: 22, weight: 600))
-                Text(row.meta).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                // The meta line in three parts so the lane's swatch sits right before its name.
+                HStack(spacing: 0) {
+                    if !row.metaLead.isEmpty { Text(row.metaLead) }
+                    LaneSwatch(index: row.laneColour, size: 8).padding(.trailing, row.laneColour == nil ? 0 : 5)
+                    Text(row.metaLane + row.metaTail)
+                }
+                .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.meta)
                 PaletteView.snippetText(row.snippetRuns, muted: Color(hex: p.muted), strong: Color(hex: p.text))
                     .ty(Ty.meta)
             }

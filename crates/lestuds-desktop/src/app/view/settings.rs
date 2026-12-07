@@ -99,6 +99,8 @@ pub struct FocusRow {
     pub name: String,
     /// Whether it is the focus lane.
     pub focused: bool,
+    /// The lane's line colour index.
+    pub colour: u8,
     /// `Clear focus` or `Focus`.
     pub button_label: String,
 }
@@ -329,6 +331,8 @@ pub struct SettingsBody {
     pub auto_file: AutoFileView,
     /// The remembered default lane.
     pub default_section: String,
+    /// The remembered lane's line colour index; `None` when none is remembered.
+    pub default_section_colour: Option<u8>,
     /// The calendar row.
     pub calendar: CalendarView,
     /// The reader typography controls.
@@ -463,10 +467,12 @@ impl AppState {
             .controller
             .sections()
             .iter()
-            .map(|section| FocusRow {
+            .enumerate()
+            .map(|(position, section)| FocusRow {
                 section: section.id.to_string(),
                 name: section.name.clone(),
                 focused: section.is_focus,
+                colour: crate::theme::lane_colour_index(position),
                 button_label: if section.is_focus {
                     "Clear focus"
                 } else {
@@ -545,6 +551,9 @@ impl AppState {
                     button_label: on_off_button(state.auto_file).to_owned(),
                 },
                 default_section,
+                default_section_colour: state
+                    .default_section
+                    .and_then(|id| self.controller.lane_colour_of_id(id)),
                 calendar: CalendarView {
                     status: self.controller.calendar_status(),
                     enabled: calendar_enabled,

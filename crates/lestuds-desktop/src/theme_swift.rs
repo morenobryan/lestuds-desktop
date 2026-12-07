@@ -101,6 +101,8 @@ fn palette_source(out: &mut String, name: &str, palette: &Palette, is_dark: bool
         let _ = writeln!(out, "        {field}: {},", hex(rgb));
     }
     let _ = writeln!(out, "        scrimAlpha: {},", palette.scrim.alpha);
+    let lanes: Vec<String> = palette.lanes.iter().map(|lane| hex(*lane)).collect();
+    let _ = writeln!(out, "        lanes: [{}],", lanes.join(", "));
     for (field, elevation) in [
         ("e1", Elevation::E1),
         ("e2", Elevation::E2),

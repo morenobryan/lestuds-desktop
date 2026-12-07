@@ -14,6 +14,7 @@ struct ReviewCardModel: Identifiable {
     let id: String
     let target: ReviewTarget
     let title, lane, kind, from, body: String
+    var laneColour: Int? = nil
     /// Suggestions only; verdicts have no length.
     let length: String?
     let links: [LinkTargetState]
@@ -30,7 +31,7 @@ func reviewCards(_ review: ReviewState) -> [ReviewCardModel] {
         review.suggestions.map {
             ReviewCardModel(
                 id: $0.id.raw, target: .suggestion($0.id), title: $0.title, lane: $0.lane,
-                kind: $0.kind, from: $0.from, body: $0.body, length: $0.length, links: $0.links,
+                kind: $0.kind, from: $0.from, body: $0.body, laneColour: $0.laneColour, length: $0.length, links: $0.links,
                 selected: $0.selected, acceptLabel: $0.acceptLabel, rejectLabel: $0.rejectLabel,
                 accept: $0.accept, reject: $0.reject, destructive: $0.destructive,
                 confirmLine: $0.confirmLine)
@@ -39,7 +40,7 @@ func reviewCards(_ review: ReviewState) -> [ReviewCardModel] {
         review.verdicts.map {
             ReviewCardModel(
                 id: $0.id.raw, target: .verdict($0.id), title: $0.title, lane: $0.lane,
-                kind: $0.kind, from: $0.from, body: $0.body, length: nil, links: $0.links,
+                kind: $0.kind, from: $0.from, body: $0.body, laneColour: $0.laneColour, length: nil, links: $0.links,
                 selected: $0.selected, acceptLabel: $0.acceptLabel, rejectLabel: $0.rejectLabel,
                 accept: $0.accept, reject: $0.reject, destructive: $0.destructive,
                 confirmLine: $0.confirmLine)
@@ -159,7 +160,12 @@ struct ReviewView: View {
                     // The "All" segment carries an empty value: no lane filter.
                     store.send(.reviewSection(filter.value.isEmpty ? nil : Uid(raw: filter.value)))
                 } content: {
-                    LaneChipFace(focus: false, chosen: filter.active) { Text(filter.label) }
+                    LaneChipFace(focus: false, chosen: filter.active) {
+                        HStack(spacing: 6) {
+                            LaneSwatch(index: filter.colour)
+                            Text(filter.label)
+                        }
+                    }
                 }
                 .focusEffectDisabled()
                 .accessibilityAddTraits(filter.active ? .isSelected : [])
@@ -271,7 +277,7 @@ private struct ReviewRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             titleCell
-            cell(card.lane, width: layout.lane, ink: p.secondary)
+            laneCell
             if layout.showsKind { cell(card.kind, width: layout.kind, ink: p.secondary, weight: 500) }
             if layout.showsLength, review.columns.length != nil {
                 cell(card.length ?? "", width: layout.length, ink: p.secondary)
@@ -289,6 +295,17 @@ private struct ReviewRow: View {
         .onTapGesture { store.send(.selectReview(target: card.target)) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("review-card-\(card.id)")
+    }
+
+    /// The lane's name with its line-colour swatch before it.
+    private var laneCell: some View {
+        HStack(spacing: 6) {
+            LaneSwatch(index: card.laneColour)
+            Text(card.lane).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
+                .foregroundStyle(Color(hex: p.secondary))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(width: layout.lane, alignment: .leading)
     }
 
     private func cell(_ text: String, width: CGFloat, ink: UInt32, weight: Int = 400) -> some View {

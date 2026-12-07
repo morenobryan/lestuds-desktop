@@ -107,6 +107,19 @@ pub enum Level {
     L3,
 }
 
+/// How many line colours there are; lane order wraps around this.
+pub const LANE_COLOURS: usize = 8;
+
+/// The line colour index of the lane at `position` in the controller's lane order.
+#[must_use]
+pub const fn lane_colour_index(position: usize) -> u8 {
+    // Reduced mod 8 first, so the narrowing cast cannot lose bits.
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        (position % LANE_COLOURS) as u8
+    }
+}
+
 /// A rgba fill: a colour and an alpha.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgba {
@@ -189,6 +202,8 @@ pub struct Palette {
     pub shadow: Rgb,
     /// The scrim colour behind the palette.
     pub scrim: Rgba,
+    /// The eight line colours lanes take in order (graphic marks only, never text).
+    pub lanes: [Rgb; LANE_COLOURS],
     e1: &'static [ShadowLayer],
     e2: &'static [ShadowLayer],
     e3: &'static [ShadowLayer],
@@ -223,35 +238,59 @@ const DARK_E3: &[ShadowLayer] = &[
 ];
 const DARK_EP: &[ShadowLayer] = &[layer(1.0, 1.0, 0.0, 0.24)];
 
+/// Light line colours: teal, cobalt, plum, brick, olive, steel, rose, indigo.
+const LIGHT_LANES: [Rgb; LANE_COLOURS] = [
+    Rgb(0x23_827D),
+    Rgb(0x3A_5FB0),
+    Rgb(0x84_489A),
+    Rgb(0xA9_512F),
+    Rgb(0x6C_7A26),
+    Rgb(0x3F_6F8F),
+    Rgb(0xA8_456B),
+    Rgb(0x54_50B0),
+];
+
+/// Dark line colours, in the same order.
+const DARK_LANES: [Rgb; LANE_COLOURS] = [
+    Rgb(0x5F_C2BB),
+    Rgb(0x7F_9CF0),
+    Rgb(0xC0_8AD6),
+    Rgb(0xE0_8A6A),
+    Rgb(0xB4_C26A),
+    Rgb(0x86_B3D3),
+    Rgb(0xE5_8AAE),
+    Rgb(0x9C_98F0),
+];
+
 /// The light palette: the printed timetable.
 pub const LIGHT: Palette = Palette {
     appearance: Appearance::Light,
-    ground: Rgb(0xF4_F4F2),
+    ground: Rgb(0xF5_F3EE),
     card: Rgb(0xFF_FFFF),
     raised: Rgb(0xFF_FFFF),
     overlay: Rgb(0xFF_FFFF),
-    inset0: Rgb(0xE9_E9E5),
-    inset1: Rgb(0xED_EDE9),
-    hairline: Rgb(0xD9_D9D4),
-    hairline_ground: Rgb(0xD9_D9D4),
+    inset0: Rgb(0xEB_E8E1),
+    inset1: Rgb(0xEF_ECE6),
+    hairline: Rgb(0xDE_DAD1),
+    hairline_ground: Rgb(0xDE_DAD1),
     text: Rgb(0x11_1214),
     muted: Rgb(0x5E_6064),
     accent: Rgb(0x11_1214),
-    on_accent: Rgb(0xF4_F4F2),
+    on_accent: Rgb(0xF5_F3EE),
     star: Rgb(0xB0_7400),
     star_text: Rgb(0x8A_5A00),
-    success: Rgb(0x1E_7B3A),
+    success: Rgb(0x1F_7340),
     danger: Rgb(0xB3_261E),
-    selected: Rgb(0xE6_E6E1),
+    selected: Rgb(0xE8_E5DD),
     focus_tint: Rgb(0xFF_F1CF),
     success_tint: Rgb(0xE6_F0E8),
     key_on_accent: Rgb(0x2B_2D31),
-    key_on_accent_text: Rgb(0xF4_F4F2),
+    key_on_accent_text: Rgb(0xF5_F3EE),
     disabled: Rgb(0x8E_9094),
-    hover_l1: Rgb(0xF7_F7F5),
-    hover_l0: Rgb(0xEC_ECE8),
-    pressed_l1: Rgb(0xEF_EFEB),
-    pressed_l0: Rgb(0xE4_E4DF),
+    hover_l1: Rgb(0xF8_F6F2),
+    hover_l0: Rgb(0xED_EAE3),
+    pressed_l1: Rgb(0xF0_EDE7),
+    pressed_l0: Rgb(0xE5_E2DA),
     lamp: Rgb(0xC9_8A00),
     on_lamp: Rgb(0x11_1214),
     boarding: Rgb(0xFF_F7E0),
@@ -263,6 +302,7 @@ pub const LIGHT: Palette = Palette {
         rgb: Rgb(0x11_1214),
         alpha: 0.16,
     },
+    lanes: LIGHT_LANES,
     e1: LIGHT_E1,
     e2: LIGHT_E2,
     e3: LIGHT_E3,
@@ -287,7 +327,7 @@ pub const DARK: Palette = Palette {
     on_accent: Rgb(0x11_1214),
     star: Rgb(0xF2_A900),
     star_text: Rgb(0xF2_A900),
-    success: Rgb(0x6F_D58A),
+    success: Rgb(0x6F_CF8E),
     danger: Rgb(0xE0_7A76),
     selected: Rgb(0x23_2529),
     focus_tint: Rgb(0x2A_2416),
@@ -310,6 +350,7 @@ pub const DARK: Palette = Palette {
         rgb: Rgb(0x00_0000),
         alpha: 0.45,
     },
+    lanes: DARK_LANES,
     e1: DARK_E1,
     e2: DARK_E2,
     e3: DARK_E3,
@@ -546,11 +587,11 @@ mod tests {
     #[test]
     fn the_board_figures_reproduce() {
         // Spot-check against the figures computed for the Departure Board palette.
-        assert!((ratio(LIGHT.text, LIGHT.ground) - 17.02).abs() < 0.02);
+        assert!((ratio(LIGHT.text, LIGHT.ground) - 16.90).abs() < 0.02);
         assert!((ratio(LIGHT.muted, LIGHT.card) - 6.30).abs() < 0.02);
         assert!(ratio(DARK.accent, DARK.card) > 15.0);
         assert!((ratio(DARK.muted, DARK.ground) - 6.82).abs() < 0.02);
-        assert!((ratio(LIGHT.star, LIGHT.ground) - 3.57).abs() < 0.02);
+        assert!((ratio(LIGHT.star, LIGHT.ground) - 3.54).abs() < 0.02);
         assert!((ratio(DARK.on_lamp, DARK.lamp) - 9.33).abs() < 0.02);
     }
 
@@ -615,6 +656,79 @@ mod tests {
         }
     }
 
+    /// Every surface a lane swatch or the FITS chip can sit on.
+    fn marked_surfaces(p: &Palette) -> [(&'static str, Rgb); 9] {
+        [
+            ("ground", p.ground),
+            ("card", p.card),
+            ("raised", p.raised),
+            ("overlay", p.overlay),
+            ("selected", p.selected),
+            ("boarding", p.boarding),
+            ("hover-l0", p.hover_l0),
+            ("inset1", p.inset1),
+            ("focus-tint", p.focus_tint),
+        ]
+    }
+
+    #[test]
+    fn lane_colour_index_follows_lane_order_and_wraps_at_eight() {
+        for position in 0..8 {
+            assert_eq!(usize::from(lane_colour_index(position)), position);
+        }
+        assert_eq!(lane_colour_index(8), 0);
+        assert_eq!(lane_colour_index(9), 1);
+        assert_eq!(lane_colour_index(17), 1);
+        // Stable: the same position always yields the same index.
+        assert_eq!(lane_colour_index(5), lane_colour_index(5));
+        assert_eq!(LANE_COLOURS, 8);
+    }
+
+    #[test]
+    fn the_eight_line_colours_are_distinct_in_each_appearance() {
+        for p in BOTH {
+            for (i, a) in p.lanes.iter().enumerate() {
+                for b in p.lanes.iter().skip(i + 1) {
+                    assert_ne!(a, b, "{:?}", p.appearance);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_line_colour_clears_three_to_one_as_a_graphic_on_every_surface() {
+        for p in BOTH {
+            for (index, lane) in p.lanes.iter().enumerate() {
+                for (surface, fill) in marked_surfaces(p) {
+                    let value = ratio(*lane, fill);
+                    assert!(
+                        value >= 3.0,
+                        "{:?} lane {index} on {surface}: {value:.2} is below 3:1",
+                        p.appearance
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signal_green_reads_as_text_on_every_surface_it_sits_on() {
+        for p in BOTH {
+            for (surface, fill) in marked_surfaces(p) {
+                assert_text(
+                    &format!("{:?} success/{surface}", p.appearance),
+                    p.success,
+                    fill,
+                );
+            }
+            assert_text(
+                &format!("{:?} success/inset0", p.appearance),
+                p.success,
+                p.inset0,
+            );
+        }
+    }
+
     #[test]
     fn the_focus_ring_clears_three_to_one_on_l0_and_l1() {
         for p in BOTH {
@@ -664,7 +778,7 @@ mod tests {
 
     #[test]
     fn palette_follows_the_appearance() {
-        assert_eq!(palette(Appearance::Light).ground, Rgb(0xF4_F4F2));
+        assert_eq!(palette(Appearance::Light).ground, Rgb(0xF5_F3EE));
         assert_eq!(palette(Appearance::Dark).ground, Rgb(0x11_1214));
         assert_eq!(Appearance::default(), Appearance::Light);
     }
@@ -724,12 +838,12 @@ mod tests {
 
     #[test]
     fn state_fills_follow_the_board() {
-        assert_eq!(LIGHT.hover_fill(Level::L1), Rgb(0xF7_F7F5));
-        assert_eq!(LIGHT.hover_fill(Level::L0), Rgb(0xEC_ECE8));
+        assert_eq!(LIGHT.hover_fill(Level::L1), Rgb(0xF8_F6F2));
+        assert_eq!(LIGHT.hover_fill(Level::L0), Rgb(0xED_EAE3));
         assert_eq!(DARK.hover_fill(Level::L1), Rgb(0x1D_1E22));
         assert_eq!(DARK.hover_fill(Level::L0), Rgb(0x17_181B));
-        assert_eq!(LIGHT.pressed_fill(Level::L1), Rgb(0xEF_EFEB));
-        assert_eq!(LIGHT.pressed_fill(Level::L0), Rgb(0xE4_E4DF));
+        assert_eq!(LIGHT.pressed_fill(Level::L1), Rgb(0xF0_EDE7));
+        assert_eq!(LIGHT.pressed_fill(Level::L0), Rgb(0xE5_E2DA));
         assert_eq!(DARK.pressed_fill(Level::L1), Rgb(0x14_1518));
         assert_eq!(DARK.pressed_fill(Level::L0), Rgb(0x0E_0F10));
         assert_eq!(DARK.disabled, Rgb(0x5B_5D61));

@@ -16,6 +16,8 @@ struct SegmentState: Codable, Hashable, Sendable {
     let value: String
     /// The full name behind a compact label, for the tooltip and VoiceOver.
     var help: String? = nil
+    /// A lane choice's line colour index (Rust computes it); nil for every other segment.
+    var colour: Int? = nil
 }
 
 // MARK: Bench
@@ -28,6 +30,8 @@ struct LaneTabState: Codable, Hashable, Sendable {
     /// No ranked row for this moment: the chip is dimmed and its count hidden.
     let empty: Bool
     let chosen: Bool
+    /// The lane's line colour index.
+    var colour: Int = 0
 }
 
 /// Now, Fits or Later: the board's Status column.
@@ -51,6 +55,8 @@ struct BoardRowState: Codable, Hashable, Sendable {
     let sub: String?
     let fits: String
     let lane: String
+    /// The lane's line colour index; nil for an unfiled item.
+    var laneColour: Int? = nil
     let inFocus: Bool
     let kind: String
     let medium: Medium
@@ -155,6 +161,7 @@ struct PickerLaneState: Codable, Hashable, Sendable {
     let id: SectionId
     let name: String
     let highlighted: Bool
+    var colour: Int = 0
 }
 
 struct LanePickerState: Codable, Hashable, Sendable {
@@ -169,6 +176,7 @@ struct LanePickerState: Codable, Hashable, Sendable {
 struct TriageLaneState: Codable, Hashable, Sendable {
     let name: String
     let label: String
+    var colour: Int = 0
 }
 
 struct BatchBarState: Codable, Hashable, Sendable {
@@ -346,6 +354,9 @@ struct ReaderState: Codable, Hashable, Sendable {
     let id: ItemId
     let metaLine: String
     let sideMeta: String
+    /// The lane the item is filed in, and its line colour index.
+    var lane: String? = nil
+    var laneColour: Int? = nil
     let progressLabel: String
     let title: String
     let blocks: [BlockState]
@@ -383,6 +394,8 @@ struct DetailActionsState: Codable, Hashable, Sendable {
 struct MetadataLineState: Codable, Hashable, Sendable {
     let label: String
     let value: String
+    /// A lane value's line colour index; nil on every other line.
+    var colour: Int? = nil
 }
 
 struct CardProgressState: Codable, Hashable, Sendable {
@@ -465,6 +478,7 @@ struct SuggestionCardState: Codable, Hashable, Sendable {
     let id: SuggestionId
     let title: String
     let lane: String
+    var laneColour: Int? = nil
     let kind: String
     let length: String
     let from: String
@@ -484,6 +498,7 @@ struct VerdictCardState: Codable, Hashable, Sendable {
     let id: VerdictId
     let title: String
     let lane: String
+    var laneColour: Int? = nil
     let kind: String
     let from: String
     let body: String
@@ -576,6 +591,7 @@ struct FocusRowState: Codable, Hashable, Sendable {
     let section: SectionId
     let name: String
     let focused: Bool
+    var colour: Int = 0
     let buttonLabel: String
 }
 
@@ -666,6 +682,8 @@ struct SettingsBodyState: Codable, Hashable, Sendable {
     let origins: [OriginRowState]
     let autoFile: AutoFileState
     let defaultSection: String
+    /// The remembered lane's line colour index; nil when none is remembered.
+    var defaultSectionColour: Int? = nil
     let calendar: CalendarState
     let reader: ReaderSettingsState
     let focusRows: [FocusRowState]
@@ -718,6 +736,11 @@ struct PaletteRowState: Codable, Hashable, Sendable {
     let id: ItemId
     let title: String
     let meta: String
+    /// The meta line in three parts so the swatch can sit before the lane.
+    var metaLead: String = ""
+    var metaLane: String = ""
+    var metaTail: String = ""
+    var laneColour: Int? = nil
     let snippetRuns: [SnippetRunState]
     let selected: Bool
 }

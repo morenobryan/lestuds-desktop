@@ -1850,6 +1850,7 @@ fn palette_view_searching_results_and_no_more() {
         item_id: ItemId::new(),
         title: title.to_owned(),
         section: section.map(str::to_owned),
+        section_id: None,
         medium: Medium::Article,
         est_minutes: est,
         snippet: snippet.to_owned(),
@@ -2257,6 +2258,12 @@ fn scenario() -> Scenario {
             item_id: id,
             title: "Read me".to_owned(),
             section: Some("AI".to_owned()),
+            section_id: harness
+                .state
+                .controller
+                .sections()
+                .first()
+                .map(|lane| lane.id),
             medium: Medium::Article,
             est_minutes: Some(3),
             snippet: "Hi".to_owned(),
@@ -2330,6 +2337,236 @@ fn scenario() -> Scenario {
     }
 }
 
+/// A library of two lanes (colours 0 and 1) plus an unfiled item, with every lane-bearing
+/// screen framed: the lane colours must differ per lane and be absent for the unfiled row.
+fn lanes_library() -> Vec<(&'static str, Value)> {
+    let (mut systems_article, mut design_book, mut unfiled) = (None, None, None);
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let systems = lane(&store, "Systems");
+        let design = lane(&store, "Design");
+        systems_article = Some(item(
+            &store,
+            "Systems article",
+            Medium::Article,
+            Some(&systems),
+            Some(3),
+            None,
+        ));
+        design_book = Some(item(
+            &store,
+            "Design video",
+            Medium::Video,
+            Some(&design),
+            Some(9),
+            None,
+        ));
+        unfiled = Some(item(
+            &store,
+            "Loose note",
+            Medium::Project,
+            None,
+            None,
+            None,
+        ));
+        let refresh = store.create_run(RunKind::Refresh, design.id, NOW).unwrap();
+        store
+            .insert_suggestions(
+                refresh.id,
+                &[NewSuggestion {
+                    section_id: design.id,
+                    url: "https://example.test/d".to_owned(),
+                    title: "Design proposal".to_owned(),
+                    medium: Medium::Article,
+                    est_minutes: Some(7),
+                    rationale: "because".to_owned(),
+                    source: None,
+                }],
+                NOW,
+            )
+            .unwrap();
+        store
+            .finish_run(refresh.id, RunStatus::Finished, None, 1, NOW)
+            .unwrap();
+        let audit = store.create_run(RunKind::Audit, systems.id, NOW).unwrap();
+        store
+            .insert_verdicts(
+                audit.id,
+                &[NewVerdict {
+                    item_id: systems_article.as_ref().unwrap().id,
+                    grade: VerdictGrade::Dated,
+                    reason: "stale".to_owned(),
+                    replacement_url: None,
+                    proposed_action: VerdictAction::None,
+                }],
+                NOW,
+            )
+            .unwrap();
+        store
+            .finish_run(audit.id, RunStatus::Finished, None, 1, NOW)
+            .unwrap();
+        let mut config = lestuds_store::config::Config::load(home).expect("config");
+        config.default_section_id = Some(design.id);
+        config.save(home).expect("save config");
+    });
+    let now = harness.now;
+    refreshed(&mut harness);
+    let mut frames: Vec<(&'static str, Value)> = Vec::new();
+    let mut snap = |name: &'static str, harness: &mut Harness| {
+        frames.push((
+            name,
+            serde_json::to_value(harness.state.view_state()).unwrap(),
+        ));
+    };
+    snap("lanes-bench", &mut harness);
+    harness.state.controller.set_view(View::Review);
+    snap("lanes-review", &mut harness);
+    harness.state.controller.set_review_tab(ReviewTab::Verdicts);
+    snap("lanes-review-verdicts", &mut harness);
+    open_detail(&mut harness, design_book.as_ref().unwrap().id);
+    snap("lanes-detail", &mut harness);
+    harness.state.controller.close_detail();
+    harness.state.controller.set_view(View::Bench);
+    harness
+        .state
+        .controller
+        .select_bench(systems_article.as_ref().unwrap().id);
+    harness.state.controller.open_selected(now).unwrap();
+    snap("lanes-reader", &mut harness);
+    harness.state.controller.close_reader(now).unwrap();
+    harness.state.controller.set_view(View::Bench);
+    harness.state.controller.open_search();
+    harness.state.controller.set_search_query("note");
+    let revision = harness.state.controller.search_revision();
+    let sections: Vec<Section> = harness.state.controller.sections().to_vec();
+    let row =
+        |title: &str, name: Option<&str>, id: Option<lestuds_core::SectionId>| crate::SearchRow {
+            item_id: ItemId::new(),
+            title: title.to_owned(),
+            section: name.map(str::to_owned),
+            section_id: id,
+            medium: Medium::Article,
+            est_minutes: Some(4),
+            snippet: String::new(),
+            score: 1.0,
+            state: lestuds_core::ItemState::Queued,
+        };
+    harness.state.controller.apply_search_results(
+        revision,
+        vec![
+            row("In systems", Some("Systems"), Some(sections[0].id)),
+            // The colour follows the id, so a stale or renamed display name cannot change it.
+            row("In design", Some("Renamed design"), Some(sections[1].id)),
+            row("Nowhere", None, None),
+        ],
+    );
+    snap("lanes-palette", &mut harness);
+    harness.state.controller.close_search();
+    harness.state.controller.set_view(View::Settings);
+    harness.send(serde_json::from_value(json!({"type": "navigate", "view": "settings"})).unwrap());
+    harness.settle();
+    snap("lanes-settings", &mut harness);
+    // The token is random per run: pin its tail so the fixture is stable.
+    fn pin_token(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    match key.as_str() {
+                        "tokenTail" => *inner = json!("abcd"),
+                        "tokenDisplay" => *inner = json!("•••• abcd"),
+                        _ => pin_token(inner),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(pin_token),
+            _ => {}
+        }
+    }
+    for (_, frame) in &mut frames {
+        pin_token(frame);
+    }
+    frames
+}
+
+#[test]
+fn lane_colours_reach_every_screen_and_skip_the_unfiled_row() {
+    let frames = lanes_library();
+    let frame = |name: &str| &frames.iter().find(|(n, _)| *n == name).unwrap().1;
+    let colour = |value: &Value| value.as_u64();
+    let bench = frame("lanes-bench");
+    let rows = bench["bench"]["board"].as_array().unwrap();
+    let row_colour =
+        |title: &str| colour(&rows.iter().find(|row| row["title"] == title).unwrap()["laneColour"]);
+    assert_eq!(row_colour("Systems article"), Some(0));
+    assert_eq!(row_colour("Design video"), Some(1));
+    let tabs: Vec<_> = bench["bench"]["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tab| {
+            (
+                tab["name"].as_str().unwrap(),
+                tab["colour"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(tabs, [("Systems", 0), ("Design", 1)]);
+
+    let review = &frame("lanes-review")["review"];
+    assert_eq!(review["suggestions"][0]["laneColour"], 1);
+    let filters: Vec<_> = review["filters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| colour(&f["colour"]))
+        .collect();
+    assert_eq!(filters, [None, Some(0), Some(1)], "All has no colour");
+    let verdicts = frame("lanes-review-verdicts")["review"]["verdicts"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let by_lane = |lane: &str| verdicts.iter().find(|v| v["lane"] == lane).unwrap();
+    assert_eq!(by_lane("Systems")["laneColour"], 0);
+
+    let lane_line = &frame("lanes-detail")["detail"]["metadata"][0];
+    assert_eq!(
+        (lane_line["label"].as_str(), colour(&lane_line["colour"])),
+        (Some("Lane"), Some(1))
+    );
+
+    let reader = &frame("lanes-reader")["reader"];
+    assert_eq!(
+        (reader["lane"].as_str(), colour(&reader["laneColour"])),
+        (Some("Systems"), Some(0))
+    );
+
+    let palette = frame("lanes-palette")["palette"]["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let search = |title: &str| palette.iter().find(|r| r["title"] == title).unwrap();
+    assert_eq!(search("In systems")["laneColour"], 0);
+    assert_eq!(
+        search("In design")["laneColour"],
+        1,
+        "the id decides, not the name"
+    );
+    assert!(search("Nowhere")["laneColour"].is_null());
+
+    let settings = &frame("lanes-settings")["settings"];
+    let focus: Vec<_> = settings["focusRows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["colour"].as_u64().unwrap())
+        .collect();
+    assert_eq!(focus, [0, 1]);
+    assert_eq!(
+        settings["defaultSectionColour"], 1,
+        "the remembered lane is Design"
+    );
+}
+
 #[test]
 fn every_screen_serialises_without_snake_case_keys() {
     let Scenario { frames, token, .. } = scenario();
@@ -2401,6 +2638,10 @@ fn view_state_fixtures_are_current() {
     refreshed(&mut excluded);
     let state = serde_json::to_value(excluded.state.view_state()).unwrap();
     out.push(("bench-excluded".to_owned(), envelope(state, vec![])));
+    // Two lanes and an unfiled row: the colours differ per lane and are absent when unfiled.
+    for (name, state) in lanes_library() {
+        out.push((name.to_owned(), envelope(state, vec![])));
+    }
     let bless = std::env::var_os("LESTUDS_BLESS").is_some_and(|value| value == "1");
     let mut ids = std::collections::HashMap::new();
     for (name, value) in out {
@@ -3121,4 +3362,105 @@ fn reorder_needs_another_queued_row_in_the_same_lane() {
     let by_title = |title: &str| bench.board.iter().find(|row| row.title == title).unwrap();
     assert!(by_title("In X").can_reorder && by_title("Also X").can_reorder);
     assert!(!by_title("In Y").can_reorder, "its lane has no other row");
+}
+
+#[test]
+fn lane_colours_follow_lane_order_and_wrap_at_eight() {
+    let mut ids = Vec::new();
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let lanes: Vec<Section> = (0..9).map(|n| lane(&store, &format!("Lane {n}"))).collect();
+        ids.push(
+            item(
+                &store,
+                "In one",
+                Medium::Project,
+                Some(&lanes[1]),
+                Some(10),
+                None,
+            )
+            .id,
+        );
+        ids.push(
+            item(
+                &store,
+                "In nine",
+                Medium::Project,
+                Some(&lanes[8]),
+                Some(10),
+                None,
+            )
+            .id,
+        );
+    });
+    refreshed(&mut harness);
+    let order: Vec<String> = harness
+        .state
+        .controller
+        .sections()
+        .iter()
+        .map(|section| section.name.clone())
+        .collect();
+    let bench = harness.state.view_state().bench.expect("bench");
+    // The tab colours are the lane's position in the controller's order, mod 8.
+    for (position, tab) in bench.lanes.iter().enumerate() {
+        assert_eq!(usize::from(tab.colour), position % 8, "{}", tab.name);
+        assert_eq!(bench.lanes[position].name, order[position]);
+    }
+    assert_eq!(
+        bench.lanes[8].colour, 0,
+        "the ninth lane wraps to the first colour"
+    );
+    let colour_of = |title: &str| {
+        bench
+            .board
+            .iter()
+            .find(|row| row.title == title)
+            .unwrap()
+            .lane_colour
+    };
+    let expect = |name: &str| harness.state.controller.lane_colour_of_name(name);
+    assert_eq!(colour_of("In one"), expect("Lane 1"));
+    assert_eq!(colour_of("In nine"), Some(0));
+    // Stable: building the view again gives the same colours.
+    let again = harness.state.view_state().bench.expect("bench");
+    assert_eq!(
+        again.lanes.iter().map(|tab| tab.colour).collect::<Vec<_>>(),
+        bench.lanes.iter().map(|tab| tab.colour).collect::<Vec<_>>()
+    );
+    // The detail rail's Lane line carries the same colour.
+    open_detail(&mut harness, ids[0]);
+    let detail = harness.state.view_state().detail.expect("detail");
+    assert_eq!(detail.metadata[0].label, "Lane");
+    assert_eq!(detail.metadata[0].colour, Some(1));
+    assert_eq!(detail.metadata[1].colour, None);
+}
+
+#[test]
+fn the_search_meta_line_splits_around_the_lane() {
+    use crate::SearchRow;
+    let mut row = SearchRow {
+        item_id: ItemId::new(),
+        title: "T".to_owned(),
+        section: Some("Study".to_owned()),
+        section_id: None,
+        medium: Medium::Article,
+        est_minutes: Some(5),
+        snippet: String::new(),
+        score: 1.0,
+        state: lestuds_core::ItemState::Done,
+    };
+    let (lead, lane, tail) = super::palette::meta_parts(&row);
+    assert_eq!(
+        (lead.as_str(), lane.as_str(), tail.as_str()),
+        ("Done · ", "Study", " · Article · 5 min")
+    );
+    row.section = None;
+    row.state = lestuds_core::ItemState::Inbox;
+    row.est_minutes = None;
+    let (lead, lane, tail) = super::palette::meta_parts(&row);
+    assert_eq!(
+        (lead.as_str(), lane.as_str(), tail.as_str()),
+        ("", "Inbox", " · Article")
+    );
 }

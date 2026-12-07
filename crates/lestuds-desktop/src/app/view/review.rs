@@ -71,6 +71,8 @@ pub struct SuggestionCard {
     pub title: String,
     /// The lane name.
     pub lane: String,
+    /// The lane's line colour index.
+    pub lane_colour: Option<u8>,
     /// `"Article"`, `"Paper"` and so on.
     pub kind: String,
     /// The estimate: `"12 min"`, or an em dash while unknown.
@@ -107,6 +109,8 @@ pub struct VerdictCard {
     pub title: String,
     /// The lane name, or `"No lane"`.
     pub lane: String,
+    /// The lane's line colour index; `None` for `"No lane"`.
+    pub lane_colour: Option<u8>,
     /// How current the audit found the item: `"Dated"`.
     pub kind: String,
     /// What accepting would do: `"Suggests replacing"`.
@@ -254,13 +258,20 @@ impl AppState {
         let verdicts = controller.review_verdicts();
 
         let mut filters = vec![Segment::new("All", state.section_filter.is_none(), "")];
-        filters.extend(controller.sections().iter().map(|section| {
-            Segment::new(
-                section.name.clone(),
-                state.section_filter == Some(section.id),
-                section.id.to_string(),
-            )
-        }));
+        filters.extend(
+            controller
+                .sections()
+                .iter()
+                .enumerate()
+                .map(|(position, section)| {
+                    Segment::new(
+                        section.name.clone(),
+                        state.section_filter == Some(section.id),
+                        section.id.to_string(),
+                    )
+                    .with_colour(crate::theme::lane_colour_index(position))
+                }),
+        );
 
         let suggestion_cards: Vec<SuggestionCard> = suggestions
             .iter()
@@ -268,6 +279,7 @@ impl AppState {
                 id: row.suggestion.id.to_string(),
                 title: row.suggestion.title.clone(),
                 lane: row.section_name.clone(),
+                lane_colour: controller.lane_colour_of_id(row.suggestion.section_id),
                 kind: crate::medium_label(row.suggestion.medium).to_owned(),
                 length: row
                     .suggestion
@@ -314,6 +326,9 @@ impl AppState {
                         .section_name
                         .clone()
                         .unwrap_or_else(|| "No lane".to_owned()),
+                    lane_colour: row
+                        .section_id
+                        .and_then(|id| controller.lane_colour_of_id(id)),
                     kind: grade_label(row.verdict.grade).to_owned(),
                     from: action_label(action).to_owned(),
                     body: row.verdict.reason.clone(),

@@ -1,0 +1,141 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "banners": [],
+    "bench": null,
+    "capture": null,
+    "detail": null,
+    "detailEmpty": null,
+    "focus": null,
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": 1,
+      "inboxLabel": "Inbox",
+      "reviewCount": 2,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": {
+      "backLabel": "← Bench",
+      "blocks": [],
+      "columnWidth": 680.0,
+      "delete": {
+        "armed": false,
+        "confirmLine": null,
+        "label": "Delete…"
+      },
+      "deleteHint": {
+        "action": "delete",
+        "key": "⌫"
+      },
+      "doneHint": {
+        "action": "mark done",
+        "key": "x"
+      },
+      "doneLabel": "Mark done",
+      "emptyMessage": "Extraction is still pending. The text will appear when it finishes.",
+      "endLine": null,
+      "fontOptions": [
+        {
+          "active": false,
+          "help": "Small text",
+          "label": "S",
+          "value": "s"
+        },
+        {
+          "active": true,
+          "help": "Medium text",
+          "label": "M",
+          "value": "m"
+        },
+        {
+          "active": false,
+          "help": "Large text",
+          "label": "L",
+          "value": "l"
+        }
+      ],
+      "fontPoints": 17.0,
+      "hints": [
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "snooze",
+          "key": "s"
+        },
+        {
+          "action": "delete",
+          "key": "⌫"
+        },
+        {
+          "action": "text size",
+          "key": "−/+"
+        },
+        {
+          "action": "width",
+          "key": "[/]"
+        },
+        {
+          "action": "back",
+          "key": "Esc"
+        }
+      ],
+      "id": "00000000-0000-4000-8000-000000000008",
+      "imagePrefix": "[image: ",
+      "imageSuffix": "]",
+      "keysCaps": "KEYS",
+      "lane": "Systems",
+      "laneColour": 0,
+      "lineHeight": 27.540000915527344,
+      "metaLine": "Article · 3 min · 0% read",
+      "progress": 0.0,
+      "progressLabel": "0% read",
+      "restore": null,
+      "sideCaps": "ON THE BENCH",
+      "sideMeta": "Article · 3 min",
+      "textHint": {
+        "action": "text",
+        "key": "−/+"
+      },
+      "title": "Systems article",
+      "widthHint": {
+        "action": "width",
+        "key": "[/]"
+      },
+      "widthOptions": [
+        {
+          "active": false,
+          "help": "Narrow column",
+          "label": "N",
+          "value": "narrow"
+        },
+        {
+          "active": true,
+          "help": "Medium column",
+          "label": "M",
+          "value": "medium"
+        },
+        {
+          "active": false,
+          "help": "Wide column",
+          "label": "W",
+          "value": "wide"
+        }
+      ]
+    },
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "reader",
+    "windowTitle": "Lestuds"
+  }
+}

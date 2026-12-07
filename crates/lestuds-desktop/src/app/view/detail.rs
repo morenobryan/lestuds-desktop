@@ -1,6 +1,6 @@
 //! The non-article detail screen.
 
-use lestuds_core::Medium;
+use lestuds_core::{Medium, SectionId};
 use serde::Serialize;
 
 use super::inbox::delete_action;
@@ -47,6 +47,9 @@ pub struct MetadataLine {
     pub label: String,
     /// The value.
     pub value: String,
+    /// A lane value's line colour index; absent on every other line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
 }
 
 /// The book card's progress, with its caption.
@@ -186,6 +189,7 @@ fn line(label: &str, value: String) -> MetadataLine {
     MetadataLine {
         label: label.to_owned(),
         value,
+        colour: None,
     }
 }
 
@@ -214,11 +218,18 @@ impl AppState {
         }
     }
 
+    /// The rail's Lane line: the lane (or a dash) with its line colour.
+    fn lane_line(&self, id: Option<SectionId>, name: Option<&str>) -> MetadataLine {
+        MetadataLine {
+            colour: id.and_then(|id| self.controller.lane_colour_of_id(id)),
+            ..line("Lane", name.unwrap_or("—").to_owned())
+        }
+    }
+
     pub(super) fn detail_view(&mut self) -> Option<DetailView> {
         let detail = self.controller.detail()?.clone();
         let item = &detail.item;
         let medium = crate::medium_label(item.medium);
-        let section = detail.section_name.as_deref().unwrap_or("—");
         let estimate = item
             .est_minutes
             .map_or_else(|| "—".to_owned(), super::duration_label);
@@ -297,7 +308,7 @@ impl AppState {
                 mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
             },
             metadata: vec![
-                line("Lane", section.to_owned()),
+                self.lane_line(item.section_id, detail.section_name.as_deref()),
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),

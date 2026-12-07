@@ -32,6 +32,10 @@ pub struct ReaderView {
     pub meta_line: String,
     /// `"Article · 12 min"` for the side column, which shows the progress on its own line.
     pub side_meta: String,
+    /// The lane the item is filed in, for the side column; absent when unfiled.
+    pub lane: Option<String>,
+    /// The lane's line colour index, beside [`ReaderView::lane`].
+    pub lane_colour: Option<u8>,
     /// `"40% read"`, beside the side column's progress line.
     pub progress_label: String,
     /// The title.
@@ -169,6 +173,17 @@ impl AppState {
             id: snapshot.item.id.to_string(),
             meta_line,
             side_meta,
+            lane: snapshot.item.section_id.and_then(|id| {
+                controller
+                    .sections()
+                    .iter()
+                    .find(|section| section.id == id)
+                    .map(|section| section.name.clone())
+            }),
+            lane_colour: snapshot
+                .item
+                .section_id
+                .and_then(|id| controller.lane_colour_of_id(id)),
             progress_label,
             title: snapshot.item.title.clone(),
             blocks,

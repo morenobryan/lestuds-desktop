@@ -99,10 +99,12 @@
         "status": "Running on 127.0.0.1:8765"
       },
       "defaultSection": "Inbox (no lane remembered)",
+      "defaultSectionColour": null,
       "error": null,
       "focusRows": [
         {
           "buttonLabel": "Focus",
+          "colour": 0,
           "focused": false,
           "name": "AI",
           "section": "00000000-0000-4000-8000-000000000003"

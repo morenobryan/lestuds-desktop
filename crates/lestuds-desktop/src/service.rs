@@ -170,6 +170,8 @@ pub struct SearchRow {
     pub title: String,
     /// The section display name, when the item is filed.
     pub section: Option<String>,
+    /// The section's id, when the item is filed; the lane colour follows it.
+    pub section_id: Option<SectionId>,
     /// The medium, used to route activation.
     pub medium: Medium,
     /// Estimated minutes, if known.
@@ -417,6 +419,7 @@ impl DesktopService {
                 item_id: hit.item_id,
                 title: hit.title,
                 section: item.section_id.and_then(|id| sections.get(&id).cloned()),
+                section_id: item.section_id,
                 medium: item.medium,
                 est_minutes: item.est_minutes,
                 snippet: hit.snippet,

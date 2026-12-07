@@ -94,6 +94,14 @@ pub struct PaletteRow {
     pub title: String,
     /// `"Study · Article · 12 min"`.
     pub meta: String,
+    /// What precedes the lane in the meta line: `"Done · "`, `"Archived · "` or empty.
+    pub meta_lead: String,
+    /// The lane (or `Inbox`, or a dash) the line names.
+    pub meta_lane: String,
+    /// What follows the lane: `" · Article · 12 min"`.
+    pub meta_tail: String,
+    /// The lane's line colour index; `None` for the Inbox or an unfiled item.
+    pub lane_colour: Option<u8>,
     /// The match fragment (or the title when there is none) as runs; matched terms
     /// are flagged so the front end can emphasise them.
     pub snippet_runs: Vec<SnippetRun>,
@@ -171,20 +179,29 @@ impl AppState {
             palette
                 .rows
                 .iter()
-                .map(|row| PaletteRow {
-                    id: row.item_id.to_string(),
-                    title: row.title.clone(),
-                    meta: meta_line(row),
-                    // The title fallback is plain text, never marked up.
-                    snippet_runs: if row.snippet.is_empty() {
-                        vec![SnippetRun {
-                            text: row.title.clone(),
-                            hit: false,
-                        }]
-                    } else {
-                        snippet_runs(&row.snippet)
-                    },
-                    selected: Some(row.item_id) == palette.selected,
+                .map(|row| {
+                    let (meta_lead, meta_lane, meta_tail) = meta_parts(row);
+                    PaletteRow {
+                        id: row.item_id.to_string(),
+                        title: row.title.clone(),
+                        meta: format!("{meta_lead}{meta_lane}{meta_tail}"),
+                        lane_colour: row
+                            .section_id
+                            .and_then(|id| self.controller.lane_colour_of_id(id)),
+                        meta_lead,
+                        meta_lane,
+                        meta_tail,
+                        // The title fallback is plain text, never marked up.
+                        snippet_runs: if row.snippet.is_empty() {
+                            vec![SnippetRun {
+                                text: row.title.clone(),
+                                hit: false,
+                            }]
+                        } else {
+                            snippet_runs(&row.snippet)
+                        },
+                        selected: Some(row.item_id) == palette.selected,
+                    }
                 })
                 .collect()
         } else {
@@ -227,10 +244,11 @@ impl AppState {
     }
 }
 
-/// `"Done · Study · Article · 5 min"`: a captured item names the Inbox rather than a
-/// lane, and an unknown estimate is left out instead of printed as a dash.
-fn meta_line(row: &crate::SearchRow) -> String {
-    let state = match row.state {
+/// The meta line in three parts so the front end can draw the lane's swatch before the lane:
+/// `("Done · ", "Study", " · Article · 5 min")`. A captured item names the Inbox rather than
+/// a lane, and an unknown estimate is left out instead of printed as a dash.
+pub(super) fn meta_parts(row: &crate::SearchRow) -> (String, String, String) {
+    let lead = match row.state {
         lestuds_core::ItemState::Done => "Done · ",
         lestuds_core::ItemState::Archived => "Archived · ",
         _ => "",
@@ -243,15 +261,11 @@ fn meta_line(row: &crate::SearchRow) -> String {
         }
     });
     let medium = crate::medium_label(row.medium);
-    row.est_minutes.map_or_else(
-        || format!("{state}{place} · {medium}"),
-        |minutes| {
-            format!(
-                "{state}{place} · {medium} · {}",
-                super::duration_label(minutes)
-            )
-        },
-    )
+    let tail = row.est_minutes.map_or_else(
+        || format!(" · {medium}"),
+        |minutes| format!(" · {medium} · {}", super::duration_label(minutes)),
+    );
+    (lead.to_owned(), place, tail)
 }
 
 #[cfg(test)]

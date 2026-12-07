@@ -80,6 +80,8 @@ private struct SettingsSection<Content: View>: View {
 private struct SettingRow<Control: View>: View {
     let label: String
     var detail: String?
+    /// A lane's line colour index, drawn before the label.
+    var swatch: Int?
     @ViewBuilder let control: Control
     @Environment(\.palette) private var p
 
@@ -87,8 +89,11 @@ private struct SettingRow<Control: View>: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(label).ty(Ty.body.with(size: 15, line: 22, weight: 500))
-                        .foregroundStyle(Color(hex: p.text))
+                    HStack(spacing: 8) {
+                        LaneSwatch(index: swatch)
+                        Text(label).ty(Ty.body.with(size: 15, line: 22, weight: 500))
+                            .foregroundStyle(Color(hex: p.text))
+                    }
                     if let detail {
                         Text(detail).ty(Ty.body.with(size: 13, line: 18))
                             .foregroundStyle(Color(hex: p.muted))
@@ -345,7 +350,10 @@ struct SettingsContent: View {
                     store.send(.toggleAutoFile)
                 }
             }
-            SettingRow(label: s.labels.defaultSection) { value(s.defaultSection) }
+            SettingRow(label: s.labels.defaultSection) {
+                LaneSwatch(index: s.defaultSectionColour)
+                value(s.defaultSection)
+            }
         }
     }
 
@@ -389,7 +397,7 @@ struct SettingsContent: View {
             SettingNote(text: s.labels.focusHelp)
             if s.focusRows.isEmpty { SettingNote(text: s.labels.noSections) }
             ForEach(s.focusRows, id: \.section) { row in
-                SettingRow(label: row.name) {
+                SettingRow(label: row.name, swatch: row.colour) {
                     if row.focused { status(s.labels.focusTag, p.starText) }
                     QuietChip(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
                         store.send(.toggleSectionFocus(row.section))
