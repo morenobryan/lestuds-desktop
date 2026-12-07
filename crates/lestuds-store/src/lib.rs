@@ -22,6 +22,7 @@ pub mod freshness;
 mod items;
 mod jobs;
 pub mod paths;
+mod retag;
 mod sections;
 
 pub use backup::{

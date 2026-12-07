@@ -144,6 +144,14 @@ pub enum StoreError {
     #[error("cannot reorder an item in the {0:?} state")]
     ReorderNotAllowed(ItemState),
 
+    /// The item cannot be moved to another lane in its current state.
+    #[error("cannot move an item in the {0:?} state to another lane")]
+    RefileNotAllowed(ItemState),
+
+    /// The kind needs a URL and the item has none.
+    #[error("an item without a URL cannot be an article, paper or video")]
+    MediumNeedsUrl,
+
     /// A batch triage was called without any items.
     #[error("no items were supplied for batch triage")]
     EmptyBatch,

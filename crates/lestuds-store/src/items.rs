@@ -2082,7 +2082,7 @@ fn parse_extraction(s: &str) -> rusqlite::Result<ExtractionStatus> {
     }
 }
 
-const fn medium_str(medium: Medium) -> &'static str {
+pub(crate) const fn medium_str(medium: Medium) -> &'static str {
     match medium {
         Medium::Article => "article",
         Medium::Paper => "paper",
