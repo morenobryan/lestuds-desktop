@@ -30,7 +30,10 @@ impl AppState {
     /// Route the commands this flow owns; anything else is another flow's.
     pub(super) fn reader_command(&mut self, command: Command, now: OffsetDateTime) -> Output {
         match command {
-            Command::CloseReader => self.exit_reader(View::Bench, now),
+            Command::CloseReader => {
+                let back = self.controller.back_list();
+                self.exit_reader(back, now)
+            }
             Command::ReaderScrolled { fraction } => self.reader_scrolled(fraction, now),
             Command::SetReaderFont { size } => {
                 self.controller.set_reader_font_size(size);

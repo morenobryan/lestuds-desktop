@@ -773,6 +773,9 @@ pub struct Controller {
     reader: Option<ReaderState>,
     url_input: String,
     url_editing: bool,
+    /// The list (Bench or Inbox) the open reader or item screen was entered from; ⌘← returns
+    /// there.
+    back_list: View,
     error: Option<String>,
     extraction_pending: bool,
     extraction_failed: bool,
@@ -860,6 +863,7 @@ impl Controller {
             view: View::Bench,
             reader: None,
             url_input: String::new(),
+            back_list: View::Bench,
             url_editing: false,
             error: None,
             extraction_pending: false,
@@ -2931,6 +2935,7 @@ impl Controller {
             return false;
         }
         self.detail = Some(DetailState::from_snapshot(snapshot));
+        self.note_back_list();
         self.view = View::Detail;
         self.dismiss_search();
         self.error = None;
@@ -3019,8 +3024,14 @@ impl Controller {
     pub fn close_detail(&mut self) {
         self.drop_detail();
         if self.view == View::Detail {
-            self.view = View::Bench;
+            self.view = self.back_list;
         }
+    }
+
+    /// The list (Bench or Inbox) the reader or item screen goes back to.
+    #[must_use]
+    pub const fn back_list(&self) -> View {
+        self.back_list
     }
 
     /// Focus one editable detail field, if the medium has it.
@@ -3326,6 +3337,7 @@ impl Controller {
             return false;
         }
         self.reader = Some(ReaderState::new(snapshot));
+        self.note_back_list();
         self.view = View::Reader;
         self.drop_detail();
         self.error = None;
@@ -3854,6 +3866,28 @@ impl Controller {
     }
 
     /// Switch screens without touching the database.
+    /// Remember the list being left for the reader or an item screen. Moving between the
+    /// reader, an item screen and search keeps the list first left.
+    const fn note_back_list(&mut self) {
+        if matches!(self.view, View::Bench | View::Inbox) {
+            self.back_list = self.view;
+        }
+    }
+
+    /// ⌘← on the reader or an item screen (with no item field active): back to the list it
+    /// was opened from.
+    fn back_to_list(&mut self) -> KeyAction {
+        match self.view {
+            View::Reader if self.back_list == View::Inbox => KeyAction::CloseReaderToInbox,
+            View::Reader => KeyAction::CloseReader,
+            View::Detail => {
+                self.set_view(self.back_list);
+                KeyAction::None
+            }
+            _ => KeyAction::None,
+        }
+    }
+
     pub fn set_view(&mut self, view: View) {
         // A hint belongs to the screen that raised it.
         if view != self.view && !self.notice_survives_navigation() {
@@ -4562,6 +4596,16 @@ impl Controller {
         // Command/Control/Alt combinations are never session shortcuts. Paste is
         // handled by the shell before this point; this keeps Cmd+S/Cmd+X/Cmd+1
         // and friends inert, and stops modified characters entering the URL.
+        if modifiers.command
+            && !modifiers.shift
+            && !modifiers.alt
+            && !modifiers.control
+            && normalized_key(key).eq_ignore_ascii_case("left")
+            && matches!(self.view, View::Reader | View::Detail)
+            && self.detail_active().is_none()
+        {
+            return self.back_to_list();
+        }
         if modifiers.any() {
             return KeyAction::None;
         }
@@ -4952,8 +4996,8 @@ impl Controller {
                 KeyAction::BeginUrlEdit
             }
             "escape" => {
-                if self.view == View::Reader {
-                    KeyAction::CloseReader
+                if matches!(self.view, View::Reader | View::Detail) {
+                    self.back_to_list()
                 } else {
                     self.set_view(View::Bench);
                     KeyAction::None

@@ -182,7 +182,7 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
     hints.extend([
         Hint::new("x", "mark done"),
         Hint::new("⌫", "delete"),
-        Hint::new("Esc", "back"),
+        Hint::new("Esc / ⌘←", "back"),
     ]);
     hints
 }
@@ -314,7 +314,7 @@ impl AppState {
         };
         Some(DetailView {
             id: item.id.to_string(),
-            back_label: "← Bench".to_owned(),
+            back_label: super::back_label(self.controller.back_list()),
             open_external_label: "Open externally".to_owned(),
             mark_consumed_label: consumed.to_owned(),
             mark_consumed_hint: Hint::new("w", &consumed.to_lowercase()),

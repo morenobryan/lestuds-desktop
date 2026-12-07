@@ -183,7 +183,7 @@ import Testing
     @Test func readerFixtureHasWhatTheScreenShows() throws {
         let (state, _) = try Fixture.state("reader")
         let reader = try #require(state.reader)
-        #expect(reader.hints.map(\.key) == ["x", "s", "⌫", "−/+", "[/]", "Esc"])
+        #expect(reader.hints.map(\.key) == ["x", "s", "⌫", "−/+", "[/]", "Esc / ⌘←"])
         #expect(reader.fontOptions.map(\.value) == ["s", "m", "l"])
     }
 }

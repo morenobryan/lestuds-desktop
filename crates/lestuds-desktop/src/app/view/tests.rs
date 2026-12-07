@@ -901,7 +901,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
             ("⌫", "delete"),
             ("−/+", "text size"),
             ("[/]", "width"),
-            ("Esc", "back")
+            ("Esc / ⌘←", "back")
         ]
     );
     assert!(
@@ -1281,7 +1281,7 @@ fn detail_view_per_medium() {
             ("e", "edit estimate"),
             ("x", "mark done"),
             ("⌫", "delete"),
-            ("Esc", "back")
+            ("Esc / ⌘←", "back")
         ]
     );
 
@@ -1354,7 +1354,7 @@ fn detail_view_per_medium() {
             ("e", "edit estimate"),
             ("x", "mark done"),
             ("⌫", "delete"),
-            ("Esc", "back")
+            ("Esc / ⌘←", "back")
         ]
     );
 

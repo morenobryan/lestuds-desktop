@@ -59,6 +59,9 @@ enum KeyMap {
             // Outside a field every key is Rust's, except ⌘-combinations other than ⌘V and
             // ⌘Z (undo): ⌘Q, ⌘W, ⌘M and ⌘H stay native.
             if command, key.key == "z" { return !key.modifiers.shift }
+            // ⌘← goes back to the list from the reader or an item screen (Rust decides); in a
+            // text field it stays native and moves the caret.
+            if command, key.key == "left" { return true }
             return !command || key.key == "v"
         }
         if key.key == "escape" { return true }
