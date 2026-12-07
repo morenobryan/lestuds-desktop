@@ -613,7 +613,20 @@ fn video_and_book_items_are_not_fetched() {
     )
     .expect("item");
 
-    for it in [&video, &book, &project] {
+    let course = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "course".to_string(),
+            medium: Medium::Course,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .expect("item");
+
+    for it in [&video, &book, &project, &course] {
         store.insert_item(it).expect("insert");
         store
             .enqueue_job(JobKind::Extract, it.id, now)
@@ -625,13 +638,13 @@ fn video_and_book_items_are_not_fetched() {
     let clock = TestClock::new(now);
 
     let report = run_worker(&store, &fetcher, &clock, 10).expect("run");
-    assert_eq!(report.processed, 3);
+    assert_eq!(report.processed, 4);
     assert_eq!(report.succeeded, 0);
     assert_eq!(report.retried, 0);
     assert_eq!(report.dead, 0);
     assert_eq!(fetcher.calls(), 0);
 
-    for it in [&video, &book, &project] {
+    for it in [&video, &book, &project, &course] {
         let got = store.get_item(it.id).expect("get").expect("item");
         assert_eq!(got.extraction_status, ExtractionStatus::Manual);
     }

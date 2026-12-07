@@ -173,7 +173,7 @@ impl ToolRegistry {
             require_enum(
                 "medium",
                 medium,
-                &["article", "paper", "video", "book", "project"],
+                &["article", "paper", "video", "book", "project", "course"],
             )?;
         }
         let est_minutes = optional_u32(arguments, "est_minutes")?;
@@ -346,7 +346,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                     "site": {"type": "string"},
                     "medium": {
                         "type": "string",
-                        "enum": ["article", "paper", "video", "book", "project"],
+                        "enum": ["article", "paper", "video", "book", "project", "course"],
                     },
                     "est_minutes": {"type": "integer", "minimum": 1},
                     "total_minutes": {"type": "integer", "minimum": 0},
@@ -376,7 +376,7 @@ fn read_tools() -> Vec<ToolDefinition> {
                                 "title": {"type": "string", "minLength": 1},
                                 "medium": {
                                     "type": "string",
-                                    "enum": ["article", "paper", "video", "book", "project"],
+                                    "enum": ["article", "paper", "video", "book", "project", "course"],
                                 },
                                 "est_minutes": {"type": "integer", "minimum": 1},
                                 "rationale": {"type": "string", "minLength": 1},
@@ -669,7 +669,7 @@ fn validate_suggestion(item: &Value) -> Result<(), ToolError> {
     require_enum(
         "medium",
         medium,
-        &["article", "paper", "video", "book", "project"],
+        &["article", "paper", "video", "book", "project", "course"],
     )?;
     required_str(item, "rationale")?;
     if optional_u32(item, "est_minutes")? == Some(0) {

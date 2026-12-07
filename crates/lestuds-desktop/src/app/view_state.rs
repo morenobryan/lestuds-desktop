@@ -92,7 +92,7 @@ pub struct CaptureMediumOption {
     pub label: String,
 }
 
-/// The five kinds, in menu order, for the Add sheet and the row context menus.
+/// The six kinds, in menu order, for the Add sheet and the row context menus.
 #[must_use]
 pub fn kind_options() -> Vec<CaptureMediumOption> {
     [
@@ -101,6 +101,7 @@ pub fn kind_options() -> Vec<CaptureMediumOption> {
         Medium::Video,
         Medium::Book,
         Medium::Project,
+        Medium::Course,
     ]
     .into_iter()
     .map(|medium| CaptureMediumOption {

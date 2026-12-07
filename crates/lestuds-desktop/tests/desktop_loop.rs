@@ -3365,6 +3365,7 @@ fn medium_labels_are_human_readable() {
     assert_eq!(medium_label(Medium::Video), "Video");
     assert_eq!(medium_label(Medium::Book), "Book");
     assert_eq!(medium_label(Medium::Project), "Project");
+    assert_eq!(medium_label(Medium::Course), "Course");
 }
 
 #[test]

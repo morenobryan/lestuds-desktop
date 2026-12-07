@@ -117,7 +117,7 @@ fn process_job(
         Medium::Article | Medium::Paper => {
             extract_and_store(store, fetcher, job, &item, now, clock, report)?;
         }
-        Medium::Video | Medium::Book | Medium::Project => {
+        Medium::Video | Medium::Book | Medium::Project | Medium::Course => {
             match store.finish_manual_extraction(job.id, item.id, now) {
                 Ok(()) | Err(StoreError::ExtractionJobCancelled) => (),
                 Err(error) => return Err(error.into()),

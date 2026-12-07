@@ -10,6 +10,7 @@ use crate::app::flow_delete::DeleteScope;
 use crate::app::text::TextValue;
 use crate::app::view_state::Tone;
 use crate::app::AppState;
+use crate::controller::medium_label;
 use crate::controller::DetailField as ControllerField;
 
 /// The header buttons that apply to this item.
@@ -174,7 +175,7 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
             hints.extend([Hint::new("w", "mark read"), Hint::new("h", "edit position")]);
         }
         Medium::Book => hints.push(Hint::new("g", "edit pages")),
-        Medium::Project => hints.push(Hint::new("n", "edit notes")),
+        Medium::Project | Medium::Course => hints.push(Hint::new("n", "edit notes")),
         Medium::Article => {}
     }
     hints.extend([
@@ -226,6 +227,21 @@ impl AppState {
         }
     }
 
+    /// The notes card shared by projects and courses.
+    fn notes_card(&mut self, medium: Medium, save_visible: bool) -> DetailCard {
+        DetailCard {
+            title: format!("{} notes", medium_label(medium)),
+            help: Some(format!(
+                "Plain text notes for this {}.",
+                medium_label(medium).to_lowercase()
+            )),
+            progress: None,
+            fields: vec![self.detail_field(ControllerField::Notes, "Notes", "Add notes…")],
+            save_label: save_visible.then(|| "Save".to_owned()),
+            save_hint: save_visible.then(|| Hint::new("↵", "save")),
+        }
+    }
+
     pub(super) fn detail_view(&mut self) -> Option<DetailView> {
         let detail = self.controller.detail()?.clone();
         let item = &detail.item;
@@ -269,14 +285,7 @@ impl AppState {
                     save_hint: save_hint("save pages"),
                 })
             }
-            Medium::Project => Some(DetailCard {
-                title: "Project notes".to_owned(),
-                help: Some("Plain text notes for this project.".to_owned()),
-                progress: None,
-                fields: vec![self.detail_field(ControllerField::Notes, "Notes", "Add notes…")],
-                save_label: save("Save"),
-                save_hint: save_hint("save"),
-            }),
+            Medium::Project | Medium::Course => Some(self.notes_card(item.medium, save_visible)),
             Medium::Article => None,
         };
         let delete = self.delete_control(DeleteScope::Detail, item.id);

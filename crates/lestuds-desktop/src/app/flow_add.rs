@@ -490,7 +490,7 @@ impl AppState {
                 return Err("Add a title, or paste a link.");
             }
             if matches!(add.medium, Medium::Article | Medium::Paper | Medium::Video) {
-                return Err("Articles, papers and videos need a link. Paste one, or choose Book or Project.");
+                return Err("Articles, papers and videos need a link. Paste one, or choose Book, Project or Course.");
             }
         }
         let est_minutes = add.minutes()?.filter(|_| add.dirty.length);

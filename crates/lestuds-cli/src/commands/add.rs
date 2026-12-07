@@ -56,6 +56,8 @@ pub enum MediumArg {
     Book,
     /// A project (multi-part work).
     Project,
+    /// A course (multi-part programme of study).
+    Course,
 }
 
 /// Run `lestuds add`, returning the process exit code.
@@ -201,6 +203,7 @@ const fn medium_of(arg: MediumArg) -> Medium {
         MediumArg::Video => Medium::Video,
         MediumArg::Book => Medium::Book,
         MediumArg::Project => Medium::Project,
+        MediumArg::Course => Medium::Course,
     }
 }
 

@@ -419,6 +419,7 @@ pub const fn medium_label(medium: Medium) -> &'static str {
         Medium::Video => "Video",
         Medium::Book => "Book",
         Medium::Project => "Project",
+        Medium::Course => "Course",
     }
 }
 
@@ -613,7 +614,7 @@ impl DetailState {
         match field {
             DetailField::PositionHint => matches!(self.item.medium, Medium::Video | Medium::Paper),
             DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
-            DetailField::Notes => self.item.medium == Medium::Project,
+            DetailField::Notes => matches!(self.item.medium, Medium::Project | Medium::Course),
         }
     }
 }
