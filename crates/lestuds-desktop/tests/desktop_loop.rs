@@ -390,6 +390,7 @@ fn a_stale_capture_failure_does_not_clear_a_newer_notice() {
     let (outcome, refresh) = background::capture(
         &service,
         "https://example.test/newer-notice",
+        Medium::Article,
         &controller.moment(),
         now,
     )
@@ -463,7 +464,8 @@ fn background_flows_drive_the_same_state_as_the_native_shell() {
     };
     let url = "https://example.test/background";
 
-    let (outcome, refresh) = background::capture(&service, url, &moment, now).unwrap();
+    let (outcome, refresh) =
+        background::capture(&service, url, Medium::Article, &moment, now).unwrap();
     assert_eq!(outcome, InsertOutcome::Created);
     assert_eq!(refresh.inbox.len(), 1);
     let id = refresh.inbox.first().expect("inbox row").id;
@@ -810,8 +812,14 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
         place: Place::Desk,
         section: None,
     };
-    let (_outcome, refresh) =
-        background::capture(&service, "https://example.test/pending", &moment, now).unwrap();
+    let (_outcome, refresh) = background::capture(
+        &service,
+        "https://example.test/pending",
+        Medium::Article,
+        &moment,
+        now,
+    )
+    .unwrap();
     let mut controller = Controller::open(&home).unwrap();
 
     let ticket = controller.begin_extraction();
@@ -1327,6 +1335,7 @@ fn a_retired_extraction_does_not_overwrite_a_newer_action_notice() {
     let (outcome, refresh) = background::capture(
         &service,
         "https://example.test/notice",
+        Medium::Article,
         &controller.moment(),
         now,
     )
@@ -6206,7 +6215,8 @@ fn capture_and_commit(
     // The app captures what the URL field holds and commits with it still there.
     controller.set_url_input(url);
     let action = controller.begin_action();
-    let (outcome, refresh) = background::capture(service, url, &controller.moment(), now).unwrap();
+    let (outcome, refresh) =
+        background::capture(service, url, Medium::Article, &controller.moment(), now).unwrap();
     assert!(controller.apply_capture_commit(action, outcome, refresh));
 }
 

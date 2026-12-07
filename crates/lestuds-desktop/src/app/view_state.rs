@@ -1,5 +1,6 @@
 //! The render-ready snapshot pushed to the front end, and the push envelope.
 
+use lestuds_core::Medium;
 use serde::Serialize;
 
 use super::command::{BannerKind, FieldId};
@@ -84,6 +85,22 @@ pub struct CaptureStrip {
     pub refresh_help: String,
     /// Shown while an extraction pass runs.
     pub extracting_label: String,
+    /// What the next capture is saved as; `setCaptureMedium` changes it.
+    pub medium: Medium,
+    /// The kinds a capture can be saved as, in menu order.
+    pub mediums: Vec<CaptureMediumOption>,
+    /// The kind menu's tooltip and screen-reader name.
+    pub medium_help: String,
+}
+
+/// One entry in the capture field's kind menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureMediumOption {
+    /// The medium `setCaptureMedium` sends.
+    pub medium: Medium,
+    /// The menu label.
+    pub label: String,
 }
 
 /// Everything the front end needs to draw one frame.

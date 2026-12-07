@@ -81,6 +81,10 @@ impl AppState {
             Command::CancelEdit {
                 field: FieldId::Detail { .. },
             } => self.key_if_detail_active("escape", now),
+            Command::SetCaptureMedium { medium } => {
+                self.controller.set_capture_medium(medium);
+                Output::changed()
+            }
             Command::Capture => self.capture(now),
             Command::Extract => self.extract(now),
             Command::SelectBench { id } => {
@@ -207,10 +211,11 @@ impl AppState {
         let generation = self.controller.begin_action();
         let home = self.controller.home().to_path_buf();
         let moment = self.controller.moment();
+        let medium = self.controller.capture_medium();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Capture, move || {
             let result = DesktopService::open(&home)
-                .and_then(|service| background::capture(&service, &url, &moment, now));
+                .and_then(|service| background::capture(&service, &url, medium, &moment, now));
             Done::new(JobLabel::Capture, move |state, now| match result {
                 Ok((outcome, refresh)) => {
                     state
