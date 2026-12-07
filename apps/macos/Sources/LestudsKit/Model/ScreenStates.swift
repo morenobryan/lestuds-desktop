@@ -130,6 +130,53 @@ struct BenchFooterActionState: Codable, Hashable, Sendable {
     let place: String
 }
 
+// MARK: Library
+
+struct LibraryColumnsState: Codable, Hashable, Sendable {
+    let title: String
+    let lane: String
+    let kind: String
+    let length: String
+    let status: String
+}
+
+struct LibraryRowState: Codable, Hashable, Sendable {
+    let id: ItemId
+    let title: String
+    /// The site, else the byline; nil when the item has neither.
+    let sub: String?
+    let lane: String
+    /// The lane's line colour index; nil for an unfiled item.
+    var laneColour: Int? = nil
+    /// The lane's id, for the Lane cell's context menu.
+    var section: SectionId? = nil
+    let kind: String
+    let medium: Medium
+    let length: String
+    /// The estimate in minutes, for the Length menu's checkmark; nil while there is none.
+    var estMinutes: UInt32? = nil
+    let statusLabel: String
+    let done: Bool
+    let selected: Bool
+}
+
+struct LibraryState: Codable, Hashable, Sendable {
+    let heading: String
+    let countLine: String?
+    let statusCaption: String
+    /// A segment's `value` is what `setLibraryStatus` sends.
+    let statusOptions: [SegmentState]
+    let laneCaption: String
+    /// A segment's `value` is a lane id, empty for all lanes.
+    let laneOptions: [SegmentState]
+    let columns: LibraryColumnsState
+    let rows: [LibraryRowState]
+    var kinds: [CaptureMediumOption] = []
+    var estimates: EstimateMenuState? = nil
+    let hints: [HintState]
+    let emptyMessage: String?
+}
+
 // MARK: Inbox
 
 /// The Delete button and its confirmation, as Rust built them.

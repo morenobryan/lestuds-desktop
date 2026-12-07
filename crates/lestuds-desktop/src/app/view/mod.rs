@@ -9,6 +9,7 @@ mod chrome;
 mod detail;
 mod estimate;
 mod inbox;
+mod library;
 mod pairing;
 mod palette;
 mod reader;
@@ -29,6 +30,7 @@ pub use inbox::{
     BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
     TriageLane,
 };
+pub use library::{LibraryColumns, LibraryRow, LibraryView};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};
@@ -151,6 +153,7 @@ pub(crate) const fn state_label(state: ItemState) -> &'static str {
 pub(crate) fn back_label(list: crate::controller::View) -> String {
     match list {
         crate::controller::View::Inbox => "← Inbox".to_owned(),
+        crate::controller::View::Library => "← Library".to_owned(),
         _ => "← Bench".to_owned(),
     }
 }
@@ -172,6 +175,7 @@ impl AppState {
         match state.view {
             View::Bench => state.bench = Some(self.bench_view()),
             View::Inbox => state.inbox = Some(self.inbox_view()),
+            View::Library => state.library = Some(self.library_view()),
             View::Reader => {
                 state.reader = self.reader_view();
                 if state.reader.is_none() {

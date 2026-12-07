@@ -37,7 +37,7 @@ pub struct ShortcutsView {
 }
 
 const ANYWHERE: &[(&str, &str)] = &[
-    ("⌘1 / ⌘2 / ⌘3", "Go to Bench, Inbox or Review"),
+    ("⌘1 / ⌘2 / ⌘3 / ⌘4", "Go to Bench, Inbox, Library or Review"),
     ("⌘K", "Search everything"),
     ("⌘,", "Settings"),
     ("⌘Z", "Undo Done, Snooze, File or Delete"),
@@ -63,6 +63,12 @@ const INBOX: &[(&str, &str)] = &[
     ("⌫ ⌫", "Delete (press twice)"),
     ("↵", "File to the highlighted lane"),
     ("Esc", "Close the lane list"),
+];
+const LIBRARY: &[(&str, &str)] = &[
+    ("j / k", "Move down or up"),
+    ("↵", "Open"),
+    ("i", "Inbox"),
+    ("Esc", "Back to the Bench"),
 ];
 const READER: &[(&str, &str)] = &[
     ("x", "Mark done"),
@@ -135,6 +141,7 @@ pub(super) fn shortcuts_view() -> ShortcutsView {
             group("Anywhere", ANYWHERE),
             group("Bench", BENCH),
             group("Inbox", INBOX),
+            group("Library", LIBRARY),
             group("Reader", READER),
             group("Review", REVIEW),
             group("Detail", DETAIL),

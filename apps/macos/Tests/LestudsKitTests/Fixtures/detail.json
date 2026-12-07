@@ -123,10 +123,12 @@
       "type": "detail"
     },
     "inbox": null,
+    "library": null,
     "nav": {
       "benchLabel": "Bench",
       "inboxCount": 1,
       "inboxLabel": "Inbox",
+      "libraryLabel": "Library",
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",

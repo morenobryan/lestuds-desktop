@@ -22,7 +22,9 @@ struct KeyInput: Codable, Hashable, Sendable {
     }
 }
 
-enum NavTarget: String, Codable, Sendable { case bench, inbox, review, settings }
+enum NavTarget: String, Codable, Sendable { case bench, inbox, library, review, settings }
+/// Which states the Library lists; the wire spelling Rust's `LibraryStatus` uses.
+enum LibraryStatus: String, Codable, Sendable { case active, done, all }
 enum Direction: String, Codable, Sendable { case up, down }
 enum PlaceChoice: String, Codable, Sendable { case desk, phone, bed }
 enum ReviewTab: String, Codable, Sendable { case suggestions, verdicts }
@@ -95,6 +97,10 @@ enum Command: Equatable, Sendable {
     case extract
     case refresh
     case selectInbox(ItemId)
+    case selectLibrary(ItemId)
+    case openLibraryItem(ItemId)
+    case setLibraryStatus(LibraryStatus)
+    case setLibraryLane(SectionId?)
     case toggleBatch(ItemId)
     case triageItem(id: ItemId, section: String)
     case triageBatch(section: String)
@@ -213,6 +219,10 @@ extension Command: Encodable {
         case .extract: return ("extract", [:])
         case .refresh: return ("refresh", [:])
         case .selectInbox(let id): return ("selectInbox", ["id": Field(id)])
+        case .selectLibrary(let id): return ("selectLibrary", ["id": Field(id)])
+        case .openLibraryItem(let id): return ("openLibraryItem", ["id": Field(id)])
+        case .setLibraryStatus(let status): return ("setLibraryStatus", ["status": Field(status)])
+        case .setLibraryLane(let section): return ("setLibraryLane", ["section": Field(section)])
         case .toggleBatch(let id): return ("toggleBatch", ["id": Field(id)])
         case .triageItem(let id, let section):
             return ("triageItem", ["id": Field(id), "section": Field(section)])

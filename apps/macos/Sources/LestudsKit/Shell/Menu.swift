@@ -27,12 +27,13 @@ enum MainMenu {
         edit.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
         edit.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
 
-        // ⌘1–⌘3 jump between the main screens from anywhere, even from inside a text field:
+        // ⌘1–⌘4 jump between the main screens from anywhere, even from inside a text field:
         // the key monitor leaves ⌘-digits native, so the menu answers them.
         let go = submenu(main, "Go")
         go.addItem(item("Bench", #selector(AppDelegate.goToBench), "1", target: target))
         go.addItem(item("Inbox", #selector(AppDelegate.goToInbox), "2", target: target))
-        go.addItem(item("Review", #selector(AppDelegate.goToReview), "3", target: target))
+        go.addItem(item("Library", #selector(AppDelegate.goToLibrary), "3", target: target))
+        go.addItem(item("Review", #selector(AppDelegate.goToReview), "4", target: target))
 
         let window = submenu(main, "Window")
         window.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))

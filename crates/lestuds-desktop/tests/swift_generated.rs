@@ -49,7 +49,7 @@ mod commands {
         Modifiers, NavTarget, PlaceChoice, ReviewTarget,
     };
     use lestuds_desktop::app::Command;
-    use lestuds_desktop::ReviewTab;
+    use lestuds_desktop::{LibraryStatus, ReviewTab};
     use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 
     const A: &str = "11111111-1111-4111-8111-111111111111";
@@ -99,6 +99,10 @@ mod commands {
             Command::Extract => "extract",
             Command::Refresh => "refresh",
             Command::SelectInbox { .. } => "selectInbox",
+            Command::SelectLibrary { .. } => "selectLibrary",
+            Command::OpenLibraryItem { .. } => "openLibraryItem",
+            Command::SetLibraryStatus { .. } => "setLibraryStatus",
+            Command::SetLibraryLane { .. } => "setLibraryLane",
             Command::ToggleBatch { .. } => "toggleBatch",
             Command::TriageItem { .. } => "triageItem",
             Command::TriageBatch { .. } => "triageBatch",
@@ -286,6 +290,15 @@ mod commands {
             Command::Extract,
             Command::Refresh,
             Command::SelectInbox { id: id(A) },
+            Command::SelectLibrary { id: id(B) },
+            Command::OpenLibraryItem { id: id(A) },
+            Command::SetLibraryStatus {
+                status: LibraryStatus::Done,
+            },
+            Command::SetLibraryLane {
+                section: Some(id(B)),
+            },
+            Command::SetLibraryLane { section: None },
             Command::ToggleBatch { id: id(A) },
             Command::TriageItem {
                 id: id(A),

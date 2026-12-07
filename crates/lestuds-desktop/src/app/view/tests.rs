@@ -2237,6 +2237,8 @@ fn scenario() -> Scenario {
     harness.state.controller.toggle_batch(first);
     snap(&mut frames, "inbox batch", &mut harness);
     harness.state.controller.clear_inbox_batch();
+    harness.state.controller.set_view(View::Library);
+    snap(&mut frames, "library", &mut harness);
     harness.state.controller.set_view(View::Bench);
 
     // Reader.
@@ -3587,4 +3589,384 @@ fn the_search_meta_line_splits_around_the_lane() {
         (lead.as_str(), lane.as_str(), tail.as_str()),
         ("", "Inbox", " · Article")
     );
+}
+
+// ---- Library ------------------------------------------------------------------------
+
+fn press(harness: &mut Harness, key: &str, command: bool) {
+    harness.send(crate::app::Command::Key(crate::app::command::KeyInput {
+        key: key.to_owned(),
+        modifiers: crate::app::command::Modifiers {
+            command,
+            ..crate::app::command::Modifiers::default()
+        },
+        repeat: false,
+    }));
+    harness.settle();
+}
+
+fn go_library(harness: &mut Harness) {
+    harness.send(crate::app::Command::Navigate {
+        view: crate::app::command::NavTarget::Library,
+    });
+    harness.settle();
+}
+
+/// Two lanes (AI, Design), a reading article, queued items in both, a done book, an
+/// unfiled-but-queued item is impossible (queued needs a lane), and an inbox item.
+fn library_harness() -> Harness {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let ai = lane(&store, "AI");
+        let design = lane(&store, "Design");
+        item(
+            &store,
+            "Queued video",
+            Medium::Video,
+            Some(&ai),
+            Some(90),
+            None,
+        );
+        let reading = item(
+            &store,
+            "Reading piece",
+            Medium::Article,
+            Some(&ai),
+            Some(10),
+            None,
+        );
+        store.open_item(reading.id, NOW).expect("open");
+        item(
+            &store,
+            "Design book",
+            Medium::Book,
+            Some(&design),
+            Some(600),
+            None,
+        );
+        let done = item(
+            &store,
+            "Finished book",
+            Medium::Book,
+            Some(&design),
+            None,
+            None,
+        );
+        store.complete_item(done.id, NOW).expect("complete");
+        item(&store, "Inboxed", Medium::Project, None, None, None);
+    });
+    harness.settle();
+    refreshed(&mut harness);
+    harness
+}
+
+fn library_titles(harness: &mut Harness) -> Vec<String> {
+    harness
+        .state
+        .view_state()
+        .library
+        .expect("library")
+        .rows
+        .into_iter()
+        .map(|row| row.title)
+        .collect()
+}
+
+#[test]
+fn the_library_lists_active_items_in_lane_then_state_order() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    let view = harness.state.view_state();
+    assert_eq!(view.view, View::Library);
+    let library = view.library.expect("library");
+    assert_eq!(library.heading, "Library");
+    assert_eq!(library.count_line.as_deref(), Some("3 items"));
+    let rows: Vec<(&str, &str, &str)> = library
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.title.as_str(),
+                row.lane.as_str(),
+                row.status_label.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Reading piece", "AI", "In progress"),
+            ("Queued video", "AI", "Queued"),
+            ("Design book", "Design", "Queued"),
+        ]
+    );
+    assert_eq!(library.rows[1].length, "90 min");
+    assert_eq!(library.rows[0].lane_colour, Some(0));
+    assert_eq!(library.rows[2].lane_colour, Some(1));
+    assert!(library.rows[0].selected, "the first row starts selected");
+    assert_eq!(
+        texts(&library.status_options),
+        [("Active", true), ("Done", false), ("All", false)]
+    );
+    assert_eq!(
+        texts(&library.lane_options),
+        [("All lanes", true), ("AI", false), ("Design", false)]
+    );
+    assert_eq!(view.nav.library_label, "Library");
+}
+
+#[test]
+fn the_library_ignores_the_benchs_limits_and_never_lists_the_inbox() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let ai = lane(&store, "AI");
+        for index in 0..12 {
+            item(
+                &store,
+                &format!("Long {index:02}"),
+                Medium::Book,
+                Some(&ai),
+                Some(900),
+                None,
+            );
+        }
+        item(&store, "Inboxed", Medium::Project, None, None, None);
+    });
+    harness.settle();
+    refreshed(&mut harness);
+    go_library(&mut harness);
+    let titles = library_titles(&mut harness);
+    assert_eq!(titles.len(), 12, "more than the Bench's 5 + 3");
+    assert!(!titles.iter().any(|title| title == "Inboxed"));
+}
+
+#[test]
+fn status_and_lane_filters_narrow_the_rows() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    harness.send(crate::app::Command::SetLibraryStatus {
+        status: crate::LibraryStatus::Done,
+    });
+    assert_eq!(library_titles(&mut harness), ["Finished book"]);
+    harness.send(crate::app::Command::SetLibraryStatus {
+        status: crate::LibraryStatus::All,
+    });
+    assert_eq!(
+        library_titles(&mut harness),
+        [
+            "Reading piece",
+            "Queued video",
+            "Design book",
+            "Finished book"
+        ]
+    );
+    let design = harness
+        .state
+        .controller
+        .sections()
+        .iter()
+        .find(|section| section.name == "Design")
+        .map(|section| section.id);
+    harness.send(crate::app::Command::SetLibraryLane { section: design });
+    assert_eq!(
+        library_titles(&mut harness),
+        ["Design book", "Finished book"]
+    );
+    let library = harness.state.view_state().library.expect("library");
+    assert_eq!(
+        texts(&library.lane_options),
+        [("All lanes", false), ("AI", false), ("Design", true)]
+    );
+    assert_eq!(library.count_line.as_deref(), Some("2 items"));
+    harness.send(crate::app::Command::SetLibraryLane { section: None });
+    assert_eq!(library_titles(&mut harness).len(), 4);
+}
+
+#[test]
+fn the_library_says_why_it_is_empty() {
+    let mut harness = harness_with(|_| {});
+    go_library(&mut harness);
+    let library = harness.state.view_state().library.expect("library");
+    assert_eq!(
+        library.empty_message.as_deref(),
+        Some("Your Library is empty. File items from the Inbox and they appear here.")
+    );
+    assert!(library.hints.is_empty());
+    assert_eq!(library.count_line, None);
+
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    harness.send(crate::app::Command::SetLibraryStatus {
+        status: crate::LibraryStatus::Done,
+    });
+    let design = harness.state.controller.sections()[1].id;
+    harness.send(crate::app::Command::SetLibraryLane {
+        section: Some(harness.state.controller.sections()[0].id),
+    });
+    let _ = design;
+    let library = harness.state.view_state().library.expect("library");
+    assert!(library.rows.is_empty());
+    assert_eq!(
+        library.empty_message.as_deref(),
+        Some("Nothing matches these filters.")
+    );
+}
+
+#[test]
+fn arrow_keys_move_the_selection_through_the_filtered_rows() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    press(&mut harness, "down", false);
+    let selected = |harness: &mut Harness| {
+        harness
+            .state
+            .view_state()
+            .library
+            .expect("library")
+            .rows
+            .into_iter()
+            .find(|row| row.selected)
+            .map(|row| row.title)
+    };
+    assert_eq!(selected(&mut harness).as_deref(), Some("Queued video"));
+    press(&mut harness, "j", false);
+    press(&mut harness, "j", false);
+    assert_eq!(
+        selected(&mut harness).as_deref(),
+        Some("Reading piece"),
+        "wraps"
+    );
+    press(&mut harness, "up", false);
+    assert_eq!(selected(&mut harness).as_deref(), Some("Design book"));
+}
+
+#[test]
+fn enter_opens_an_article_in_the_reader_and_escape_returns_to_the_library() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    press(&mut harness, "enter", false);
+    assert_eq!(harness.state.controller.view(), View::Reader);
+    let reader = harness.state.view_state().reader.expect("reader");
+    assert_eq!(reader.back_label, "← Library");
+    press(&mut harness, "escape", false);
+    assert_eq!(harness.state.controller.view(), View::Library);
+
+    press(&mut harness, "enter", false);
+    assert_eq!(harness.state.controller.view(), View::Reader);
+    press(&mut harness, "left", true);
+    assert_eq!(harness.state.controller.view(), View::Library);
+}
+
+#[test]
+fn a_book_opens_its_item_screen_and_both_back_keys_return_to_the_library() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    let book = harness
+        .state
+        .controller
+        .library()
+        .iter()
+        .find(|item| item.title == "Design book")
+        .map(|item| item.id)
+        .expect("book");
+    harness.send(crate::app::Command::OpenLibraryItem { id: book });
+    harness.settle();
+    assert_eq!(harness.state.controller.view(), View::Detail);
+    assert_eq!(harness.state.controller.back_list(), View::Library);
+    let detail = harness.state.view_state().detail.expect("detail");
+    assert_eq!(detail.back_label, "← Library");
+    press(&mut harness, "escape", false);
+    assert_eq!(harness.state.controller.view(), View::Library);
+
+    harness.send(crate::app::Command::OpenLibraryItem { id: book });
+    harness.settle();
+    press(&mut harness, "left", true);
+    assert_eq!(harness.state.controller.view(), View::Library);
+}
+
+#[test]
+fn a_done_item_opens_its_item_screen_even_when_it_is_an_article() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let ai = lane(&store, "AI");
+        let done = item(
+            &store,
+            "Old article",
+            Medium::Article,
+            Some(&ai),
+            Some(5),
+            None,
+        );
+        store.complete_item(done.id, NOW).expect("complete");
+    });
+    harness.settle();
+    refreshed(&mut harness);
+    go_library(&mut harness);
+    harness.send(crate::app::Command::SetLibraryStatus {
+        status: crate::LibraryStatus::Done,
+    });
+    press(&mut harness, "enter", false);
+    assert_eq!(harness.state.controller.view(), View::Detail);
+}
+
+#[test]
+fn escape_on_the_library_goes_to_the_bench_and_the_moment_keys_are_inert() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    let moment = harness.state.controller.moment();
+    press(&mut harness, "1", false);
+    press(&mut harness, "b", false);
+    assert_eq!(harness.state.controller.moment(), moment);
+    press(&mut harness, "escape", false);
+    assert_eq!(harness.state.controller.view(), View::Bench);
+}
+
+#[test]
+fn the_library_menus_work_on_any_listed_item() {
+    let mut harness = library_harness();
+    go_library(&mut harness);
+    let book = harness
+        .state
+        .controller
+        .library()
+        .iter()
+        .find(|item| item.title == "Design book")
+        .map(|item| item.id)
+        .expect("book");
+    harness.send(crate::app::Command::SetItemEstimate {
+        id: book,
+        minutes: Some(45),
+    });
+    harness.settle();
+    let row = harness
+        .state
+        .view_state()
+        .library
+        .expect("library")
+        .rows
+        .into_iter()
+        .find(|row| row.title == "Design book")
+        .expect("row");
+    assert_eq!(row.length, "45 min");
+    assert_eq!(row.est_minutes, Some(45));
+}
+
+#[test]
+fn command_three_is_the_library_and_command_four_is_review() {
+    let view = library_harness().state.view_state();
+    let shortcuts = super::shortcuts::shortcuts_view();
+    let anywhere = &shortcuts.groups[0].rows[0];
+    assert_eq!(anywhere.keys, "⌘1 / ⌘2 / ⌘3 / ⌘4");
+    assert_eq!(anywhere.action, "Go to Bench, Inbox, Library or Review");
+    assert_eq!(view.nav.review_label, "Review");
+    let mut harness = library_harness();
+    for (target, expected) in [
+        (crate::app::command::NavTarget::Library, View::Library),
+        (crate::app::command::NavTarget::Review, View::Review),
+        (crate::app::command::NavTarget::Inbox, View::Inbox),
+    ] {
+        harness.send(crate::app::Command::Navigate { view: target });
+        harness.settle();
+        assert_eq!(harness.state.controller.view(), expected);
+    }
 }

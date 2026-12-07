@@ -201,6 +201,8 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         // Handled by `reader_action` above, which returns before this match.
         KeyAction::CloseReader
         | KeyAction::CloseReaderToInbox
+        | KeyAction::CloseReaderToLibrary
+        | KeyAction::OpenLibrarySelected
         | KeyAction::SearchPalette
         | KeyAction::SearchActivate
         | KeyAction::SearchComplete

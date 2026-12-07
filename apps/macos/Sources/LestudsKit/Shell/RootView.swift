@@ -39,6 +39,8 @@ struct RootView: View {
             if let bench = state.bench { BenchView(store: store, bench: bench) }
         case .inbox:
             if let inbox = state.inbox { InboxView(store: store, state: inbox) }
+        case .library:
+            if let library = state.library { LibraryView(store: store, state: library) }
         case .reader:
             ReaderView(store: store, reader: state.reader, emptyMessage: state.readerEmpty)
         case .detail:

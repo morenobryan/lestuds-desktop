@@ -126,6 +126,18 @@ impl AppState {
                 self.controller.select_inbox(id);
                 Output::changed()
             }
+            Command::SelectLibrary { id } => {
+                self.controller.select_library(id);
+                Output::changed()
+            }
+            Command::SetLibraryStatus { status } => {
+                self.controller.set_library_status(status);
+                Output::changed()
+            }
+            Command::SetLibraryLane { section } => {
+                self.controller.set_library_lane(section);
+                Output::changed()
+            }
             Command::ToggleBatch { id } => {
                 self.controller.toggle_batch(id);
                 Output::changed()
@@ -563,9 +575,7 @@ impl AppState {
 
     /// Change one row's lane or kind on a worker, then confirm in a notice.
     fn retag_item(&mut self, id: ItemId, change: background::Retag, now: OffsetDateTime) -> Output {
-        let known = self.controller.bench_position(id).is_some()
-            || self.controller.inbox().iter().any(|item| item.id == id);
-        if !known {
+        if !self.controller.knows_item(id) {
             return Output::default();
         }
         let notice = match change {
@@ -636,6 +646,11 @@ impl AppState {
         if medium.is_some_and(|medium| medium != Medium::Article) {
             return self.open_detail(id, now);
         }
+        self.open_article(id, now)
+    }
+
+    /// Open an article in the reader on a worker, restoring its scroll position.
+    pub(super) fn open_article(&mut self, id: ItemId, now: OffsetDateTime) -> Output {
         if !self.controller.begin_item_action(id) {
             return Output::default();
         }

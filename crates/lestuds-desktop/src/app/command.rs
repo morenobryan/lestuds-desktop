@@ -9,6 +9,7 @@ use lestuds_store::{MoveDirection, RunKind, SuggestionId, VerdictId};
 use serde::{Deserialize, Serialize};
 
 use crate::controller::{DetailField, KeyModifiers, ReviewTab};
+use crate::library::LibraryStatus;
 use crate::settings::CommandField;
 
 /// Modifier keys held with a key press.
@@ -204,6 +205,8 @@ pub enum NavTarget {
     Bench,
     /// The inbox.
     Inbox,
+    /// The library.
+    Library,
     /// The review queue.
     Review,
     /// Settings.
@@ -353,6 +356,14 @@ pub enum Command {
     Refresh,
     /// Select an inbox row.
     SelectInbox { id: ItemId },
+    /// Select a library row.
+    SelectLibrary { id: ItemId },
+    /// Open a library item: an article in the reader, anything else on its item screen.
+    OpenLibraryItem { id: ItemId },
+    /// Choose which states the library lists.
+    SetLibraryStatus { status: LibraryStatus },
+    /// Filter the library to one lane, or `None` for all.
+    SetLibraryLane { section: Option<SectionId> },
     /// Toggle an inbox row in the batch.
     ToggleBatch { id: ItemId },
     /// Triage one item into a named lane.

@@ -76,7 +76,7 @@ impl AppState {
                 .map(|id| (DeleteScope::Inbox, id)),
             View::Reader => controller.reader_id().map(|id| (DeleteScope::Reader, id)),
             View::Detail => controller.detail_item().map(|id| (DeleteScope::Detail, id)),
-            View::Bench | View::Review | View::Settings => None,
+            View::Bench | View::Library | View::Review | View::Settings => None,
         }
     }
 

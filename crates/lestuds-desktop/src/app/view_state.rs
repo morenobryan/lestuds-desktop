@@ -5,8 +5,8 @@ use serde::Serialize;
 
 use super::command::{BannerKind, FieldId};
 use super::view::{
-    AddSheetView, BenchView, DetailEmpty, DetailView, EstimateSheetView, InboxView, PairingView,
-    PaletteView, ReaderView, ReviewView, SettingsView, ShortcutsView,
+    AddSheetView, BenchView, DetailEmpty, DetailView, EstimateSheetView, InboxView, LibraryView,
+    PairingView, PaletteView, ReaderView, ReviewView, SettingsView, ShortcutsView,
 };
 use crate::controller::View;
 
@@ -50,6 +50,8 @@ pub struct Nav {
     pub bench_label: String,
     /// `"Inbox"`.
     pub inbox_label: String,
+    /// `"Library"`.
+    pub library_label: String,
     /// `"Review"`.
     pub review_label: String,
     /// The search pill text, `"Search everything"`.
@@ -130,6 +132,8 @@ pub struct ViewState {
     pub bench: Option<BenchView>,
     /// Inbox data.
     pub inbox: Option<InboxView>,
+    /// Library data.
+    pub library: Option<LibraryView>,
     /// Reader data.
     pub reader: Option<ReaderView>,
     /// `"No article is open."`, when the Reader is active with no article.
