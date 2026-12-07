@@ -62,7 +62,7 @@ private struct DetailContent: View {
                     }
                     .padding(.horizontal, tier.inset)
                     .padding(.top, 28).padding(.bottom, 40)
-                    .frame(maxWidth: 1160, alignment: .topLeading)
+                    .frame(maxWidth: 1400, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
                 HintLine(

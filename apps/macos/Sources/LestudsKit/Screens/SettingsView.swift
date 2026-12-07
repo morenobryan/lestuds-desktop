@@ -20,25 +20,28 @@ struct SettingsView: View {
     let store: AppStore
     let state: SettingsState
     @Environment(\.palette) private var p
+    @State private var tier = BoardTier.wide
 
     var body: some View {
-        if let content = state.body {
-            ScrollView {
-                SettingsContent(store: store, s: content)
-                    .padding(.horizontal, 40)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: 1040)
-                    .frame(maxWidth: .infinity)
+        Group {
+            if let content = state.body {
+                ScrollView {
+                    SettingsContent(store: store, s: content)
+                        .padding(.horizontal, tier.inset)
+                        .padding(.top, 28).padding(.bottom, 48)
+                        .frame(maxWidth: 1000, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                Text(state.loading ?? "")
+                    .ty(Ty.body.with(size: 14, line: 20))
+                    .foregroundStyle(Color(hex: p.muted))
+                    .padding(.horizontal, 48).padding(.top, 28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .accessibilityIdentifier("screen-settings")
-        } else {
-            Text(state.loading ?? "")
-                .ty(Ty.body.with(size: 14, line: 20))
-                .foregroundStyle(Color(hex: p.muted))
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .accessibilityIdentifier("screen-settings")
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tier = BoardTier.forWidth($0) }
+        .accessibilityIdentifier("screen-settings")
     }
 }
 
@@ -51,25 +54,79 @@ struct SettingsView: View {
     }
 }
 
-private struct SettingsCard<Content: View>: View {
+/// A ruled section: a caps head under a hairline, then its rows.
+private struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title).ty(Ty.section.with(size: 22, line: 28))
+        VStack(alignment: .leading, spacing: 0) {
+            BoardSectionHead(label: title)
             content
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panel()
     }
 }
 
-/// A label, a value and trailing controls on one line.
-private struct LabelRow<Content: View>: View {
-    @ViewBuilder let content: Content
-    var body: some View { HStack(spacing: 8) { content } }
+/// A ruled setting: the label (and its muted description) on the left, the control on the
+/// right, a hairline beneath.
+private struct SettingRow<Control: View>: View {
+    let label: String
+    var detail: String?
+    @ViewBuilder let control: Control
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 24) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).ty(Ty.body.with(size: 15, line: 22, weight: 500))
+                        .foregroundStyle(Color(hex: p.text))
+                    if let detail {
+                        Text(detail).ty(Ty.body.with(size: 13, line: 18))
+                            .foregroundStyle(Color(hex: p.muted))
+                    }
+                }
+                Spacer(minLength: 16)
+                HStack(spacing: 8) { control }
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: 56)
+            BoardRule()
+        }
+    }
+}
+
+/// A muted paragraph under a section head, ruled like a row.
+private struct SettingNote: View {
+    let text: String
+    var ink: UInt32?
+    @Environment(\.palette) private var p
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(text).ty(Ty.body.with(size: 14, line: 20))
+                .foregroundStyle(Color(hex: ink ?? p.muted))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+            BoardRule()
+        }
+    }
+}
+
+/// A native switch tinted with the text colour, never the accent.
+private struct SettingSwitch: View {
+    let on: Bool
+    let label: String
+    let id: String
+    let toggle: () -> Void
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { on }, set: { _ in toggle() })) { EmptyView() }
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .tint(Color(hex: p.text))
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(id)
+    }
 }
 
 /// A native text field on the R9 echo: Swift owns the text while focused and adopts
@@ -85,6 +142,8 @@ private struct NativeField: View {
     var fitsText = false
     /// GPUI wraps long command lines inside the field instead of clipping them.
     var wraps = false
+    /// The text is code or data, so it is set in monospace.
+    var mono = false
     var id: String
 
     @State private var model = TextFieldModel()
@@ -92,7 +151,7 @@ private struct NativeField: View {
     @State private var selection: TextSelection?
 
     var body: some View {
-        FieldBox(focused: focused, compact: true) {
+        RuledField(focused: focused, mono: mono) {
             ZStack(alignment: .leading) {
                 if fitsText {
                     Text(model.text + (active ? "▌" : "")).hidden().lineLimit(1)
@@ -145,12 +204,13 @@ struct SettingsContent: View {
     @State private var showHow = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 28) {
             header
             if let warning = s.warning { Banner(tone: .info, text: warning, settings: true) }
             ForEach(Self.everydayPanels, id: \.self) { panel(panel: $0) }
-            Text(s.labels.advanced).ty(Ty.heading.with(size: 22, line: 28))
-                .padding(.top, 12)
+            Text(s.labels.advanced).ty(Ty.board.with(size: 24, line: 30))
+                .foregroundStyle(Color(hex: p.text))
+                .padding(.top, 20)
                 .accessibilityAddTraits(.isHeader)
             ForEach(Self.advancedPanels, id: \.self) { panel(panel: $0) }
             if let error = s.error { Banner(tone: .error, text: error, settings: true) }
@@ -186,118 +246,116 @@ struct SettingsContent: View {
     /// What the token row shows: the masked display only.
     nonisolated static func tokenText(_ s: SettingsBodyState) -> String { s.tokenDisplay }
 
-    private func muted(_ text: String) -> some View { Text(text).copy(p.muted) }
+    private func status(_ text: String, _ colour: UInt32) -> some View {
+        Text(text).ty(Ty.body.with(size: 14, line: 20, weight: 600)).foregroundStyle(Color(hex: colour))
+    }
+
+    private func value(_ text: String) -> some View {
+        Text(text).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.text))
+    }
+
+    private func mono(_ text: String) -> some View {
+        Text(text).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color(hex: p.text))
+    }
 
     private var header: some View {
-        HStack {
-            Text(s.labels.title).ty(Ty.heading)
-            Spacer()
-            muted(s.labels.subtitle)
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(s.labels.title).ty(Ty.board).foregroundStyle(Color(hex: p.text))
+                .accessibilityAddTraits(.isHeader)
+            Text(s.labels.subtitle).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
+            Spacer(minLength: 0)
         }
     }
 
     private var connection: some View {
-        SettingsCard(title: s.labels.connection) {
-            LabelRow {
-                muted(s.labels.api)
-                Text(s.connection.status).copy(s.connection.running ? p.success : p.danger)
+        SettingsSection(title: s.labels.connection) {
+            SettingRow(label: s.labels.api) {
+                status(s.connection.status, s.connection.running ? p.success : p.danger)
             }
-            LabelRow {
-                muted(s.labels.port)
+            SettingRow(label: s.labels.port, detail: s.port.note.isEmpty ? nil : s.port.note) {
                 NativeField(
                     store: store, field: .port, value: s.port.value, placeholder: "",
-                    active: s.port.editing, fitsText: true, id: "settings-port")
+                    active: s.port.editing, fitsText: true, mono: true, id: "settings-port")
                 if s.port.editing {
-                    TextButton(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
-                    TextButton(label: s.labels.cancel, tone: .muted, id: "cancel-port") { store.send(.cancelEdit(.port)) }
+                    QuietChip(label: s.labels.save, id: "save-port") { store.send(.submit(.port)) }
+                    QuietChip(label: s.labels.cancel, ink: p.muted, id: "cancel-port") { store.send(.cancelEdit(.port)) }
                 } else {
-                    TextButton(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
+                    QuietChip(label: s.labels.edit, id: "edit-port") { store.send(.beginEdit(.port)) }
                 }
             }
-            muted(s.labels.loopback)
-            if !s.port.note.isEmpty { Text(s.port.note).copy(p.starText) }
+            SettingNote(text: s.labels.loopback)
         }
     }
 
     private var token: some View {
-        SettingsCard(title: s.labels.browserToken) {
-            LabelRow {
-                muted(s.labels.token)
-                Text(Self.tokenText(s)).copy(p.text)
-                TextButton(label: s.labels.copy, id: "copy-token") { store.send(.copyToken) }
+        SettingsSection(title: s.labels.browserToken) {
+            SettingRow(label: s.labels.token) {
+                mono(Self.tokenText(s))
+                QuietChip(label: s.labels.copy, id: "copy-token") { store.send(.copyToken) }
             }
-            muted(
-                s.labels.tokenHelp)
+            SettingNote(text: s.labels.tokenHelp)
             if s.rotate.confirming {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(s.rotate.confirmation).copy(p.danger)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(s.rotate.confirmation).ty(Ty.body.with(size: 14, line: 20))
+                        .foregroundStyle(Color(hex: p.danger))
                     HStack(spacing: 8) {
-                        Spacer()
-                        TextButton(label: s.labels.cancel, tone: .muted, id: "cancel-rotate") { store.send(.cancelRotate) }
-                        TextButton(label: s.labels.confirmRotate, id: "confirm-rotate") { store.send(.confirmRotate) }
+                        QuietChip(label: s.labels.cancel, ink: p.muted, id: "cancel-rotate") { store.send(.cancelRotate) }
+                        QuietChip(label: s.labels.confirmRotate, ink: p.danger, id: "confirm-rotate") { store.send(.confirmRotate) }
                     }
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                BoardRule()
             } else {
-                HStack { TextButton(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) } }.padding(.leading, -10)
+                SettingRow(label: s.labels.rotate) {
+                    QuietChip(label: s.labels.rotate, id: "rotate-token") { store.send(.requestRotate) }
+                }
             }
         }
     }
 
     private var origins: some View {
-        SettingsCard(title: s.labels.pairedBrowsers) {
-            muted(s.originsHelp)
-            VStack(spacing: 8) {
-                if s.origins.isEmpty { muted(s.labels.noOrigins).frame(maxWidth: .infinity, alignment: .leading) }
-                ForEach(s.origins, id: \.target) { row in
-                    HStack(spacing: 12) {
-                        Text(row.origin).copy(p.starText)
-                        Spacer()
-                        TextButton(label: s.labels.remove, tone: .muted, id: "remove-origin-\(row.target)") {
-                            store.send(.removeOrigin(row.target))
-                        }
+        SettingsSection(title: s.labels.pairedBrowsers) {
+            SettingNote(text: s.originsHelp)
+            if s.origins.isEmpty { SettingNote(text: s.labels.noOrigins) }
+            ForEach(s.origins, id: \.target) { row in
+                SettingRow(label: row.origin) {
+                    QuietChip(label: s.labels.remove, ink: p.muted, id: "remove-origin-\(row.target)") {
+                        store.send(.removeOrigin(row.target))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
                 }
             }
         }
     }
 
     private var capture: some View {
-        SettingsCard(title: s.labels.capture) {
-            LabelRow {
-                muted(s.labels.autoFile)
-                Text(s.autoFile.label).copy(s.autoFile.on ? p.success : p.muted)
-                TextButton(label: s.autoFile.buttonLabel, id: "toggle-auto-file") { store.send(.toggleAutoFile) }
+        SettingsSection(title: s.labels.capture) {
+            SettingRow(label: s.labels.autoFile, detail: s.labels.captureHelp) {
+                status(s.autoFile.label, s.autoFile.on ? p.text : p.muted)
+                SettingSwitch(on: s.autoFile.on, label: s.autoFile.buttonLabel, id: "toggle-auto-file") {
+                    store.send(.toggleAutoFile)
+                }
             }
-            LabelRow {
-                muted(s.labels.defaultSection)
-                Text(s.defaultSection).copy(p.text)
-            }
-            muted(s.labels.captureHelp)
+            SettingRow(label: s.labels.defaultSection) { value(s.defaultSection) }
         }
     }
 
     private var calendar: some View {
-        SettingsCard(title: s.labels.calendar) {
-            LabelRow {
-                muted(s.labels.calendarLabel)
-                Text(s.calendar.status).copy(s.calendar.enabled ? p.success : p.muted)
-                TextButton(label: s.calendar.buttonLabel, id: "toggle-calendar") { store.send(.toggleCalendar) }
+        SettingsSection(title: s.labels.calendar) {
+            SettingRow(label: s.labels.calendarLabel, detail: s.labels.calendarHelp) {
+                status(s.calendar.status, s.calendar.enabled ? p.text : p.muted)
+                SettingSwitch(on: s.calendar.enabled, label: s.calendar.buttonLabel, id: "toggle-calendar") {
+                    store.send(.toggleCalendar)
+                }
             }
-            muted(s.labels.calendarHelp)
         }
     }
 
     private var reader: some View {
-        SettingsCard(title: s.labels.reader) {
-            Text(s.labels.readerHelp)
-                .ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-            settingRow(s.labels.textSize) {
-                SegTrack(onCard: true, size: .small) {
+        SettingsSection(title: s.labels.reader) {
+            SettingNote(text: s.labels.readerHelp)
+            SettingRow(label: s.labels.textSize) {
+                SegTrack(size: .small) {
                     ForEach(s.reader.fontOptions, id: \.value) { option in
                         Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)", help: option.help) {
                             if let command = SettingsCommands.readerFont(option) { store.send(command) }
@@ -305,8 +363,8 @@ struct SettingsContent: View {
                     }
                 }
             }
-            settingRow(s.labels.lineWidth) {
-                SegTrack(onCard: true, size: .small) {
+            SettingRow(label: s.labels.lineWidth) {
+                SegTrack(size: .small) {
                     ForEach(s.reader.widthOptions, id: \.value) { option in
                         Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)", help: option.help) {
                             if let command = SettingsCommands.readerWidth(option) { store.send(command) }
@@ -317,101 +375,116 @@ struct SettingsContent: View {
         }
     }
 
-    private func settingRow<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 24) {
-            Text(label).ty(Ty.label)
-            Spacer()
-            control()
-        }
-        .frame(minHeight: 44)
-    }
-
     private var focus: some View {
-        SettingsCard(title: s.labels.sectionFocus) {
-            muted(s.labels.focusHelp)
-            VStack(spacing: 8) {
-                if s.focusRows.isEmpty { muted(s.labels.noSections).frame(maxWidth: .infinity, alignment: .leading) }
-                ForEach(s.focusRows, id: \.section) { row in
-                    HStack(spacing: 12) {
-                        Text(row.name).copy(p.text)
-                        if row.focused { Text(s.labels.focusTag).copy(p.success) }
-                        Spacer()
-                        TextButton(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
-                            store.send(.toggleSectionFocus(row.section))
-                        }
+        SettingsSection(title: s.labels.sectionFocus) {
+            SettingNote(text: s.labels.focusHelp)
+            if s.focusRows.isEmpty { SettingNote(text: s.labels.noSections) }
+            ForEach(s.focusRows, id: \.section) { row in
+                SettingRow(label: row.name) {
+                    if row.focused { status(s.labels.focusTag, p.starText) }
+                    QuietChip(label: row.buttonLabel, id: "focus-\(row.section.raw)") {
+                        store.send(.toggleSectionFocus(row.section))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
                 }
             }
         }
     }
 
     private var backup: some View {
-        SettingsCard(title: s.labels.backup) {
-            LabelRow {
-                muted(s.labels.lastBackup)
-                Text(s.backup.last).copy(p.text)
+        SettingsSection(title: s.labels.backup) {
+            SettingRow(label: s.labels.lastBackup) { value(s.backup.last) }
+            SettingRow(label: s.labels.retention) { value(s.backup.retention) }
+            SettingNote(text: s.labels.backupHelp)
+            if let warning = s.backup.warning { SettingNote(text: warning, ink: p.text) }
+            if let error = s.backup.error { SettingNote(text: error, ink: p.danger) }
+            HStack {
+                QuietChip(label: s.backup.buttonLabel, id: "backup-now") { store.send(.backupNow) }
+                Spacer(minLength: 0)
             }
-            LabelRow {
-                muted(s.labels.retention)
-                Text(s.backup.retention).copy(p.text)
-            }
-            muted(
-                s.labels.backupHelp
-            )
-            if let warning = s.backup.warning { Text(warning).copy(p.starText) }
-            if let error = s.backup.error { Text(error).copy(p.danger) }
-            HStack { PillButton(label: s.backup.buttonLabel, id: "backup-now") { store.send(.backupNow) }; Spacer(minLength: 0) }
+            .padding(.vertical, 12)
         }
     }
 
     private var commands: some View {
-        SettingsCard(title: s.labels.sectionCommands) {
-            muted(s.labels.commandsSummary)
+        SettingsSection(title: s.labels.sectionCommands) {
+            SettingNote(text: s.labels.commandsSummary)
             DisclosureGroup(isExpanded: $showHow) {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in muted(line) }
+                    ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in
+                        Text(line).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.muted))
+                    }
                 }
                 .padding(.top, 6)
             } label: {
                 Text(s.labels.commandsHow).ty(Ty.label.with(weight: 600))
-                    .foregroundStyle(Color(hex: p.accent))
+                    .foregroundStyle(Color(hex: p.text))
             }
+            .padding(.vertical, 12)
             .accessibilityIdentifier("commands-how")
-            if s.commandRows.isEmpty { muted(s.labels.noSections) }
+            BoardRule()
+            if s.commandRows.isEmpty { SettingNote(text: s.labels.noSections) }
             ForEach(s.commandRows, id: \.section) { row in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(row.name).copy(p.text)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(row.name).ty(Ty.body.with(size: 15, line: 22, weight: 600))
+                        .foregroundStyle(Color(hex: p.text))
                     editor(row.refresh, slug: "\(row.section.raw)-refresh")
                     editor(row.audit, slug: "\(row.section.raw)-audit")
-                    if let error = row.error { Text(error).copy(p.danger) }
-                    if let notice = row.notice { Text(notice).copy(p.success) }
+                    if let error = row.error {
+                        Text(error).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.danger))
+                    }
+                    if let notice = row.notice {
+                        Text(notice).ty(Ty.body.with(size: 14, line: 20)).foregroundStyle(Color(hex: p.text))
+                    }
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                BoardRule()
             }
         }
     }
 
     private func editor(_ e: CommandEditorState, slug: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                muted(e.label)
-                if e.dirty { Text(s.labels.unsaved).copy(p.starText) }
+                Text(e.label).textCase(.uppercase).ty(Ty.column).foregroundStyle(Color(hex: p.muted))
+                if e.dirty {
+                    Text(s.labels.unsaved).ty(Ty.body.with(size: 13, line: 18, weight: 600))
+                        .foregroundStyle(Color(hex: p.text))
+                }
                 Spacer()
-                TextButton(label: s.labels.save, id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
-                TextButton(label: s.labels.clear, tone: .muted, id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
+                QuietChip(label: s.labels.save, compact: true, id: "save-command-\(slug)") { store.send(.saveCommand(e.field)) }
+                QuietChip(label: s.labels.clear, ink: p.muted, compact: true, id: "clear-command-\(slug)") { store.send(.clearCommand(e.field)) }
             }
             NativeField(
                 store: store, field: e.field, value: e.value, placeholder: e.placeholder,
-                active: e.active, wraps: true, id: "command-\(slug)")
+                active: e.active, wraps: true, mono: true, id: "command-\(slug)")
             if e.lossy {
-                Text(
-                    s.labels.lossyWarning
-                ).copy(p.starText)
+                Text(s.labels.lossyWarning).ty(Ty.body.with(size: 13, line: 18))
+                    .foregroundStyle(Color(hex: p.muted))
             }
         }
+    }
+}
+
+/// An input on the board: no fill, a 1 pt outline that becomes a 2 pt text-colour ring in focus.
+private struct RuledField<Content: View>: View {
+    let focused: Bool
+    let mono: Bool
+    @ViewBuilder let content: Content
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.sm)
+        Group {
+            if mono {
+                content.font(.system(size: 13, design: .monospaced))
+            } else {
+                content.ty(Ty.body.with(size: 14, line: 20))
+            }
+        }
+            .foregroundStyle(Color(hex: p.text))
+            .tint(Color(hex: p.text))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .overlay(shape.strokeBorder(Color(hex: focused ? p.text : p.outline), lineWidth: focused ? 2 : 1))
     }
 }
