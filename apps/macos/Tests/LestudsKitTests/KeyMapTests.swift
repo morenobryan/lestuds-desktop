@@ -51,7 +51,7 @@ import Testing
     }
 
     @Test func commandKAndCommaAlwaysForward() {
-        for editing in [nil, FieldId.url, .search, .port] {
+        for editing in [nil, FieldId.add(.title), .search, .port] {
             #expect(KeyMap.forward(key("k", command: true), editing: editing))
             #expect(KeyMap.forward(key(",", command: true), editing: editing))
         }
@@ -69,15 +69,15 @@ import Testing
     }
 
     @Test func commandVIsNativeInsideAField() {
-        #expect(!KeyMap.forward(key("v", command: true), editing: .url))
+        #expect(!KeyMap.forward(key("v", command: true), editing: .add(.title)))
         #expect(!KeyMap.forward(key("v", command: true), editing: .search))
     }
 
     @Test func editingForwardsOnlyEscapeAndFieldSpecificKeys() {
-        #expect(KeyMap.forward(key("escape"), editing: .url))
-        #expect(!KeyMap.forward(key("a"), editing: .url))
-        #expect(!KeyMap.forward(key("enter"), editing: .url))
-        #expect(!KeyMap.forward(key("up"), editing: .url))
+        #expect(KeyMap.forward(key("escape"), editing: .add(.title)))
+        #expect(!KeyMap.forward(key("a"), editing: .add(.title)))
+        #expect(!KeyMap.forward(key("enter"), editing: .add(.title)))
+        #expect(!KeyMap.forward(key("up"), editing: .add(.title)))
         #expect(KeyMap.forward(key("up"), editing: .search))
         #expect(KeyMap.forward(key("down"), editing: .search))
         #expect(!KeyMap.forward(key("left"), editing: .search))
@@ -85,7 +85,7 @@ import Testing
         #expect(KeyMap.forward(key("x", command: true), editing: .search))
         #expect(KeyMap.forward(key("backspace", command: true), editing: .search))
         #expect(!KeyMap.forward(key("backspace"), editing: .search))
-        #expect(!KeyMap.forward(key("x", command: true), editing: .url))
+        #expect(!KeyMap.forward(key("x", command: true), editing: .add(.title)))
         #expect(!KeyMap.forward(key("x", command: true), editing: .port))
     }
 
@@ -96,6 +96,21 @@ import Testing
         }
         #expect(!KeyMap.forward(key("tab"), editing: .detail(.notes)))
         #expect(!KeyMap.forward(key("tab"), editing: .detail(.positionHint)))
-        #expect(!KeyMap.forward(key("tab"), editing: .url))
+        #expect(!KeyMap.forward(key("tab"), editing: .add(.title)))
+    }
+}
+
+@Suite struct AddSheetKeyTests {
+    private func key(_ name: String, command: Bool = false) -> KeyEventInfo {
+        KeyEventInfo(key: name, modifiers: Modifiers(command: command))
+    }
+
+    @Test func commandReturnSavesFromAnyAddField() {
+        for field in AddFieldId.allCases {
+            #expect(KeyMap.forward(key("enter", command: true), editing: .add(field)))
+            // Plain Return is the field's own: a newline in the description, a save in the rest.
+            #expect(!KeyMap.forward(key("enter"), editing: .add(field)))
+            #expect(KeyMap.forward(key("escape"), editing: .add(field)))
+        }
     }
 }

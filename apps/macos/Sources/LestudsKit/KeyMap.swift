@@ -12,7 +12,7 @@ struct KeyEventInfo: Equatable, Sendable {
 enum KeyMap {
     /// Stands for a native field whose Rust identity is unknown: only Escape and the
     /// always-forwarded combinations apply.
-    static let anyField = FieldId.url
+    static let anyField = FieldId.newLane
 
     /// The name GPUI delivered: `key_char`, else the key name. Nil when the key has no name.
     static func name(
@@ -68,6 +68,10 @@ enum KeyMap {
             return command && (key.key == "t" || key.key == "x" || key.key == "backspace")
         case .detail(let field) where field == .page || field == .totalPages:
             return key.key == "tab"
+        case .add:
+            // ⌘Return saves from anywhere in the sheet, including the description, where
+            // plain Return is a newline.
+            return command && key.key == "enter"
         default:
             return false
         }
