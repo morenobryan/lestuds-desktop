@@ -20,13 +20,16 @@ pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
-pub use inbox::{BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane, TriageLane};
+pub use inbox::{
+    BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
+    TriageLane,
+};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
 pub use reader::{ReaderView, RestoreView};
 pub use review::{
-    log_tail, suggestion_links, verdict_links, LinkTarget, ReviewColumns, ReviewTrigger, ReviewView, RunTone,
-    RunView, SuggestionCard, VerdictCard,
+    log_tail, suggestion_links, verdict_links, LinkTarget, ReviewColumns, ReviewTrigger,
+    ReviewView, RunTone, RunView, SuggestionCard, VerdictCard,
 };
 pub use settings::{
     AutoFileView, BackupView, CalendarView, CommandEditor, CommandRowView, ConnectionView,

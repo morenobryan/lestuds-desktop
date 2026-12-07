@@ -661,7 +661,10 @@ fn inbox_view_labels_and_picker() {
         ("Title", "Kind", "Length", "Action")
     );
     assert_eq!(
-        (inbox.file_hint.key.as_str(), inbox.file_hint.action.as_str()),
+        (
+            inbox.file_hint.key.as_str(),
+            inbox.file_hint.action.as_str()
+        ),
         ("t", "file to lane")
     );
     let first = inbox
@@ -672,7 +675,11 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(first.kind, "Article");
     assert_eq!(first.length, "—");
     assert!(!first.failed);
-    assert_eq!(first.status_line.as_deref(), Some("Extracting"), "{first:?}");
+    assert_eq!(
+        first.status_line.as_deref(),
+        Some("Extracting"),
+        "{first:?}"
+    );
     assert_eq!(first.url_line, "https://example.test/a");
     let with_estimate = inbox.rows.iter().find(|row| row.title == "Second").unwrap();
     assert_eq!(with_estimate.kind, "Project");
@@ -695,7 +702,10 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.batch_count, 2);
     let bar = inbox.batch_bar.as_ref().expect("batch bar");
     assert_eq!(bar.count_line, "2 selected");
-    assert_eq!((bar.file.key.as_str(), bar.file.action.as_str()), ("t", "file"));
+    assert_eq!(
+        (bar.file.key.as_str(), bar.file.action.as_str()),
+        ("t", "file")
+    );
     assert_eq!(bar.clear_label, "Clear");
     assert!(inbox.rows.iter().all(|row| row.in_batch && !row.selected));
 

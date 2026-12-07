@@ -406,7 +406,10 @@ fn failed_rows_offer_retry_and_open_link_and_healthy_rows_do_not() {
     let actions = failed_row.actions.as_ref().expect("failed row actions");
     assert_eq!(actions.retry_label, "Retry");
     assert_eq!(actions.open_link_label.as_deref(), Some("Open link"));
-    assert!(failed_row.failed, "a failed extraction is drawn as a problem");
+    assert!(
+        failed_row.failed,
+        "a failed extraction is drawn as a problem"
+    );
     assert_eq!(
         failed_row.status_line.as_deref(),
         Some("Couldn't fetch the page")
