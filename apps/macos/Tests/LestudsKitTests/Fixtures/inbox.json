@@ -89,6 +89,7 @@
       ],
       "triageLanes": [
         {
+          "colour": 0,
           "label": "AI",
           "name": "AI"
         }

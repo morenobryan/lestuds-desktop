@@ -3122,3 +3122,103 @@ fn reorder_needs_another_queued_row_in_the_same_lane() {
     assert!(by_title("In X").can_reorder && by_title("Also X").can_reorder);
     assert!(!by_title("In Y").can_reorder, "its lane has no other row");
 }
+
+#[test]
+fn lane_colours_follow_lane_order_and_wrap_at_eight() {
+    let mut ids = Vec::new();
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let lanes: Vec<Section> = (0..9).map(|n| lane(&store, &format!("Lane {n}"))).collect();
+        ids.push(
+            item(
+                &store,
+                "In one",
+                Medium::Project,
+                Some(&lanes[1]),
+                Some(10),
+                None,
+            )
+            .id,
+        );
+        ids.push(
+            item(
+                &store,
+                "In nine",
+                Medium::Project,
+                Some(&lanes[8]),
+                Some(10),
+                None,
+            )
+            .id,
+        );
+    });
+    refreshed(&mut harness);
+    let order: Vec<String> = harness
+        .state
+        .controller
+        .sections()
+        .iter()
+        .map(|section| section.name.clone())
+        .collect();
+    let bench = harness.state.view_state().bench.expect("bench");
+    // The tab colours are the lane's position in the controller's order, mod 8.
+    for (position, tab) in bench.lanes.iter().enumerate() {
+        assert_eq!(usize::from(tab.colour), position % 8, "{}", tab.name);
+        assert_eq!(bench.lanes[position].name, order[position]);
+    }
+    assert_eq!(
+        bench.lanes[8].colour, 0,
+        "the ninth lane wraps to the first colour"
+    );
+    let colour_of = |title: &str| {
+        bench
+            .board
+            .iter()
+            .find(|row| row.title == title)
+            .unwrap()
+            .lane_colour
+    };
+    let expect = |name: &str| harness.state.controller.lane_colour_of_name(name);
+    assert_eq!(colour_of("In one"), expect("Lane 1"));
+    assert_eq!(colour_of("In nine"), Some(0));
+    // Stable: building the view again gives the same colours.
+    let again = harness.state.view_state().bench.expect("bench");
+    assert_eq!(
+        again.lanes.iter().map(|tab| tab.colour).collect::<Vec<_>>(),
+        bench.lanes.iter().map(|tab| tab.colour).collect::<Vec<_>>()
+    );
+    // The detail rail's Lane line carries the same colour.
+    open_detail(&mut harness, ids[0]);
+    let detail = harness.state.view_state().detail.expect("detail");
+    assert_eq!(detail.metadata[0].label, "Lane");
+    assert_eq!(detail.metadata[0].colour, Some(1));
+    assert_eq!(detail.metadata[1].colour, None);
+}
+
+#[test]
+fn the_search_meta_line_splits_around_the_lane() {
+    use crate::SearchRow;
+    let mut row = SearchRow {
+        item_id: ItemId::new(),
+        title: "T".to_owned(),
+        section: Some("Study".to_owned()),
+        medium: Medium::Article,
+        est_minutes: Some(5),
+        snippet: String::new(),
+        score: 1.0,
+        state: lestuds_core::ItemState::Done,
+    };
+    let (lead, lane, tail) = super::palette::meta_parts(&row);
+    assert_eq!(
+        (lead.as_str(), lane.as_str(), tail.as_str()),
+        ("Done · ", "Study", " · Article · 5 min")
+    );
+    row.section = None;
+    row.state = lestuds_core::ItemState::Inbox;
+    row.est_minutes = None;
+    let (lead, lane, tail) = super::palette::meta_parts(&row);
+    assert_eq!(
+        (lead.as_str(), lane.as_str(), tail.as_str()),
+        ("", "Inbox", " · Article")
+    );
+}

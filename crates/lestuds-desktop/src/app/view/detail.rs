@@ -47,6 +47,9 @@ pub struct MetadataLine {
     pub label: String,
     /// The value.
     pub value: String,
+    /// A lane value's line colour index; absent on every other line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
 }
 
 /// The book card's progress, with its caption.
@@ -186,6 +189,7 @@ fn line(label: &str, value: String) -> MetadataLine {
     MetadataLine {
         label: label.to_owned(),
         value,
+        colour: None,
     }
 }
 
@@ -297,7 +301,13 @@ impl AppState {
                 mark_consumed: matches!(item.medium, Medium::Video | Medium::Paper),
             },
             metadata: vec![
-                line("Lane", section.to_owned()),
+                MetadataLine {
+                    colour: detail
+                        .section_name
+                        .as_deref()
+                        .and_then(|name| self.controller.lane_colour_of_name(name)),
+                    ..line("Lane", section.to_owned())
+                },
                 line("Status", state_label(item.state).to_owned()),
                 line("Estimate", estimate),
                 line("Progress", format!("{:.0}%", item.progress * 100.0)),

@@ -60,6 +60,8 @@ pub struct PickerLane {
     pub name: String,
     /// Whether the picker cursor is on it.
     pub highlighted: bool,
+    /// The lane's line colour index.
+    pub colour: u8,
 }
 
 /// The batch triage picker.
@@ -88,6 +90,8 @@ pub struct TriageLane {
     pub name: String,
     /// The lane's name as a menu item.
     pub label: String,
+    /// The lane's line colour index.
+    pub colour: u8,
 }
 
 /// The strip above the table while rows are selected.
@@ -325,6 +329,7 @@ impl AppState {
                     id: lane.id.to_string(),
                     name: lane.name.clone(),
                     highlighted: index == Some(position),
+                    colour: crate::theme::lane_colour_index(position),
                 })
                 .collect();
             let single_title = single.and_then(|id| {
@@ -343,9 +348,11 @@ impl AppState {
         };
         let triage_lanes = names
             .into_iter()
-            .map(|name| TriageLane {
+            .enumerate()
+            .map(|(position, name)| TriageLane {
                 label: name.clone(),
                 name,
+                colour: crate::theme::lane_colour_index(position),
             })
             .collect();
         InboxView {
@@ -434,6 +441,7 @@ mod tests {
             id: "1".to_owned(),
             name: "Study".to_owned(),
             highlighted: true,
+            colour: 0,
         };
         let picker = build_picker(picker_title(1, None), vec![lane]);
         let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();

@@ -75,6 +75,7 @@
       "metaLine": "Video · 9 min",
       "metadata": [
         {
+          "colour": 0,
           "label": "Lane",
           "value": "AI"
         },

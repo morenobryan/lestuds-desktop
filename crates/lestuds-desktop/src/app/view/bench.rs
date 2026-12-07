@@ -27,6 +27,8 @@ pub struct LaneTab {
     pub empty: bool,
     /// Whether the bench is filtered to this lane.
     pub chosen: bool,
+    /// The lane's line colour index (0..8), computed from the lane order.
+    pub colour: u8,
 }
 
 /// The board's column heads.
@@ -64,6 +66,8 @@ pub struct BoardRow {
     pub fits: String,
     /// The lane name, or an em dash.
     pub lane: String,
+    /// The lane's line colour index; `None` for an unfiled item.
+    pub lane_colour: Option<u8>,
     /// Whether the item is in the focus lane.
     pub in_focus: bool,
     /// `"Article"`, `"Paper"` and so on.
@@ -331,6 +335,9 @@ impl AppState {
                     sub: boarding.then(|| sub_line(row, fit)).flatten(),
                     fits: estimate_label(row),
                     lane: row.section_name.clone().unwrap_or_else(|| "—".to_owned()),
+                    lane_colour: row
+                        .section_id
+                        .and_then(|section| controller.lane_colour_of_id(section)),
                     in_focus: focused.is_some() && row.section_id == focused,
                     kind: crate::medium_label(row.medium).to_owned(),
                     medium: row.medium,
@@ -353,7 +360,8 @@ impl AppState {
         let lanes = controller
             .sections()
             .iter()
-            .map(|section| {
+            .enumerate()
+            .map(|(position, section)| {
                 let count = lane_count(&lane_ids, section.id);
                 LaneTab {
                     id: section.id.to_string(),
@@ -362,6 +370,7 @@ impl AppState {
                     count,
                     empty: count == 0,
                     chosen: moment.section == Some(section.id),
+                    colour: crate::theme::lane_colour_index(position),
                 }
             })
             .collect();

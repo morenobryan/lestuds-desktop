@@ -112,6 +112,8 @@
       "imagePrefix": "[image: ",
       "imageSuffix": "]",
       "keysCaps": "KEYS",
+      "lane": "AI",
+      "laneColour": 0,
       "lineHeight": 27.540000915527344,
       "metaLine": "Article · 3 min · 0% read",
       "progress": 0.0,

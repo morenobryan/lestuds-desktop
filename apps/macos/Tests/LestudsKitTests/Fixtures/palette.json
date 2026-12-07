@@ -15,6 +15,7 @@
           "inFocus": false,
           "kind": "Article",
           "lane": "AI",
+          "laneColour": 0,
           "medium": "article",
           "openLabel": "Open in Reader",
           "progressLabel": null,
@@ -32,6 +33,7 @@
           "inFocus": false,
           "kind": "Video",
           "lane": "AI",
+          "laneColour": 0,
           "medium": "video",
           "openLabel": "Open",
           "progressLabel": null,
@@ -91,6 +93,7 @@
       "lanes": [
         {
           "chosen": false,
+          "colour": 0,
           "count": 2,
           "empty": false,
           "id": "00000000-0000-4000-8000-000000000003",
@@ -250,7 +253,11 @@
       "rows": [
         {
           "id": "00000000-0000-4000-8000-000000000001",
+          "laneColour": 0,
           "meta": "AI · Article · 3 min",
+          "metaLane": "AI",
+          "metaLead": "",
+          "metaTail": " · Article · 3 min",
           "selected": true,
           "snippetRuns": [
             {

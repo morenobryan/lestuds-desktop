@@ -99,6 +99,8 @@ pub struct FocusRow {
     pub name: String,
     /// Whether it is the focus lane.
     pub focused: bool,
+    /// The lane's line colour index.
+    pub colour: u8,
     /// `Clear focus` or `Focus`.
     pub button_label: String,
 }
@@ -463,10 +465,12 @@ impl AppState {
             .controller
             .sections()
             .iter()
-            .map(|section| FocusRow {
+            .enumerate()
+            .map(|(position, section)| FocusRow {
                 section: section.id.to_string(),
                 name: section.name.clone(),
                 focused: section.is_focus,
+                colour: crate::theme::lane_colour_index(position),
                 button_label: if section.is_focus {
                     "Clear focus"
                 } else {
