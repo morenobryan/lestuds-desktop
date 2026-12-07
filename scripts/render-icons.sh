@@ -16,13 +16,10 @@ for png in "$dir"/lestuds-*.png; do
 done
 echo "rendered $(ls "$dir"/lestuds-*.png | wc -l | tr -d ' ') icons"
 
-# Chrome extension toolbar icons: the dark variant, cropped to the squircle (the 1024
-# canvas carries 100 px of transparent margin per side, which would shrink the glyph
-# at 16 px). The dark tile keeps its shape on both light and dark toolbars.
+# Chrome extension toolbar icons: the dark variant cropped to its squircle (the 1024
+# canvas carries 100 px of margin per side, which would shrink the glyph at 16 px), with
+# the outside masked transparent. Quick Look renders over opaque white, so a plain crop
+# leaves white corners on a dark toolbar.
 ext="$(cd "$dir/../../../.." && pwd)/extension/icons"
 mkdir -p "$ext"
-sips -c 824 824 --cropOffset 100 100 "$dir/lestuds-dark.png" --out "$tmp/ext-crop.png" >/dev/null
-for n in 16 32 48 128; do
-    sips -z "$n" "$n" "$tmp/ext-crop.png" --out "$ext/icon-$n.png" >/dev/null
-done
-echo "rendered extension icons"
+swift "$(dirname "$0")/extension-icons.swift" "$dir/lestuds-dark.png" "$ext"

@@ -37,7 +37,7 @@ struct BoardLayout: Equatable {
     // Lane names run long ("Engineering Management" plus swatch and star); Kind is an icon,
     // so Lane gets the room.
     var lane: CGFloat = 210
-    var kind: CGFloat = 64
+    var kind: CGFloat = 84
     var status: CGFloat = 380
     /// The board's leading and trailing page inset.
     var inset: CGFloat = 48

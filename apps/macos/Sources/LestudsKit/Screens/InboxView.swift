@@ -25,7 +25,7 @@ struct InboxLayout: Equatable {
     var showsKind = true
     var showsLength = true
     /// Kind is an icon with its name as the tooltip.
-    var kind: CGFloat = 64
+    var kind: CGFloat = 84
     var length: CGFloat = 110
     var action: CGFloat = 420
     var tier = BoardTier.wide
