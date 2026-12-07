@@ -19,6 +19,7 @@
           "medium": "article",
           "openLabel": "Open in Reader",
           "progressLabel": null,
+          "section": "00000000-0000-4000-8000-000000000009",
           "selected": true,
           "status": "now",
           "statusLabel": "Now",
@@ -29,7 +30,7 @@
           "boarding": false,
           "canReorder": false,
           "fits": "9 min",
-          "id": "00000000-0000-4000-8000-000000000009",
+          "id": "00000000-0000-4000-8000-000000000010",
           "inFocus": false,
           "kind": "Video",
           "lane": "Design",
@@ -37,6 +38,7 @@
           "medium": "video",
           "openLabel": "Open",
           "progressLabel": null,
+          "section": "00000000-0000-4000-8000-000000000011",
           "selected": false,
           "status": "fits",
           "statusLabel": "Fits",
@@ -90,13 +92,35 @@
           "key": "⌘K"
         }
       ],
+      "kinds": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
       "lanes": [
         {
           "chosen": false,
           "colour": 0,
           "count": 1,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000010",
+          "id": "00000000-0000-4000-8000-000000000009",
           "isFocus": false,
           "name": "Systems"
         },

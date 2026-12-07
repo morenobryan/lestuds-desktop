@@ -156,6 +156,14 @@ impl ApiError {
                 "reorder_not_allowed",
                 format!("cannot reorder an item in the {state:?} state"),
             ),
+            StoreError::RefileNotAllowed(state) => Self::conflict(
+                "refile_not_allowed",
+                format!("cannot move an item in the {state:?} state to another lane"),
+            ),
+            StoreError::MediumNeedsUrl => Self::bad_request(
+                "medium_needs_url",
+                "an item without a URL cannot be an article, paper or video",
+            ),
             StoreError::AmbiguousItemId => Self::bad_request(
                 "ambiguous_item_id",
                 "item id prefix matches more than one item",

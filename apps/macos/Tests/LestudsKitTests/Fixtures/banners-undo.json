@@ -41,6 +41,7 @@
           "medium": "article",
           "openLabel": "Open in Reader",
           "progressLabel": null,
+          "section": "00000000-0000-4000-8000-000000000002",
           "selected": true,
           "status": "now",
           "statusLabel": "Now",
@@ -51,7 +52,7 @@
           "boarding": false,
           "canReorder": false,
           "fits": "9 min",
-          "id": "00000000-0000-4000-8000-000000000002",
+          "id": "00000000-0000-4000-8000-000000000003",
           "inFocus": false,
           "kind": "Video",
           "lane": "AI",
@@ -59,6 +60,7 @@
           "medium": "video",
           "openLabel": "Open",
           "progressLabel": null,
+          "section": "00000000-0000-4000-8000-000000000002",
           "selected": false,
           "status": "fits",
           "statusLabel": "Fits",
@@ -112,13 +114,35 @@
           "key": "⌘K"
         }
       ],
+      "kinds": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        }
+      ],
       "lanes": [
         {
           "chosen": false,
           "colour": 0,
           "count": 2,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000003",
+          "id": "00000000-0000-4000-8000-000000000002",
           "isFocus": false,
           "name": "AI"
         }

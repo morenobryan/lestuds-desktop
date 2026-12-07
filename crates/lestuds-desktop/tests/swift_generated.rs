@@ -79,6 +79,8 @@ mod commands {
             Command::CompleteItem { .. } => "completeItem",
             Command::SnoozeItem { .. } => "snoozeItem",
             Command::MoveItem { .. } => "moveItem",
+            Command::SetItemLane { .. } => "setItemLane",
+            Command::SetItemMedium { .. } => "setItemMedium",
             Command::SetMinutes { .. } => "setMinutes",
             Command::SetPlace { .. } => "setPlace",
             Command::SetLane { .. } => "setLane",
@@ -206,6 +208,14 @@ mod commands {
             Command::MoveItem {
                 id: id(A),
                 direction: Direction::Down,
+            },
+            Command::SetItemLane {
+                id: id(A),
+                section: id(B),
+            },
+            Command::SetItemMedium {
+                id: id(B),
+                medium: Medium::Video,
             },
             Command::SetMinutes { minutes: Some(15) },
             Command::SetMinutes { minutes: None },

@@ -50,7 +50,7 @@
             "dirty": false,
             "field": {
               "kind": "audit",
-              "section": "00000000-0000-4000-8000-000000000010",
+              "section": "00000000-0000-4000-8000-000000000009",
               "type": "command"
             },
             "label": "Audit",
@@ -69,7 +69,7 @@
             "dirty": false,
             "field": {
               "kind": "refresh",
-              "section": "00000000-0000-4000-8000-000000000010",
+              "section": "00000000-0000-4000-8000-000000000009",
               "type": "command"
             },
             "label": "Refresh",
@@ -80,7 +80,7 @@
               "text": ""
             }
           },
-          "section": "00000000-0000-4000-8000-000000000010"
+          "section": "00000000-0000-4000-8000-000000000009"
         },
         {
           "audit": {
@@ -239,7 +239,7 @@
             "editing": null,
             "focusLabel": "Focus",
             "focused": false,
-            "id": "00000000-0000-4000-8000-000000000010",
+            "id": "00000000-0000-4000-8000-000000000009",
             "name": "Systems",
             "removeArmed": false,
             "removeConfirmLine": null,
