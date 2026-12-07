@@ -36,3 +36,26 @@ extraction, the Add sheet's Length, the CLI/API/MCP, and can't be changed in the
 
 ## SDD ledger
 - 2026-12-07: Plan written; D1–D3.
+- 2026-12-07: Task 1 done: `lestuds_core::parse_duration_minutes` (`90`, `90m`, `1h`, `1h30`,
+  `1h 30m`, `1:30`, `1.5h`; 1..=10_000, else `None`) plus `MAX_ESTIMATE_MINUTES`.
+- Rulings where the plan was silent:
+  - R1. Bench has no plain Length cell; its estimate is the first ("Fits") column, `BoardRow.fits`.
+    The context menu is attached to that cell (`BoardRow.est_minutes` carries the checkmark).
+    Inbox attaches it to `Text(row.length)`.
+  - R2. Labels reuse `duration_label`, so presets read "15 min, 30 min, 45 min, 60 min, 2 h" and the
+    notice reads "Estimate set to 90 min" (the existing formatter stays in minutes under two
+    hours). This supersedes the plan's "1 h" and "1 h 30 min" examples (D3 wins).
+  - R3. The sheet and detail field prefill with a compact round-trippable text (`45m`, `2h`,
+    `1h 30m`), not the display label. An empty Inbox/bench estimate opens an empty field.
+  - R4. In the sheet an empty or unreadable entry shows "Use minutes, like 45 or 1h30." (clearing is
+    its own menu item). In the detail field an empty entry clears the estimate; unreadable shows
+    the same sentence as the field error.
+  - R5. Menu and sheet writes use `JobLabel::Estimate` through `DesktopService::set_estimate`
+    (reads the item, skips a no-op, then `Store::update_metadata`); a no-op shows no notice.
+    Preset minutes outside 1..=10_000 send nothing and show the sentence as a notice.
+  - R6. The sheet owns the keys like the Add sheet (Escape closes, plain Return saves, other keys
+    inert); it opens only from a bench or inbox row and not over the Add sheet.
+  - R7. Detail: Estimate is the last field of every non-article card (`e` key edits it). While it is
+    the active field the card's Save reads "Save" even on a Book card.
+  - R8. Not exercised in a live window: right-click menus and sheet focus are SwiftUI behaviour,
+    covered only by decoding and command-encoding tests.

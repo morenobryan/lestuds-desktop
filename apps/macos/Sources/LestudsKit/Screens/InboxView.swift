@@ -191,6 +191,12 @@ private struct InboxRow: View {
                     .foregroundStyle(Color(hex: p.secondary)).lineLimit(1)
                     .padding(.horizontal, 16)
                     .frame(width: layout.length, alignment: .leading)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        EstimateMenuItems(
+                            store: store, menu: state.estimates, id: row.id, current: row.estMinutes)
+                    }
             }
             actionCell
                 .padding(.horizontal, 16)

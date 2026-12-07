@@ -7,7 +7,7 @@ enum Fixture {
     static let names = [
         "bench", "bench-excluded", "inbox", "inbox-batch", "reader", "detail", "review", "review-verdicts", "settings",
         "settings-loading", "lanes-bench", "lanes-review", "lanes-review-verdicts", "lanes-detail", "lanes-reader",
-        "lanes-palette", "lanes-settings", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal", "add-sheet",
+        "lanes-palette", "lanes-settings", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal", "add-sheet", "estimate-sheet",
     ]
 
     static func load(_ name: String) throws -> Push {
