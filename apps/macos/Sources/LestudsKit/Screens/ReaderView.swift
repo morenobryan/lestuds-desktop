@@ -1,5 +1,5 @@
-// The Reader: control row, progress bar, the sheet with optional side columns, scroll
-// reporting and restore. Mirrors crates/lestuds-desktop/src/reader.rs.
+// The Reader: the board's top bar, a progress rule, the article straight on the ground with
+// ruled side columns, scroll reporting and restore. Every word comes from `ReaderState`.
 import SwiftUI
 
 struct ReaderView: View {
@@ -14,11 +14,17 @@ struct ReaderView: View {
                 // A new article starts with fresh scroll state, not the previous one's range.
                 .id(reader.id)
         } else {
-            Text(emptyMessage ?? "")
-                .ty(Ty.body)
-                .foregroundStyle(Color(hex: p.text))
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            VStack(spacing: 0) {
+                BoardRule()
+                Text(emptyMessage ?? "")
+                    .ty(Ty.body)
+                    .foregroundStyle(Color(hex: p.muted))
+                    .padding(.horizontal, 16).padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                BoardRule()
+            }
+            .padding(.horizontal, 48).padding(.top, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -34,12 +40,24 @@ private struct ReaderContent: View {
     var body: some View {
         GeometryReader { geometry in
             let sideColumns = geometry.size.width >= Layout.readerSideColumnsMin
+            let tier = BoardTier.forWidth(geometry.size.width)
             VStack(spacing: 0) {
-                controls
-                if let line = reader.delete.confirmLine { DeleteConfirmLine(text: line) }
-                Bar(width: nil, height: 3, fraction: reader.progress, track: p.inset0)
+                controls(tier: tier)
+                // The progress line is the bar's bottom rule.
+                BoardProgress(fraction: reader.progress)
                     .accessibilityIdentifier("reader-progress")
-                scrollBody(sideColumns: sideColumns)
+                if let line = reader.delete.confirmLine {
+                    DeleteConfirmLine(text: line).padding(.horizontal, tier.inset - 16).padding(.top, 6)
+                }
+                scrollBody(sideColumns: sideColumns, tier: tier)
+                // The keys stay in view at every width: the side column when it shows, else here.
+                if !sideColumns {
+                    HintLine(
+                        keys: reader.hints,
+                        more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") { store.send(.toggleShortcuts) },
+                        pinned: true, inset: tier.inset)
+                        .background(Color(hex: p.ground))
+                }
             }
         }
         .accessibilityIdentifier("screen-reader")
@@ -70,50 +88,63 @@ private struct ReaderContent: View {
 
     // MARK: Controls
 
-    private var controls: some View {
+    /// The bar: back, the two segment tracks with their key captions, then the action chips.
+    /// Below the widest tier the chips shrink to their keys; below that the bar wraps.
+    private func controls(tier: BoardTier) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                back
-                Spacer(minLength: 12)
-                settings
-                Spacer(minLength: 12)
-                done
-            }
-            Wrap(spacing: 12, lineSpacing: 8) {
+            bar(keyOnly: tier.keyOnlyActions)
+            bar(keyOnly: true)
+            Wrap(spacing: 16, lineSpacing: 10) {
                 back
                 settings
-                done
+                actions(keyOnly: true)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, tier.inset - 10)
+        .padding(.leading, 10)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(hex: p.ground))
     }
 
-    private var back: some View {
-        TextButton(label: reader.backLabel, tone: .muted, id: "close-reader") { store.send(.closeReader) }
+    private func bar(keyOnly: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 16) {
+            back
+            Spacer(minLength: 12)
+            settings
+            Spacer(minLength: 12)
+            actions(keyOnly: keyOnly)
+        }
     }
 
-    private var done: some View {
-        HStack(spacing: 2) {
-            TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-done") { store.send(.completeOpen) }
-            DeleteButton(control: reader.delete, id: "reader-delete") { store.send(.deleteItem(reader.id)) }
+    private var back: some View {
+        TextButton(label: reader.backLabel, tone: .muted, id: "close-reader") { store.send(.closeReader) }
+            .padding(.leading, -10)
+    }
+
+    private func actions(keyOnly: Bool) -> some View {
+        HStack(spacing: 6) {
+            ActionChip(hint: reader.doneHint, label: reader.doneLabel, keyOnly: keyOnly, id: "reader-done") {
+                store.send(.completeOpen)
+            }
+            // Armed, the delete chip always shows its words.
+            ActionChip(
+                hint: reader.deleteHint, label: reader.delete.label, keyOnly: keyOnly && !reader.delete.armed,
+                ink: reader.delete.armed ? p.danger : nil, id: "reader-delete"
+            ) { store.send(.deleteItem(reader.id)) }
         }
     }
 
     private var settings: some View {
-        HStack(spacing: 12) {
-            Caps(label: reader.textCaps, colour: Color(hex: p.muted))
-            SegTrack(size: .small) {
+        HStack(alignment: .bottom, spacing: 20) {
+            BoardControl(hint: reader.textHint, size: .small) {
                 ForEach(reader.fontOptions, id: \.value) { option in
                     Segment(label: option.label, active: option.active, size: .small, id: "reader-font-\(option.value)", help: option.help) {
                         if let size = ReaderFontSize(rawValue: option.value) { store.send(.setReaderFont(size)) }
                     }
                 }
             }
-            Caps(label: reader.widthCaps, colour: Color(hex: p.muted))
-            SegTrack(size: .small) {
+            BoardControl(hint: reader.widthHint, size: .small) {
                 ForEach(reader.widthOptions, id: \.value) { option in
                     Segment(label: option.label, active: option.active, size: .small, id: "reader-width-\(option.value)", help: option.help) {
                         if let width = ReaderLineWidth(rawValue: option.value) { store.send(.setReaderWidth(width)) }
@@ -121,23 +152,24 @@ private struct ReaderContent: View {
                 }
             }
         }
+        .fixedSize()
     }
 
     // MARK: Sheet
 
-    private func scrollBody(sideColumns: Bool) -> some View {
+    private func scrollBody(sideColumns: Bool, tier: BoardTier) -> some View {
         let style = ReaderStyle(
             points: reader.fontPoints, line: reader.lineHeight,
             imagePrefix: reader.imagePrefix, imageSuffix: reader.imageSuffix)
         return ScrollView(.vertical) {
-            HStack(alignment: .top, spacing: 32) {
+            HStack(alignment: .top, spacing: 40) {
                 if sideColumns { details.frame(width: 184, alignment: .topLeading) }
-                sheet(style: style, sideColumns: sideColumns)
+                article(style: style)
                 if sideColumns { keys.frame(width: 184, alignment: .topLeading) }
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 40)
-            .padding(.vertical, 24)
+            .padding(.horizontal, tier.inset)
+            .padding(.top, 32).padding(.bottom, 56)
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 // R11: every link goes to Rust, which gates what may open.
@@ -160,64 +192,85 @@ private struct ReaderContent: View {
         }
     }
 
-    private func sheet(style: ReaderStyle, sideColumns: Bool) -> some View {
+    /// The article straight on the ground: a muted meta line, the title, the byline, the text.
+    private func article(style: ReaderStyle) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            Caps(label: reader.metaCaps, colour: Color(hex: p.article))
-            Text(reader.title.noHyphenBreak)
-                .ty(Ty.heading.with(size: 46, line: 50, weight: 600))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(reader.metaLine).ty(Ty.meta.with(weight: 500))
+                    .foregroundStyle(Color(hex: p.muted))
+                Text(reader.title.noHyphenBreak)
+                    .ty(Ty.heading.with(size: 46, line: 50, weight: 600))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let byline = reader.byline {
+                    Text(byline).ty(Ty.title.with(size: 18, line: 26, weight: 400))
+                        .foregroundStyle(Color(hex: p.secondary))
+                }
+            }
             VStack(alignment: .leading, spacing: 20) {
                 if reader.blocks.isEmpty, let message = reader.emptyMessage {
-                    Text(message).ty(Ty.body)
-                        .foregroundStyle(Color(hex: p.muted))
-                        .padding(24)
+                    VStack(spacing: 0) {
+                        BoardRule()
+                        Text(message).ty(Ty.body)
+                            .foregroundStyle(Color(hex: p.muted))
+                            .padding(.vertical, 20)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        BoardRule()
+                    }
                 } else {
                     BlockStack(blocks: reader.blocks, style: style)
                 }
                 if let end = reader.endLine { endOfArticle(end) }
             }
-            .frame(maxWidth: reader.columnWidth, alignment: .leading)
         }
         .tint(Color(hex: p.accent))
         .foregroundStyle(Color(hex: p.text))
-        .padding(.horizontal, sideColumns ? 68 : 24)
-        .padding(.vertical, 48)
-        .frame(maxWidth: reader.columnWidth + 136, alignment: .leading)
-        .background(HeroBackground())
+        .frame(maxWidth: reader.columnWidth, alignment: .leading)
     }
 
-    /// The end of the article: a quiet line and the same Mark done as the header.
+    /// The end of the article: a ruled sans line and the same mark done chip as the bar.
     private func endOfArticle(_ line: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle().fill(Color(hex: p.hairline)).frame(height: 1)
+        VStack(spacing: 0) {
+            BoardRule()
             HStack(spacing: 12) {
                 Text(line).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
                 Spacer(minLength: 0)
-                TextButton(label: reader.doneLabel, tone: .text, key: "x", id: "reader-end-done") {
+                ActionChip(hint: reader.doneHint, label: reader.doneLabel, keyOnly: false, id: "reader-end-done") {
                     store.send(.completeOpen)
                 }
             }
+            .padding(.vertical, 12)
+            BoardRule()
         }
         .padding(.top, 24)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader-end")
     }
 
+    /// On the Bench: the item's kind and length, then a thin progress line and its percentage.
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Caps(label: reader.sideCaps, colour: Color(hex: p.muted))
+        VStack(alignment: .leading, spacing: 0) {
+            BoardSectionHead(label: reader.sideCaps)
             Text(reader.sideMeta).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
+            BoardProgress(fraction: reader.progress).padding(.top, 12)
+            Text(reader.progressLabel).ty(Ty.meta.with(weight: 400)).monospacedDigit()
+                .foregroundStyle(Color(hex: p.muted))
+                .padding(.top, 6)
         }
     }
 
+    /// Keys: the same hints as the pinned footer, the key bold and the action regular.
     private var keys: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Caps(label: reader.keysCaps, colour: Color(hex: p.muted))
-            ForEach(reader.keyLines, id: \.self) { line in
-                Text(line).ty(Ty.body.with(size: 14, line: 20))
-                    .foregroundStyle(Color(hex: p.muted))
+        VStack(alignment: .leading, spacing: 0) {
+            BoardSectionHead(label: reader.keysCaps)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(reader.hints.enumerated()), id: \.offset) { _, hint in
+                    HintText(
+                        hint: hint, style: Ty.meta.with(size: 13, line: 18, weight: 400),
+                        keyColour: Color(hex: p.text))
+                }
             }
+            .foregroundStyle(Color(hex: p.muted))
         }
     }
 

@@ -272,18 +272,108 @@ struct BoardNote<Content: View>: View {
     }
 }
 
-/// A floating picker on a board screen: the overlay fill, a 1 pt outline, the small radius.
+/// A floating picker on a board screen: the overlay fill, a 1 pt outline, the e3 shadow. A
+/// picker takes the small radius; the palette and the sheets take the large one.
 struct BoardPopover<Content: View>: View {
+    var corner: CGFloat = Radius.sm
     @ViewBuilder let content: Content
     @Environment(\.palette) private var p
 
     var body: some View {
         content.background {
             ZStack {
-                ShadowStack(elevation: .e3, corner: Radius.sm)
-                RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.overlay))
-                RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.outline), lineWidth: 1)
+                ShadowStack(elevation: .e3, corner: corner)
+                RoundedRectangle(cornerRadius: corner).fill(Color(hex: p.overlay))
+                RoundedRectangle(cornerRadius: corner).strokeBorder(Color(hex: p.outline), lineWidth: 1)
             }
+        }
+    }
+}
+
+// MARK: - Ruled sections
+
+/// A ruled section head: a hairline, then the title in condensed caps. No horizontal inset,
+/// so it sits flush with the column it heads.
+struct BoardSectionHead: View {
+    let label: String
+    var trailing: String?
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BoardRule()
+            HStack(spacing: 12) {
+                Text(label).textCase(.uppercase).ty(Ty.column)
+                    .foregroundStyle(Color(hex: p.muted))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let trailing {
+                    Text(trailing).ty(Ty.meta.with(weight: 400)).monospacedDigit()
+                        .foregroundStyle(Color(hex: p.muted))
+                }
+            }
+            .padding(.top, 12).padding(.bottom, 10)
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A thin progress line: a hairline track with a text-colour fill. Never the accent.
+struct BoardProgress: View {
+    let fraction: Double
+    var height: CGFloat = 2
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Rectangle().fill(Color(hex: p.hairlineGround))
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
+                    Rectangle().fill(Color(hex: p.text))
+                        .frame(width: geometry.size.width * min(max(fraction, 0), 1))
+                }
+            }
+            .frame(height: height)
+    }
+}
+
+/// A control with its key caption above: the keys bold and off-white, the caption muted.
+struct BoardControl<Segments: View>: View {
+    let hint: HintState
+    var size = SegSize.regular
+    @ViewBuilder let segments: Segments
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HintText(
+                hint: hint, style: Ty.meta.with(size: 11, line: 14, weight: 400),
+                keyColour: Color(hex: p.text))
+                .foregroundStyle(Color(hex: p.muted))
+                .padding(.leading, 2)
+            SegTrack(size: size) { segments }
+        }
+    }
+}
+
+/// One row of a ruled definition table: a caps label in a fixed column, the value beside it.
+struct BoardDefinition<Value: View>: View {
+    let label: String
+    var labelWidth: CGFloat = 112
+    var alignment: VerticalAlignment = .firstTextBaseline
+    @ViewBuilder let value: Value
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: alignment, spacing: 16) {
+                Text(label).textCase(.uppercase).ty(Ty.column)
+                    .foregroundStyle(Color(hex: p.muted))
+                    .lineLimit(1)
+                    .frame(width: labelWidth, alignment: .leading)
+                value.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 12)
+            BoardRule()
         }
     }
 }

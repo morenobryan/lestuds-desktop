@@ -12,7 +12,6 @@
       },
       "backLabel": "← Bench",
       "byline": null,
-      "capsLine": "VIDEO · AI",
       "card": {
         "fields": [
           {
@@ -22,7 +21,7 @@
               "field": "positionHint",
               "type": "detail"
             },
-            "label": "Position",
+            "label": "Stopped at",
             "placeholder": "For example 12:30 or §3",
             "value": {
               "revision": 0,
@@ -32,6 +31,10 @@
         ],
         "help": "Where you stopped, so you can pick up again.",
         "progress": null,
+        "saveHint": {
+          "action": "save",
+          "key": "↵"
+        },
         "saveLabel": "Save",
         "title": "Position"
       },
@@ -39,6 +42,14 @@
         "armed": false,
         "confirmLine": null,
         "label": "Delete…"
+      },
+      "deleteHint": {
+        "action": "delete",
+        "key": "⌫"
+      },
+      "doneHint": {
+        "action": "mark done",
+        "key": "x"
       },
       "doneLabel": "Mark done",
       "error": null,
@@ -54,8 +65,14 @@
         }
       ],
       "id": "00000000-0000-4000-8000-000000000002",
+      "keysLive": false,
+      "markConsumedHint": {
+        "action": "mark watched",
+        "key": "w"
+      },
       "markConsumedLabel": "Mark watched",
       "medium": "video",
+      "metaLine": "Video · 9 min",
       "metadata": [
         {
           "label": "Lane",
@@ -76,6 +93,10 @@
       ],
       "notice": null,
       "noticeTone": "info",
+      "openExternalHint": {
+        "action": "open externally",
+        "key": "o"
+      },
       "openExternalLabel": "Open externally",
       "title": "Watch me"
     },

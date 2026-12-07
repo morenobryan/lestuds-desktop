@@ -251,7 +251,7 @@ fn length_label(minutes: Option<u32>) -> String {
 }
 
 /// The delete chip's action word: the control's label in lower case, without its ellipsis.
-fn delete_action(label: &str) -> String {
+pub(super) fn delete_action(label: &str) -> String {
     label.trim_end_matches('…').to_lowercase()
 }
 
