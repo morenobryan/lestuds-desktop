@@ -222,6 +222,24 @@ impl DesktopService {
     /// Returns an error if the URL is unsupported, the configuration cannot be
     /// read, or the capture cannot be saved.
     pub fn capture(&self, url: &str, now: OffsetDateTime) -> Result<InsertOutcome, DesktopError> {
+        self.capture_as(url, Medium::Article, now)
+    }
+
+    /// Capture `url` as `medium`, landing where [`Self::capture`] would.
+    ///
+    /// Articles and papers are fetched by the extraction pass; videos, books and
+    /// projects are kept as manual items with no fetched text or estimate.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL is unsupported, the configuration cannot be
+    /// read, or the capture cannot be saved.
+    pub fn capture_as(
+        &self,
+        url: &str,
+        medium: Medium,
+        now: OffsetDateTime,
+    ) -> Result<InsertOutcome, DesktopError> {
         let canonical = canonicalize(url)?;
         let config = Config::load(&self.home)?;
         let destination = config.capture_destination(&self.store)?;
@@ -230,7 +248,7 @@ impl DesktopService {
             NewItem {
                 url: Some(url.to_owned()),
                 title: canonical.url,
-                medium: Medium::Article,
+                medium,
                 section_id: destination.section_id,
                 est_minutes: None,
             },

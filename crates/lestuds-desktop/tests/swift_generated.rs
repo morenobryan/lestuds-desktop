@@ -43,6 +43,7 @@ fn theme_swift_is_current() {
 
 mod commands {
     use super::{check_or_bless, macos_root};
+    use lestuds_core::Medium;
     use lestuds_desktop::app::command::{
         BannerKind, CommandKind, DetailFieldId, Direction, FieldId, KeyInput, Modifiers, NavTarget,
         PlaceChoice, ReviewTarget,
@@ -83,6 +84,7 @@ mod commands {
             Command::SetLane { .. } => "setLane",
             Command::CycleLane => "cycleLane",
             Command::ToggleFocus => "toggleFocus",
+            Command::SetCaptureMedium { .. } => "setCaptureMedium",
             Command::Capture => "capture",
             Command::Extract => "extract",
             Command::Refresh => "refresh",
@@ -201,6 +203,9 @@ mod commands {
             Command::SetLane { section: None },
             Command::CycleLane,
             Command::ToggleFocus,
+            Command::SetCaptureMedium {
+                medium: Medium::Book,
+            },
             Command::Capture,
             Command::Extract,
             Command::Refresh,

@@ -116,6 +116,10 @@
     "type": "toggleFocus"
   },
   {
+    "medium": "book",
+    "type": "setCaptureMedium"
+  },
+  {
     "type": "capture"
   },
   {

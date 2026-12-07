@@ -727,6 +727,7 @@ pub struct Controller {
     reader: Option<ReaderState>,
     url_input: String,
     url_editing: bool,
+    capture_medium: Medium,
     error: Option<String>,
     extraction_pending: bool,
     extraction_failed: bool,
@@ -810,6 +811,7 @@ impl Controller {
             view: View::Bench,
             reader: None,
             url_input: String::new(),
+            capture_medium: Medium::Article,
             url_editing: false,
             error: None,
             extraction_pending: false,
@@ -1137,7 +1139,18 @@ impl Controller {
         self.extraction_failed
     }
 
-    /// The current inline URL field contents.
+    /// What the next capture from the URL field is saved as.
+    #[must_use]
+    pub const fn capture_medium(&self) -> Medium {
+        self.capture_medium
+    }
+
+    /// Choose what the next capture from the URL field is saved as.
+    pub const fn set_capture_medium(&mut self, medium: Medium) {
+        self.capture_medium = medium;
+    }
+
+    /// The URL field's text.
     #[must_use]
     pub fn url_input(&self) -> &str {
         &self.url_input
@@ -1425,7 +1438,7 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Result<InsertOutcome, DesktopError> {
         let ticket = self.begin_action();
-        let result = background::capture(&self.service, url, &self.moment, now);
+        let result = background::capture(&self.service, url, Medium::Article, &self.moment, now);
         match result {
             Ok((outcome, refresh)) => {
                 self.apply_capture_commit(ticket, outcome, refresh);
@@ -1523,6 +1536,8 @@ impl Controller {
         self.notice = Some(self.capture_notice(outcome, was_active));
         self.url_input.clear();
         self.url_editing = false;
+        // A book or video is the exception; the next capture is an article again.
+        self.capture_medium = Medium::Article;
         self.error = None;
         true
     }

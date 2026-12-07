@@ -31,6 +31,7 @@ struct TitleCapture: View {
 
     private var urlField: some View {
         HStack(spacing: 8) {
+            MediumMenu(store: store, strip: strip, roomy: roomy)
             TextField(
                 "", text: $field.text,
                 prompt: Text(strip.placeholder).foregroundStyle(Color(hex: p.muted))
@@ -69,9 +70,67 @@ struct TitleCapture: View {
         }
     }
 
+    /// The SF Symbol for each capture kind, shared by the menu face and its items.
+    static func symbol(for medium: Medium) -> String {
+        switch medium {
+        case .article: "doc.text"
+        case .paper: "doc.richtext"
+        case .video: "play.rectangle"
+        case .book: "book.closed"
+        case .project: "square.stack.3d.up"
+        }
+    }
+
     /// Adopt Rust's text (R9); take focus only when Rust starts an edit.
     private func sync() {
         field.adopt(strip.url, focused: focused)
         if let focus = rules.pushed(editing: strip.editing), focus != focused { focused = focus }
+    }
+}
+
+/// The kind menu at the field's leading edge: what the next capture is saved as. An article
+/// shows only its icon; any other kind also shows its name, since it is the exception and
+/// Rust resets it to Article after each capture.
+private struct MediumMenu: View {
+    let store: AppStore
+    let strip: CaptureStripState
+    let roomy: Bool
+    @Environment(\.palette) private var p
+    @State private var hover = false
+
+    var body: some View {
+        let chosen = strip.mediums.first { $0.medium == strip.medium }
+        Menu {
+            Picker(strip.mediumHelp, selection: Binding(
+                get: { strip.medium },
+                set: { store.send(.setCaptureMedium($0)) }
+            )) {
+                ForEach(strip.mediums, id: \.medium) { option in
+                    Label(option.label, systemImage: TitleCapture.symbol(for: option.medium)).tag(option.medium)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: TitleCapture.symbol(for: strip.medium))
+                    .font(.system(size: 12, weight: .semibold))
+                if strip.medium != .article, roomy, let chosen {
+                    Text(chosen.label).ty(Ty.meta).lineLimit(1).fixedSize()
+                }
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(Color(hex: strip.medium == .article && !hover ? p.muted : p.text))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hover = $0 }
+        .tooltip(strip.mediumHelp)
+        .accessibilityLabel(strip.mediumHelp)
+        .accessibilityValue(chosen?.label ?? "")
+        .accessibilityIdentifier("capture-medium")
     }
 }
