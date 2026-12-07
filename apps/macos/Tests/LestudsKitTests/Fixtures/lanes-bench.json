@@ -11,8 +11,9 @@
         {
           "boarding": true,
           "canReorder": false,
+          "estMinutes": 3,
           "fits": "3 min",
-          "id": "00000000-0000-4000-8000-000000000009",
+          "id": "00000000-0000-4000-8000-000000000011",
           "inFocus": false,
           "kind": "Article",
           "lane": "Systems",
@@ -20,7 +21,7 @@
           "medium": "article",
           "openLabel": "Open in Reader",
           "progressLabel": null,
-          "section": "00000000-0000-4000-8000-000000000010",
+          "section": "00000000-0000-4000-8000-000000000012",
           "selected": true,
           "status": "now",
           "statusLabel": "Now",
@@ -30,8 +31,9 @@
         {
           "boarding": false,
           "canReorder": false,
+          "estMinutes": 9,
           "fits": "9 min",
-          "id": "00000000-0000-4000-8000-000000000011",
+          "id": "00000000-0000-4000-8000-000000000013",
           "inFocus": false,
           "kind": "Video",
           "lane": "Design",
@@ -39,7 +41,7 @@
           "medium": "video",
           "openLabel": "Open",
           "progressLabel": null,
-          "section": "00000000-0000-4000-8000-000000000012",
+          "section": "00000000-0000-4000-8000-000000000014",
           "selected": false,
           "status": "fits",
           "statusLabel": "Fits",
@@ -56,6 +58,32 @@
       },
       "doneLabel": "Mark done",
       "emptyMessage": null,
+      "estimates": {
+        "clearLabel": "Clear estimate",
+        "editLabel": "Edit estimate…",
+        "presets": [
+          {
+            "label": "15 min",
+            "minutes": 15
+          },
+          {
+            "label": "30 min",
+            "minutes": 30
+          },
+          {
+            "label": "45 min",
+            "minutes": 45
+          },
+          {
+            "label": "60 min",
+            "minutes": 60
+          },
+          {
+            "label": "2 h",
+            "minutes": 120
+          }
+        ]
+      },
       "focusButtonLabel": "Focus lane",
       "footer": "",
       "footerAction": null,
@@ -125,7 +153,7 @@
           "colour": 0,
           "count": 1,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000010",
+          "id": "00000000-0000-4000-8000-000000000012",
           "isFocus": false,
           "name": "Systems"
         },
@@ -134,7 +162,7 @@
           "colour": 1,
           "count": 1,
           "empty": false,
-          "id": "00000000-0000-4000-8000-000000000012",
+          "id": "00000000-0000-4000-8000-000000000014",
           "isFocus": false,
           "name": "Design"
         }
@@ -224,6 +252,7 @@
     },
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": null,
     "nav": {

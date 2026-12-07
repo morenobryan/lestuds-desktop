@@ -41,6 +41,15 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
         }
         return Output::changed();
     }
+    // The estimate sheet owns the keyboard: Escape closes it, Return saves.
+    if state.estimate.is_open() {
+        if is_escape {
+            state.estimate.close();
+        } else if key.eq_ignore_ascii_case("enter") {
+            return state.estimate_command(Command::SubmitEstimate, now);
+        }
+        return Output::changed();
+    }
     // The Add sheet owns the keyboard: Escape closes it, ⌘Return saves, other keys do nothing
     // (text goes to its native fields).
     if state.add.is_open() {
@@ -123,7 +132,7 @@ fn route_key_inner(state: &mut AppState, input: KeyInput, now: OffsetDateTime) -
 
 /// Pasted text outside a native field: the detail field, or the Add sheet with the link filled in.
 pub(super) fn paste(state: &mut AppState, text: &str) -> Output {
-    if state.pairing_ui.visible().is_some() || state.add.is_open() {
+    if state.pairing_ui.visible().is_some() || state.add.is_open() || state.estimate.is_open() {
         return Output::default();
     }
     if state.controller.search_palette_open() {

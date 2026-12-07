@@ -11,6 +11,7 @@ pub mod command;
 pub mod event;
 pub(crate) mod flow_add;
 pub(crate) mod flow_delete;
+pub(crate) mod flow_estimate;
 mod flow_items;
 pub(crate) mod flow_lanes;
 mod flow_reader;
@@ -141,6 +142,7 @@ pub struct AppState {
     notice_rearm: bool,
     shortcuts_open: bool,
     add: flow_add::AddSheet,
+    estimate: flow_estimate::EstimateSheet,
 }
 
 impl AppState {
@@ -208,6 +210,7 @@ impl AppState {
             notice_rearm: false,
             shortcuts_open: false,
             add: flow_add::AddSheet::default(),
+            estimate: flow_estimate::EstimateSheet::default(),
         };
         let mut output = Output::changed();
         output.timers.push(Timer {
@@ -319,6 +322,7 @@ impl AppState {
                     // or a focused text field.
                     self.controller.close_search();
                     self.add.close();
+                    self.estimate.close();
                 }
                 Output::changed()
             }

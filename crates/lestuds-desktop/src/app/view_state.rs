@@ -5,8 +5,8 @@ use serde::Serialize;
 
 use super::command::{BannerKind, FieldId};
 use super::view::{
-    AddSheetView, BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView,
-    ReaderView, ReviewView, SettingsView, ShortcutsView,
+    AddSheetView, BenchView, DetailEmpty, DetailView, EstimateSheetView, InboxView, PairingView,
+    PaletteView, ReaderView, ReviewView, SettingsView, ShortcutsView,
 };
 use crate::controller::View;
 
@@ -147,6 +147,8 @@ pub struct ViewState {
     pub pairing: Option<PairingView>,
     /// The Add sheet, while open.
     pub add: Option<AddSheetView>,
+    /// The estimate sheet, while open.
+    pub estimate: Option<EstimateSheetView>,
     /// The keyboard shortcut sheet, while open.
     pub shortcuts: Option<ShortcutsView>,
     /// The native field that should hold focus.

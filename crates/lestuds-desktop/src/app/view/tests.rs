@@ -1250,7 +1250,14 @@ fn detail_view_per_medium() {
         card.help.as_deref(),
         Some("Where you stopped, so you can pick up again.")
     );
-    assert_eq!(card.fields.len(), 1);
+    assert_eq!(card.fields.len(), 2);
+    assert_eq!(card.fields[1].label, "Estimate");
+    assert_eq!(
+        card.fields[1].field,
+        FieldId::Detail {
+            field: DetailFieldId::Estimate
+        }
+    );
     assert_eq!(
         card.fields[0].field,
         FieldId::Detail {
@@ -1271,6 +1278,7 @@ fn detail_view_per_medium() {
             ("o", "open externally"),
             ("w", "mark watched"),
             ("h", "edit position"),
+            ("e", "edit estimate"),
             ("x", "mark done"),
             ("⌫", "delete"),
             ("Esc", "back")
@@ -1312,7 +1320,8 @@ fn detail_view_per_medium() {
     assert_eq!(card.help, None);
     let progress = card.progress.expect("progress");
     assert_eq!(progress.label, "0% read · page count not set");
-    assert_eq!(card.fields.len(), 2);
+    assert_eq!(card.fields.len(), 3);
+    assert_eq!(card.fields[2].label, "Estimate");
     assert_eq!(card.fields[0].label, "Page");
     assert_eq!(card.fields[0].placeholder, "e.g. 42");
     assert_eq!(card.fields[1].label, "Total pages");
@@ -1342,6 +1351,7 @@ fn detail_view_per_medium() {
         pairs(&detail.hints),
         [
             ("n", "edit notes"),
+            ("e", "edit estimate"),
             ("x", "mark done"),
             ("⌫", "delete"),
             ("Esc", "back")
@@ -2673,6 +2683,34 @@ fn view_state_fixtures_are_current() {
     // The Add sheet open on the Bench, filled in from a page read over loopback.
     let add = add_sheet_frame();
     out.push(("add-sheet".to_owned(), envelope(add, vec![])));
+    // The estimate sheet open on a queued item, after one unreadable entry.
+    let mut estimating_id = None;
+    let mut estimating = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        estimating_id = Some(
+            item(
+                &store,
+                "A long video",
+                Medium::Video,
+                Some(&study),
+                Some(90),
+                None,
+            )
+            .id,
+        );
+    });
+    refreshed(&mut estimating);
+    estimating.send(crate::app::Command::OpenEstimate {
+        id: estimating_id.unwrap(),
+    });
+    estimating.send(crate::app::Command::SetText {
+        field: FieldId::Estimate,
+        text: "soon".to_owned(),
+    });
+    estimating.send(crate::app::Command::SubmitEstimate);
+    let state = serde_json::to_value(estimating.state.view_state()).unwrap();
+    out.push(("estimate-sheet".to_owned(), envelope(state, vec![])));
     // A bench with an item the place hides, so the footer carries its action.
     let mut excluded = harness_with(|home| {
         let store = migrated(home);

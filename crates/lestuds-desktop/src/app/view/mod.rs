@@ -7,6 +7,7 @@ mod add;
 mod bench;
 mod chrome;
 mod detail;
+mod estimate;
 mod inbox;
 mod pairing;
 mod palette;
@@ -22,6 +23,7 @@ pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
+pub use estimate::{EstimateMenu, EstimatePreset, EstimateSheetView};
 pub use inbox::cut_at_grapheme;
 pub use inbox::{
     BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
@@ -180,6 +182,7 @@ impl AppState {
         state.palette = self.palette_view();
         state.pairing = self.pairing_view();
         state.add = self.add_view();
+        state.estimate = self.estimate_view();
         state.shortcuts = self.shortcuts_open.then(shortcuts::shortcuts_view);
         state
     }

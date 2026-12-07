@@ -314,6 +314,11 @@ struct BenchView: View {
                 .foregroundStyle(ink)
                 .padding(.horizontal, 16)
                 .frame(width: layout.fits, alignment: .leading)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .contextMenu {
+                    EstimateMenuItems(store: store, menu: bench.estimates, id: row.id, current: row.estMinutes)
+                }
             VStack(alignment: .leading, spacing: 2) {
                 // Titles wrap to a second line before they truncate.
                 Text(row.title).ty(titleStyle).foregroundStyle(ink)

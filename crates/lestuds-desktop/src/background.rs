@@ -804,6 +804,40 @@ pub fn detail_set_notes(
     detail(service, id, moment, now)
 }
 
+/// Save the estimate from the detail screen and return the refreshed item and collections.
+///
+/// # Errors
+///
+/// Returns the store write or read error.
+pub fn detail_set_estimate(
+    service: &DesktopService,
+    id: ItemId,
+    minutes: Option<u32>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(DetailSnapshot, Refresh), DesktopError> {
+    service.set_estimate(id, minutes, now)?;
+    detail(service, id, moment, now)
+}
+
+/// Set or clear one row's estimate, then read the refreshed collections.
+///
+/// The bool says whether anything changed.
+///
+/// # Errors
+///
+/// Returns the store error that rejected the change, or a read error.
+pub fn set_estimate(
+    service: &DesktopService,
+    id: ItemId,
+    minutes: Option<u32>,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(bool, Refresh), DesktopError> {
+    let changed = service.set_estimate(id, minutes, now)?;
+    Ok((changed, collect(service, moment, now)?))
+}
+
 /// Mark a video or paper watched/read and return the refreshed item.
 ///
 /// # Errors

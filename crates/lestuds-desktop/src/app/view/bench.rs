@@ -65,6 +65,8 @@ pub struct BoardRow {
     pub sub: Option<String>,
     /// `"15 min"`, `"10 h"` or an em dash.
     pub fits: String,
+    /// The estimate in minutes, for the menu's checkmark; `None` while there is none.
+    pub est_minutes: Option<u32>,
     /// The lane name, or an em dash.
     pub lane: String,
     /// The lane's line colour index; `None` for an unfiled item.
@@ -154,6 +156,8 @@ pub struct BenchView {
     pub lanes: Vec<LaneTab>,
     /// The kinds the Kind cell's context menu offers.
     pub kinds: Vec<CaptureMediumOption>,
+    /// The Length cell's context menu.
+    pub estimates: super::EstimateMenu,
     /// Whether no lane filter is set.
     pub all_lanes_chosen: bool,
     /// The cycle button's label.
@@ -339,6 +343,7 @@ impl AppState {
                     title: row.title.clone(),
                     sub: boarding.then(|| sub_line(row, fit)).flatten(),
                     fits: estimate_label(row),
+                    est_minutes: row.est_minutes,
                     lane: row.section_name.clone().unwrap_or_else(|| "—".to_owned()),
                     lane_colour: row
                         .section_id
@@ -426,6 +431,7 @@ impl AppState {
             place_keys: PLACE_KEYS.iter().map(|key| (*key).to_owned()).collect(),
             lanes,
             kinds: kind_options(),
+            estimates: super::EstimateMenu::new(),
             all_lanes_chosen: moment.section.is_none(),
             next_lane_label: "Next lane".to_owned(),
             focus_button_label: if focus_is_target {

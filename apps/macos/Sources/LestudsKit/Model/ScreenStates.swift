@@ -54,6 +54,8 @@ struct BoardRowState: Codable, Hashable, Sendable {
     /// Boarding row only: the fit and any non-default words.
     let sub: String?
     let fits: String
+    /// The estimate in minutes, for the Length menu's checkmark; nil while there is none.
+    var estMinutes: UInt32? = nil
     let lane: String
     /// The lane's line colour index; nil for an unfiled item.
     var laneColour: Int? = nil
@@ -95,6 +97,8 @@ struct BenchState: Codable, Hashable, Sendable {
     let lanes: [LaneTabState]
     /// The kinds the Kind cell's context menu offers.
     var kinds: [CaptureMediumOption] = []
+    /// The Length cell's context menu.
+    var estimates: EstimateMenuState? = nil
     let minutesCaption: String
     let minutesKey: String
     let placeCaption: String
@@ -142,6 +146,8 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let medium: Medium
     let kind: String
     let length: String
+    /// The estimate in minutes, for the Length menu's checkmark; nil while there is none.
+    var estMinutes: UInt32? = nil
     let urlLine: String
     let statusLine: String?
     /// Extraction failed: the status line is drawn as a problem.
@@ -211,6 +217,8 @@ struct InboxState: Codable, Hashable, Sendable {
     let fileLabel: String
     /// The kinds the Kind cell's context menu offers.
     var kinds: [CaptureMediumOption] = []
+    /// The Length cell's context menu.
+    var estimates: EstimateMenuState? = nil
     let fileHint: HintState?
     let picker: LanePickerState?
     let hints: [HintState]

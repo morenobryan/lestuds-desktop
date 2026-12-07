@@ -43,5 +43,5 @@ pub use ranking::{
 };
 pub use section::{Section, SectionKind};
 pub use state::{apply, next_state, ItemEvent, TransitionError};
-pub use text::reading_minutes;
+pub use text::{parse_duration_minutes, reading_minutes, MAX_ESTIMATE_MINUTES};
 pub use url::{canonicalize, guess_medium, title_key, titles_similar, CanonicalUrl, UrlError};

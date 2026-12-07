@@ -17,6 +17,7 @@ pub enum JobLabel {
     Lane,
     Move,
     Retag,
+    Estimate,
     Open,
     OpenDetail,
     DetailWrite,

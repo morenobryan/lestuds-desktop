@@ -77,6 +77,9 @@ impl AppState {
                 field: FieldId::Detail { .. },
             } => self.key_if_detail_active("escape", now),
             command if super::flow_add::is_add_command(&command) => self.add_command(command, now),
+            command if super::flow_estimate::is_estimate_command(&command) => {
+                self.estimate_command(command, now)
+            }
             command if super::flow_lanes::is_lane_command(&command) => {
                 self.lane_command(command, now)
             }

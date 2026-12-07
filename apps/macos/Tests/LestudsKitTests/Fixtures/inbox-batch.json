@@ -17,6 +17,7 @@
     },
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": {
       "batchBar": {
@@ -36,6 +37,32 @@
       },
       "countLine": "1 to file",
       "emptyMessage": null,
+      "estimates": {
+        "clearLabel": "Clear estimate",
+        "editLabel": "Edit estimate…",
+        "presets": [
+          {
+            "label": "15 min",
+            "minutes": 15
+          },
+          {
+            "label": "30 min",
+            "minutes": 30
+          },
+          {
+            "label": "45 min",
+            "minutes": 45
+          },
+          {
+            "label": "60 min",
+            "minutes": 60
+          },
+          {
+            "label": "2 h",
+            "minutes": 120
+          }
+        ]
+      },
       "fileHint": null,
       "fileLabel": "File to…",
       "heading": "Inbox",
@@ -96,6 +123,7 @@
             "action": "delete",
             "key": "⌫"
           },
+          "estMinutes": null,
           "failed": false,
           "id": "00000000-0000-4000-8000-000000000004",
           "inBatch": true,

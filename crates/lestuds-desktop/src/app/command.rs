@@ -94,6 +94,8 @@ pub enum DetailFieldId {
     TotalPages,
     /// A project's notes.
     Notes,
+    /// The estimate, on every kind.
+    Estimate,
 }
 
 impl From<DetailFieldId> for DetailField {
@@ -103,6 +105,7 @@ impl From<DetailFieldId> for DetailField {
             DetailFieldId::Page => Self::Page,
             DetailFieldId::TotalPages => Self::TotalPages,
             DetailFieldId::Notes => Self::Notes,
+            DetailFieldId::Estimate => Self::Estimate,
         }
     }
 }
@@ -114,6 +117,7 @@ impl From<DetailField> for DetailFieldId {
             DetailField::Page => Self::Page,
             DetailField::TotalPages => Self::TotalPages,
             DetailField::Notes => Self::Notes,
+            DetailField::Estimate => Self::Estimate,
         }
     }
 }
@@ -145,6 +149,8 @@ pub enum FieldId {
         /// Which field.
         field: AddFieldId,
     },
+    /// The estimate sheet's single field.
+    Estimate,
     /// The ⌘K palette query.
     Search,
     /// The Settings port field.
@@ -309,6 +315,14 @@ pub enum Command {
     SetItemLane { id: ItemId, section: SectionId },
     /// Change an item's kind (right-click on its kind).
     SetItemMedium { id: ItemId, medium: Medium },
+    /// Set an item's estimate to a preset, or clear it (right-click on its length).
+    SetItemEstimate { id: ItemId, minutes: Option<u32> },
+    /// Open the estimate sheet for an item (right-click, Edit estimate…).
+    OpenEstimate { id: ItemId },
+    /// Close the estimate sheet without saving.
+    CloseEstimate,
+    /// Save the estimate sheet.
+    SubmitEstimate,
     /// Set the moment's minutes; `None` means 60+.
     SetMinutes { minutes: Option<u32> },
     /// Set the moment's place.

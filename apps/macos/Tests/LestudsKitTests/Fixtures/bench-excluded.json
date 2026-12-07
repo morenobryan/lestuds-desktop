@@ -17,6 +17,32 @@
       },
       "doneLabel": "Mark done",
       "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
+      "estimates": {
+        "clearLabel": "Clear estimate",
+        "editLabel": "Edit estimate…",
+        "presets": [
+          {
+            "label": "15 min",
+            "minutes": 15
+          },
+          {
+            "label": "30 min",
+            "minutes": 30
+          },
+          {
+            "label": "45 min",
+            "minutes": 45
+          },
+          {
+            "label": "60 min",
+            "minutes": 60
+          },
+          {
+            "label": "2 h",
+            "minutes": 120
+          }
+        ]
+      },
       "focusButtonLabel": "Focus lane",
       "footer": "1 not suited to desk",
       "footerAction": {
@@ -74,7 +100,7 @@
           "colour": 0,
           "count": 0,
           "empty": true,
-          "id": "00000000-0000-4000-8000-000000000008",
+          "id": "00000000-0000-4000-8000-000000000010",
           "isFocus": false,
           "name": "Study"
         }
@@ -164,6 +190,7 @@
     },
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": null,
     "nav": {

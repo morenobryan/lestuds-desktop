@@ -178,6 +178,7 @@ fn hints_for(medium: Medium, has_url: bool, editing: bool) -> Vec<Hint> {
         Medium::Project | Medium::Course => hints.push(Hint::new("n", "edit notes")),
         Medium::Article => {}
     }
+    hints.push(Hint::new("e", "edit estimate"));
     hints.extend([
         Hint::new("x", "mark done"),
         Hint::new("⌫", "delete"),
@@ -227,6 +228,20 @@ impl AppState {
         }
     }
 
+    /// Every card ends with the Estimate field. While it is the active field the card's Save
+    /// is a plain Save, not the card's own (`Save pages`).
+    fn add_estimate_field(&mut self, card: &mut DetailCard) {
+        if self.controller.detail_active() == Some(ControllerField::Estimate) {
+            card.save_label = Some("Save".to_owned());
+            card.save_hint = Some(Hint::new("↵", "save"));
+        }
+        card.fields.push(self.detail_field(
+            ControllerField::Estimate,
+            "Estimate",
+            "Minutes, like 45 or 1h30",
+        ));
+    }
+
     /// The notes card shared by projects and courses.
     fn notes_card(&mut self, medium: Medium, save_visible: bool) -> DetailCard {
         DetailCard {
@@ -252,7 +267,7 @@ impl AppState {
         let save_visible = self.controller.detail_active().is_some();
         let save = |label: &str| save_visible.then(|| label.to_owned());
         let save_hint = |action: &str| save_visible.then(|| Hint::new("↵", action));
-        let card = match item.medium {
+        let mut card = match item.medium {
             Medium::Video | Medium::Paper => Some(DetailCard {
                 title: "Position".to_owned(),
                 help: Some("Where you stopped, so you can pick up again.".to_owned()),
@@ -288,6 +303,9 @@ impl AppState {
             Medium::Project | Medium::Course => Some(self.notes_card(item.medium, save_visible)),
             Medium::Article => None,
         };
+        if let Some(card) = card.as_mut() {
+            self.add_estimate_field(card);
+        }
         let delete = self.delete_control(DeleteScope::Detail, item.id);
         let consumed = if item.medium == Medium::Video {
             "Mark watched"

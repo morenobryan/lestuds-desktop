@@ -24,6 +24,8 @@ pub struct InboxRow {
     pub kind: String,
     /// The estimate: `"12 min"`, or an em dash while unknown.
     pub length: String,
+    /// The estimate in minutes, for the menu's checkmark; `None` while there is none.
+    pub est_minutes: Option<u32>,
     /// The source URL, or `no URL`.
     pub url_line: String,
     /// What extraction is doing when it is not done: `"Extracting"`, `"Couldn't fetch the
@@ -157,6 +159,8 @@ pub struct InboxView {
     pub picker: Option<LanePicker>,
     /// The kinds the Kind cell's context menu offers.
     pub kinds: Vec<CaptureMediumOption>,
+    /// The Length cell's context menu.
+    pub estimates: super::EstimateMenu,
     /// The key hints.
     pub hints: Vec<Hint>,
     /// Shown when the inbox is empty.
@@ -325,6 +329,7 @@ impl AppState {
                     medium: item.medium,
                     kind: crate::medium_label(item.medium).to_owned(),
                     length: length_label(item.est_minutes),
+                    est_minutes: item.est_minutes,
                     url_line: url_line(item.url.as_deref()),
                     // An item with no link has no page to fetch: its one line says so.
                     status_line: status_line(extraction)
@@ -413,6 +418,7 @@ impl AppState {
             triage_lanes,
             file_label: "File to…".to_owned(),
             kinds: kind_options(),
+            estimates: super::EstimateMenu::new(),
             file_hint: (batch_count == 0).then(|| Hint::new("t", "file to lane")),
             picker,
             hints: if no_rows {
