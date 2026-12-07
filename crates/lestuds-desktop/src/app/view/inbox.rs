@@ -4,7 +4,9 @@ use lestuds_core::{ExtractionStatus, Medium};
 use serde::Serialize;
 
 use super::{duration_label, Hint};
+use crate::app::command::FieldId;
 use crate::app::flow_delete::DeleteScope;
+use crate::app::text::TextValue;
 use crate::app::AppState;
 
 /// One captured item.
@@ -80,6 +82,13 @@ pub struct LanePicker {
     pub cancel_label: String,
     /// The keys the open picker answers to.
     pub hints: Vec<Hint>,
+    /// The new-lane field's text; absent when filing from search, which cannot name a
+    /// lane. Return in it sends `submit` for `newLane`.
+    pub new_lane: Option<TextValue>,
+    /// The new-lane field's placeholder.
+    pub new_lane_placeholder: String,
+    /// The new-lane field's accessible name.
+    pub new_lane_label: String,
 }
 
 /// One per-row triage button: the lane to send to and the button's label.
@@ -214,23 +223,33 @@ pub fn cut_at_grapheme(title: &str, max: usize) -> String {
         .to_owned()
 }
 
-fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
+fn build_picker(title: String, lanes: Vec<PickerLane>, new_lane: Option<TextValue>) -> LanePicker {
     let empty = lanes.is_empty();
+    let mut hints = Vec::new();
+    if !empty {
+        hints.push(Hint::new("j/k", "choose"));
+        hints.push(Hint::new("↵", "file here"));
+    }
+    if new_lane.is_some() {
+        hints.push(Hint::new("n", "new lane"));
+    }
+    hints.push(Hint::new("Esc", "cancel"));
     LanePicker {
         title,
         lanes,
         empty,
-        empty_message: empty.then(|| "No lanes yet.".to_owned()),
+        empty_message: empty.then(|| {
+            if new_lane.is_some() {
+                "No lanes yet. Name one below.".to_owned()
+            } else {
+                "No lanes yet.".to_owned()
+            }
+        }),
         cancel_label: "Cancel".to_owned(),
-        hints: if empty {
-            vec![Hint::new("Esc", "cancel")]
-        } else {
-            vec![
-                Hint::new("j/k", "choose"),
-                Hint::new("↵", "file here"),
-                Hint::new("Esc", "cancel"),
-            ]
-        },
+        hints,
+        new_lane,
+        new_lane_placeholder: "New lane…".to_owned(),
+        new_lane_label: "New lane name".to_owned(),
     }
 }
 
@@ -266,7 +285,14 @@ pub(super) fn delete_action(label: &str) -> String {
 
 impl AppState {
     #[allow(clippy::too_many_lines)]
-    pub(super) fn inbox_view(&self) -> InboxView {
+    pub(super) fn inbox_view(&mut self) -> InboxView {
+        // The new-lane field's echo is taken first: it needs the text state mutably.
+        let new_lane = (self.controller.lane_picker_open()
+            && !self.controller.palette_triage_active())
+        .then(|| {
+            let current = self.controller.new_lane_input().to_owned();
+            self.text.value(FieldId::NewLane, &current)
+        });
         let controller = &self.controller;
         let selected = controller.selected_inbox_id();
         // Filing one highlighted row borrows the batch while the picker is open; the
@@ -339,7 +365,11 @@ impl AppState {
                     .find(|item| item.id == id)
                     .map(|item| item.title.as_str())
             });
-            build_picker(picker_title(batch_count, single_title), picker_lanes)
+            build_picker(
+                picker_title(batch_count, single_title),
+                picker_lanes,
+                new_lane,
+            )
         });
         let names: Vec<String> = if lanes.is_empty() {
             vec!["Study".to_owned()]
@@ -427,7 +457,7 @@ mod tests {
 
     #[test]
     fn a_picker_without_lanes_carries_its_copy() {
-        let picker = build_picker(picker_title(2, None), Vec::new());
+        let picker = build_picker(picker_title(2, None), Vec::new(), None);
         assert!(picker.empty);
         assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
         assert_eq!(picker.title, "File 2 to…");
@@ -443,7 +473,7 @@ mod tests {
             highlighted: true,
             colour: 0,
         };
-        let picker = build_picker(picker_title(1, None), vec![lane]);
+        let picker = build_picker(picker_title(1, None), vec![lane], None);
         let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();
         assert_eq!(keys, ["j/k", "↵", "Esc"]);
     }

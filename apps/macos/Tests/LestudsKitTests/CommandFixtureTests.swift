@@ -23,6 +23,7 @@ import Testing
         .beginEdit(.url),
         .setText(field: .search, text: "query"),
         .submit(.port),
+        .submit(.newLane),
         .cancelEdit(.command(section: a, kind: .audit)),
         .selectBench(a),
         .openItem(a),

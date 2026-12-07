@@ -719,6 +719,11 @@ pub struct Controller {
     inbox_selection: Option<ItemId>,
     inbox_batch: HashSet<ItemId>,
     lane_picker: Option<SectionId>,
+    /// The picker is open with no lane to highlight: there are no lanes yet.
+    lane_picker_empty: bool,
+    /// The picker's new-lane name, and whether its field has focus.
+    new_lane_input: String,
+    new_lane_editing: bool,
     lane_picker_generation: u64,
     focus_committed: Option<SectionId>,
     focus_pending: Option<FocusChange>,
@@ -804,6 +809,9 @@ impl Controller {
             inbox_selection: None,
             inbox_batch: HashSet::new(),
             lane_picker: None,
+            lane_picker_empty: false,
+            new_lane_input: String::new(),
+            new_lane_editing: false,
             lane_picker_generation: 0,
             focus_committed: None,
             focus_pending: None,
@@ -2360,7 +2368,7 @@ impl Controller {
         // A checkbox click while the one-row picker is open turns it into an ordinary
         // batch picker; the row it was filing is then a plain member, so closing the
         // picker no longer drops it. An emptied batch has nothing left to file.
-        if self.lane_picker.is_some()
+        if self.lane_picker_open()
             && self.lane_picker_single.take().is_some()
             && self.inbox_batch.is_empty()
         {
@@ -2372,7 +2380,7 @@ impl Controller {
     pub fn clear_inbox_batch(&mut self) {
         // Close first: closing restores a palette-triage batch, which must not
         // outlive an explicit clear.
-        if self.lane_picker.is_some() {
+        if self.lane_picker_open() {
             self.close_lane_picker();
         }
         self.inbox_batch.clear();
@@ -2395,7 +2403,49 @@ impl Controller {
     /// Whether the lane picker is open over the inbox.
     #[must_use]
     pub const fn lane_picker_open(&self) -> bool {
-        self.lane_picker.is_some()
+        self.lane_picker.is_some() || self.lane_picker_empty
+    }
+
+    /// The name typed into the picker's new-lane field.
+    #[must_use]
+    pub fn new_lane_input(&self) -> &str {
+        &self.new_lane_input
+    }
+
+    /// Whether the picker's new-lane field has focus.
+    #[must_use]
+    pub const fn new_lane_editing(&self) -> bool {
+        self.new_lane_editing && self.lane_picker_open()
+    }
+
+    /// Focus the picker's new-lane field (the `n` key, or a click in it).
+    pub const fn begin_new_lane_edit(&mut self) {
+        if self.lane_picker_open() {
+            self.new_lane_editing = true;
+        }
+    }
+
+    /// Record the new-lane field's text.
+    pub fn set_new_lane_input(&mut self, text: &str) {
+        text.clone_into(&mut self.new_lane_input);
+    }
+
+    /// Close the picker to file its batch into the typed lane, returning the trimmed
+    /// name; `None` (picker left open) when the name is blank, the batch is empty, or
+    /// a palette triage owns the picker.
+    pub fn commit_new_lane(&mut self) -> Option<String> {
+        let name = self.new_lane_input.trim().to_owned();
+        if name.is_empty() || self.palette_triage.is_some() || !self.lane_picker_open() {
+            return None;
+        }
+        if !self.require_inbox_batch() {
+            self.close_lane_picker();
+            return None;
+        }
+        // Committing: the single row must stay in the batch for the write.
+        self.lane_picker_single = None;
+        self.close_lane_picker();
+        Some(name)
     }
 
     /// Every existing lane offered by the picker.
@@ -2424,20 +2474,27 @@ impl Controller {
         self.lane_picker_generation
     }
 
-    /// Open the lane picker on the first existing lane.
+    /// Open the lane picker on the first existing lane, or empty when there is none so
+    /// its new-lane field can make the first.
     ///
-    /// Returns `false` without opening when the batch is empty or no lane exists.
+    /// Returns `false` without opening when the batch is empty, or when filing from
+    /// search finds no lane.
     pub fn open_lane_picker(&mut self) -> bool {
         if !self.require_inbox_batch() {
             self.lane_picker = None;
             return false;
         }
-        let Some(first) = self.sections.first().map(|section| section.id) else {
+        // Filing from search cannot name a lane, so it still needs one to exist.
+        if self.sections.is_empty() && self.palette_triage.is_some() {
             self.notice = Some("Create a lane before filing.".to_owned());
             self.lane_picker = None;
             return false;
-        };
-        self.lane_picker = Some(first);
+        }
+        self.lane_picker = self.sections.first().map(|section| section.id);
+        // With no lanes yet the picker still opens: its new-lane field makes the first.
+        self.lane_picker_empty = self.lane_picker.is_none();
+        self.new_lane_input.clear();
+        self.new_lane_editing = self.lane_picker_empty;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
         self.error = None;
         true
@@ -2496,6 +2553,9 @@ impl Controller {
     /// Close the picker, restoring any one-off palette batch that displaced it.
     pub fn close_lane_picker(&mut self) {
         self.lane_picker = None;
+        self.lane_picker_empty = false;
+        self.new_lane_input.clear();
+        self.new_lane_editing = false;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
         if let Some(id) = self.lane_picker_single.take() {
             self.inbox_batch.remove(&id);
@@ -4190,6 +4250,9 @@ impl Controller {
         };
         self.restore_palette_batch(&pending);
         self.lane_picker = None;
+        self.lane_picker_empty = false;
+        self.new_lane_input.clear();
+        self.new_lane_editing = false;
         self.lane_picker_generation = self.lane_picker_generation.wrapping_add(1);
         if !pending.submitting {
             self.release_palette_triage_guard_for(pending.id);
@@ -4384,7 +4447,7 @@ impl Controller {
         if self.view == View::Review {
             return self.review_key(key, repeat);
         }
-        if self.view == View::Inbox && self.lane_picker.is_some() {
+        if self.view == View::Inbox && self.lane_picker_open() {
             return self.picker_key(key, repeat);
         }
         if modifiers.shift {
@@ -4518,6 +4581,10 @@ impl Controller {
             return KeyAction::None;
         }
         match normalized_key(key).to_ascii_lowercase().as_str() {
+            "n" if self.palette_triage.is_none() => {
+                self.begin_new_lane_edit();
+                KeyAction::None
+            }
             "j" | "down" => {
                 self.lane_picker_next();
                 KeyAction::None
@@ -5582,12 +5649,18 @@ impl Controller {
             return;
         }
         let Some(id) = self.lane_picker else {
+            // An empty picker gains a cursor once a lane appears.
+            if self.lane_picker_empty {
+                self.lane_picker = self.sections.first().map(|section| section.id);
+                self.lane_picker_empty = self.lane_picker.is_none();
+            }
             return;
         };
         if self.sections.iter().any(|section| section.id == id) {
             return;
         }
         self.lane_picker = self.sections.first().map(|section| section.id);
+        self.lane_picker_empty = self.lane_picker.is_none();
     }
 
     fn sync_focus_committed(&mut self) {

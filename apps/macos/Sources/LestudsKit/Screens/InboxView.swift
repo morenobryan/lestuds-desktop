@@ -312,6 +312,11 @@ private struct InboxLanePicker: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                if let text = picker.newLane {
+                    NewLaneField(
+                        store: store, text: text, placeholder: picker.newLanePlaceholder,
+                        label: picker.newLaneLabel, focus: store.state?.focus == .newLane)
+                }
                 BoardRule()
                 HStack(spacing: 14) {
                     Wrap(spacing: 14, lineSpacing: 2) {
@@ -329,5 +334,47 @@ private struct InboxLanePicker: View {
             .padding(12)
         }
         .frame(width: 300)
+    }
+}
+
+/// The picker's "New lane…" field: Return files the selection into the typed lane, creating
+/// it; Escape closes the picker. Rust focuses it for `n` and when there are no lanes yet.
+private struct NewLaneField: View {
+    let store: AppStore
+    let text: TextValue
+    let placeholder: String
+    let label: String
+    /// Whether Rust wants this field focused.
+    let focus: Bool
+    @Environment(\.palette) private var p
+    @State private var model = TextFieldModel()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(hex: p.muted))
+            TextField("", text: $model.text, prompt: Text(placeholder).foregroundStyle(Color(hex: p.muted)))
+                .textFieldStyle(.plain)
+                .ty(Ty.label)
+                .foregroundStyle(Color(hex: p.text))
+                .focused($focused)
+                .onSubmit { store.send(.submit(.newLane)) }
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("new-lane-field")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.inset0)))
+        .onAppear {
+            model.adopt(text, focused: false)
+            if focus { focused = true }
+        }
+        // Rust's text wins only when its revision rose (R9); typed text goes up as it is.
+        .onChange(of: text) { _, value in model.adopt(value, focused: focused) }
+        .onChange(of: model.text) {
+            if let typed = model.edited() { store.send(.setText(field: .newLane, text: typed)) }
+        }
+        .onChange(of: focus) { _, now in if now { focused = true } }
+        .onChange(of: focused) { _, now in if now, !focus { store.send(.beginEdit(.newLane)) } }
     }
 }

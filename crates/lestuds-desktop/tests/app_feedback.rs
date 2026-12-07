@@ -12,7 +12,7 @@ mod support;
 
 use lestuds_core::{ExtractionStatus, Item, ItemId, ItemState, Medium, NewItem, Section};
 use lestuds_core::{SectionId, SectionKind};
-use lestuds_desktop::app::command::Modifiers;
+use lestuds_desktop::app::command::{FieldId, Modifiers};
 use lestuds_desktop::app::{Command, Effect, JobLabel, KeyInput, Tick};
 use lestuds_desktop::View;
 use lestuds_store::Store;
@@ -383,6 +383,101 @@ fn t_with_a_batch_still_files_the_batch() {
     harness.key("t");
     harness.send_and_settle(cmd(&json!({"type": "triageBatch", "section": "Study"})));
     assert_eq!(harness.state.controller().inbox().len(), 0);
+}
+
+// ---- New lane from the picker --------------------------------------------------
+
+fn lane_names(harness: &Harness) -> Vec<String> {
+    harness
+        .state
+        .controller()
+        .sections()
+        .iter()
+        .map(|section| section.name.clone())
+        .collect()
+}
+
+#[test]
+fn naming_a_new_lane_files_the_highlighted_row_into_it() {
+    let (mut harness, _) = inbox_harness();
+    let highlighted = harness.state.controller().selected_inbox_id().unwrap();
+    harness.key("t");
+    harness.key("n");
+    assert_eq!(
+        harness.state.view_state().focus,
+        Some(FieldId::NewLane),
+        "`n` moves focus to the new-lane field"
+    );
+    harness.send(cmd(
+        &json!({"type": "setText", "field": {"type": "newLane"}, "text": "  Books "}),
+    ));
+    harness.send_and_settle(cmd(
+        &json!({"type": "submit", "field": {"type": "newLane"}}),
+    ));
+
+    assert_eq!(lane_names(&harness), vec!["Study", "Books"]);
+    let filed = stored(&harness, highlighted);
+    assert_eq!(filed.state, ItemState::Queued);
+    let books = harness.state.controller().sections()[1].id;
+    assert_eq!(filed.section_id, Some(books));
+    assert!(!harness.state.controller().lane_picker_open());
+    assert_eq!(harness.state.controller().inbox().len(), 1);
+}
+
+#[test]
+fn a_blank_new_lane_name_files_nothing() {
+    let (mut harness, _) = inbox_harness();
+    harness.key("t");
+    harness.send(cmd(
+        &json!({"type": "setText", "field": {"type": "newLane"}, "text": "   "}),
+    ));
+    harness.send_and_settle(cmd(
+        &json!({"type": "submit", "field": {"type": "newLane"}}),
+    ));
+    assert_eq!(lane_names(&harness), vec!["Study"]);
+    assert_eq!(harness.state.controller().inbox().len(), 2);
+    assert!(harness.state.controller().lane_picker_open());
+}
+
+#[test]
+fn the_picker_opens_with_no_lanes_so_the_first_one_can_be_named() {
+    let items = vec![item("one", None, 1.0)];
+    let mut harness = seeded(vec![], items.clone());
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "inbox"})));
+    harness.key("t");
+    assert!(harness.state.controller().lane_picker_open());
+    let picker = harness
+        .state
+        .view_state()
+        .inbox
+        .and_then(|inbox| inbox.picker)
+        .expect("picker");
+    assert!(picker.empty);
+    assert!(!picker.new_lane_placeholder.is_empty());
+
+    harness.send(cmd(
+        &json!({"type": "setText", "field": {"type": "newLane"}, "text": "Reading"}),
+    ));
+    harness.send_and_settle(cmd(
+        &json!({"type": "submit", "field": {"type": "newLane"}}),
+    ));
+    assert_eq!(lane_names(&harness), vec!["Reading"]);
+    assert_eq!(stored(&harness, items[0].id).state, ItemState::Queued);
+}
+
+#[test]
+fn escape_closes_the_picker_and_forgets_the_typed_name() {
+    let (mut harness, _) = inbox_harness();
+    harness.key("t");
+    harness.key("n");
+    harness.send(cmd(
+        &json!({"type": "setText", "field": {"type": "newLane"}, "text": "Books"}),
+    ));
+    harness.key("escape");
+    assert!(!harness.state.controller().lane_picker_open());
+    harness.key("t");
+    assert_eq!(harness.state.controller().new_lane_input(), "");
+    assert_eq!(lane_names(&harness), vec!["Study"]);
 }
 
 // ---- F13: inbox row recovery ----------------------------------------------------

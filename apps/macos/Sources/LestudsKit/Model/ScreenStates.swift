@@ -171,6 +171,10 @@ struct LanePickerState: Codable, Hashable, Sendable {
     let emptyMessage: String?
     let cancelLabel: String
     let hints: [HintState]
+    /// Absent when filing from search, which cannot name a lane.
+    let newLane: TextValue?
+    let newLanePlaceholder: String
+    let newLaneLabel: String
 }
 
 struct TriageLaneState: Codable, Hashable, Sendable {

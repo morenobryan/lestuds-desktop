@@ -144,6 +144,8 @@ pub enum FieldId {
         /// Which field.
         field: DetailFieldId,
     },
+    /// The Inbox lane picker's new-lane name.
+    NewLane,
 }
 
 impl FieldId {
