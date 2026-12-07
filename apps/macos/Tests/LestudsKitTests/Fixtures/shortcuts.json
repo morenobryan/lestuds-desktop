@@ -248,6 +248,10 @@
         {
           "rows": [
             {
+              "action": "Go to Bench, Inbox or Review",
+              "keys": "⌘1 / ⌘2 / ⌘3"
+            },
+            {
               "action": "Search everything",
               "keys": "⌘K"
             },
