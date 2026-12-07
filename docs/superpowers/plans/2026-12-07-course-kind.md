@@ -50,3 +50,20 @@ Book and Project; a course (Coursera, Udemy, a workshop series) was filed as Pro
 
 ## SDD ledger
 - 2026-12-07: Plan written; D1–D3.
+- 2026-12-07: Implemented. Rulings where the plan was silent:
+  - Runner: `MIGRATIONS` entries are `Migration { sql, rebuild }`; `apply_migrations` is a free
+    function so tests can drive it with a truncated or synthetic list. A rebuild migration sets
+    `foreign_keys = OFF`, verifies it reads 0, `BEGIN IMMEDIATE`, re-checks `user_version`, runs
+    the SQL, fails (rolls back) on any `foreign_key_check` row, bumps `user_version`, commits,
+    and restores `foreign_keys = ON` on success and on every error path.
+  - Schema audit: no triggers or views exist. Rebuilt tables: `items` (indexes `items_lane`,
+    `items_updated`; `url_key` UNIQUE autoindex is recreated by the table definition) and
+    `suggestions` (four indexes). `verdicts.item_id` has no FK. `item_fts` is a separate
+    virtual table keyed by `item_id` and is untouched.
+  - Course uses Project's place policy (desk only), shows a "Course notes" card with the same
+    `n` key, accepts notes in the store (no medium restriction exists there), and is manual
+    extraction (`finish_manual_extraction` SQL list gained `'course'`; the worker dispatches it
+    like Project).
+  - `guess_medium`: `linkedin.com` only counts as a course under `/learning`; hosts match by
+    suffix like the video and paper lists.
+  - The extension sends `course` only if the page metadata says so; it does not guess it.

@@ -208,6 +208,9 @@ fn set_medium_refuses_a_urlless_item_becoming_a_url_kind() {
         Err(StoreError::MediumNeedsUrl)
     ));
     assert!(store.set_medium(item.id, Medium::Project, now()).unwrap());
+    assert!(store.set_medium(item.id, Medium::Course, now()).unwrap());
+    let course = store.get_item(item.id).unwrap().unwrap();
+    assert_eq!(course.medium, Medium::Course);
     assert!(matches!(
         store.set_medium(ItemId::new(), Medium::Project, now()),
         Err(StoreError::NotFound)

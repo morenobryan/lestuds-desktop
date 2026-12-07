@@ -683,6 +683,25 @@ fn suggestions_require_a_running_refresh_run() {
 }
 
 #[test]
+fn a_course_suggestion_is_stored_and_read_back() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let mut input = suggestion(section, "https://www.coursera.org/learn/ml", "ML");
+    input.medium = Medium::Course;
+    store
+        .insert_suggestions(run.id, &[input], ts(101))
+        .expect("insert");
+    let stored = store
+        .list_suggestions(None, None)
+        .expect("list")
+        .into_iter()
+        .find(|s| s.title == "ML")
+        .expect("stored");
+    assert_eq!(stored.medium, Medium::Course);
+}
+
+#[test]
 fn suggestions_validate_section_url_title_and_rationale() {
     let (_dir, store) = migrated_store();
     let section = add_section(&store, "AI");

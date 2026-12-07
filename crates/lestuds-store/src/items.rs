@@ -2112,6 +2112,7 @@ pub fn parse_medium(s: &str) -> rusqlite::Result<Medium> {
         "video" => Ok(Medium::Video),
         "book" => Ok(Medium::Book),
         "project" => Ok(Medium::Project),
+        "course" => Ok(Medium::Course),
         other => Err(unknown_enum("medium", other)),
     }
 }
@@ -2144,6 +2145,7 @@ pub const fn medium_str(medium: Medium) -> &'static str {
         Medium::Video => "video",
         Medium::Book => "book",
         Medium::Project => "project",
+        Medium::Course => "course",
     }
 }
 

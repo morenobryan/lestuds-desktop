@@ -78,6 +78,30 @@ fn count(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
+/// Name, type, not-null, default and primary-key position of every column of the rebuilt tables.
+fn column_defs(conn: &Connection) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for table in ["items", "suggestions"] {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(format!(
+                    "{}:{}:{}:{:?}:{}",
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, i64>(5)?
+                ))
+            })
+            .unwrap();
+        out.extend(rows.map(|c| (table.to_string(), c.unwrap())));
+    }
+    out
+}
+
 const POPULATE: &str = "
 INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at, colour)
   VALUES ('s1', 'Focus', 'focus', 'evergreen', 0, 1, NULL, 3),
@@ -127,6 +151,7 @@ INSERT INTO verdicts (id, run_id, item_id, grade, reason, replacement_url, propo
 ";
 
 #[test]
+#[allow(clippy::too_many_lines)] // One linear scenario: build, populate, upgrade, assert.
 fn version_four_database_upgrades_to_five_without_losing_anything() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = open(&dir);
@@ -152,29 +177,7 @@ fn version_four_database_upgrades_to_five_without_losing_anything() {
     let rows_before = dump_rows(&conn);
     let indexes_before = index_sql(&conn);
     let index_names_before = all_index_names(&conn);
-    let columns_before: Vec<(String, String)> = ["items", "suggestions"]
-        .iter()
-        .flat_map(|t| {
-            conn.prepare(&format!("PRAGMA table_info({t})"))
-                .unwrap()
-                .query_map([], |r| {
-                    Ok((
-                        (*t).to_string(),
-                        format!(
-                            "{}:{}:{}:{:?}:{}",
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, i64>(3)?,
-                            r.get::<_, Option<String>>(4)?,
-                            r.get::<_, i64>(5)?
-                        ),
-                    ))
-                })
-                .unwrap()
-                .map(Result::unwrap)
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let columns_before = column_defs(&conn);
     assert!(
         conn.execute(
             "INSERT INTO items (id, title, medium, state, extraction_status, added_at, updated_at) \
@@ -204,29 +207,7 @@ fn version_four_database_upgrades_to_five_without_losing_anything() {
         index_names_before,
         "autoindexes too"
     );
-    let columns_after: Vec<(String, String)> = ["items", "suggestions"]
-        .iter()
-        .flat_map(|t| {
-            conn.prepare(&format!("PRAGMA table_info({t})"))
-                .unwrap()
-                .query_map([], |r| {
-                    Ok((
-                        (*t).to_string(),
-                        format!(
-                            "{}:{}:{}:{:?}:{}",
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, i64>(3)?,
-                            r.get::<_, Option<String>>(4)?,
-                            r.get::<_, i64>(5)?
-                        ),
-                    ))
-                })
-                .unwrap()
-                .map(Result::unwrap)
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let columns_after = column_defs(&conn);
     assert_eq!(
         columns_after, columns_before,
         "column names, types, defaults, pks"
