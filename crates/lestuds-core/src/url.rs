@@ -193,8 +193,25 @@ const VIDEO_HOSTS: &[&str] = &[
 /// Hosts (and their subdomains) that serve academic papers.
 const PAPER_HOSTS: &[&str] = &["arxiv.org", "doi.org", "openreview.net"];
 
-/// Guess the medium of a link: video hosts are `Video`, PDFs and paper hosts are `Paper`,
-/// everything else (including unparsable input) is `Article`.
+/// Hosts (and their subdomains) that sell or host courses.
+const COURSE_HOSTS: &[&str] = &[
+    "coursera.org",
+    "udemy.com",
+    "edx.org",
+    "skillshare.com",
+    "pluralsight.com",
+    "egghead.io",
+    "frontendmasters.com",
+    "khanacademy.org",
+    "masterclass.com",
+    "domestika.org",
+    "educative.io",
+    "datacamp.com",
+    "codecademy.com",
+];
+
+/// Guess the medium of a link: video hosts are `Video`, course platforms are `Course`, PDFs
+/// and paper hosts are `Paper`, everything else (including unparsable input) is `Article`.
 ///
 /// A bare host such as `youtube.com/watch?v=1` is treated as `https`.
 #[must_use]
@@ -216,8 +233,12 @@ pub fn guess_medium(raw: &str) -> Medium {
             .iter()
             .any(|h| host == *h || host.ends_with(&format!(".{h}")))
     };
+    let linkedin_learning = on(&["linkedin.com"])
+        && (url.path() == "/learning" || url.path().to_ascii_lowercase().starts_with("/learning/"));
     if on(VIDEO_HOSTS) {
         Medium::Video
+    } else if on(COURSE_HOSTS) || linkedin_learning {
+        Medium::Course
     } else if on(PAPER_HOSTS) || url.path().to_ascii_lowercase().ends_with(".pdf") {
         Medium::Paper
     } else {

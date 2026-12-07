@@ -20,6 +20,8 @@ pub enum Medium {
     Book,
     /// A project (multi-part work).
     Project,
+    /// A course (a multi-part programme of study).
+    Course,
 }
 
 impl Medium {
