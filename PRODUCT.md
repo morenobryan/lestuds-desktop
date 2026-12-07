@@ -11,7 +11,7 @@ listed values; recorded as-is rather than forced into `web` or `ios`.
 
 ## Users
 
-One person: Bryan, on his own Mac. He collects articles, papers, videos, books and projects
+One person: Bryan, on his own Mac. He collects articles, papers, videos, books, projects and courses
 he intends to get through, and his free time arrives in uneven slices: ten minutes between
 things, an hour at the desk, the last half hour in bed. He opens Lestuds to answer "what
 now?" in a couple of seconds, then reads, watches or works.

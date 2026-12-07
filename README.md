@@ -1,7 +1,7 @@
 # lestuds
 
 lestuds is a local, single-machine tool for capturing the things worth getting
-through — articles, papers, videos, books and projects — and putting them in
+through — articles, papers, videos, books, projects and courses — and putting them in
 order. Each item is fetched, its text extracted and stored locally, and it can
 be searched, assigned to a section, and triaged into a lane. M1 built the
 "spine": the domain, the SQLite store, extraction, and a command-line interface.
@@ -13,7 +13,7 @@ M2 covers a complete study loop: capture a URL, extract it in the background,
 triage it from the inbox, pick it on the moment-aware bench, read it offline,
 save progress and finish it. M6 adds the richer desktop UI on top: lane focus,
 reordering, batch triage, the search palette, reader typography and detail
-screens for videos, papers, books and projects. M3 adds the local API and the
+screens for videos, papers, books, projects and courses. M3 adds the local API and the
 Chrome extension. M4 adds configured refresh/audit commands, the review queue
 and the MCP server.
 
@@ -99,7 +99,7 @@ item stops the batch and nothing is written.
 
 ### Detail screens and reader typography
 
-Videos, papers, books and projects open on a detail screen rather than the
+Videos, papers, books, projects and courses open on a detail screen rather than the
 reader. Its keys are:
 
 | Key | Action |
@@ -108,7 +108,7 @@ reader. Its keys are:
 | `w` | Mark a video or paper watched/read (video and paper only) |
 | `h` | Edit the position hint, for example `12:30` or `§3` (video and paper only) |
 | `g` | Edit a book's current page; `Tab` switches between the page and total-pages fields (book only) |
-| `n` | Edit notes; a blank note clears them (project only) |
+| `n` | Edit notes; a blank note clears them (project and course) |
 | `x` | Mark the item done and return to the bench |
 | `Esc` | Back to the bench (or cancel the field being edited) |
 

@@ -149,7 +149,8 @@ impl AppState {
             heading: "Add".to_owned(),
             link_label: "Link".to_owned(),
             link,
-            link_placeholder: "Paste a link, or leave empty for a book or project".to_owned(),
+            link_placeholder: "Paste a link, or leave empty for a book, project or course"
+                .to_owned(),
             status,
             title_label: "Title".to_owned(),
             title,

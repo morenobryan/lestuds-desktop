@@ -52,7 +52,7 @@ fn base_item(n: u128, sec: u128, medium: Medium) -> Item {
         Medium::Article | Medium::Paper | Medium::Video => {
             Some("https://example.com/x".to_string())
         }
-        Medium::Book | Medium::Project => None,
+        Medium::Book | Medium::Project | Medium::Course => None,
     };
     Item::new(
         iid(n),
@@ -294,6 +294,9 @@ fn place_policy_maps_media_to_places() {
     assert!(!policy.allows(Medium::Book, Place::Desk));
     assert!(policy.allows(Medium::Project, Place::Desk));
     assert!(!policy.allows(Medium::Project, Place::Phone));
+    assert!(policy.allows(Medium::Course, Place::Desk));
+    assert!(!policy.allows(Medium::Course, Place::Phone));
+    assert!(!policy.allows(Medium::Course, Place::Bed));
 }
 
 #[test]
@@ -326,6 +329,7 @@ fn arb_medium() -> impl Strategy<Value = Medium> {
         Just(Medium::Video),
         Just(Medium::Book),
         Just(Medium::Project),
+        Just(Medium::Course),
     ]
 }
 
@@ -351,7 +355,7 @@ fn arb_item() -> impl Strategy<Value = Item> {
                     Medium::Article | Medium::Paper | Medium::Video => {
                         Some("https://example.com/x".to_string())
                     }
-                    Medium::Book | Medium::Project => None,
+                    Medium::Book | Medium::Project | Medium::Course => None,
                 };
                 let section_id = match section_idx {
                     Some(0) => Some(sid(1)),

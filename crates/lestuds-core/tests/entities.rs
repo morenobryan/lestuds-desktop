@@ -188,6 +188,21 @@ fn all_medium_variants_serialize_correctly() {
     .expect("valid");
     let json = serde_json::to_value(&project).expect("serialize");
     assert_eq!(json["medium"], "project");
+
+    let course = Item::new(
+        ItemId::new(),
+        NewItem {
+            url: None,
+            title: "Course".into(),
+            medium: Medium::Course,
+            section_id: None,
+            est_minutes: None,
+        },
+        ts,
+    )
+    .expect("a course needs no link");
+    let json = serde_json::to_value(&course).expect("serialize");
+    assert_eq!(json["medium"], "course");
 }
 
 #[test]

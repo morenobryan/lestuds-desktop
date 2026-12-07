@@ -1412,6 +1412,20 @@ fn manual_captures_are_limited_to_books_and_projects() {
     assert_eq!(project["medium"], "project");
     assert_eq!(project["state"], "queued");
 
+    let (status, course) = capture_item(
+        &handle,
+        &token,
+        "/api/v1/items",
+        &serde_json::json!({
+            "title": "Rust 101",
+            "medium": "course",
+            "section_name": "Projects",
+        }),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(course["medium"], "course");
+    assert_eq!(course["state"], "queued");
+
     let article = authorized_post_json(
         &handle,
         &token,

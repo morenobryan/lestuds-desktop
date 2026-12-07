@@ -56,7 +56,7 @@ impl Store {
     /// Change an item's kind.
     ///
     /// Switching to an article or paper that has a URL but no extracted content
-    /// queues extraction; switching to a video, book or project settles a
+    /// queues extraction; switching to a video, book, project or course settles a
     /// pending or failed extraction as manual and cancels its live job.
     /// Otherwise extraction status and content are left alone. Returns whether
     /// the kind changed.

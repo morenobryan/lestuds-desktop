@@ -500,6 +500,7 @@ const fn medium_str(medium: Medium) -> &'static str {
         Medium::Video => "video",
         Medium::Book => "book",
         Medium::Project => "project",
+        Medium::Course => "course",
     }
 }
 

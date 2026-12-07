@@ -1137,6 +1137,27 @@ fn open_detail(harness: &mut Harness, id: ItemId) {
 }
 
 #[test]
+fn course_detail_is_a_notes_card_like_a_project() {
+    let mut course_id = None;
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        course_id = Some(item(&store, "A Course", Medium::Course, None, None, None).id);
+    });
+    refreshed(&mut harness);
+    open_detail(&mut harness, course_id.unwrap());
+    let detail = harness.state.view_state().detail.expect("detail");
+    assert_eq!(detail.meta_line, "Course");
+    let card = detail.card.expect("card");
+    assert_eq!(card.title, "Course notes");
+    assert_eq!(
+        card.help.as_deref(),
+        Some("Plain text notes for this course.")
+    );
+    assert_eq!(card.fields[0].label, "Notes");
+    assert_eq!(pairs(&detail.hints)[0], ("n", "edit notes"));
+}
+
+#[test]
 fn detail_without_an_open_item_carries_its_empty_state() {
     let mut harness = harness_with(|home| {
         migrated(home);

@@ -51,7 +51,7 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.board.dropFirst().allSatisfy { !$0.boarding })
         #expect(bench.board.dropFirst().first?.medium == .video)
         // The context menus draw from these: lanes with ids, the five kinds, the row's lane id.
-        #expect(bench.kinds.map(\.label) == ["Article", "Paper", "Video", "Book", "Project"])
+        #expect(bench.kinds.map(\.label) == ["Article", "Paper", "Video", "Book", "Project", "Course"])
         #expect(boarding.section != nil)
         #expect(bench.lanes.contains { $0.id == boarding.section })
         #expect(bench.columns.fits == "Fits")

@@ -332,7 +332,7 @@ fn missing_pieces_are_named_and_nothing_is_saved() {
     harness.send(cmd(&json!({"type": "submitAdd"})));
     assert_eq!(
         sheet(&mut harness).error.as_deref(),
-        Some("Articles, papers and videos need a link. Paste one, or choose Book or Project.")
+        Some("Articles, papers and videos need a link. Paste one, or choose Book, Project or Course.")
     );
     set(&mut harness, "link", "not a link at all");
     harness.send(cmd(&json!({"type": "submitAdd"})));

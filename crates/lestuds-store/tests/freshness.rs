@@ -94,9 +94,9 @@ fn verdict(item_id: ItemId, action: VerdictAction, replacement: Option<&str>) ->
 #[test]
 fn migration_reaches_the_latest_version_and_is_idempotent() {
     let (dir, mut store) = migrated_store();
-    assert_eq!(store.schema_version().expect("version"), 4);
+    assert_eq!(store.schema_version().expect("version"), 5);
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 4);
+    assert_eq!(store.schema_version().expect("version"), 5);
 
     for table in ["runs", "suggestions", "verdicts"] {
         let found: i64 = store
@@ -680,6 +680,25 @@ fn suggestions_require_a_running_refresh_run() {
             .expect_err("finished run"),
         StoreError::RunNotRunning
     ));
+}
+
+#[test]
+fn a_course_suggestion_is_stored_and_read_back() {
+    let (_dir, store) = migrated_store();
+    let section = add_section(&store, "AI");
+    let run = refresh_run(&store, section, ts(100));
+    let mut input = suggestion(section, "https://www.coursera.org/learn/ml", "ML");
+    input.medium = Medium::Course;
+    store
+        .insert_suggestions(run.id, &[input], ts(101))
+        .expect("insert");
+    let stored = store
+        .list_suggestions(None, None)
+        .expect("list")
+        .into_iter()
+        .find(|s| s.title == "ML")
+        .expect("stored");
+    assert_eq!(stored.medium, Medium::Course);
 }
 
 #[test]

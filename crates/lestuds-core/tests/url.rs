@@ -238,6 +238,40 @@ mod guess_medium {
     }
 
     #[test]
+    fn course_hosts() {
+        for url in [
+            "https://www.coursera.org/learn/ml",
+            "https://www.udemy.com/course/rust/",
+            "https://www.edx.org/course/x",
+            "https://www.skillshare.com/classes/x",
+            "https://app.pluralsight.com/library/courses/x",
+            "https://egghead.io/courses/x",
+            "https://frontendmasters.com/courses/x",
+            "https://www.linkedin.com/learning/some-course",
+            "https://www.khanacademy.org/math",
+            "https://www.masterclass.com/classes/x",
+            "https://www.domestika.org/en/courses/1",
+            "https://www.educative.io/courses/x",
+            "https://www.datacamp.com/courses/x",
+            "https://www.codecademy.com/learn/x",
+            "udemy.com/course/rust",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Course, "{url}");
+        }
+    }
+
+    #[test]
+    fn linkedin_outside_learning_and_lookalike_hosts_are_articles() {
+        for url in [
+            "https://www.linkedin.com/pulse/post",
+            "https://www.linkedin.com/learningx",
+            "https://notudemy.com/course",
+        ] {
+            assert_eq!(guess_medium(url), Medium::Article, "{url}");
+        }
+    }
+
+    #[test]
     fn paper_hosts_and_pdfs() {
         for url in [
             "https://arxiv.org/abs/2401.00001",

@@ -40,7 +40,7 @@ impl AppState {
         let capture = matches!(view, View::Bench | View::Inbox).then(|| CaptureStrip {
             extracting: self.controller.extraction_running(),
             add_label: "Add".to_owned(),
-            add_help: "Add a link, book or project (a or ⌘N)".to_owned(),
+            add_help: "Add a link, book, project or course (a or ⌘N)".to_owned(),
             extract_label: "Extract".to_owned(),
             refresh_label: "Refresh".to_owned(),
             extract_help: "Fetch the article text for captured links".to_owned(),

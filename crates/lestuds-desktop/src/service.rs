@@ -198,7 +198,7 @@ pub struct DesktopService {
 pub struct NewEntry {
     /// The id the item gets, chosen by the caller so it can find the row afterwards.
     pub id: ItemId,
-    /// A web address (already normalised), absent for books and projects.
+    /// A web address (already normalised), absent for books, projects and courses.
     pub link: Option<String>,
     /// The title; blank falls back to the link.
     pub title: String,
@@ -248,8 +248,8 @@ impl DesktopService {
 
     /// Capture `url` as `medium`, landing where [`Self::capture`] would.
     ///
-    /// Articles and papers are fetched by the extraction pass; videos, books and
-    /// projects are kept as manual items with no fetched text or estimate.
+    /// Articles and papers are fetched by the extraction pass; videos, books,
+    /// projects and courses are kept as manual items with no fetched text or estimate.
     ///
     /// # Errors
     ///

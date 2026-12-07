@@ -53,6 +53,7 @@ pub struct PlacePolicy {
     video: Places,
     book: Places,
     project: Places,
+    course: Places,
 }
 
 impl Default for PlacePolicy {
@@ -83,6 +84,11 @@ impl Default for PlacePolicy {
                 phone: false,
                 bed: false,
             },
+            course: Places {
+                desk: true,
+                phone: false,
+                bed: false,
+            },
         }
     }
 }
@@ -97,6 +103,7 @@ impl PlacePolicy {
             Medium::Video => self.video,
             Medium::Book => self.book,
             Medium::Project => self.project,
+            Medium::Course => self.course,
         };
         match place {
             Place::Desk => places.desk,
