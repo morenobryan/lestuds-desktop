@@ -46,6 +46,9 @@ struct TitleBar: View {
             NavTab(label: state.nav.inboxLabel, count: state.nav.inboxCount, active: state.view == .inbox, id: "nav-inbox") {
                 store.send(.navigate(.inbox))
             }
+            NavTab(label: state.nav.libraryLabel, active: state.view == .library, id: "nav-library") {
+                store.send(.navigate(.library))
+            }
             NavTab(label: state.nav.reviewLabel, count: state.nav.reviewCount, active: state.view == .review, id: "nav-review") {
                 store.send(.navigate(.review))
             }

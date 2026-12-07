@@ -279,10 +279,12 @@
       "type": "add"
     },
     "inbox": null,
+    "library": null,
     "nav": {
       "benchLabel": "Bench",
       "inboxCount": null,
       "inboxLabel": "Inbox",
+      "libraryLabel": "Library",
       "reviewCount": null,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",

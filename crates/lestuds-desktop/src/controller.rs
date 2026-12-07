@@ -29,6 +29,7 @@ use crate::calendar::{
     CalendarAccess, CalendarApplied, CalendarOutcome, CalendarSave, CalendarState, CalendarTicket,
     CalendarToggle, CalendarTrigger, MomentSource, Verdict,
 };
+use crate::library::{self, LibraryStatus};
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
 use crate::server::ChangeInbox;
 use crate::service::{
@@ -60,6 +61,8 @@ pub enum View {
     Bench,
     /// The inbox capture queue.
     Inbox,
+    /// Every queued, reading or done item.
+    Library,
     /// One article in the offline reader.
     Reader,
     /// The freshness suggestion and audit verdict queue.
@@ -322,6 +325,10 @@ pub enum KeyAction {
     CloseReader,
     /// Flush and close the reader straight to the inbox.
     CloseReaderToInbox,
+    /// Flush and close the reader straight to the library.
+    CloseReaderToLibrary,
+    /// Open the selected library row by its kind.
+    OpenLibrarySelected,
     /// Focus the inline URL field.
     BeginUrlEdit,
     /// Blur/clear the inline URL field.
@@ -463,6 +470,8 @@ pub struct Refresh {
     pub bench: BenchSnapshot,
     /// Inbox items, newest update first.
     pub inbox: Vec<Item>,
+    /// Every queued, reading or done item, unordered; the Library filters and orders them.
+    pub library: Vec<Item>,
     /// Every section, in display order.
     pub sections: Vec<Section>,
     /// Extraction status for each inbox row.
@@ -785,6 +794,10 @@ pub struct Controller {
     lane_counts: std::collections::HashMap<SectionId, usize>,
     bench_selection: Option<ItemId>,
     inbox_selection: Option<ItemId>,
+    library: Vec<Item>,
+    library_selection: Option<ItemId>,
+    library_status: LibraryStatus,
+    library_lane: Option<SectionId>,
     inbox_batch: HashSet<ItemId>,
     lane_picker: Option<SectionId>,
     /// The picker is open with no lane to highlight: there are no lanes yet.
@@ -878,6 +891,10 @@ impl Controller {
             lane_counts: std::collections::HashMap::new(),
             bench_selection: None,
             inbox_selection: None,
+            library: Vec::new(),
+            library_selection: None,
+            library_status: LibraryStatus::Active,
+            library_lane: None,
             inbox_batch: HashSet::new(),
             lane_picker: None,
             lane_picker_empty: false,
@@ -1049,12 +1066,95 @@ impl Controller {
         self.inbox_selection
     }
 
+    /// Every item the Library could list, as of the last refresh.
+    #[must_use]
+    pub fn library(&self) -> &[Item] {
+        &self.library
+    }
+
+    /// The Library's rows: filtered by status and lane, in display order.
+    #[must_use]
+    pub fn library_rows(&self) -> Vec<&Item> {
+        library::rows(
+            &self.library,
+            &self.sections,
+            self.library_status,
+            self.library_lane,
+        )
+    }
+
+    /// The Library's status filter.
+    #[must_use]
+    pub const fn library_status(&self) -> LibraryStatus {
+        self.library_status
+    }
+
+    /// The Library's lane filter; `None` is every lane.
+    #[must_use]
+    pub const fn library_lane(&self) -> Option<SectionId> {
+        self.library_lane
+    }
+
+    /// The selected Library row, if any.
+    #[must_use]
+    pub const fn selected_library_id(&self) -> Option<ItemId> {
+        self.library_selection
+    }
+
+    /// Choose which states the Library lists.
+    pub fn set_library_status(&mut self, status: LibraryStatus) {
+        self.library_status = status;
+        self.ensure_selections();
+    }
+
+    /// Filter the Library to one lane, or to every lane.
+    pub fn set_library_lane(&mut self, lane: Option<SectionId>) {
+        self.library_lane = lane.filter(|lane| refresh_has_lane(&self.sections, *lane));
+        self.ensure_selections();
+    }
+
+    /// Select a Library row by id, if it is listed.
+    pub fn select_library(&mut self, id: ItemId) {
+        if self.library_rows().iter().any(|item| item.id == id) {
+            self.library_selection = Some(id);
+        }
+    }
+
+    /// A listed Library item's medium and state, for choosing how to open it.
+    #[must_use]
+    pub fn library_open_kind(&self, id: ItemId) -> Option<(Medium, ItemState)> {
+        self.library_rows()
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| (item.medium, item.state))
+    }
+
+    /// Whether the session knows this item on the Bench, in the Inbox or in the Library.
+    #[must_use]
+    pub fn knows_item(&self, id: ItemId) -> bool {
+        self.bench_index(id).is_some()
+            || self.inbox.iter().any(|item| item.id == id)
+            || self.library.iter().any(|item| item.id == id)
+    }
+
+    /// An item's title and estimate from the Bench, Inbox or Library, for the estimate sheet.
+    #[must_use]
+    pub fn item_estimate(&self, id: ItemId) -> Option<(String, Option<u32>)> {
+        self.inbox
+            .iter()
+            .chain(self.library.iter())
+            .find(|item| item.id == id)
+            .map(|item| (item.title.clone(), item.est_minutes))
+            .or_else(|| self.bench_row_estimate(id))
+    }
+
     /// The selection for the active screen.
     #[must_use]
     pub fn selected_id(&self) -> Option<ItemId> {
         match self.view {
             View::Bench => self.bench_selection,
             View::Inbox => self.inbox_selection,
+            View::Library => self.library_selection,
             View::Reader => self.reader_id(),
             View::Detail => self.detail_item(),
             View::Review | View::Settings => None,
@@ -1500,10 +1600,17 @@ impl Controller {
     pub fn apply_refresh(&mut self, refresh: Refresh) {
         self.bench = refresh.bench;
         self.inbox = refresh.inbox;
+        self.library = refresh.library;
         self.sections = refresh.sections;
         self.inbox_extraction = refresh.inbox_extraction;
         self.lane_counts = refresh.lane_counts;
         self.review.queue = refresh.reviews;
+        if self
+            .library_lane
+            .is_some_and(|lane| !refresh_has_lane(&self.sections, lane))
+        {
+            self.library_lane = None;
+        }
         self.ensure_selections();
         self.prune_inbox_batch();
         self.clamp_lane_picker();
@@ -3735,7 +3842,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Settings => Ok(()),
+            View::Inbox | View::Library | View::Review | View::Settings => Ok(()),
         }
     }
 
@@ -3897,7 +4004,7 @@ impl Controller {
                     }
                 }
             }
-            View::Inbox | View::Review | View::Detail | View::Settings => Ok(()),
+            View::Inbox | View::Library | View::Review | View::Detail | View::Settings => Ok(()),
         }
     }
 
@@ -3926,7 +4033,7 @@ impl Controller {
     /// Remember the list being left for the reader or an item screen. Moving between the
     /// reader, an item screen and search keeps the list first left.
     const fn note_back_list(&mut self) {
-        if matches!(self.view, View::Bench | View::Inbox) {
+        if matches!(self.view, View::Bench | View::Inbox | View::Library) {
             self.back_list = self.view;
         }
     }
@@ -3936,6 +4043,7 @@ impl Controller {
     fn back_to_list(&mut self) -> KeyAction {
         match self.view {
             View::Reader if self.back_list == View::Inbox => KeyAction::CloseReaderToInbox,
+            View::Reader if self.back_list == View::Library => KeyAction::CloseReaderToLibrary,
             View::Reader => KeyAction::CloseReader,
             View::Detail => {
                 self.set_view(self.back_list);
@@ -4876,6 +4984,15 @@ impl Controller {
         {
             return KeyAction::None;
         }
+        // The moment's keys set the Bench's time and place; the Library has no moment.
+        if self.view == View::Library
+            && matches!(
+                normalized.as_str(),
+                "1" | "2" | "3" | "4" | "d" | "p" | "b" | "/"
+            )
+        {
+            return KeyAction::None;
+        }
         match normalized.as_str() {
             "1" => {
                 self.set_minutes_manual(Some(5));
@@ -4916,6 +5033,8 @@ impl Controller {
             "enter" => {
                 if self.view == View::Bench {
                     KeyAction::OpenSelected
+                } else if self.view == View::Library {
+                    KeyAction::OpenLibrarySelected
                 } else {
                     KeyAction::None
                 }
@@ -5853,6 +5972,7 @@ impl Controller {
                 .map(|entry| entry.item_id)
                 .collect(),
             View::Inbox => self.inbox.iter().map(|item| item.id).collect(),
+            View::Library => self.library_rows().iter().map(|item| item.id).collect(),
             View::Reader | View::Review | View::Detail | View::Settings => Vec::new(),
         }
     }
@@ -5861,6 +5981,7 @@ impl Controller {
         match self.view {
             View::Bench => self.bench_selection = id,
             View::Inbox => self.inbox_selection = id,
+            View::Library => self.library_selection = id,
             View::Reader | View::Review | View::Detail | View::Settings => {}
         }
     }
@@ -5878,6 +5999,14 @@ impl Controller {
             .is_some_and(|id| self.inbox.iter().any(|item| item.id == id));
         if !inbox_valid {
             self.inbox_selection = self.inbox.first().map(|item| item.id);
+        }
+
+        let rows = self.library_rows();
+        let library_valid = self
+            .library_selection
+            .is_some_and(|id| rows.iter().any(|item| item.id == id));
+        if !library_valid {
+            self.library_selection = rows.first().map(|item| item.id);
         }
     }
 
@@ -6017,6 +6146,10 @@ pub fn external_open_url(url: &str) -> Result<&str, &'static str> {
         return Err(REFUSED);
     }
     Ok(url)
+}
+
+fn refresh_has_lane(sections: &[Section], lane: SectionId) -> bool {
+    sections.iter().any(|section| section.id == lane)
 }
 
 fn normalized_key(key: &str) -> &str {

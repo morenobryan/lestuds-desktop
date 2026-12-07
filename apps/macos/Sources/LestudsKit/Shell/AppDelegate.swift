@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func goToBench() { store.send(.navigate(.bench)) }
     @objc func goToInbox() { store.send(.navigate(.inbox)) }
+    @objc func goToLibrary() { store.send(.navigate(.library)) }
     @objc func goToReview() { store.send(.navigate(.review)) }
 
     @objc func openSearch() {

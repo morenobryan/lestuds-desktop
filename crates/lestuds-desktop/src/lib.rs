@@ -6,6 +6,7 @@ pub mod backup;
 pub mod bench_layout;
 pub mod calendar;
 pub mod controller;
+pub mod library;
 pub mod pairing_ui;
 pub mod reader_document;
 pub mod review;
@@ -28,6 +29,7 @@ pub use controller::{
     SearchActivation, SearchPalettePhase, SearchPaletteState, View, MAX_EXTRACTION_JOBS,
     SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
+pub use library::LibraryStatus;
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
 pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};

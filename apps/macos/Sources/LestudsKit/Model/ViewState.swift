@@ -26,7 +26,7 @@ typealias VerdictId = Uid
 
 /// The active screen (`View` in Rust).
 enum Screen: String, Codable, Sendable {
-    case bench, inbox, reader, review, detail, settings
+    case bench, inbox, library, reader, review, detail, settings
 }
 
 /// Banner colouring.
@@ -59,6 +59,7 @@ struct Nav: Codable, Hashable, Sendable {
     let reviewCount: Int?
     let benchLabel: String
     let inboxLabel: String
+    let libraryLabel: String
     let reviewLabel: String
     let searchLabel: String
     let settingsLabel: String
@@ -236,6 +237,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let capture: CaptureStripState?
     let bench: BenchState?
     let inbox: InboxState?
+    let library: LibraryState?
     let reader: ReaderState?
     let readerEmpty: String?
     let detail: DetailState?

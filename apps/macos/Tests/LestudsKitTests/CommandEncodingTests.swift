@@ -34,6 +34,10 @@ import Testing
         #expect(Command.toggleSearch.json == #"{"type":"toggleSearch"}"#)
         #expect(Command.windowClosing.json == #"{"type":"windowClosing"}"#)
         #expect(Command.navigate(.settings).json == #"{"type":"navigate","view":"settings"}"#)
+        #expect(Command.navigate(.library).json == #"{"type":"navigate","view":"library"}"#)
+        #expect(
+            Command.setLibraryStatus(.done).json == #"{"status":"done","type":"setLibraryStatus"}"#)
+        #expect(Command.setLibraryLane(nil).json == #"{"section":null,"type":"setLibraryLane"}"#)
         #expect(Command.paste("a b").json == #"{"text":"a b","type":"paste"}"#)
         #expect(
             Command.beginEdit(.add(.link)).json

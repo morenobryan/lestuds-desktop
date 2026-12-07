@@ -250,10 +250,12 @@
     "estimate": null,
     "focus": null,
     "inbox": null,
+    "library": null,
     "nav": {
       "benchLabel": "Bench",
       "inboxCount": 1,
       "inboxLabel": "Inbox",
+      "libraryLabel": "Library",
       "reviewCount": 2,
       "reviewLabel": "Review",
       "searchLabel": "Search everything",
@@ -285,8 +287,8 @@
         {
           "rows": [
             {
-              "action": "Go to Bench, Inbox or Review",
-              "keys": "⌘1 / ⌘2 / ⌘3"
+              "action": "Go to Bench, Inbox, Library or Review",
+              "keys": "⌘1 / ⌘2 / ⌘3 / ⌘4"
             },
             {
               "action": "Search everything",
@@ -384,6 +386,27 @@
             }
           ],
           "title": "Inbox"
+        },
+        {
+          "rows": [
+            {
+              "action": "Move down or up",
+              "keys": "j / k"
+            },
+            {
+              "action": "Open",
+              "keys": "↵"
+            },
+            {
+              "action": "Inbox",
+              "keys": "i"
+            },
+            {
+              "action": "Back to the Bench",
+              "keys": "Esc"
+            }
+          ],
+          "title": "Library"
         },
         {
           "rows": [

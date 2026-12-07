@@ -116,14 +116,7 @@ impl AppState {
         if self.estimate.is_open() || self.add.is_open() {
             return Output::default();
         }
-        let row = self
-            .controller
-            .inbox()
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| (item.title.clone(), item.est_minutes))
-            .or_else(|| self.controller.bench_row_estimate(id));
-        let Some((title, minutes)) = row else {
+        let Some((title, minutes)) = self.controller.item_estimate(id) else {
             return Output::default();
         };
         self.shortcuts_open = false;
@@ -166,9 +159,7 @@ impl AppState {
             self.rearm_notice();
             return Output::changed();
         }
-        let known = self.controller.bench_position(id).is_some()
-            || self.controller.inbox().iter().any(|item| item.id == id);
-        if !known {
+        if !self.controller.knows_item(id) {
             if from_sheet {
                 self.estimate.close();
             }

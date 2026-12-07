@@ -397,6 +397,7 @@ impl AppState {
         let view = match target {
             NavTarget::Bench => View::Bench,
             NavTarget::Inbox => View::Inbox,
+            NavTarget::Library => View::Library,
             NavTarget::Review => View::Review,
             NavTarget::Settings => View::Settings,
         };
@@ -410,7 +411,7 @@ impl AppState {
         }
         match target {
             NavTarget::Bench | NavTarget::Inbox => {}
-            NavTarget::Review => output.jobs.push(self.refresh_job(now)),
+            NavTarget::Library | NavTarget::Review => output.jobs.push(self.refresh_job(now)),
             NavTarget::Settings => {
                 output.jobs.extend(self.refresh_settings_job());
                 output.jobs.extend(self.backup_snapshot_job());

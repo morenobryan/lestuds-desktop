@@ -349,6 +349,18 @@ impl DesktopService {
         self.items_in_state(ItemState::Inbox)
     }
 
+    /// List every queued, reading or done item, for the Library.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the items cannot be read.
+    pub fn library(&self) -> Result<Vec<Item>, DesktopError> {
+        let mut items = self.items_in_state(ItemState::Queued)?;
+        items.extend(self.items_in_state(ItemState::Reading)?);
+        items.extend(self.items_in_state(ItemState::Done)?);
+        Ok(items)
+    }
+
     /// List every section in display order.
     ///
     /// # Errors

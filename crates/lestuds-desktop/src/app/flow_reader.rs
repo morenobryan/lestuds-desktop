@@ -34,6 +34,7 @@ impl AppState {
                 let back = self.controller.back_list();
                 self.exit_reader(back, now)
             }
+            Command::OpenLibraryItem { id } => self.open_library_item(id, now),
             Command::ReaderScrolled { fraction } => self.reader_scrolled(fraction, now),
             Command::SetReaderFont { size } => {
                 self.controller.set_reader_font_size(size);
@@ -74,6 +75,11 @@ impl AppState {
         Some(match action {
             KeyAction::CloseReader => self.exit_reader(View::Bench, now),
             KeyAction::CloseReaderToInbox => self.exit_reader(View::Inbox, now),
+            KeyAction::CloseReaderToLibrary => self.exit_reader(View::Library, now),
+            KeyAction::OpenLibrarySelected => {
+                let selected = self.controller.selected_library_id();
+                selected.map_or_else(Output::default, |id| self.open_library_item(id, now))
+            }
             KeyAction::SearchPalette => self.schedule_search(),
             KeyAction::SearchActivate => self.search_activate(now),
             KeyAction::SearchComplete => self.search_complete(now),
@@ -337,6 +343,30 @@ impl AppState {
                 Output::changed()
             })
         }));
+        output
+    }
+
+    /// Open a Library row: a live article in the reader, everything else (a done article
+    /// included, which the store will not reopen) on its item screen.
+    pub(super) fn open_library_item(
+        &mut self,
+        id: lestuds_core::ItemId,
+        now: OffsetDateTime,
+    ) -> Output {
+        if self.controller.view() != View::Library {
+            return Output::default();
+        }
+        let Some((medium, state)) = self.controller.library_open_kind(id) else {
+            return Output::default();
+        };
+        self.controller.select_library(id);
+        let mut output =
+            if medium == lestuds_core::Medium::Article && state != lestuds_core::ItemState::Done {
+                self.open_article(id, now)
+            } else {
+                self.open_detail(id, now)
+            };
+        output.changed = true;
         output
     }
 

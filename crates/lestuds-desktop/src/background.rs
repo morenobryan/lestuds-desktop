@@ -91,6 +91,7 @@ pub fn collect(
     Ok(Refresh {
         bench: service.bench(moment, now)?,
         inbox,
+        library: service.library()?,
         sections: service.sections()?,
         lane_counts: service.lane_counts()?,
         inbox_extraction,

@@ -93,7 +93,7 @@ enum FixtureError: Error { case notState(String) }
 
     @Test func eachScreenFixtureSelectsItsView() throws {
         let expected: [(String, Screen)] = [
-            ("inbox", .inbox), ("reader", .reader), ("detail", .detail),
+            ("inbox", .inbox), ("library", .library), ("reader", .reader), ("detail", .detail),
             ("review", .review), ("review-verdicts", .review), ("settings", .settings),
             ("settings-loading", .settings),
         ]
