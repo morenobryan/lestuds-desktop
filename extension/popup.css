@@ -54,17 +54,11 @@ body {
   min-width: 0;
 }
 
+/* The app icon; its own squircle and transparent corners give the shape. */
 .logo {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(145deg, #3b4a6b, #26324b);
-  color: #dce6ff;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
   flex: 0 0 auto;
 }
 

@@ -16,10 +16,10 @@ for png in "$dir"/lestuds-*.png; do
 done
 echo "rendered $(ls "$dir"/lestuds-*.png | wc -l | tr -d ' ') icons"
 
-# Chrome extension toolbar icons: the dark variant cropped to its squircle (the 1024
-# canvas carries 100 px of margin per side, which would shrink the glyph at 16 px), with
-# the outside masked transparent. Quick Look renders over opaque white, so a plain crop
-# leaves white corners on a dark toolbar.
+# Chrome extension toolbar icons and popup logo: the dark variant SVG drawn onto a
+# transparent canvas, cropped to its squircle (the 1024 canvas carries 100 px of margin
+# per side, which would shrink the glyph at 16 px). Not from the Quick Look PNG, which
+# is rendered over white and leaves a light rim.
 ext="$(cd "$dir/../../../.." && pwd)/extension/icons"
 mkdir -p "$ext"
-swift "$(dirname "$0")/extension-icons.swift" "$dir/lestuds-dark.png" "$ext"
+swift "$(dirname "$0")/extension-icons.swift" "$dir/lestuds-dark.svg" "$ext"
