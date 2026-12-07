@@ -21,10 +21,12 @@
   display: none !important;
 }
 
+/* Chrome sizes the popup from its content. A 100vw cap let it open narrower than
+   340 px, squeezing the footer into the edge, so the width is fixed instead. */
 html,
 body {
   width: 340px;
-  max-width: 100vw;
+  min-width: 340px;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -433,15 +435,5 @@ kbd {
 @keyframes pulse {
   50% {
     opacity: 0.45;
-  }
-}
-
-@media (max-width: 339px) {
-  .shell {
-    padding: 11px;
-  }
-
-  .card {
-    padding: 12px;
   }
 }
