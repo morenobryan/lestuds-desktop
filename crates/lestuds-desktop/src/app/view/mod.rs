@@ -20,6 +20,7 @@ pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
+pub use inbox::cut_at_grapheme;
 pub use inbox::{
     BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
     TriageLane,

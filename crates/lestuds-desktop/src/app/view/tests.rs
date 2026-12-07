@@ -660,11 +660,9 @@ fn inbox_view_labels_and_picker() {
         ),
         ("Title", "Kind", "Length", "Action")
     );
+    let file_hint = inbox.file_hint.as_ref().expect("file hint");
     assert_eq!(
-        (
-            inbox.file_hint.key.as_str(),
-            inbox.file_hint.action.as_str()
-        ),
+        (file_hint.key.as_str(), file_hint.action.as_str()),
         ("t", "file to lane")
     );
     let first = inbox
@@ -701,6 +699,10 @@ fn inbox_view_labels_and_picker() {
     assert_eq!(inbox.heading, "Inbox");
     assert_eq!(inbox.batch_count, 2);
     let bar = inbox.batch_bar.as_ref().expect("batch bar");
+    assert!(
+        inbox.file_hint.is_none(),
+        "with a batch, t files the batch and the bar says so"
+    );
     assert_eq!(bar.count_line, "2 selected");
     assert_eq!(
         (bar.file.key.as_str(), bar.file.action.as_str()),
@@ -1466,11 +1468,11 @@ fn review_view_tabs_links_and_confirm() {
     assert_eq!(review.columns.from, "Proposes");
     assert_eq!(
         card.confirm_line.as_deref(),
-        Some("Delete needs confirmation: press d or click Confirm delete again.")
+        Some("Delete needs confirmation: press a or click Confirm delete again.")
     );
-    // The arm prompt warns, so it keeps the amber style.
-    assert_eq!(review.notice_tone, crate::app::view_state::Tone::Info);
-    assert!(review.notice.is_some());
+    assert!(card.destructive, "a delete keeps its words at every width");
+    // The row says it; the same words are not repeated in a note above the table.
+    assert_eq!(review.notice, None);
 }
 
 #[test]
@@ -2864,7 +2866,7 @@ fn a_capture_with_a_failed_extraction_stays_amber() {
     harness
         .state
         .controller
-        .set_transient_notice("Saved to Inbox · extraction failed");
+        .set_transient_notice("Saved to Inbox · Couldn't fetch the page");
     assert_eq!(harness.state.view_state().banners[0].tone, Tone::Info);
 }
 

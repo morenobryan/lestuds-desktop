@@ -40,10 +40,7 @@
       },
       "countLine": "1 to file",
       "emptyMessage": null,
-      "fileHint": {
-        "action": "file to lane",
-        "key": "t"
-      },
+      "fileHint": null,
       "fileLabel": "File to…",
       "heading": "Inbox",
       "hints": [
@@ -84,7 +81,7 @@
           "length": "—",
           "medium": "project",
           "selected": false,
-          "statusLine": "Manual",
+          "statusLine": "Extracting",
           "title": "Inboxed",
           "urlLine": "no URL"
         }

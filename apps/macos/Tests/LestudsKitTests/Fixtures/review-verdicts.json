@@ -67,7 +67,7 @@
           "key": "Esc"
         }
       ],
-      "notice": "Press d or click Confirm delete again to confirm.",
+      "notice": null,
       "noticeTone": "info",
       "openLabel": "Open",
       "pendingLine": "2 to review",
@@ -82,6 +82,7 @@
           "acceptLabel": "Accept",
           "body": "because",
           "confirmLine": null,
+          "destructive": false,
           "from": "—",
           "id": "00000000-0000-4000-8000-000000000005",
           "kind": "Article",
@@ -114,7 +115,8 @@
           },
           "acceptLabel": "Confirm delete",
           "body": "stale",
-          "confirmLine": "Delete needs confirmation: press d or click Confirm delete again.",
+          "confirmLine": "Delete needs confirmation: press a or click Confirm delete again.",
+          "destructive": true,
           "from": "Suggests deleting",
           "id": "00000000-0000-4000-8000-000000000006",
           "kind": "Dated",

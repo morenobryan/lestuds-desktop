@@ -91,6 +91,8 @@ pub struct SuggestionCard {
     pub accept: Hint,
     /// The selected row's reject chip: `r reject`.
     pub reject: Hint,
+    /// Whether accepting deletes or archives, so its chip keeps its words at every width.
+    pub destructive: bool,
     /// Always `None` for suggestions.
     pub confirm_line: Option<String>,
 }
@@ -123,6 +125,8 @@ pub struct VerdictCard {
     pub accept: Hint,
     /// The selected row's dismiss chip: `r dismiss`.
     pub reject: Hint,
+    /// Whether accepting deletes or archives, so its chip keeps its words at every width.
+    pub destructive: bool,
     /// The delete confirmation line, while armed.
     pub confirm_line: Option<String>,
 }
@@ -281,6 +285,7 @@ impl AppState {
                 reject_label: "Reject".to_owned(),
                 accept: Hint::new("a", "accept"),
                 reject: Hint::new("r", "reject"),
+                destructive: false,
                 confirm_line: None,
             })
             .collect();
@@ -318,11 +323,12 @@ impl AppState {
                     reject_label: "Dismiss".to_owned(),
                     accept: Hint::new("a", &accept_label.to_lowercase()),
                     reject: Hint::new("r", "dismiss"),
+                    destructive: matches!(action, VerdictAction::Delete | VerdictAction::Archive),
                     confirm_line: confirm.then(|| {
                         if action == VerdictAction::Archive {
-                            "Archiving needs confirmation: press a or click Confirm archive again."
+                            "Archive needs confirmation: press a or click Confirm archive again."
                         } else {
-                            "Delete needs confirmation: press d or click Confirm delete again."
+                            "Delete needs confirmation: press a or click Confirm delete again."
                         }
                         .to_owned()
                     }),
@@ -383,7 +389,14 @@ impl AppState {
             choose_lane_caption: "Pick a lane to look for new items or check for outdated ones."
                 .to_owned(),
             error: controller.error().map(str::to_owned),
-            notice: state.notice.clone(),
+            // The armed row carries its own confirmation line; do not say it twice.
+            notice: if state.tab == ReviewTab::Verdicts
+                && verdict_cards.iter().any(|card| card.confirm_line.is_some())
+            {
+                None
+            } else {
+                state.notice.clone()
+            },
             notice_tone: if state.notice_confirmed {
                 Tone::Notice
             } else {

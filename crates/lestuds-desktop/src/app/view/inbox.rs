@@ -136,8 +136,9 @@ pub struct InboxView {
     pub triage_lanes: Vec<TriageLane>,
     /// The per-row menu button, `"File to…"`.
     pub file_label: String,
-    /// The cursor row's file chip: `t file to lane`.
-    pub file_hint: Hint,
+    /// The cursor row's file chip, `t file to lane`; none while rows are checked, when `t`
+    /// files the batch instead.
+    pub file_hint: Option<Hint>,
     /// The batch picker, while open.
     pub picker: Option<LanePicker>,
     /// The key hints.
@@ -179,7 +180,8 @@ const fn is_regional_indicator(c: char) -> bool {
 
 /// The first `max` characters of `title`, without splitting a cluster (joined emoji,
 /// flags, skin tones, combining marks), trimmed of trailing space.
-fn cut_at_grapheme(title: &str, max: usize) -> String {
+#[must_use]
+pub fn cut_at_grapheme(title: &str, max: usize) -> String {
     let chars: Vec<char> = title.chars().collect();
     let mut end = max.min(chars.len());
     // Back off while the next character attaches to the last kept one, or the last
@@ -216,11 +218,15 @@ fn build_picker(title: String, lanes: Vec<PickerLane>) -> LanePicker {
         empty,
         empty_message: empty.then(|| "No lanes yet.".to_owned()),
         cancel_label: "Cancel".to_owned(),
-        hints: vec![
-            Hint::new("j/k", "choose"),
-            Hint::new("↵", "file here"),
-            Hint::new("Esc", "cancel"),
-        ],
+        hints: if empty {
+            vec![Hint::new("Esc", "cancel")]
+        } else {
+            vec![
+                Hint::new("j/k", "choose"),
+                Hint::new("↵", "file here"),
+                Hint::new("Esc", "cancel"),
+            ]
+        },
     }
 }
 
@@ -355,7 +361,7 @@ impl AppState {
             rows,
             triage_lanes,
             file_label: "File to…".to_owned(),
-            file_hint: Hint::new("t", "file to lane"),
+            file_hint: (batch_count == 0).then(|| Hint::new("t", "file to lane")),
             picker,
             hints: if no_rows {
                 Vec::new()
@@ -410,5 +416,19 @@ mod tests {
         assert!(picker.empty);
         assert_eq!(picker.empty_message.as_deref(), Some("No lanes yet."));
         assert_eq!(picker.title, "File 2 to…");
+        let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();
+        assert_eq!(keys, ["Esc"], "nothing to choose or file into");
+    }
+
+    #[test]
+    fn a_picker_with_lanes_names_its_keys() {
+        let lane = super::PickerLane {
+            id: "1".to_owned(),
+            name: "Study".to_owned(),
+            highlighted: true,
+        };
+        let picker = build_picker(picker_title(1, None), vec![lane]);
+        let keys: Vec<&str> = picker.hints.iter().map(|hint| hint.key.as_str()).collect();
+        assert_eq!(keys, ["j/k", "↵", "Esc"]);
     }
 }

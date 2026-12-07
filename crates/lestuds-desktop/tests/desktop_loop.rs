@@ -826,7 +826,7 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
     );
     assert!(controller
         .notice()
-        .is_some_and(|notice| notice.contains("retrying")));
+        .is_some_and(|notice| notice.contains("Retrying")));
     assert!(controller.error().is_none());
 
     let ticket = controller.begin_extraction();
@@ -841,7 +841,7 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
     );
     assert!(controller
         .notice()
-        .is_some_and(|notice| notice.contains("failed")));
+        .is_some_and(|notice| notice.contains("Couldn't fetch")));
 
     // A refresh failure is reported and a successful worker result in the same
     // call must not clear it.
@@ -6252,7 +6252,49 @@ fn a_retrying_extraction_keeps_the_capture_notice_alongside_its_own() {
     assert!(controller.apply_extraction_result(extraction, &report, Ok(snapshot)));
     assert_eq!(
         controller.notice(),
-        Some("Saved to Inbox · extraction retrying")
+        Some("Saved to Inbox · Retrying the fetch")
+    );
+}
+
+#[test]
+fn a_dead_extraction_names_the_one_page_that_failed() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let now = OffsetDateTime::now_utc();
+    let service = DesktopService::open(&home).unwrap();
+    let mut failed = lestuds_core::Item::new(
+        lestuds_core::ItemId::new(),
+        lestuds_core::NewItem {
+            url: Some("https://example.test/dead".to_owned()),
+            title: "A page that never loads".to_owned(),
+            medium: lestuds_core::Medium::Article,
+            section_id: None,
+            est_minutes: None,
+        },
+        now,
+    )
+    .unwrap();
+    failed.extraction_status = lestuds_core::ExtractionStatus::Failed;
+    Store::open_existing(&home.join("lestuds.db"))
+        .unwrap()
+        .insert_item(&failed)
+        .unwrap();
+    let mut controller = Controller::open(&home).unwrap();
+    let moment = controller.moment();
+    let snapshot = background::collect(&service, &moment, now).unwrap();
+    let ticket = controller.begin_extraction();
+    controller.apply_extraction_result(
+        ticket,
+        &Ok(WorkerReport {
+            processed: 1,
+            dead: 1,
+            ..WorkerReport::default()
+        }),
+        Ok(snapshot),
+    );
+    assert_eq!(
+        controller.notice(),
+        Some("Couldn't fetch “A page that never loads”")
     );
 }
 
