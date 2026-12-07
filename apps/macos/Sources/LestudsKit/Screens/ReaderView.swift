@@ -251,6 +251,14 @@ private struct ReaderContent: View {
             BoardSectionHead(label: reader.sideCaps)
             Text(reader.sideMeta).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: p.muted))
+            if let lane = reader.lane {
+                HStack(spacing: 6) {
+                    LaneSwatch(index: reader.laneColour)
+                    Text(lane).ty(Ty.body.with(size: 14, line: 20)).lineLimit(1)
+                        .foregroundStyle(Color(hex: p.muted))
+                }
+                .padding(.top, 2)
+            }
             BoardProgress(fraction: reader.progress).padding(.top, 12)
             Text(reader.progressLabel).ty(Ty.meta.with(weight: 400)).monospacedDigit()
                 .foregroundStyle(Color(hex: p.muted))

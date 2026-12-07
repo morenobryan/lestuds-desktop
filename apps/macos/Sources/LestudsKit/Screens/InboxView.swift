@@ -5,9 +5,11 @@ import SwiftUI
 
 /// The few presentation choices that depend on a row's flags, kept pure so they are testable.
 enum InboxStyle {
-    static func pickerLabel(_ lane: PickerLaneState) -> String {
-        (lane.highlighted ? "\u{25B8} " : "  ") + lane.name
+    static func pickerMarker(_ lane: PickerLaneState) -> String {
+        lane.highlighted ? "\u{25B8} " : "  "
     }
+
+    static func pickerLabel(_ lane: PickerLaneState) -> String { pickerMarker(lane) + lane.name }
 
     // Both triage commands carry the lane NAME (flow_items.rs matches by name).
     static func triageItem(_ row: InboxRowState, _ lane: TriageLaneState) -> Command {
@@ -245,8 +247,16 @@ private struct InboxRow: View {
         let fileHint = row.selected && !row.inBatch ? state.fileHint : nil
         return Menu {
             ForEach(state.triageLanes, id: \.name) { lane in
-                Button(lane.label) { store.send(InboxStyle.triageItem(row, lane)) }
-                    .accessibilityIdentifier("triage-\(row.id.raw)-\(lane.name)")
+                Button {
+                    store.send(InboxStyle.triageItem(row, lane))
+                } label: {
+                    Label {
+                        Text(lane.label)
+                    } icon: {
+                        Image(nsImage: .laneSwatch(hex: p.lane(lane.colour)))
+                    }
+                }
+                .accessibilityIdentifier("triage-\(row.id.raw)-\(lane.name)")
             }
         } label: {
             if let fileHint {
@@ -280,7 +290,13 @@ private struct InboxLanePicker: View {
                 VStack(spacing: 0) {
                     ForEach(picker.lanes, id: \.id) { lane in
                         Pressable(id: "picker-\(lane.id.raw)", action: { store.send(InboxStyle.triageBatch(lane)) }) {
-                            Text(InboxStyle.pickerLabel(lane))
+                            HStack(spacing: 6) {
+                                Text(InboxStyle.pickerMarker(lane))
+                                LaneSwatch(index: lane.colour)
+                                Text(lane.name)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(InboxStyle.pickerLabel(lane))
                                 .ty(Ty.label.with(weight: lane.highlighted ? 600 : 500))
                                 .foregroundStyle(Color(hex: p.text))
                                 .padding(.horizontal, 10).padding(.vertical, 6)

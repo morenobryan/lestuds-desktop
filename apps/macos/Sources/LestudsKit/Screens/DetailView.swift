@@ -190,8 +190,11 @@ private struct DetailContent: View {
             BoardRule()
             ForEach(Array(detail.metadata.enumerated()), id: \.offset) { _, line in
                 BoardDefinition(label: line.label, labelWidth: 88) {
-                    Text(line.value).ty(Ty.body.with(size: 14, line: 20)).monospacedDigit()
-                        .foregroundStyle(Color(hex: p.text))
+                    HStack(spacing: 6) {
+                        LaneSwatch(index: line.colour)
+                        Text(line.value).ty(Ty.body.with(size: 14, line: 20)).monospacedDigit()
+                            .foregroundStyle(Color(hex: p.text))
+                    }
                 }
             }
         }

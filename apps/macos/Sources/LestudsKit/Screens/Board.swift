@@ -1,6 +1,7 @@
 // The pieces the departure-board screens share: ruled tables, column heads, quiet and key
 // chips, the lane-chip line, and the board's checkbox. The Bench, Inbox and Review all draw
 // with these. No strings live here: every label is handed in from Rust's view state.
+import AppKit
 import SwiftUI
 
 /// How much room a board screen has: the page inset and whether action chips shrink to keys.
@@ -25,6 +26,41 @@ enum BoardTier: Equatable {
 
     /// Below the widest tier the action chips shrink to their keys; the words are the tooltip.
     var keyOnlyActions: Bool { self != .wide }
+}
+
+/// A lane's line colour: a small rounded square drawn before the lane's name. The name always
+/// sits beside it, so colour is never the only cue. The index comes from Rust; a nil index
+/// (an unfiled item) draws nothing.
+struct LaneSwatch: View {
+    let index: Int?
+    var size: CGFloat = 10
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        if let index {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color(hex: p.lane(index)))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension NSImage {
+    /// A lane swatch as an image, for native menu items (which cannot host a SwiftUI shape).
+    /// Not a template, so the menu keeps its colour.
+    static func laneSwatch(hex: UInt32, size: CGFloat = 10) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1
+            ).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
 }
 
 /// One hairline across the board.

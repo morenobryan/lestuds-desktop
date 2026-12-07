@@ -228,6 +228,7 @@ struct BenchView: View {
                                     Image(systemName: "star.fill").font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(Color(hex: p.star))
                                 }
+                                LaneSwatch(index: lane.colour)
                                 Text(lane.name)
                                 if !lane.empty {
                                     Text("\(lane.count)")
@@ -331,6 +332,7 @@ struct BenchView: View {
                         Image(systemName: "star.fill").font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: p.star))
                     }
+                    LaneSwatch(index: row.laneColour)
                     Text(row.lane).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
                 }
                 .foregroundStyle(secondary)
@@ -423,7 +425,7 @@ private struct BoardRowBackground: ViewModifier {
     }
 }
 
-/// Now (the lamp), Fits (outlined, light text) or Later (outlined, muted).
+/// Now (the lamp), Fits (the signal green, outlined) or Later (outlined, muted).
 private struct StatusPill: View {
     let status: BoardStatus
     let label: String
@@ -437,14 +439,16 @@ private struct StatusPill: View {
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background { if status == .now { shape.fill(Color(hex: p.lamp)) } }
-            .overlay { if status != .now { shape.strokeBorder(Color(hex: p.outline), lineWidth: 1) } }
+            .overlay {
+                if status != .now { shape.strokeBorder(Color(hex: status == .fits ? p.success : p.outline), lineWidth: 1) }
+            }
             .fixedSize()
     }
 
     private var ink: UInt32 {
         switch status {
         case .now: p.onLamp
-        case .fits: p.text
+        case .fits: p.success
         case .later: p.muted
         }
     }
