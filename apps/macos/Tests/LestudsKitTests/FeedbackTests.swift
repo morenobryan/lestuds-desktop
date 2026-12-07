@@ -47,12 +47,13 @@ import Testing
     @Test func rowActionsDecode() throws {
         let json = """
             {"id":"11111111-1111-4111-8111-111111111111","title":"t","medium":"article",
-             "mediumCaps":"ARTICLE","urlLine":"u","statusLine":"failed \u{00B7} no estimate",
-             "selected":false,"inBatch":false,
+             "kind":"Article","length":"\u{2014}","urlLine":"u","statusLine":"Couldn't fetch the page",
+             "failed":true,"selected":false,"inBatch":false,
              "actions":{"retryLabel":"Retry","openLinkLabel":"Open link"}}
             """
         let row = try JSONDecoder().decode(InboxRowState.self, from: Data(json.utf8))
         #expect(row.actions == InboxRowActionsState(retryLabel: "Retry", openLinkLabel: "Open link"))
+        #expect(row.failed)
     }
 }
 

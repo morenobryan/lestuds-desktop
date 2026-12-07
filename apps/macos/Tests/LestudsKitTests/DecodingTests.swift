@@ -102,8 +102,9 @@ enum FixtureError: Error { case notState(String) }
         let inbox = try #require(try Fixture.state("inbox-batch").0.inbox)
         #expect(inbox.batchCount == 1)
         let bar = try #require(inbox.batchBar)
-        #expect(bar.fileLabel == "File 1 to…")
-        #expect(bar.clearLabel == "Clear selection")
+        #expect(bar.countLine == "1 selected")
+        #expect(bar.file == HintState(key: "t", action: "file"))
+        #expect(bar.clearLabel == "Clear")
         #expect(try Fixture.state("inbox").0.inbox?.batchBar == nil)
     }
 

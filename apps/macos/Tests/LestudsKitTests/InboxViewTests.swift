@@ -21,12 +21,17 @@ import Testing
         let row = try #require(inbox.rows.first)
         #expect(inbox.rows.count == 1)
         #expect(row.title == "Inboxed")
-        #expect(row.mediumCaps == "PROJECT")
+        #expect(row.kind == "Project")
+        #expect(row.length == "\u{2014}")
         #expect(row.urlLine == "no URL")
-        #expect(row.statusLine == "Manual \u{00B7} no estimate")
+        #expect(row.statusLine == "Manual")
+        #expect(row.failed == false)
         #expect(row.inBatch == false)
         #expect(row.selected == true)
-        #expect(InboxStyle.checkboxSymbol(inBatch: row.inBatch) == nil)
+        #expect(row.deleteHint == HintState(key: "\u{232B}", action: "delete"))
+        #expect(inbox.fileHint == HintState(key: "t", action: "file to lane"))
+        #expect(inbox.countLine == "1 to file")
+        #expect(inbox.columns.length == "Length")
         #expect(inbox.hints.first == HintState(key: "j/k", action: "move"))
     }
 
@@ -55,11 +60,19 @@ import Testing
             try InboxStyle.triageBatch(picked).encoded() != Command.triageBatch(section: "lane-id").encoded())
     }
 
-    @Test func checkboxAndPickerGlyphs() {
-        #expect(InboxStyle.checkboxSymbol(inBatch: true) == "checkmark")
+    @Test func pickerGlyphs() {
         let lane = { (name: String, on: Bool) in PickerLaneState(id: Uid(raw: "x"), name: name, highlighted: on) }
         #expect(InboxStyle.pickerLabel(lane("AI", true)) == "\u{25B8} AI")
         #expect(InboxStyle.pickerLabel(lane("AI", false)) == "  AI")
+    }
+
+    @Test func columnsDropKindThenLength() {
+        #expect(InboxLayout.forWidth(1300).showsKind && InboxLayout.forWidth(1300).showsLength)
+        #expect(InboxLayout.forWidth(1000).showsKind)
+        #expect(!InboxLayout.forWidth(900).showsKind && InboxLayout.forWidth(900).showsLength)
+        #expect(!InboxLayout.forWidth(700).showsLength)
+        #expect(InboxLayout.forWidth(1300).tier.keyOnlyActions == false)
+        #expect(InboxLayout.forWidth(1100).tier.keyOnlyActions)
     }
 
     @Test func mediumColourPerMedium() {

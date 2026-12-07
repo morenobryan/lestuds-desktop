@@ -1,12 +1,10 @@
-// The Inbox screen and its lane picker. Mirrors crates/lestuds-desktop/src/inbox.rs.
-// Every string and flag comes from `InboxState`; the capture strip is Task 8's.
+// The Inbox as an arrivals board: one ruled table of captured items waiting to be filed.
+// Mirrors crates/lestuds-desktop/src/app/view/inbox.rs. Every word and every show/hide
+// decision comes from `InboxState`; the capture strip is the shell's.
 import SwiftUI
 
 /// The few presentation choices that depend on a row's flags, kept pure so they are testable.
 enum InboxStyle {
-    /// The checkbox's SF Symbol: a bare square, or the same square filled with a checkmark.
-    static func checkboxSymbol(inBatch: Bool) -> String? { inBatch ? "checkmark" : nil }
-
     static func mediumColour(_ medium: Medium, _ p: Palette) -> UInt32 {
         switch medium {
         case .article: p.article
@@ -29,152 +27,247 @@ enum InboxStyle {
     static func triageBatch(_ lane: PickerLaneState) -> Command { .triageBatch(section: lane.name) }
 }
 
+/// Which columns the table draws at a window width and how wide each is. Kind goes first,
+/// then Length, as on the Bench.
+struct InboxLayout: Equatable {
+    var showsKind = true
+    var showsLength = true
+    var kind: CGFloat = 130
+    var length: CGFloat = 110
+    var action: CGFloat = 420
+    var tier = BoardTier.wide
+
+    nonisolated static func forWidth(_ width: CGFloat) -> InboxLayout {
+        let tier = BoardTier.forWidth(width)
+        switch tier {
+        case .wide: return InboxLayout(tier: tier)
+        case .roomy: return InboxLayout(kind: 100, length: 100, action: 290, tier: tier)
+        case .narrow: return InboxLayout(showsKind: false, length: 100, action: 290, tier: tier)
+        case .tight: return InboxLayout(showsKind: false, showsLength: false, action: 290, tier: tier)
+        }
+    }
+}
+
 struct InboxView: View {
     let store: AppStore
     let state: InboxState
     @Environment(\.palette) private var p
+    @State private var layout = InboxLayout()
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(state.heading).ty(Ty.heading)
-                        .foregroundStyle(Color(hex: p.text))
-                        .accessibilityIdentifier("inbox-heading")
-                    Spacer()
+        VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading
+                    if let bar = state.batchBar { batchStrip(bar).padding(.top, 16) }
+                    board.padding(.top, 20)
                 }
-                if let bar = state.batchBar {
-                    HStack(spacing: 8) {
-                        PillButton(label: bar.fileLabel, id: "batch-file") { store.send(.openLanePicker) }
-                        TextButton(label: bar.clearLabel, tone: .muted, id: "batch-clear") { store.send(.clearBatch) }
-                        Spacer()
-                    }
-                }
-                VStack(spacing: 2) {
-                    if state.rows.isEmpty, let message = state.emptyMessage {
-                        Text(message).ty(Ty.body)
-                            .foregroundStyle(Color(hex: p.muted))
-                            .padding(24)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(state.rows, id: \.id) { row in
-                        InboxRow(store: store, row: row, lanes: state.triageLanes, fileLabel: state.fileLabel)
-                    }
-                }
-                .padding(6)
-                .panel()
-                HintLine(keys: state.hints, more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") {
-                    store.send(.toggleShortcuts)
-                })
+                .padding(.horizontal, layout.tier.inset)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 12)
-            .frame(maxWidth: 1040)
-            .overlay(alignment: .topTrailing) {
-                if let picker = state.picker {
-                    InboxLanePicker(store: store, picker: picker)
-                        .padding(.top, 48)
-                        .padding(.trailing, 16)
-                }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [Color(hex: p.ground).opacity(0), Color(hex: p.ground)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 16)
+                .allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity)
+            HintLine(
+                keys: state.hints,
+                more: BannerButton(label: store.state?.nav.shortcutsLabel ?? "") { store.send(.toggleShortcuts) },
+                pinned: true, inset: layout.tier.inset)
+                .background(Color(hex: p.ground))
         }
+        .overlay(alignment: .topTrailing) {
+            if let picker = state.picker {
+                InboxLanePicker(store: store, picker: picker)
+                    .padding(.top, 64)
+                    .padding(.trailing, layout.tier.inset)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { layout = InboxLayout.forWidth($0) }
         .accessibilityIdentifier("screen-inbox")
+    }
+
+    private var heading: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(state.heading).ty(Ty.board)
+                .foregroundStyle(Color(hex: p.text))
+                .accessibilityIdentifier("inbox-heading")
+            if let count = state.countLine {
+                Text(count).ty(Ty.body.with(size: 14, line: 20)).monospacedDigit()
+                    .foregroundStyle(Color(hex: p.muted))
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// A ruled strip above the table while rows are checked.
+    private func batchStrip(_ bar: BatchBarState) -> some View {
+        VStack(spacing: 0) {
+            BoardRule()
+            HStack(spacing: 8) {
+                Text(bar.countLine).ty(Ty.body.with(size: 14, line: 20, weight: 600)).monospacedDigit()
+                    .foregroundStyle(Color(hex: p.text))
+                    .padding(.trailing, 6)
+                ActionChip(
+                    hint: bar.file, label: bar.file.action, keyOnly: false, id: "batch-file"
+                ) { store.send(.openLanePicker) }
+                QuietChip(label: bar.clearLabel, id: "batch-clear") { store.send(.clearBatch) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private var board: some View {
+        VStack(spacing: 0) {
+            BoardRule()
+            columnHeads
+            BoardRule()
+            if state.rows.isEmpty, let message = state.emptyMessage {
+                Text(message).ty(Ty.body).foregroundStyle(Color(hex: p.muted))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 24)
+                BoardRule()
+            }
+            ForEach(state.rows, id: \.id) { row in
+                VStack(spacing: 0) {
+                    InboxRow(store: store, row: row, state: state, layout: layout)
+                    BoardRule()
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var columnHeads: some View {
+        HStack(spacing: 0) {
+            BoardHead(label: "", width: 44)
+            BoardHead(label: state.columns.title)
+            if layout.showsKind { BoardHead(label: state.columns.kind, width: layout.kind) }
+            if layout.showsLength { BoardHead(label: state.columns.length, width: layout.length) }
+            BoardHead(label: state.columns.action, width: layout.action, trailing: true)
+        }
+        .frame(height: 36)
     }
 }
 
 private struct InboxRow: View {
     let store: AppStore
     let row: InboxRowState
-    let lanes: [TriageLaneState]
-    let fileLabel: String
+    let state: InboxState
+    let layout: InboxLayout
     @Environment(\.palette) private var p
     @State private var hover = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(spacing: 0) {
             Pressable(id: "batch-\(row.id.raw)", action: { store.send(.toggleBatch(row.id)) }) {
-                ZStack {
-                    // An empty box keeps a hairline so it reads as a checkbox, not a dot.
-                    RoundedRectangle(cornerRadius: Radius.sm)
-                        .fill(Color(hex: row.inBatch ? p.accent : p.inset1))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.sm)
-                                .strokeBorder(Color(hex: p.text).opacity(row.inBatch ? 0 : 0.35), lineWidth: 1.5))
-                        .frame(width: 20, height: 20)
-                    if let symbol = InboxStyle.checkboxSymbol(inBatch: row.inBatch) {
-                        Image(systemName: symbol)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color(hex: p.onAccent))
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .accessibilityAddTraits(row.inBatch ? .isSelected : [])
+                BoardCheckbox(checked: row.inBatch)
+                    .accessibilityAddTraits(row.inBatch ? .isSelected : [])
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Caps(label: row.mediumCaps, colour: Color(hex: InboxStyle.mediumColour(row.medium, p)))
-                Text(row.title.noHyphenBreak).ty(Ty.title).foregroundStyle(Color(hex: p.text))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(row.urlLine).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-                    .lineLimit(1).truncationMode(.middle)
-                if let status = row.statusLine {
-                    Text(status).ty(Ty.meta).foregroundStyle(Color(hex: p.muted))
-                }
-                if let actions = row.actions {
-                    HStack(spacing: 2) {
-                        TextButton(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
-                            store.send(.retryExtraction(row.id))
-                        }
-                        if let openLink = actions.openLinkLabel {
-                            TextButton(label: openLink, id: "open-link-\(row.id.raw)") {
-                                store.send(.openInboxLink(row.id))
-                            }
-                        }
-                    }
-                    .padding(.leading, -10)
-                    .padding(.top, 2)
-                }
-                if let delete = row.delete {
-                    DeleteControlView(control: delete, id: "inbox-delete-\(row.id.raw)") {
-                        store.send(.deleteItem(row.id))
-                    }
-                }
+            .focusEffectDisabled()
+            .padding(.leading, 12).padding(.trailing, 4)
+            titleCell
+            if layout.showsKind {
+                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 500)).lineLimit(1)
+                    .foregroundStyle(Color(hex: InboxStyle.mediumColour(row.medium, p)))
+                    .padding(.horizontal, 16)
+                    .frame(width: layout.kind, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            fileMenu
+            if layout.showsLength {
+                Text(row.length).ty(Ty.body.with(size: 14, line: 20, weight: 400)).monospacedDigit()
+                    .foregroundStyle(Color(hex: p.secondary)).lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .frame(width: layout.length, alignment: .leading)
+            }
+            actionCell
+                .padding(.horizontal, 16)
+                .frame(width: layout.action, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .modifier(RowBackground(selected: row.selected || row.inBatch))
+        .frame(minHeight: 64)
+        .modifier(BoardSelectionBackground(selected: row.selected || row.inBatch, hover: hover))
+        .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { store.send(.selectInbox(row.id)) }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inbox-row-\(row.id.raw)")
     }
 
-    /// One "File to…" menu instead of a button per lane per row: a filled pill on the
-    /// highlighted row, quiet text on the hovered row, absent elsewhere. The slot keeps its
-    /// width so titles do not reflow as the highlight moves.
+    private var titleCell: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.title.noHyphenBreak).ty(Ty.body.with(size: 16, line: 22, weight: 500))
+                .foregroundStyle(Color(hex: p.text))
+                .lineLimit(1).truncationMode(.tail)
+            Text(row.urlLine).ty(Ty.meta.with(size: 12, line: 16, weight: 400))
+                .foregroundStyle(Color(hex: p.muted))
+                .lineLimit(1).truncationMode(.middle)
+            if let status = row.statusLine {
+                Text(status).ty(Ty.meta.with(size: 12, line: 16, weight: row.failed ? 600 : 400))
+                    .foregroundStyle(Color(hex: row.failed ? p.danger : p.muted))
+            }
+            if let line = row.delete?.confirmLine {
+                Text(line).ty(Ty.meta.with(size: 12, line: 16, weight: 400))
+                    .foregroundStyle(Color(hex: p.danger))
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Selected row: its recovery chips, the file menu with its key, delete. A hovered row
+    /// shows the file menu alone. The menu stays in the tree at every row so VoiceOver can
+    /// always reach triage.
+    private var actionCell: some View {
+        HStack(spacing: 6) {
+            if row.selected, let actions = row.actions {
+                QuietChip(label: actions.retryLabel, id: "retry-\(row.id.raw)") {
+                    store.send(.retryExtraction(row.id))
+                }
+                if let openLink = actions.openLinkLabel {
+                    QuietChip(label: openLink, id: "open-link-\(row.id.raw)") {
+                        store.send(.openInboxLink(row.id))
+                    }
+                }
+            }
+            fileMenu
+            if let delete = row.delete, let hint = row.deleteHint {
+                ActionChip(
+                    hint: hint, label: delete.label, keyOnly: layout.tier.keyOnlyActions && !delete.armed,
+                    ink: delete.armed ? p.danger : nil, id: "inbox-delete-\(row.id.raw)"
+                ) { store.send(.deleteItem(row.id)) }
+            }
+        }
+        .fixedSize()
+    }
+
     private var fileMenu: some View {
         let shown = row.selected || hover
+        let keyed = row.selected && !row.inBatch
         return Menu {
-            ForEach(lanes, id: \.name) { lane in
+            ForEach(state.triageLanes, id: \.name) { lane in
                 Button(lane.label) { store.send(InboxStyle.triageItem(row, lane)) }
                     .accessibilityIdentifier("triage-\(row.id.raw)-\(lane.name)")
             }
         } label: {
-            if row.selected {
-                PillFace(label: fileLabel)
+            if keyed {
+                ActionChipFace(hint: state.fileHint, keyOnly: layout.tier.keyOnlyActions)
             } else {
-                Text(fileLabel).ty(Ty.label.with(weight: 600)).foregroundStyle(Color(hex: p.accent))
-                    .padding(.horizontal, 10).frame(minHeight: 28)
+                QuietChipFace(label: state.fileLabel)
             }
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(keyed && layout.tier.keyOnlyActions ? state.fileHint.action : "")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
+        .accessibilityLabel(state.fileLabel)
         .accessibilityIdentifier("file-menu-\(row.id.raw)")
     }
 }
@@ -185,22 +278,22 @@ private struct InboxLanePicker: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        Overlay {
+        BoardPopover {
             VStack(alignment: .leading, spacing: 8) {
                 Text(picker.title).ty(Ty.meta.with(size: 14, line: 20, weight: 400))
                     .foregroundStyle(Color(hex: p.muted))
-                VStack(spacing: 4) {
+                VStack(spacing: 0) {
                     ForEach(picker.lanes, id: \.id) { lane in
-                        ListRow(
-                            id: "picker-\(lane.id.raw)", selected: lane.highlighted,
-                            action: { store.send(InboxStyle.triageBatch(lane)) }
-                        ) {
-                            Text(InboxStyle.pickerLabel(lane)).ty(Ty.label)
+                        Pressable(id: "picker-\(lane.id.raw)", action: { store.send(InboxStyle.triageBatch(lane)) }) {
+                            Text(InboxStyle.pickerLabel(lane))
+                                .ty(Ty.label.with(weight: lane.highlighted ? 600 : 500))
                                 .foregroundStyle(Color(hex: p.text))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .modifier(BoardSelectionBackground(selected: lane.highlighted, hover: false))
+                                .contentShape(Rectangle())
                         }
+                        .focusEffectDisabled()
                     }
                     if let message = picker.emptyMessage {
                         Text(message).ty(Ty.meta.with(size: 14, line: 20, weight: 400))
@@ -208,13 +301,22 @@ private struct InboxLanePicker: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                HStack {
-                    Spacer()
-                    TextButton(label: picker.cancelLabel, tone: .muted, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
+                BoardRule()
+                HStack(spacing: 14) {
+                    Wrap(spacing: 14, lineSpacing: 2) {
+                        ForEach(Array(picker.hints.enumerated()), id: \.offset) { _, hint in
+                            HintText(
+                                hint: hint, style: Ty.meta.with(size: 12, line: 16, weight: 400),
+                                keyColour: Color(hex: p.text))
+                        }
+                    }
+                    .foregroundStyle(Color(hex: p.muted))
+                    Spacer(minLength: 0)
+                    QuietChip(label: picker.cancelLabel, id: "cancel-lane-picker") { store.send(.closeLanePicker) }
                 }
             }
             .padding(12)
         }
-        .frame(width: 260)
+        .frame(width: 300)
     }
 }

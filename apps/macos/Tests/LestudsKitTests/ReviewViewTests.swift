@@ -10,6 +10,8 @@ import Testing
         #expect(cards.count == 1)
         #expect(cards[0].title == "Proposal")
         #expect(cards[0].acceptLabel == "Accept")
+        #expect(cards[0].length != nil)
+        #expect(cards[0].accept == HintState(key: "a", action: "accept"))
         #expect(cards[0].links.first?.url == "https://example.test/p")
         if case .suggestion = cards[0].target {} else { Issue.record("wrong target") }
     }
@@ -19,6 +21,8 @@ import Testing
         let review = try #require(state.review)
         let cards = reviewCards(review)
         #expect(cards.first?.rejectLabel == "Dismiss")
+        #expect(cards.first?.length == nil)
+        #expect(cards.first?.reject == HintState(key: "r", action: "dismiss"))
         if case .verdict = cards[0].target {} else { Issue.record("wrong target") }
     }
 
@@ -28,7 +32,8 @@ import Testing
         #expect(review.trigger == nil)
         #expect(reviewTriggerCaption(review) == review.chooseLaneCaption)
         let with = ReviewState(
-            heading: "", laneCaps: "", refreshLabel: "", auditLabel: "", openLabel: "",
+            heading: "",
+            columns: ReviewColumnsState(title: "", lane: "", kind: "", length: nil, from: "", decision: ""), refreshLabel: "", auditLabel: "", openLabel: "",
             suggestionsTabLabel: "", verdictsTabLabel: "", tab: .suggestions, pendingLine: "",
             filters: [], trigger: ReviewTriggerState(caption: "For AI:", explanation: "Explains"),
             chooseLaneCaption: "Choose", error: nil, notice: nil, noticeTone: .info, run: nil, suggestions: [],
@@ -40,7 +45,8 @@ import Testing
         let (state, _) = try Fixture.state("review")
         let review = try #require(state.review)
         #expect(review.heading == "Review")
-        #expect(review.laneCaps == "LANE")
+        #expect(review.columns.decision == "Decision")
+        #expect(review.columns.length == "Length")
         #expect(review.refreshLabel == "Find new items")
         #expect(review.auditLabel == "Check for outdated")
         #expect(review.openLabel == "Open")
@@ -58,6 +64,13 @@ import Testing
         #expect(SegSize.regular.height == 28)
         #expect(SegSize.regular.minWidth == 56)
         #expect(SegSize.regular.horizontalPadding == 12)
+    }
+
+    @Test func columnsDropFromThenKindThenLength() {
+        #expect(ReviewLayout.forWidth(1300).showsFrom)
+        #expect(!ReviewLayout.forWidth(1100).showsFrom && ReviewLayout.forWidth(1100).showsKind)
+        #expect(!ReviewLayout.forWidth(900).showsKind && ReviewLayout.forWidth(900).showsLength)
+        #expect(!ReviewLayout.forWidth(700).showsLength)
     }
 
     @Test func emptyStatePaddingIs24() { #expect(ReviewView.emptyPadding == 24) }
