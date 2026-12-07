@@ -1,5 +1,6 @@
 //! The Review screen.
 
+use lestuds_core::Medium;
 use lestuds_store::{VerdictAction, VerdictGrade};
 use serde::Serialize;
 
@@ -75,6 +76,8 @@ pub struct SuggestionCard {
     pub lane_colour: Option<u8>,
     /// `"Article"`, `"Paper"` and so on.
     pub kind: String,
+    /// The proposed kind, for its icon.
+    pub medium: Medium,
     /// The estimate: `"12 min"`, or an em dash while unknown.
     pub length: String,
     /// Where it came from: the source, or an em dash.
@@ -281,6 +284,7 @@ impl AppState {
                 lane: row.section_name.clone(),
                 lane_colour: controller.lane_colour_of_id(row.suggestion.section_id),
                 kind: crate::medium_label(row.suggestion.medium).to_owned(),
+                medium: row.suggestion.medium,
                 length: row
                     .suggestion
                     .est_minutes

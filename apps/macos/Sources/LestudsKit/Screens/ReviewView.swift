@@ -15,6 +15,8 @@ struct ReviewCardModel: Identifiable {
     let target: ReviewTarget
     let title, lane, kind, from, body: String
     var laneColour: Int? = nil
+    /// Suggestions only: the proposed kind, drawn as its icon. Verdicts show a grade instead.
+    var medium: Medium? = nil
     /// Suggestions only; verdicts have no length.
     let length: String?
     let links: [LinkTargetState]
@@ -31,7 +33,8 @@ func reviewCards(_ review: ReviewState) -> [ReviewCardModel] {
         review.suggestions.map {
             ReviewCardModel(
                 id: $0.id.raw, target: .suggestion($0.id), title: $0.title, lane: $0.lane,
-                kind: $0.kind, from: $0.from, body: $0.body, laneColour: $0.laneColour, length: $0.length, links: $0.links,
+                kind: $0.kind, from: $0.from, body: $0.body, laneColour: $0.laneColour, medium: $0.medium,
+                length: $0.length, links: $0.links,
                 selected: $0.selected, acceptLabel: $0.acceptLabel, rejectLabel: $0.rejectLabel,
                 accept: $0.accept, reject: $0.reject, destructive: $0.destructive,
                 confirmLine: $0.confirmLine)
@@ -278,7 +281,16 @@ private struct ReviewRow: View {
         HStack(alignment: .top, spacing: 0) {
             titleCell
             laneCell
-            if layout.showsKind { cell(card.kind, width: layout.kind, ink: p.secondary, weight: 500) }
+            if layout.showsKind {
+                if let medium = card.medium {
+                    KindCellIcon(medium: medium, label: card.kind)
+                        .foregroundStyle(Color(hex: p.secondary))
+                        .padding(.horizontal, 16).padding(.vertical, 16)
+                        .frame(width: layout.kind, alignment: .leading)
+                } else {
+                    cell(card.kind, width: layout.kind, ink: p.secondary, weight: 500)
+                }
+            }
             if layout.showsLength, review.columns.length != nil {
                 cell(card.length ?? "", width: layout.length, ink: p.secondary)
             }

@@ -34,10 +34,10 @@ struct BoardLayout: Equatable {
     var showsLane = true
     var showsKind = true
     var fits: CGFloat = 110
-    // Lane names run long ("Engineering Management" plus swatch and star); kinds are one
-    // short word, so Lane gets the room.
+    // Lane names run long ("Engineering Management" plus swatch and star); Kind is an icon,
+    // so Lane gets the room.
     var lane: CGFloat = 210
-    var kind: CGFloat = 100
+    var kind: CGFloat = 64
     var status: CGFloat = 380
     /// The board's leading and trailing page inset.
     var inset: CGFloat = 48
@@ -47,7 +47,7 @@ struct BoardLayout: Equatable {
     nonisolated static func forWidth(_ width: CGFloat) -> BoardLayout {
         if width >= 1240 { return BoardLayout() }
         if width >= 980 {
-            return BoardLayout(fits: 100, lane: 180, kind: 90, status: 320, inset: 40, keyOnlyActions: true)
+            return BoardLayout(fits: 100, lane: 180, status: 320, inset: 40, keyOnlyActions: true)
         }
         if width >= 820 {
             return BoardLayout(showsKind: false, fits: 100, lane: 170, status: 320, inset: 32, keyOnlyActions: true)
@@ -350,7 +350,7 @@ struct BenchView: View {
                 .contextMenu { laneMenu(row) }
             }
             if layout.showsKind {
-                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
+                KindCellIcon(medium: row.medium, label: row.kind)
                     .foregroundStyle(secondary)
                     .padding(.horizontal, 16)
                     .frame(width: layout.kind, alignment: .leading)

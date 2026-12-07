@@ -498,6 +498,7 @@ struct SuggestionCardState: Codable, Hashable, Sendable {
     let lane: String
     var laneColour: Int? = nil
     let kind: String
+    let medium: Medium
     let length: String
     let from: String
     let body: String

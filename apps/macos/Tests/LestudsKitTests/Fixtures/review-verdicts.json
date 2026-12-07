@@ -99,6 +99,7 @@
               "url": "https://example.test/p"
             }
           ],
+          "medium": "article",
           "reject": {
             "action": "reject",
             "key": "r"
