@@ -69,13 +69,15 @@ h1 {
   letter-spacing: -0.01em;
 }
 
+/* The text column must be allowed to shrink, or the subtitle runs into the edge. */
+.brand > div {
+  min-width: 0;
+}
+
 #subtitle {
   margin: 1px 0 0;
   color: var(--muted);
   font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .dot {
@@ -388,6 +390,10 @@ button:disabled {
   margin: 8px 0 0;
   color: var(--danger);
   font-size: 12px;
+}
+
+.footer > span:first-child {
+  white-space: nowrap;
 }
 
 .footer {
