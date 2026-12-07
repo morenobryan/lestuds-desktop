@@ -38,10 +38,15 @@ struct Palette: Sendable {
     let keyOnAccent, keyOnAccentText, disabled: UInt32
     let hoverL1, hoverL0, pressedL1, pressedL0, shadow, scrim: UInt32
     let scrimAlpha: Double
+    /// The eight line colours lanes take in order; the index comes from Rust.
+    let lanes: [UInt32]
     let e1, e2, e3, ep: [ShadowLayer]
     let highlights: [Double]?
 
     func color(_ hex: UInt32) -> Color { Color(hex: hex) }
+
+    /// The line colour for a lane's index from Rust (wraps; never nil for a real index).
+    func lane(_ index: Int) -> UInt32 { lanes[((index % lanes.count) + lanes.count) % lanes.count] }
 
     func surface(_ level: Level) -> UInt32 {
         switch level {
