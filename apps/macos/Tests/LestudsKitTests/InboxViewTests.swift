@@ -62,12 +62,6 @@ import Testing
             try InboxStyle.triageBatch(picked).encoded() != Command.triageBatch(section: "lane-id").encoded())
     }
 
-    @Test func pickerGlyphs() {
-        let lane = { (name: String, on: Bool) in PickerLaneState(id: Uid(raw: "x"), name: name, highlighted: on) }
-        #expect(InboxStyle.pickerLabel(lane("AI", true)) == "\u{25B8} AI")
-        #expect(InboxStyle.pickerLabel(lane("AI", false)) == "  AI")
-    }
-
     @Test func columnsDropKindThenLength() {
         #expect(InboxLayout.forWidth(1300).showsKind && InboxLayout.forWidth(1300).showsLength)
         #expect(InboxLayout.forWidth(1000).showsKind)

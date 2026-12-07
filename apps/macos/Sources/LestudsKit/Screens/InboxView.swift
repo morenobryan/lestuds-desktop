@@ -5,12 +5,6 @@ import SwiftUI
 
 /// The few presentation choices that depend on a row's flags, kept pure so they are testable.
 enum InboxStyle {
-    static func pickerMarker(_ lane: PickerLaneState) -> String {
-        lane.highlighted ? "\u{25B8} " : "  "
-    }
-
-    static func pickerLabel(_ lane: PickerLaneState) -> String { pickerMarker(lane) + lane.name }
-
     // Both triage commands carry the lane NAME (flow_items.rs matches by name).
     static func triageItem(_ row: InboxRowState, _ lane: TriageLaneState) -> Command {
         .triageItem(id: row.id, section: lane.name)
@@ -299,6 +293,39 @@ private struct InboxRow: View {
     }
 }
 
+/// One lane in the picker. The highlighted lane is a filled pill with a border, so the
+/// keyboard choice is unmistakable; every row also gets a hover background.
+private struct PickerLaneRow: View {
+    let lane: PickerLaneState
+    @Environment(\.palette) private var p
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            LaneSwatch(index: lane.colour)
+            Text(lane.name)
+            Spacer(minLength: 0)
+        }
+        .ty(Ty.label.with(weight: lane.highlighted ? 600 : 500))
+        .foregroundStyle(Color(hex: p.text))
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if lane.highlighted {
+                RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.focusTint))
+                RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color(hex: p.lamp), lineWidth: 1)
+            } else if hover {
+                RoundedRectangle(cornerRadius: Radius.sm).fill(Color(hex: p.inset1))
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: Radius.sm))
+        .onHover { hover = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lane.name)
+        .accessibilityAddTraits(lane.highlighted ? .isSelected : [])
+    }
+}
+
 private struct InboxLanePicker: View {
     let store: AppStore
     let picker: LanePickerState
@@ -309,22 +336,10 @@ private struct InboxLanePicker: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(picker.title).ty(Ty.meta.with(size: 14, line: 20, weight: 400))
                     .foregroundStyle(Color(hex: p.muted))
-                VStack(spacing: 0) {
+                VStack(spacing: 2) {
                     ForEach(picker.lanes, id: \.id) { lane in
                         Pressable(id: "picker-\(lane.id.raw)", action: { store.send(InboxStyle.triageBatch(lane)) }) {
-                            HStack(spacing: 6) {
-                                Text(InboxStyle.pickerMarker(lane))
-                                LaneSwatch(index: lane.colour)
-                                Text(lane.name)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(InboxStyle.pickerLabel(lane))
-                                .ty(Ty.label.with(weight: lane.highlighted ? 600 : 500))
-                                .foregroundStyle(Color(hex: p.text))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .modifier(BoardSelectionBackground(selected: lane.highlighted, hover: false))
-                                .contentShape(Rectangle())
+                            PickerLaneRow(lane: lane)
                         }
                         .focusEffectDisabled()
                     }

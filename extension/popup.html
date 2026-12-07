@@ -13,10 +13,9 @@
           <span class="logo" aria-hidden="true">ls</span>
           <div>
             <h1>lestuds</h1>
-            <p id="subtitle">Capture to your local library</p>
+            <p id="subtitle">Save pages to read later</p>
           </div>
         </div>
-        <span id="status-dot" class="dot" aria-hidden="true"></span>
       </header>
 
       <section id="pairing-view" class="card" hidden>
@@ -43,9 +42,9 @@
 
       <section id="connected-view" class="card" hidden>
         <div class="connection">
-          <span class="dot on" aria-hidden="true"></span>
+          <span id="connection-dot" class="dot on" aria-hidden="true"></span>
           <div>
-            <strong>Connected</strong>
+            <strong id="connection-label">Connected</strong>
             <p id="connection-url" class="muted"></p>
           </div>
         </div>
@@ -81,7 +80,7 @@
       </section>
 
       <footer class="footer" aria-label="Keyboard shortcut">
-        <span>Local only</span>
+        <span>Save this page</span>
         <span class="keys"><kbd>⌘/Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>L</kbd></span>
       </footer>
     </main>

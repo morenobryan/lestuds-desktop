@@ -30,7 +30,8 @@ const tokenStore = createTokenStore(chrome.storage.local);
 
 const el = {
   subtitle: document.getElementById("subtitle"),
-  statusDot: document.getElementById("status-dot"),
+  connectionDot: document.getElementById("connection-dot"),
+  connectionLabel: document.getElementById("connection-label"),
   pairingView: document.getElementById("pairing-view"),
   pairingTitle: document.getElementById("pairing-title"),
   pairingDetail: document.getElementById("pairing-detail"),
@@ -71,9 +72,11 @@ function setView(view) {
   el.connectedView.hidden = view !== "connected";
 }
 
-function setDot(kind) {
-  el.statusDot.className = "dot";
-  if (kind) el.statusDot.classList.add(kind);
+/** The connected card's indicator: its dot and its label say the same thing. */
+function setConnection(view) {
+  el.connectionDot.className = "dot";
+  if (view.connectionDot === "on") el.connectionDot.classList.add("on");
+  el.connectionLabel.textContent = view.connectionLabel;
 }
 
 function resetSections() {
@@ -122,13 +125,12 @@ function renderPairing(state) {
   if (view.showAction) el.pairingAction.textContent = view.actionLabel;
 
   el.subtitle.textContent = view.subtitle;
-  setDot(view.dot);
 }
 
 function renderConnected(stored) {
   const view = connectedViewState(stored, { healthOk: true });
   setView("connected");
-  setDot("on");
+  setConnection(view);
   el.subtitle.textContent = view.subtitle;
   el.connectionUrl.textContent = view.connectionUrl;
   el.saveMessage.hidden = true;
@@ -223,6 +225,7 @@ async function enterConnected() {
   if (!health.ok) {
     const view = connectedViewState(stored, { healthOk: false });
     el.subtitle.textContent = view.subtitle;
+    setConnection(view);
     el.changeConnection.hidden = !view.showChangeConnection;
     el.changeConnection.textContent = view.changeConnectionLabel;
     showMessage(
