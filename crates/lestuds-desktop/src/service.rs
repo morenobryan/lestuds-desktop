@@ -126,6 +126,8 @@ pub struct BenchRow {
     pub state: ItemState,
     /// Extraction status and retry state for the row badge.
     pub extraction: ExtractionView,
+    /// Whether the item has a link; without one there is nothing to extract.
+    pub has_link: bool,
 }
 
 /// The ranked bench plus display rows for its entries.
@@ -498,6 +500,7 @@ impl DesktopService {
                         position_hint: item.position_hint.clone(),
                         state: item.state,
                         extraction,
+                        has_link: item.url.is_some(),
                     },
                 ))
             })

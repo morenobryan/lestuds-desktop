@@ -27,9 +27,14 @@ struct TitleBar: View {
             .frame(height: Chrome.barHeight)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             // R3: the whole bar drags the window; a double-click follows the system setting.
-            .background(Color(hex: p.ground).gesture(WindowDragGesture()))
+            // The double-click lives on the background only, so it never fires from the
+            // capture field, its key chip or the search field laid over it.
+            .background(
+                Color(hex: p.ground)
+                    .gesture(WindowDragGesture())
+                    .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
+            )
             .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: p.hairlineGround)).frame(height: 1) }
-            .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
     }
 
     private func bar(compactSearch: Bool) -> some View {

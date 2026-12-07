@@ -207,15 +207,6 @@ fn classify(
     }
 }
 
-/// Progress at which an item counts as finished for ranking.
-pub const FINISHED_PROGRESS: f64 = 0.95;
-
-/// Whether the reader has got (nearly) to the end of the item.
-#[must_use]
-pub fn is_finished(item: &Item) -> bool {
-    item.progress >= FINISHED_PROGRESS
-}
-
 const fn time_fits(est_minutes: Option<u32>, available: Option<u32>) -> bool {
     match (available, est_minutes) {
         (Some(available), Some(est)) => est <= available,
@@ -247,23 +238,11 @@ pub fn compose(
         }
     }
 
-    let rank_pool = |pool: &[&Item], limit: usize| {
+    let rank = |pool: &[&Item], limit: usize| {
         moment.section.map_or_else(
             || compose_unfiltered(pool, sections, limit),
             |section| compose_filtered(pool, section, limit),
         )
-    };
-    // Finished items (nearly all read) trail the unfinished ones; each group keeps the
-    // lane-quota ranking among itself.
-    let rank = |pool: &[&Item], limit: usize| {
-        let (done, open): (Vec<&Item>, Vec<&Item>) =
-            pool.iter().copied().partition(|item| is_finished(item));
-        let mut entries = rank_pool(&open, limit);
-        let room = limit.saturating_sub(entries.len());
-        if room > 0 {
-            entries.extend(rank_pool(&done, room));
-        }
-        entries
     };
     let entries = rank(&eligible, ENTRY_LIMIT);
     let later = rank(&too_long, LATER_LIMIT);

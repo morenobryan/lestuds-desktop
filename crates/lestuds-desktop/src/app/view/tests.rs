@@ -452,7 +452,8 @@ fn the_board_marks_now_then_fits_then_later() {
     assert_eq!(bench.empty_message, None);
     assert_eq!(
         bench.board[0].sub.as_deref(),
-        Some("5 min to spare · extracting")
+        Some("5 min to spare"),
+        "a link-less item has nothing to extract"
     );
 
     // ↓ walks the board order, later rows included, and can open and act on them.
@@ -3012,43 +3013,59 @@ fn a_finished_boarding_row_asks_to_mark_it_done() {
     let bench = harness.state.view_state().bench.expect("bench");
     assert_eq!(
         bench.board[0].sub.as_deref(),
-        Some("5 min to spare · Finished? Press x to mark it done · extracting"),
+        Some("5 min to spare · Finished? Press x to mark it done"),
         "the finished prompt replaces the word reading"
     );
 }
 
 #[test]
-fn a_finished_item_ranks_after_unfinished_ones_that_fit() {
+fn a_reading_item_below_the_finished_mark_still_says_reading() {
     let mut harness = harness_with(|home| {
         let store = migrated(home);
         let study = lane(&store, "Study");
-        let done = item(
+        let half = item(
             &store,
-            "Nearly done",
+            "Half way",
             Medium::Project,
             Some(&study),
             Some(10),
             None,
         );
-        item(
-            &store,
-            "Fresh",
-            Medium::Project,
-            Some(&study),
-            Some(10),
-            None,
-        );
-        store.open_item(done.id, fixed_now()).expect("open");
+        store.open_item(half.id, fixed_now()).expect("open");
         store
-            .set_progress(done.id, 0.97, fixed_now())
+            .set_progress(half.id, 0.94, fixed_now())
             .expect("progress");
     });
     refreshed(&mut harness);
     harness.state.controller.set_minutes_manual(Some(15));
     refreshed(&mut harness);
     let bench = harness.state.view_state().bench.expect("bench");
-    let titles: Vec<&str> = bench.board.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!(titles, ["Fresh", "Nearly done"]);
+    assert_eq!(
+        bench.board[0].sub.as_deref(),
+        Some("5 min to spare · reading")
+    );
+}
+
+#[test]
+fn a_queued_item_never_gets_the_finished_prompt() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let study = lane(&store, "Study");
+        item(
+            &store,
+            "Queued",
+            Medium::Project,
+            Some(&study),
+            Some(10),
+            None,
+        );
+    });
+    refreshed(&mut harness);
+    harness.state.controller.set_minutes_manual(Some(15));
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let sub = bench.board[0].sub.clone().unwrap_or_default();
+    assert!(!sub.contains("Finished"), "{sub}");
 }
 
 #[test]
@@ -3087,4 +3104,21 @@ fn a_lane_with_nothing_for_this_moment_is_marked_empty() {
     assert!(quiet.empty && quiet.count == 0);
     let study = bench.lanes.iter().find(|tab| tab.name == "Study").unwrap();
     assert!(!study.empty);
+}
+
+#[test]
+fn reorder_needs_another_queued_row_in_the_same_lane() {
+    let mut harness = harness_with(|home| {
+        let store = migrated(home);
+        let x = lane(&store, "X");
+        let y = lane(&store, "Y");
+        item(&store, "In X", Medium::Project, Some(&x), Some(10), None);
+        item(&store, "In Y", Medium::Project, Some(&y), Some(10), None);
+        item(&store, "Also X", Medium::Project, Some(&x), Some(10), None);
+    });
+    refreshed(&mut harness);
+    let bench = harness.state.view_state().bench.expect("bench");
+    let by_title = |title: &str| bench.board.iter().find(|row| row.title == title).unwrap();
+    assert!(by_title("In X").can_reorder && by_title("Also X").can_reorder);
+    assert!(!by_title("In Y").can_reorder, "its lane has no other row");
 }

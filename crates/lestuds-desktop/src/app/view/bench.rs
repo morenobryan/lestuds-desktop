@@ -1,6 +1,5 @@
 //! The Bench screen.
 
-use lestuds_core::ranking::FINISHED_PROGRESS;
 use lestuds_core::{ExtractionStatus, ItemId, ItemState, Medium, Place};
 use serde::Serialize;
 
@@ -235,6 +234,9 @@ fn footer_hints(has_rows: bool) -> Vec<Hint> {
         .collect()
 }
 
+/// Progress at which a reading item counts as finished.
+const FINISHED_PROGRESS: f64 = 0.95;
+
 /// The boarding row's line for an item that is all but read; `x` is the Bench's mark-done key.
 const FINISHED_PROMPT: &str = "Finished? Press x to mark it done";
 
@@ -251,12 +253,16 @@ const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
 fn sub_line(row: &BenchRow, fit: Option<String>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     parts.extend(fit);
-    if row.progress >= FINISHED_PROGRESS {
-        parts.push(FINISHED_PROMPT.to_owned());
-    } else if row.state == ItemState::Reading {
-        parts.push(status_word(row.state).to_owned());
+    if row.state == ItemState::Reading {
+        // A reading item that is all but read asks to be marked done instead.
+        parts.push(if row.progress >= FINISHED_PROGRESS {
+            FINISHED_PROMPT.to_owned()
+        } else {
+            status_word(row.state).to_owned()
+        });
     }
-    if let Some(word) = extraction_word(row) {
+    // An item with no link has no page to fetch, as in the Inbox.
+    if let Some(word) = extraction_word(row).filter(|_| row.has_link) {
         parts.push(word.to_owned());
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
