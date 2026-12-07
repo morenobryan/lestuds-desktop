@@ -97,6 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.send(.showBenchGuide)
     }
 
+    @objc func goToBench() { store.send(.navigate(.bench)) }
+    @objc func goToInbox() { store.send(.navigate(.inbox)) }
+    @objc func goToReview() { store.send(.navigate(.review)) }
+
     @objc func openSearch() {
         store.send(.key(KeyInput(key: "k", modifiers: Modifiers(command: true))))
     }
