@@ -147,7 +147,7 @@ fn pairing_prompt_swallows_every_key_but_escape_denies() {
     let labels = harness.send(key("u"));
     assert!(labels.is_empty());
     assert!(
-        !harness.state.controller().url_editing(),
+        harness.state.view_state().add.is_none(),
         "the prompt swallows `u`"
     );
     harness.send(key_with(",", &json!({"command": true}), false));
@@ -230,19 +230,28 @@ fn settings_escape_cancels_edits_then_returns_to_bench() {
 }
 
 #[test]
-fn command_v_pastes_into_detail_or_begins_url_edit() {
+fn command_v_pastes_into_detail_or_opens_the_add_sheet() {
     let (mut harness, seed) = bench_harness();
 
     harness.send(cmd(
         &json!({"type": "paste", "text": "https://example.test/p\n"}),
     ));
-    assert!(harness.state.controller().url_editing());
+    let add = harness
+        .state
+        .view_state()
+        .add
+        .expect("paste opens the sheet");
+    assert_eq!(add.link.text, "https://example.test/p");
     assert_eq!(
-        harness.state.controller().url_input(),
-        "https://example.test/p"
+        harness.labels(),
+        vec![JobLabel::AddPreview],
+        "the page is read at once"
     );
-
+    // Never let the test reach the network: the preview is retired by closing.
     harness.send(key("escape"));
+    harness.pending.clear();
+    assert!(harness.state.view_state().add.is_none());
+
     harness.send(cmd(
         &json!({"type": "selectBench", "id": seed.project.id.to_string()}),
     ));
@@ -255,7 +264,7 @@ fn command_v_pastes_into_detail_or_begins_url_edit() {
     let detail = harness.state.controller().detail().expect("detail");
     assert_eq!(detail.notes_input, "line oneline two");
     assert!(
-        !harness.state.controller().url_editing(),
+        harness.state.view_state().add.is_none(),
         "an active detail field wins the paste"
     );
 }
@@ -281,38 +290,46 @@ fn dispatch_table_matches_the_gpui_shell() {
 
     let (mut harness, _) = bench_harness();
     harness.send(key("u"));
-    assert!(harness.state.controller().url_editing());
+    assert!(harness.state.view_state().add.is_some(), "u still adds");
     let (mut harness, _) = bench_harness();
     harness.send(key("i"));
     assert_eq!(harness.state.controller().view(), View::Inbox);
 }
 
 #[test]
-fn url_edit_keys_act_on_their_key_actions() {
+fn add_sheet_owns_the_keyboard_while_open() {
     let (mut harness, _) = bench_harness();
-    harness.send(key("u"));
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": "http://127.0.0.1:1/a"}),
-    ));
-    let labels = harness.send(key("enter"));
-    assert_eq!(labels, vec![JobLabel::Capture], "Enter captures the URL");
-
-    let (mut harness, _) = bench_harness();
-    harness.send(key("u"));
     harness.send(key("a"));
-    assert_eq!(harness.state.controller().url_input(), "a");
-    let labels = harness.send(key("escape"));
+    assert!(harness.state.view_state().add.is_some());
+    let labels = harness.send(key("i"));
     assert!(labels.is_empty());
-    assert!(!harness.state.controller().url_editing());
-    assert_eq!(harness.state.controller().url_input(), "");
-
-    let (mut harness, _) = bench_harness();
-    harness.send(key("u"));
-    harness.send(key("enter"));
-    assert!(
-        !harness.state.controller().url_editing(),
-        "a blank Enter cancels the edit"
+    assert_eq!(
+        harness.state.controller().view(),
+        View::Bench,
+        "plain keys do nothing under the sheet"
     );
+    harness.send(key("escape"));
+    assert!(harness.state.view_state().add.is_none());
+
+    // A blank Return saves nothing and says what is missing.
+    harness.send(key("a"));
+    let labels = harness.send(cmd(&json!({"type": "submitAdd"})));
+    assert!(labels.is_empty(), "{labels:?}");
+    assert_eq!(
+        harness
+            .state
+            .view_state()
+            .add
+            .expect("sheet")
+            .error
+            .as_deref(),
+        Some("Add a title, or paste a link.")
+    );
+
+    // ⌘N opens it from anywhere but a text field.
+    harness.send(key("escape"));
+    harness.send(key_with("n", &json!({"command": true}), false));
+    assert!(harness.state.view_state().add.is_some());
 }
 
 #[test]

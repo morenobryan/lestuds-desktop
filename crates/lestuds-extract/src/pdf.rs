@@ -27,6 +27,7 @@ pub fn extract_pdf(body: &[u8]) -> Result<Extracted, ExtractError> {
         // The plain-text extractor does not surface document metadata; leave the title empty.
         title: String::new(),
         byline: None,
+        description: None,
         site: None,
         html: format!("<pre>{}</pre>", escape_html(&text)),
         text,

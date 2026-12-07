@@ -9,6 +9,7 @@ use super::event::Done;
 pub enum JobLabel {
     Refresh,
     Capture,
+    AddPreview,
     Extract,
     Triage,
     TriageMany,

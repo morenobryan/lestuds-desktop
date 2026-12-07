@@ -151,7 +151,7 @@ import Testing
     @Test func commandZIsForwardedAsUndoOnlyOutsideAField() {
         let undo = KeyEventInfo(key: "z", modifiers: Modifiers(command: true))
         #expect(KeyMap.forward(undo, editing: nil))
-        #expect(!KeyMap.forward(undo, editing: .url))
+        #expect(!KeyMap.forward(undo, editing: .newLane))
         let redo = KeyEventInfo(key: "z", modifiers: Modifiers(command: true, shift: true))
         #expect(!KeyMap.forward(redo, editing: nil))
     }

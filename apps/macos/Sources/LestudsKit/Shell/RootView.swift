@@ -29,6 +29,7 @@ struct RootView: View {
                     }
                 }
                 if let palette = state.palette { PaletteView(store: store, palette: palette) }
+                if let add = state.add { AddSheetView(store: store, sheet: add) }
                 if let sheet = state.shortcuts { ShortcutsView(store: store, sheet: sheet) }
                 if let pairing = state.pairing { PairingView(store: store, pairing: pairing) }
             }

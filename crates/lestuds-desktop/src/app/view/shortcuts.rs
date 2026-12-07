@@ -53,7 +53,7 @@ const BENCH: &[(&str, &str)] = &[
     ("1 2 3 4", "5, 15, 30 or 60+ minutes"),
     ("d p b", "Desk, phone or bed"),
     ("i", "Inbox"),
-    ("u", "Add a URL"),
+    ("a / ⌘N", "Add anything"),
 ];
 const INBOX: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),

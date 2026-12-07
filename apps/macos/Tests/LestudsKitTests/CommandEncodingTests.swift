@@ -35,7 +35,9 @@ import Testing
         #expect(Command.windowClosing.json == #"{"type":"windowClosing"}"#)
         #expect(Command.navigate(.settings).json == #"{"type":"navigate","view":"settings"}"#)
         #expect(Command.paste("a b").json == #"{"text":"a b","type":"paste"}"#)
-        #expect(Command.beginEdit(.url).json == #"{"field":{"type":"url"},"type":"beginEdit"}"#)
+        #expect(
+            Command.beginEdit(.add(.link)).json
+                == #"{"field":{"field":"link","type":"add"},"type":"beginEdit"}"#)
         #expect(
             Command.beginEdit(.detail(.positionHint)).json
                 == #"{"field":{"field":"positionHint","type":"detail"},"type":"beginEdit"}"#)

@@ -2,6 +2,7 @@
   "effects": [],
   "kind": "state",
   "state": {
+    "add": null,
     "banners": [],
     "bench": null,
     "capture": null,

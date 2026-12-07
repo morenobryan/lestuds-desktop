@@ -138,7 +138,7 @@ private func makeStore(
         let bridge = FakeBridge()
         let store = makeStore(bridge: bridge)
         let key = KeyEventInfo(key: "v", modifiers: Modifiers(command: true))
-        #expect(!store.handle(key: key, editing: .url))
+        #expect(!store.handle(key: key, editing: .newLane))
         #expect(bridge.sent.isEmpty)
     }
 

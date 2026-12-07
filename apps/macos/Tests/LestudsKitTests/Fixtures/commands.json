@@ -43,9 +43,25 @@
   },
   {
     "field": {
-      "type": "url"
+      "field": "link",
+      "type": "add"
     },
     "type": "beginEdit"
+  },
+  {
+    "field": {
+      "field": "link",
+      "type": "add"
+    },
+    "type": "endEdit"
+  },
+  {
+    "field": {
+      "field": "title",
+      "type": "add"
+    },
+    "text": "A title",
+    "type": "setText"
   },
   {
     "field": {
@@ -146,11 +162,25 @@
     "type": "toggleFocus"
   },
   {
-    "medium": "book",
-    "type": "setCaptureMedium"
+    "type": "openAdd"
   },
   {
-    "type": "capture"
+    "type": "closeAdd"
+  },
+  {
+    "medium": "book",
+    "type": "setAddKind"
+  },
+  {
+    "section": null,
+    "type": "setAddLane"
+  },
+  {
+    "section": "22222222-2222-4222-8222-222222222222",
+    "type": "setAddLane"
+  },
+  {
+    "type": "submitAdd"
   },
   {
     "type": "extract"

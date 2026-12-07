@@ -8,8 +8,10 @@ use std::sync::PoisonError;
 
 use lestuds_api::ExtractionGate;
 use lestuds_core::{ItemId, ItemState, Medium, Moment, Section, SectionId, SystemClock, UrlError};
-use lestuds_extract::{run_worker, HttpFetcher, WorkerReport};
-use lestuds_store::{DeletedItem, FiledItem, InsertOutcome, MoveDirection, MoveOutcome};
+use lestuds_extract::{extract, run_worker, Fetcher, HttpFetcher, Limits, WorkerReport};
+use lestuds_store::{
+    Content, DeletedItem, ExtractionWrite, FiledItem, InsertOutcome, MoveDirection, MoveOutcome,
+};
 use time::OffsetDateTime;
 
 use crate::calendar::{
@@ -18,7 +20,9 @@ use crate::calendar::{
 };
 use crate::controller::{ProgressWrite, Refresh};
 use crate::review::ReviewDecision;
-use crate::service::{DesktopError, DesktopService, DetailSnapshot, ReaderSnapshot, SearchRow};
+use crate::service::{
+    DesktopError, DesktopService, DetailSnapshot, NewEntry, ReaderSnapshot, SearchRow,
+};
 use crate::settings::SettingsService;
 
 /// Ask for calendar access, then compute a prefill if it was granted.
@@ -127,6 +131,113 @@ pub fn capture(
     let outcome = capture_url(service, url, medium, now)?;
     let refresh = collect(service, moment, now)?;
     Ok((outcome, refresh))
+}
+
+/// Create an item from the Add sheet, then read the refreshed collections.
+///
+/// # Errors
+///
+/// Returns a save or read error.
+pub fn create_entry(
+    service: &DesktopService,
+    entry: NewEntry,
+    moment: &Moment,
+    now: OffsetDateTime,
+) -> Result<(InsertOutcome, Refresh), DesktopError> {
+    let outcome = service
+        .create_entry(entry, now)
+        .map_err(|error| friendly_capture_error(error, ""))?;
+    let refresh = collect(service, moment, now)?;
+    Ok((outcome, refresh))
+}
+
+/// The address to use for `input`: as typed, or with `https://` for a bare host such as
+/// `example.com/post`. `None` when it is not a web address.
+#[must_use]
+pub fn normalized_link(input: &str) -> Option<String> {
+    let input = input.trim();
+    let retry = match lestuds_core::canonicalize(input) {
+        Ok(_) => return Some(input.to_owned()),
+        Err(UrlError::Unparsable(ref detail)) if looks_like_bare_host(input, detail) => true,
+        Err(UrlError::UnsupportedScheme(ref scheme)) => {
+            scheme.contains('.')
+                && is_host_and_port(input, scheme)
+                && !input.contains(char::is_whitespace)
+                && !input.contains('@')
+        }
+        Err(_) => false,
+    };
+    let prefixed = format!("https://{input}");
+    (retry && lestuds_core::canonicalize(&prefixed).is_ok()).then_some(prefixed)
+}
+
+/// What reading a link for the Add sheet found.
+#[derive(Debug, Clone)]
+pub struct Preview {
+    /// The normalised link that was read.
+    pub link: String,
+    /// The saved item with this link, when there is one.
+    pub existing: Option<String>,
+    /// The page, or why it could not be read.
+    pub page: Result<PreviewPage, String>,
+}
+
+/// A page read for the Add sheet, not yet saved.
+#[derive(Debug, Clone)]
+pub struct PreviewPage {
+    /// The page title; empty when the page has none.
+    pub title: String,
+    /// `og:description` or the meta description.
+    pub description: Option<String>,
+    /// The reading estimate.
+    pub est_minutes: u32,
+    /// The extraction, stored with the item when it is saved as an article or paper.
+    pub write: ExtractionWrite,
+}
+
+/// Fetch and extract `link` without saving anything, with the worker's fetch limits.
+#[must_use]
+pub fn preview_link(service: &DesktopService, link: &str, fetcher: &dyn Fetcher) -> Preview {
+    let existing = service
+        .saved_item_for(link)
+        .ok()
+        .flatten()
+        .map(|(_, title)| title);
+    let page = fetcher
+        .fetch(link, &Limits::default())
+        .map_err(|error| error.to_string())
+        .and_then(|fetched| {
+            extract(&fetched.body, &fetched.content_type, &fetched.final_url)
+                .map_err(|error| error.to_string())
+        })
+        .map(|extracted| PreviewPage {
+            title: extracted.title.clone(),
+            description: extracted.description.clone(),
+            est_minutes: extracted.est_minutes,
+            write: ExtractionWrite {
+                source_url: link.to_owned(),
+                content: Content {
+                    html: extracted.html,
+                    text: extracted.text,
+                    word_count: extracted.word_count,
+                },
+                title: extracted.title,
+                byline: extracted.byline,
+                site: extracted.site,
+                est_minutes: extracted.est_minutes,
+            },
+        });
+    Preview {
+        link: link.to_owned(),
+        existing,
+        page,
+    }
+}
+
+/// Preview with the real network fetcher.
+#[must_use]
+pub fn preview_link_live(service: &DesktopService, link: &str) -> Preview {
+    preview_link(service, link, &HttpFetcher)
 }
 
 /// Capture `input` as typed; only a bare host such as `example.com/post`, which

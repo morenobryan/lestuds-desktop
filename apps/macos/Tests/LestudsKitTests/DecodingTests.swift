@@ -7,7 +7,7 @@ enum Fixture {
     static let names = [
         "bench", "bench-excluded", "inbox", "inbox-batch", "reader", "detail", "review", "review-verdicts", "settings",
         "settings-loading", "lanes-bench", "lanes-review", "lanes-review-verdicts", "lanes-detail", "lanes-reader",
-        "lanes-palette", "lanes-settings", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal",
+        "lanes-palette", "lanes-settings", "palette", "pairing", "banners", "banners-undo", "pairing-error", "closed", "fatal", "add-sheet",
     ]
 
     static func load(_ name: String) throws -> Push {
@@ -37,8 +37,8 @@ enum FixtureError: Error { case notState(String) }
         #expect(state.windowTitle == "Lestuds")
         #expect(state.nav.inboxCount == 1)
         #expect(state.nav.reviewCount == 2)
-        #expect(state.capture?.placeholder == "Add a URL")
-        #expect(state.capture?.url.revision == 0)
+        #expect(state.capture?.addLabel == "Add")
+        #expect(state.add == nil)
         #expect(state.settings == nil)
         #expect(effects.isEmpty)
         let bench = try #require(state.bench)
@@ -232,7 +232,7 @@ enum FixtureError: Error { case notState(String) }
     @Test func fieldIdsRoundTripTheirWireShape() throws {
         let id = Uid(raw: "11111111-1111-1111-1111-111111111111")
         let fields: [FieldId] = [
-            .url, .search, .port, .command(section: id, kind: .audit), .detail(.totalPages),
+            .add(.link), .add(.length), .search, .port, .command(section: id, kind: .audit), .detail(.totalPages),
         ]
         for field in fields {
             let data = try JSONEncoder().encode(field)

@@ -67,6 +67,7 @@ enum Command: Equatable, Sendable {
     case dismissBenchGuide
     case showBenchGuide
     case beginEdit(FieldId)
+    case endEdit(FieldId)
     case setText(field: FieldId, text: String)
     case submit(FieldId)
     case cancelEdit(FieldId)
@@ -82,8 +83,11 @@ enum Command: Equatable, Sendable {
     case setLane(SectionId?)
     case cycleLane
     case toggleFocus
-    case setCaptureMedium(Medium)
-    case capture
+    case openAdd
+    case closeAdd
+    case setAddKind(Medium)
+    case setAddLane(SectionId?)
+    case submitAdd
     case extract
     case refresh
     case selectInbox(ItemId)
@@ -172,6 +176,7 @@ extension Command: Encodable {
         case .dismissBenchGuide: return ("dismissBenchGuide", [:])
         case .showBenchGuide: return ("showBenchGuide", [:])
         case .beginEdit(let field): return ("beginEdit", ["field": Field(field)])
+        case .endEdit(let field): return ("endEdit", ["field": Field(field)])
         case .setText(let field, let text):
             return ("setText", ["field": Field(field), "text": Field(text)])
         case .submit(let field): return ("submit", ["field": Field(field)])
@@ -191,8 +196,11 @@ extension Command: Encodable {
         case .setLane(let section): return ("setLane", ["section": Field(section)])
         case .cycleLane: return ("cycleLane", [:])
         case .toggleFocus: return ("toggleFocus", [:])
-        case .setCaptureMedium(let medium): return ("setCaptureMedium", ["medium": Field(medium)])
-        case .capture: return ("capture", [:])
+        case .openAdd: return ("openAdd", [:])
+        case .closeAdd: return ("closeAdd", [:])
+        case .setAddKind(let medium): return ("setAddKind", ["medium": Field(medium)])
+        case .setAddLane(let section): return ("setAddLane", ["section": Field(section)])
+        case .submitAdd: return ("submitAdd", [:])
         case .extract: return ("extract", [:])
         case .refresh: return ("refresh", [:])
         case .selectInbox(let id): return ("selectInbox", ["id": Field(id)])

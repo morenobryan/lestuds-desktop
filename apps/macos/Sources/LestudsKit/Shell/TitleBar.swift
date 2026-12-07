@@ -1,4 +1,4 @@
-// The 52 pt app-drawn bar: nav tab pills with counts, a drag spacer, the capture field (Bench
+// The 52 pt app-drawn bar: nav tab pills with counts, a drag spacer, the Add button (Bench
 // and Inbox), the search field, the gear,
 // and a rule beneath.
 import AppKit
@@ -11,7 +11,7 @@ struct TitleBar: View {
     @Environment(\.palette) private var p
 
     /// The bar's own width: below these the search field gives way to a magnifier, then the
-    /// capture field shrinks, so no nav label ever truncates.
+    /// Add button keeps its room, so no nav label ever truncates.
     @State private var width: CGFloat = 1280
 
     nonisolated static func compactSearch(width: CGFloat, hasCapture: Bool) -> Bool {
@@ -28,7 +28,7 @@ struct TitleBar: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             // R3: the whole bar drags the window; a double-click follows the system setting.
             // The double-click lives on the background only, so it never fires from the
-            // capture field, its key chip or the search field laid over it.
+            // Add button or the search field laid over it.
             .background(
                 Color(hex: p.ground)
                     .gesture(WindowDragGesture())
@@ -50,9 +50,9 @@ struct TitleBar: View {
                 store.send(.navigate(.review))
             }
             Spacer(minLength: 8)
-            // Rust gates the capture field to Bench and Inbox.
+            // Rust gates the Add button to Bench and Inbox.
             if let capture = state.capture {
-                TitleCapture(store: store, strip: capture, roomy: Self.roomyCapture(width: width))
+                TitleActions(store: store, strip: capture, roomy: Self.roomyCapture(width: width))
                     .padding(.trailing, 8)
             }
             if compactSearch {

@@ -4,10 +4,9 @@ use lestuds_core::Medium;
 use serde::Serialize;
 
 use super::command::{BannerKind, FieldId};
-use super::text::TextValue;
 use super::view::{
-    BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView, ReaderView,
-    ReviewView, SettingsView, ShortcutsView,
+    AddSheetView, BenchView, DetailEmpty, DetailView, InboxView, PairingView, PaletteView,
+    ReaderView, ReviewView, SettingsView, ShortcutsView,
 };
 use crate::controller::View;
 
@@ -61,20 +60,16 @@ pub struct Nav {
     pub shortcuts_label: String,
 }
 
-/// The capture strip under the title bar on Bench and Inbox.
+/// The title bar's Add button and the Extract and Refresh buttons beside it, on Bench and Inbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureStrip {
-    /// The URL field.
-    pub url: TextValue,
-    /// Whether the field has an editing session.
-    pub editing: bool,
     /// Whether an extraction pass is running.
     pub extracting: bool,
-    /// Shown while the field is empty and not being edited.
-    pub placeholder: String,
-    /// The capture button.
+    /// The Add button.
     pub add_label: String,
+    /// The Add button's tooltip.
+    pub add_help: String,
     /// The extract button.
     pub extract_label: String,
     /// The refresh button.
@@ -85,25 +80,19 @@ pub struct CaptureStrip {
     pub refresh_help: String,
     /// Shown while an extraction pass runs.
     pub extracting_label: String,
-    /// What the next capture is saved as; `setCaptureMedium` changes it.
-    pub medium: Medium,
-    /// The kinds a capture can be saved as, in menu order.
-    pub mediums: Vec<CaptureMediumOption>,
-    /// The kind menu's tooltip and screen-reader name.
-    pub medium_help: String,
 }
 
-/// One entry in the capture field's kind menu.
+/// One entry in a kind menu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureMediumOption {
-    /// The medium `setCaptureMedium` sends.
+    /// The medium a kind command sends.
     pub medium: Medium,
     /// The menu label.
     pub label: String,
 }
 
-/// The five kinds, in menu order, for the capture field and the row context menus.
+/// The five kinds, in menu order, for the Add sheet and the row context menus.
 #[must_use]
 pub fn kind_options() -> Vec<CaptureMediumOption> {
     [
@@ -133,7 +122,7 @@ pub struct ViewState {
     pub nav: Nav,
     /// Banners in header order.
     pub banners: Vec<Banner>,
-    /// The capture strip, on Bench and Inbox only.
+    /// The Add, Extract and Refresh buttons, on Bench and Inbox only.
     pub capture: Option<CaptureStrip>,
     /// Bench data.
     pub bench: Option<BenchView>,
@@ -155,6 +144,8 @@ pub struct ViewState {
     pub palette: Option<PaletteView>,
     /// Pairing prompt data.
     pub pairing: Option<PairingView>,
+    /// The Add sheet, while open.
+    pub add: Option<AddSheetView>,
     /// The keyboard shortcut sheet, while open.
     pub shortcuts: Option<ShortcutsView>,
     /// The native field that should hold focus.

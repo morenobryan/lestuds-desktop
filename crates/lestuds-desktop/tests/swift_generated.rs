@@ -45,8 +45,8 @@ mod commands {
     use super::{check_or_bless, macos_root};
     use lestuds_core::Medium;
     use lestuds_desktop::app::command::{
-        BannerKind, CommandKind, DetailFieldId, Direction, FieldId, KeyInput, Modifiers, NavTarget,
-        PlaceChoice, ReviewTarget,
+        AddFieldId, BannerKind, CommandKind, DetailFieldId, Direction, FieldId, KeyInput,
+        Modifiers, NavTarget, PlaceChoice, ReviewTarget,
     };
     use lestuds_desktop::app::Command;
     use lestuds_desktop::ReviewTab;
@@ -71,6 +71,7 @@ mod commands {
             Command::DismissBenchGuide => "dismissBenchGuide",
             Command::ShowBenchGuide => "showBenchGuide",
             Command::BeginEdit { .. } => "beginEdit",
+            Command::EndEdit { .. } => "endEdit",
             Command::SetText { .. } => "setText",
             Command::Submit { .. } => "submit",
             Command::CancelEdit { .. } => "cancelEdit",
@@ -86,8 +87,11 @@ mod commands {
             Command::SetLane { .. } => "setLane",
             Command::CycleLane => "cycleLane",
             Command::ToggleFocus => "toggleFocus",
-            Command::SetCaptureMedium { .. } => "setCaptureMedium",
-            Command::Capture => "capture",
+            Command::OpenAdd => "openAdd",
+            Command::CloseAdd => "closeAdd",
+            Command::SetAddKind { .. } => "setAddKind",
+            Command::SetAddLane { .. } => "setAddLane",
+            Command::SubmitAdd => "submitAdd",
             Command::Extract => "extract",
             Command::Refresh => "refresh",
             Command::SelectInbox { .. } => "selectInbox",
@@ -176,7 +180,20 @@ mod commands {
             Command::DismissBenchGuide,
             Command::ShowBenchGuide,
             Command::BeginEdit {
-                field: FieldId::Url,
+                field: FieldId::Add {
+                    field: AddFieldId::Link,
+                },
+            },
+            Command::EndEdit {
+                field: FieldId::Add {
+                    field: AddFieldId::Link,
+                },
+            },
+            Command::SetText {
+                field: FieldId::Add {
+                    field: AddFieldId::Title,
+                },
+                text: "A title".to_owned(),
             },
             Command::SetText {
                 field: FieldId::Search,
@@ -228,10 +245,16 @@ mod commands {
             Command::SetLane { section: None },
             Command::CycleLane,
             Command::ToggleFocus,
-            Command::SetCaptureMedium {
+            Command::OpenAdd,
+            Command::CloseAdd,
+            Command::SetAddKind {
                 medium: Medium::Book,
             },
-            Command::Capture,
+            Command::SetAddLane { section: None },
+            Command::SetAddLane {
+                section: Some(id(B)),
+            },
+            Command::SubmitAdd,
             Command::Extract,
             Command::Refresh,
             Command::SelectInbox { id: id(A) },

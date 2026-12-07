@@ -234,24 +234,29 @@ fn refresh_applies_only_the_newest_generation() {
 
 #[test]
 fn text_revision_only_moves_on_rust_changes() {
+    let title = json!({"type": "add", "field": "title"});
     let mut harness = harness();
-    harness.send(cmd(&json!({"type": "beginEdit", "field": {"type": "url"}})));
+    harness.send(cmd(&json!({"type": "openAdd"})));
+    harness.send(cmd(&json!({"type": "beginEdit", "field": title})));
     harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": "htt"}),
+        &json!({"type": "setText", "field": title, "text": "htt"}),
     ));
-    let url = harness.state.view_state().capture.expect("capture").url;
-    assert_eq!(url.text, "htt");
-    let revision = url.revision;
+    let field = harness.state.view_state().add.expect("add sheet").title;
+    assert_eq!(field.text, "htt");
+    let revision = field.revision;
 
     harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": "http"}),
+        &json!({"type": "setText", "field": title, "text": "http"}),
     ));
-    let url = harness.state.view_state().capture.expect("capture").url;
-    assert_eq!((url.text.as_str(), url.revision), ("http", revision));
+    let field = harness.state.view_state().add.expect("add sheet").title;
+    assert_eq!((field.text.as_str(), field.revision), ("http", revision));
 
+    // Closing forgets the text; reopening hands the front end a new revision to adopt.
     harness.key("escape");
-    let url = harness.state.view_state().capture.expect("capture").url;
-    assert_eq!((url.text.as_str(), url.revision), ("", revision + 1));
+    assert!(harness.state.view_state().add.is_none());
+    harness.send(cmd(&json!({"type": "openAdd"})));
+    let field = harness.state.view_state().add.expect("add sheet").title;
+    assert_eq!((field.text.as_str(), field.revision), ("", revision + 1));
 }
 
 #[test]
@@ -377,6 +382,8 @@ fn runtime_coalesces_and_dedupes_pushes() {
         }),
     );
     wait_for_push(&pushes, |_| true);
+    core.send_json(json!({"type": "openAdd"}).to_string());
+    wait_for_push(&pushes, |push| !push["state"]["add"].is_null());
 
     // Park the core inside a push, queue a burst behind it, then let it go: the
     // whole burst is one batch, so it must cost one push.
@@ -387,7 +394,7 @@ fn runtime_coalesces_and_dedupes_pushes() {
         .expect("the core parks in the sink");
     for index in 0..100 {
         core.send_json(
-            json!({"type": "setText", "field": {"type": "url"}, "text": format!("http://example.test/{index}")})
+            json!({"type": "setText", "field": {"type": "add", "field": "title"}, "text": format!("http://example.test/{index}")})
                 .to_string(),
         );
     }
@@ -395,7 +402,7 @@ fn runtime_coalesces_and_dedupes_pushes() {
     let last = "http://example.test/99";
     let mut seen = Vec::new();
     wait_for_push(&pushes, |push| {
-        let text = push["state"]["capture"]["url"]["text"]
+        let text = push["state"]["add"]["title"]["text"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
@@ -414,11 +421,12 @@ fn runtime_coalesces_and_dedupes_pushes() {
     let mut stream = Vec::new();
     core.send_json(json!({"type": "navigate", "view": "inbox"}).to_string());
     core.send_json(
-        json!({"type": "setText", "field": {"type": "url"}, "text": "sentinel"}).to_string(),
+        json!({"type": "setText", "field": {"type": "add", "field": "title"}, "text": "sentinel"})
+            .to_string(),
     );
     wait_for_push(&pushes, |push| {
         stream.push(push.clone());
-        push["state"]["capture"]["url"]["text"] == "sentinel"
+        push["state"]["add"]["title"]["text"] == "sentinel"
     });
     for pair in stream.windows(2) {
         assert!(

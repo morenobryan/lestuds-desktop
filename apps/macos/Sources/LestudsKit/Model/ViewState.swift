@@ -65,26 +65,69 @@ struct Nav: Codable, Hashable, Sendable {
     let shortcutsLabel: String
 }
 
+/// The title bar's Add button and the Extract and Refresh buttons beside it.
 struct CaptureStripState: Codable, Hashable, Sendable {
-    let url: TextValue
-    let editing: Bool
     let extracting: Bool
-    let placeholder: String
     let addLabel: String
+    let addHelp: String
     let extractLabel: String
     let refreshLabel: String
     let extractHelp: String
     let refreshHelp: String
     let extractingLabel: String
-    /// What the next capture is saved as; `setCaptureMedium` changes it.
-    let medium: Medium
-    let mediums: [CaptureMediumOption]
-    let mediumHelp: String
 }
 
 struct CaptureMediumOption: Codable, Hashable, Sendable {
     let medium: Medium
     let label: String
+}
+
+/// One text field of the Add sheet, in focus order.
+enum AddFieldId: String, Codable, Sendable, CaseIterable {
+    case link, title, description, length
+}
+
+/// The line under the link: reading, filled in, unreadable or already saved.
+struct AddStatusState: Codable, Hashable, Sendable {
+    let tone: Tone
+    let text: String
+    let busy: Bool
+}
+
+/// One lane the Add sheet can file into; the Inbox has no id.
+struct AddLaneState: Codable, Hashable, Sendable {
+    let id: SectionId?
+    let name: String
+    let colour: Int?
+}
+
+/// The Add sheet, while open. Every word comes from Rust.
+struct AddSheetState: Codable, Hashable, Sendable {
+    let heading: String
+    let linkLabel: String
+    let link: TextValue
+    let linkPlaceholder: String
+    let status: AddStatusState?
+    let titleLabel: String
+    let title: TextValue
+    let titlePlaceholder: String
+    let descriptionLabel: String
+    let description: TextValue
+    let descriptionPlaceholder: String
+    let kindLabel: String
+    let medium: Medium
+    let mediums: [CaptureMediumOption]
+    let lengthLabel: String
+    let length: TextValue
+    let lengthPlaceholder: String
+    let laneLabel: String
+    let lane: SectionId?
+    let lanes: [AddLaneState]
+    let error: String?
+    let saving: Bool
+    let addLabel: String
+    let cancelLabel: String
+    let hint: String
 }
 
 enum CommandKind: String, Codable, Sendable {
@@ -97,7 +140,7 @@ enum DetailFieldId: String, Codable, Sendable {
 
 /// A native text field the front end owns while it is focused.
 enum FieldId: Hashable, Sendable {
-    case url
+    case add(AddFieldId)
     case search
     case port
     case command(section: SectionId, kind: CommandKind)
@@ -113,7 +156,7 @@ extension FieldId: Codable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
-        case "url": self = .url
+        case "add": self = .add(try c.decode(AddFieldId.self, forKey: .field))
         case "search": self = .search
         case "port": self = .port
         case "command":
@@ -133,7 +176,9 @@ extension FieldId: Codable {
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .url: try c.encode("url", forKey: .type)
+        case .add(let field):
+            try c.encode("add", forKey: .type)
+            try c.encode(field, forKey: .field)
         case .search: try c.encode("search", forKey: .type)
         case .port: try c.encode("port", forKey: .type)
         case .command(let section, let kind):
@@ -169,11 +214,18 @@ struct ViewState: Codable, Hashable, Sendable {
     let settings: SettingsState?
     let palette: PaletteState?
     let pairing: PairingState?
+    let add: AddSheetState?
     let shortcuts: ShortcutsState?
     let focus: FieldId?
 }
 
 extension FieldId {
+    /// The Add sheet field this is, if any.
+    var addField: AddFieldId? {
+        if case .add(let field) = self { return field }
+        return nil
+    }
+
     var isCommand: Bool {
         if case .command = self { return true }
         return false

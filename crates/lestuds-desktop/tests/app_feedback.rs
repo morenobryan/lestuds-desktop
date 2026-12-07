@@ -130,11 +130,11 @@ fn a_screen_hint_does_not_follow_the_user_to_another_screen() {
 fn a_capture_confirmation_survives_the_navigation_it_caused() {
     let (url, server, handle) = support::start_article_server();
     let mut harness = seeded(vec![lane("Study", 0)], vec![]);
-    harness.send(cmd(&json!({"type": "beginEdit", "field": {"type": "url"}})));
+    harness.send(cmd(&json!({"type": "openAdd"})));
     harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": format!("{url}/a")}),
+        &json!({"type": "setText", "field": {"type": "add", "field": "link"}, "text": format!("{url}/a")}),
     ));
-    harness.send(cmd(&json!({"type": "capture"})));
+    harness.send(cmd(&json!({"type": "submitAdd"})));
     harness.settle();
     let before = harness.state.controller().notice().map(str::to_owned);
     assert!(
@@ -305,7 +305,10 @@ fn undo_does_not_fire_while_a_text_field_is_focused() {
     let first = item("first", Some(&study), 2.0);
     let mut harness = seeded(vec![study], vec![first.clone()]);
     harness.send_and_settle(cmd(&id_json("completeItem", first.id)));
-    harness.send(cmd(&json!({"type": "beginEdit", "field": {"type": "url"}})));
+    harness.send(cmd(&json!({"type": "openAdd"})));
+    harness.send(cmd(
+        &json!({"type": "beginEdit", "field": {"type": "add", "field": "title"}}),
+    ));
     let labels = harness.send(undo_key());
     assert!(labels.is_empty(), "{labels:?}");
     assert_eq!(stored(&harness, first.id).state, ItemState::Done);

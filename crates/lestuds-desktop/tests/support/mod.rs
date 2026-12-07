@@ -61,6 +61,37 @@ pub fn start_article_server() -> (String, Arc<Server>, thread::JoinHandle<()>) {
     (url, server, handle)
 }
 
+/// A loopback server whose page for each path has that path in its title, an
+/// `og:description`, and enough text for a reading estimate. Counts every request.
+pub fn start_page_server() -> (
+    String,
+    Arc<Server>,
+    thread::JoinHandle<()>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let server = Arc::new(Server::http("127.0.0.1:0").expect("loopback server"));
+    let url = format!("http://{}", server.server_addr());
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (cloned, counted) = (Arc::clone(&server), Arc::clone(&hits));
+    let handle = thread::spawn(move || {
+        while let Ok(request) = cloned.recv() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let path = request.url().to_owned();
+            let body = format!(
+                r#"<!DOCTYPE html><html><head><meta charset="utf-8"><title>Page {path}</title>
+<meta property="og:description" content="About {path}"></head><body><article>
+<h1>Page {path}</h1><p>{}</p></article></body></html>"#,
+                "A sentence with several words in it. ".repeat(40)
+            );
+            let content_type =
+                Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                    .expect("content type header");
+            let _ = request.respond(Response::from_string(body).with_header(content_type));
+        }
+    });
+    (url, server, handle, hits)
+}
+
 pub fn stop_server(server: &Server, handle: thread::JoinHandle<()>) {
     server.unblock();
     handle.join().expect("server thread joins");

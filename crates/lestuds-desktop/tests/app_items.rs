@@ -18,7 +18,7 @@ use lestuds_desktop::View;
 use lestuds_store::config::Config;
 use lestuds_store::Store;
 use serde_json::{json, Value};
-use support::{fixed_now, harness, harness_with, Harness};
+use support::{fixed_now, harness_with, Harness};
 
 fn cmd(value: &Value) -> Command {
     serde_json::from_value(value.clone()).expect("command parses")
@@ -98,139 +98,6 @@ fn bench_ids(harness: &Harness) -> Vec<ItemId> {
         .iter()
         .map(|entry| entry.item_id)
         .collect()
-}
-
-#[test]
-fn capture_then_extract_follows_the_commit() {
-    let (url, server, handle) = support::start_article_server();
-    let mut harness = harness();
-    harness.settle();
-
-    harness.send(cmd(&json!({"type": "beginEdit", "field": {"type": "url"}})));
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": format!("{url}/a")}),
-    ));
-    let labels = harness.send(cmd(&json!({"type": "submit", "field": {"type": "url"}})));
-    assert_eq!(labels, vec![JobLabel::Capture]);
-
-    let capture = harness.pending.pop_front().expect("capture job");
-    let output = harness
-        .state
-        .handle(Event::Done(capture.run()), harness.now);
-    let queued: Vec<_> = output.jobs.iter().map(|job| job.label).collect();
-    assert_eq!(
-        queued,
-        vec![JobLabel::Extract],
-        "the commit queues extraction"
-    );
-    assert_eq!(harness.state.controller().inbox().len(), 1);
-    assert_eq!(
-        harness
-            .state
-            .view_state()
-            .capture
-            .expect("capture")
-            .url
-            .text,
-        "",
-        "the field clears after the capture commits"
-    );
-
-    for job in output.jobs {
-        let output = harness.state.handle(Event::Done(job.run()), harness.now);
-        assert!(output.jobs.is_empty());
-    }
-    support::stop_server(&server, handle);
-}
-
-#[test]
-fn add_button_captures_without_editing() {
-    let (url, server, handle) = support::start_article_server();
-    let mut harness = harness();
-    harness.settle();
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": format!("{url}/b")}),
-    ));
-    assert!(!harness.state.controller().url_editing());
-    let labels = harness.send(cmd(&json!({"type": "capture"})));
-    assert_eq!(labels, vec![JobLabel::Capture]);
-    harness.settle();
-    assert_eq!(harness.state.controller().inbox().len(), 1);
-    support::stop_server(&server, handle);
-}
-
-#[test]
-fn capture_saves_the_chosen_medium_then_resets_to_article() {
-    let (url, server, handle) = support::start_article_server();
-    let mut harness = harness();
-    harness.settle();
-    let strip = harness.state.view_state().capture.expect("capture");
-    assert_eq!(
-        strip.medium,
-        Medium::Article,
-        "captures default to articles"
-    );
-    assert_eq!(
-        strip
-            .mediums
-            .iter()
-            .map(|option| option.medium)
-            .collect::<Vec<_>>(),
-        vec![
-            Medium::Article,
-            Medium::Paper,
-            Medium::Video,
-            Medium::Book,
-            Medium::Project
-        ]
-    );
-
-    harness.send(cmd(&json!({"type": "setCaptureMedium", "medium": "book"})));
-    assert_eq!(
-        harness.state.view_state().capture.expect("capture").medium,
-        Medium::Book
-    );
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": format!("{url}/book")}),
-    ));
-    let labels = harness.send(cmd(&json!({"type": "capture"})));
-    assert_eq!(labels, vec![JobLabel::Capture]);
-    harness.settle();
-
-    let mediums: Vec<_> = harness
-        .state
-        .controller()
-        .inbox()
-        .iter()
-        .map(|item| item.medium)
-        .collect();
-    assert_eq!(mediums, vec![Medium::Book]);
-    assert_eq!(
-        harness.state.view_state().capture.expect("capture").medium,
-        Medium::Article,
-        "the next capture is an article again"
-    );
-    support::stop_server(&server, handle);
-}
-
-#[test]
-fn blank_submit_cancels_the_url_edit() {
-    let mut harness = harness();
-    harness.settle();
-    harness.send(cmd(&json!({"type": "beginEdit", "field": {"type": "url"}})));
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": "   "}),
-    ));
-    let labels = harness.send(cmd(&json!({"type": "submit", "field": {"type": "url"}})));
-    assert!(labels.is_empty(), "{labels:?}");
-    assert!(!harness.state.controller().url_editing());
-    assert_eq!(harness.state.controller().url_input(), "");
-
-    harness.send(cmd(
-        &json!({"type": "setText", "field": {"type": "url"}, "text": "  "}),
-    ));
-    let labels = harness.send(cmd(&json!({"type": "capture"})));
-    assert!(labels.is_empty(), "a blank Add captures nothing");
 }
 
 #[test]
