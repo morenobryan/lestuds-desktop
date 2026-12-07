@@ -28,6 +28,20 @@
               "revision": 0,
               "text": ""
             }
+          },
+          {
+            "active": false,
+            "caption": null,
+            "field": {
+              "field": "estimate",
+              "type": "detail"
+            },
+            "label": "Estimate",
+            "placeholder": "Minutes, like 45 or 1h30",
+            "value": {
+              "revision": 1,
+              "text": "9m"
+            }
           }
         ],
         "help": "Where you stopped, so you can pick up again.",
@@ -66,6 +80,10 @@
           "key": "h"
         },
         {
+          "action": "edit estimate",
+          "key": "e"
+        },
+        {
           "action": "mark done",
           "key": "x"
         },
@@ -78,7 +96,7 @@
           "key": "Esc"
         }
       ],
-      "id": "00000000-0000-4000-8000-000000000011",
+      "id": "00000000-0000-4000-8000-000000000013",
       "keysLive": true,
       "markConsumedHint": {
         "action": "mark watched",
@@ -116,6 +134,7 @@
       "title": "Design video"
     },
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": null,
     "nav": {

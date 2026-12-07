@@ -82,6 +82,10 @@ mod commands {
             Command::MoveItem { .. } => "moveItem",
             Command::SetItemLane { .. } => "setItemLane",
             Command::SetItemMedium { .. } => "setItemMedium",
+            Command::SetItemEstimate { .. } => "setItemEstimate",
+            Command::OpenEstimate { .. } => "openEstimate",
+            Command::CloseEstimate => "closeEstimate",
+            Command::SubmitEstimate => "submitEstimate",
             Command::SetMinutes { .. } => "setMinutes",
             Command::SetPlace { .. } => "setPlace",
             Command::SetLane { .. } => "setLane",
@@ -233,6 +237,30 @@ mod commands {
             Command::SetItemMedium {
                 id: id(B),
                 medium: Medium::Video,
+            },
+            Command::SetItemEstimate {
+                id: id(A),
+                minutes: Some(45),
+            },
+            Command::SetItemEstimate {
+                id: id(B),
+                minutes: None,
+            },
+            Command::OpenEstimate { id: id(A) },
+            Command::CloseEstimate,
+            Command::SubmitEstimate,
+            Command::BeginEdit {
+                field: FieldId::Estimate,
+            },
+            Command::SetText {
+                field: FieldId::Estimate,
+                text: "1h30".to_owned(),
+            },
+            Command::Submit {
+                field: FieldId::Estimate,
+            },
+            Command::CancelEdit {
+                field: FieldId::Estimate,
             },
             Command::SetMinutes { minutes: Some(15) },
             Command::SetMinutes { minutes: None },

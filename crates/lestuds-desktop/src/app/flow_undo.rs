@@ -64,6 +64,7 @@ const fn is_write(label: JobLabel) -> bool {
             | JobLabel::SetFocus
             | JobLabel::Move
             | JobLabel::Retag
+            | JobLabel::Estimate
             | JobLabel::Open
             | JobLabel::OpenDetail
             | JobLabel::DetailWrite

@@ -9,8 +9,8 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, ArchivedSection, ExtractionWrite, FiledItem, InsertOutcome, ItemFilter, MoveDirection,
-    MoveOutcome, NewCapture, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
+    paths, ArchivedSection, ExtractionWrite, FiledItem, InsertOutcome, ItemFilter, MetadataPatch,
+    MoveDirection, MoveOutcome, NewCapture, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -884,6 +884,37 @@ impl DesktopService {
                 StoreError::NotesNotAllowed(state) => DesktopError::DetailWriteNotAllowed(state),
                 other => DesktopError::Store(other),
             })
+    }
+
+    /// Set or clear an item's estimate; `false` when it already had that value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DesktopError::ItemNotFound`] when the item is gone, or a store error.
+    pub fn set_estimate(
+        &self,
+        id: ItemId,
+        minutes: Option<u32>,
+        now: OffsetDateTime,
+    ) -> Result<bool, DesktopError> {
+        let current = self.store.get_item(id)?.ok_or(DesktopError::ItemNotFound)?;
+        if current.est_minutes == minutes {
+            return Ok(false);
+        }
+        self.store
+            .update_metadata(
+                id,
+                &MetadataPatch {
+                    est_minutes: Some(minutes),
+                    ..MetadataPatch::default()
+                },
+                now,
+            )
+            .map_err(|error| match error {
+                StoreError::NotFound => DesktopError::ItemNotFound,
+                other => DesktopError::Store(other),
+            })?;
+        Ok(true)
     }
 
     /// Mark a video or paper watched/read by recording full progress.

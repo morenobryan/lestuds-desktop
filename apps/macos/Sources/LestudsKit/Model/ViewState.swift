@@ -130,17 +130,45 @@ struct AddSheetState: Codable, Hashable, Sendable {
     let hint: String
 }
 
+/// One preset in the Length cell's context menu.
+struct EstimatePresetState: Codable, Hashable, Sendable {
+    let minutes: UInt32
+    let label: String
+}
+
+/// The Length cell's context menu: presets, Edit estimate…, Clear estimate.
+struct EstimateMenuState: Codable, Hashable, Sendable {
+    let presets: [EstimatePresetState]
+    let editLabel: String
+    let clearLabel: String
+}
+
+/// The small estimate sheet, while open. Every word comes from Rust.
+struct EstimateSheetState: Codable, Hashable, Sendable {
+    let heading: String
+    let itemTitle: String
+    let label: String
+    let field: TextValue
+    let placeholder: String
+    let error: String?
+    let saving: Bool
+    let saveLabel: String
+    let cancelLabel: String
+    let hint: String
+}
+
 enum CommandKind: String, Codable, Sendable {
     case refresh, audit
 }
 
 enum DetailFieldId: String, Codable, Sendable {
-    case positionHint, page, totalPages, notes
+    case positionHint, page, totalPages, notes, estimate
 }
 
 /// A native text field the front end owns while it is focused.
 enum FieldId: Hashable, Sendable {
     case add(AddFieldId)
+    case estimate
     case search
     case port
     case command(section: SectionId, kind: CommandKind)
@@ -157,6 +185,7 @@ extension FieldId: Codable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "add": self = .add(try c.decode(AddFieldId.self, forKey: .field))
+        case "estimate": self = .estimate
         case "search": self = .search
         case "port": self = .port
         case "command":
@@ -179,6 +208,7 @@ extension FieldId: Codable {
         case .add(let field):
             try c.encode("add", forKey: .type)
             try c.encode(field, forKey: .field)
+        case .estimate: try c.encode("estimate", forKey: .type)
         case .search: try c.encode("search", forKey: .type)
         case .port: try c.encode("port", forKey: .type)
         case .command(let section, let kind):
@@ -215,6 +245,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let palette: PaletteState?
     let pairing: PairingState?
     let add: AddSheetState?
+    var estimate: EstimateSheetState? = nil
     let shortcuts: ShortcutsState?
     let focus: FieldId?
 }

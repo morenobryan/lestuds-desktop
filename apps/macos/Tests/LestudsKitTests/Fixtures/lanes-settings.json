@@ -8,6 +8,7 @@
     "capture": null,
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": null,
     "nav": {
@@ -51,7 +52,7 @@
             "dirty": false,
             "field": {
               "kind": "audit",
-              "section": "00000000-0000-4000-8000-000000000010",
+              "section": "00000000-0000-4000-8000-000000000012",
               "type": "command"
             },
             "label": "Audit",
@@ -70,7 +71,7 @@
             "dirty": false,
             "field": {
               "kind": "refresh",
-              "section": "00000000-0000-4000-8000-000000000010",
+              "section": "00000000-0000-4000-8000-000000000012",
               "type": "command"
             },
             "label": "Refresh",
@@ -81,7 +82,7 @@
               "text": ""
             }
           },
-          "section": "00000000-0000-4000-8000-000000000010"
+          "section": "00000000-0000-4000-8000-000000000012"
         },
         {
           "audit": {
@@ -89,7 +90,7 @@
             "dirty": false,
             "field": {
               "kind": "audit",
-              "section": "00000000-0000-4000-8000-000000000012",
+              "section": "00000000-0000-4000-8000-000000000014",
               "type": "command"
             },
             "label": "Audit",
@@ -108,7 +109,7 @@
             "dirty": false,
             "field": {
               "kind": "refresh",
-              "section": "00000000-0000-4000-8000-000000000012",
+              "section": "00000000-0000-4000-8000-000000000014",
               "type": "command"
             },
             "label": "Refresh",
@@ -119,7 +120,7 @@
               "text": ""
             }
           },
-          "section": "00000000-0000-4000-8000-000000000012"
+          "section": "00000000-0000-4000-8000-000000000014"
         }
       ],
       "commandsHelp": [
@@ -240,7 +241,7 @@
             "editing": null,
             "focusLabel": "Focus",
             "focused": false,
-            "id": "00000000-0000-4000-8000-000000000010",
+            "id": "00000000-0000-4000-8000-000000000012",
             "name": "Systems",
             "removeArmed": false,
             "removeConfirmLine": null,
@@ -257,7 +258,7 @@
             "editing": null,
             "focusLabel": "Focus",
             "focused": false,
-            "id": "00000000-0000-4000-8000-000000000012",
+            "id": "00000000-0000-4000-8000-000000000014",
             "name": "Design",
             "removeArmed": false,
             "removeConfirmLine": null,

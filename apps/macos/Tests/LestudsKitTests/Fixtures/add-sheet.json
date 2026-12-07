@@ -95,6 +95,32 @@
       },
       "doneLabel": "Mark done",
       "emptyMessage": "Nothing matches this moment. Try a longer break or another place.",
+      "estimates": {
+        "clearLabel": "Clear estimate",
+        "editLabel": "Edit estimate…",
+        "presets": [
+          {
+            "label": "15 min",
+            "minutes": 15
+          },
+          {
+            "label": "30 min",
+            "minutes": 30
+          },
+          {
+            "label": "45 min",
+            "minutes": 45
+          },
+          {
+            "label": "60 min",
+            "minutes": 60
+          },
+          {
+            "label": "2 h",
+            "minutes": 120
+          }
+        ]
+      },
       "focusButtonLabel": "Focus lane",
       "footer": "",
       "footerAction": null,
@@ -239,6 +265,7 @@
     },
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": {
       "field": "link",
       "type": "add"

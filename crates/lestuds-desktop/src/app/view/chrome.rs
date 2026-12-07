@@ -74,6 +74,7 @@ impl AppState {
             palette: None,
             pairing: None,
             add: None,
+            estimate: None,
             shortcuts: None,
             focus: self.focus(),
         }
@@ -91,6 +92,9 @@ impl AppState {
 
     /// Which native field should hold focus.
     pub(crate) fn focus(&self) -> Option<FieldId> {
+        if self.estimate.is_open() {
+            return Some(FieldId::Estimate);
+        }
         if self.add.is_open() {
             return Some(FieldId::Add {
                 field: self.add.focus(),

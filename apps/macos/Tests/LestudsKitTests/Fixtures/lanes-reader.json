@@ -8,6 +8,7 @@
     "capture": null,
     "detail": null,
     "detailEmpty": null,
+    "estimate": null,
     "focus": null,
     "inbox": null,
     "nav": {
@@ -89,7 +90,7 @@
           "key": "Esc"
         }
       ],
-      "id": "00000000-0000-4000-8000-000000000009",
+      "id": "00000000-0000-4000-8000-000000000011",
       "imagePrefix": "[image: ",
       "imageSuffix": "]",
       "keysCaps": "KEYS",

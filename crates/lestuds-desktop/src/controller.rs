@@ -11,7 +11,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use lestuds_api::{ExtractionGate, RunTrigger, RunTriggerError};
-use lestuds_core::{Bench, Item, ItemId, ItemState, Medium, Moment, Place, Section, SectionId};
+use lestuds_core::{
+    parse_duration_minutes, Bench, Item, ItemId, ItemState, Medium, Moment, Place, Section,
+    SectionId,
+};
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
 use lestuds_store::{
@@ -502,6 +505,18 @@ impl ReaderState {
     }
 }
 
+/// What an unreadable estimate says.
+pub(crate) const ESTIMATE_HELP: &str = "Use minutes, like 45 or 1h30.";
+
+/// An estimate as the text an editor starts with (`45m`, `2h`, `1h 30m`); the parser reads it back.
+pub(crate) fn estimate_input_text(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
 /// One editable field on a non-article detail screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailField {
@@ -513,6 +528,8 @@ pub enum DetailField {
     TotalPages,
     /// A project's plain-text notes.
     Notes,
+    /// The estimate, in minutes; every kind has it.
+    Estimate,
 }
 
 /// The interactive state of one non-article detail screen.
@@ -537,6 +554,8 @@ pub struct DetailState {
     pub total_input: String,
     /// Editable notes text.
     pub notes_input: String,
+    /// Editable estimate text.
+    pub estimate_input: String,
     /// A field-level validation or write error.
     pub error: Option<String>,
 }
@@ -553,6 +572,7 @@ impl DetailState {
             page_input: String::new(),
             total_input: String::new(),
             notes_input: String::new(),
+            estimate_input: String::new(),
             error: None,
         };
         state.reset_inputs();
@@ -586,6 +606,10 @@ impl DetailState {
         self.total_input = self.committed_total();
         self.page_input = self.committed_page();
         self.notes_input = self.item.notes.clone().unwrap_or_default();
+        self.estimate_input = self
+            .item
+            .est_minutes
+            .map_or_else(String::new, estimate_input_text);
     }
 
     /// The editable text for one field.
@@ -596,6 +620,7 @@ impl DetailState {
             DetailField::Page => &self.page_input,
             DetailField::TotalPages => &self.total_input,
             DetailField::Notes => &self.notes_input,
+            DetailField::Estimate => &self.estimate_input,
         }
     }
 
@@ -605,6 +630,7 @@ impl DetailState {
             DetailField::Page => &mut self.page_input,
             DetailField::TotalPages => &mut self.total_input,
             DetailField::Notes => &mut self.notes_input,
+            DetailField::Estimate => &mut self.estimate_input,
         }
     }
 
@@ -615,6 +641,7 @@ impl DetailState {
             DetailField::PositionHint => matches!(self.item.medium, Medium::Video | Medium::Paper),
             DetailField::Page | DetailField::TotalPages => self.item.medium == Medium::Book,
             DetailField::Notes => matches!(self.item.medium, Medium::Project | Medium::Course),
+            DetailField::Estimate => true,
         }
     }
 }
@@ -645,6 +672,13 @@ pub enum DetailWrite {
         /// The notes text; an empty value clears them.
         notes: String,
     },
+    /// Save the estimate.
+    Estimate {
+        /// The item being edited.
+        id: ItemId,
+        /// The parsed minutes; `None` clears the estimate.
+        minutes: Option<u32>,
+    },
 }
 
 impl DetailWrite {
@@ -652,7 +686,10 @@ impl DetailWrite {
     #[must_use]
     pub const fn id(&self) -> ItemId {
         match self {
-            Self::PositionHint { id, .. } | Self::Pages { id, .. } | Self::Notes { id, .. } => *id,
+            Self::PositionHint { id, .. }
+            | Self::Pages { id, .. }
+            | Self::Notes { id, .. }
+            | Self::Estimate { id, .. } => *id,
         }
     }
 }
@@ -3010,6 +3047,12 @@ impl Controller {
             DetailField::Notes => {
                 detail.notes_input = detail.item.notes.clone().unwrap_or_default();
             }
+            DetailField::Estimate => {
+                detail.estimate_input = detail
+                    .item
+                    .est_minutes
+                    .map_or_else(String::new, estimate_input_text);
+            }
             DetailField::Page | DetailField::TotalPages => {
                 // Page and total are one write: a fresh edit restarts both from
                 // the committed item, but moving between them keeps what was typed.
@@ -3071,7 +3114,7 @@ impl Controller {
                 let other = match field {
                     DetailField::Page => Some(DetailField::TotalPages),
                     DetailField::TotalPages => Some(DetailField::Page),
-                    DetailField::PositionHint | DetailField::Notes => None,
+                    DetailField::PositionHint | DetailField::Notes | DetailField::Estimate => None,
                 };
                 if let Some(other) = other {
                     self.detail_begin_edit(other);
@@ -3131,6 +3174,9 @@ impl Controller {
                 &self.moment,
                 now,
             ),
+            DetailWrite::Estimate { id, minutes } => {
+                background::detail_set_estimate(&self.service, id, minutes, &self.moment, now)
+            }
         };
         self.finish_item_action(id);
         match result {
@@ -3153,7 +3199,7 @@ impl Controller {
     /// write on its executor.
     #[must_use]
     pub fn prepare_detail_write(&mut self) -> Option<DetailWrite> {
-        let (field, id, hint, notes, page_text, total_text) = {
+        let (field, id, hint, notes, page_text, total_text, estimate_text) = {
             let detail = self.detail.as_ref()?;
             (
                 detail.active?,
@@ -3162,11 +3208,24 @@ impl Controller {
                 detail.notes_input.clone(),
                 detail.page_input.trim().to_owned(),
                 detail.total_input.trim().to_owned(),
+                detail.estimate_input.trim().to_owned(),
             )
         };
         match field {
             DetailField::PositionHint => Some(DetailWrite::PositionHint { id, hint }),
             DetailField::Notes => Some(DetailWrite::Notes { id, notes }),
+            DetailField::Estimate => {
+                // Empty clears the estimate; anything else must be a duration.
+                let minutes = if estimate_text.is_empty() {
+                    None
+                } else if let Some(minutes) = parse_duration_minutes(&estimate_text) {
+                    Some(minutes)
+                } else {
+                    self.set_detail_error(ESTIMATE_HELP);
+                    return None;
+                };
+                Some(DetailWrite::Estimate { id, minutes })
+            }
             DetailField::Page | DetailField::TotalPages => {
                 let (Ok(page), Ok(total)) = (page_text.parse::<u32>(), total_text.parse::<u32>())
                 else {
@@ -4443,6 +4502,15 @@ impl Controller {
         self.bench_index(id)
     }
 
+    /// A bench row's title and estimate, for the estimate sheet.
+    #[must_use]
+    pub fn bench_row_estimate(&self, id: ItemId) -> Option<(String, Option<u32>)> {
+        self.bench_index(id)?;
+        self.bench()
+            .row(id)
+            .map(|row| (row.title.clone(), row.est_minutes))
+    }
+
     /// Begin editing the inline URL field.
     pub fn begin_url_edit(&mut self) {
         self.url_editing = true;
@@ -4858,6 +4926,12 @@ impl Controller {
             "n" => {
                 if self.view == View::Detail {
                     self.detail_begin_edit(DetailField::Notes);
+                }
+                KeyAction::None
+            }
+            "e" => {
+                if self.view == View::Detail {
+                    self.detail_begin_edit(DetailField::Estimate);
                 }
                 KeyAction::None
             }

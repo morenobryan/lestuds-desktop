@@ -1,0 +1,265 @@
+{
+  "effects": [],
+  "kind": "state",
+  "state": {
+    "add": null,
+    "banners": [],
+    "bench": {
+      "allLanesChosen": true,
+      "allLanesLabel": "All",
+      "board": [
+        {
+          "boarding": false,
+          "canReorder": false,
+          "estMinutes": 90,
+          "fits": "90 min",
+          "id": "00000000-0000-4000-8000-000000000008",
+          "inFocus": false,
+          "kind": "Video",
+          "lane": "Study",
+          "laneColour": 0,
+          "medium": "video",
+          "openLabel": "Open",
+          "progressLabel": null,
+          "section": "00000000-0000-4000-8000-000000000009",
+          "selected": true,
+          "status": "later",
+          "statusLabel": "Later",
+          "sub": null,
+          "title": "A long video"
+        }
+      ],
+      "columns": {
+        "fits": "Fits",
+        "kind": "Kind",
+        "lane": "Lane",
+        "status": "Status",
+        "title": "Title"
+      },
+      "doneLabel": "Mark done",
+      "emptyMessage": "Nothing fits 15 minutes. These need longer:",
+      "estimates": {
+        "clearLabel": "Clear estimate",
+        "editLabel": "Edit estimate…",
+        "presets": [
+          {
+            "label": "15 min",
+            "minutes": 15
+          },
+          {
+            "label": "30 min",
+            "minutes": 30
+          },
+          {
+            "label": "45 min",
+            "minutes": 45
+          },
+          {
+            "label": "60 min",
+            "minutes": 60
+          },
+          {
+            "label": "2 h",
+            "minutes": 120
+          }
+        ]
+      },
+      "focusButtonLabel": "Focus lane",
+      "footer": "",
+      "footerAction": null,
+      "guide": {
+        "dismissLabel": "Got it",
+        "text": "Choose how much time you have and where you are, and the Bench picks what fits. Lanes group your items by topic."
+      },
+      "hints": [
+        {
+          "action": "open",
+          "key": "↵"
+        },
+        {
+          "action": "mark done",
+          "key": "x"
+        },
+        {
+          "action": "snooze",
+          "key": "s"
+        },
+        {
+          "action": "time",
+          "key": "1–4"
+        },
+        {
+          "action": "place",
+          "key": "d/p/b"
+        },
+        {
+          "action": "Inbox",
+          "key": "i"
+        },
+        {
+          "action": "search",
+          "key": "⌘K"
+        }
+      ],
+      "kinds": [
+        {
+          "label": "Article",
+          "medium": "article"
+        },
+        {
+          "label": "Paper",
+          "medium": "paper"
+        },
+        {
+          "label": "Video",
+          "medium": "video"
+        },
+        {
+          "label": "Book",
+          "medium": "book"
+        },
+        {
+          "label": "Project",
+          "medium": "project"
+        },
+        {
+          "label": "Course",
+          "medium": "course"
+        }
+      ],
+      "lanes": [
+        {
+          "chosen": false,
+          "colour": 0,
+          "count": 1,
+          "empty": false,
+          "id": "00000000-0000-4000-8000-000000000009",
+          "isFocus": false,
+          "name": "Study"
+        }
+      ],
+      "laterBefore": null,
+      "laterLabel": "LONGER THAN 15 MIN",
+      "minutesCaption": "time",
+      "minutesKey": "1–4",
+      "minutesOptions": [
+        {
+          "active": false,
+          "label": "5",
+          "value": "5"
+        },
+        {
+          "active": true,
+          "label": "15",
+          "value": "15"
+        },
+        {
+          "active": false,
+          "label": "30",
+          "value": "30"
+        },
+        {
+          "active": false,
+          "label": "60+",
+          "value": ""
+        }
+      ],
+      "momentCaption": null,
+      "moveDownLabel": "Move down",
+      "moveUpLabel": "Move up",
+      "nextLaneLabel": "Next lane",
+      "otherLanesBefore": null,
+      "otherLanesLabel": "OTHER LANES",
+      "placeCaption": "place",
+      "placeKeys": [
+        "d",
+        "p",
+        "b"
+      ],
+      "placeOptions": [
+        {
+          "active": true,
+          "label": "Desk",
+          "value": "desk"
+        },
+        {
+          "active": false,
+          "label": "Phone",
+          "value": "phone"
+        },
+        {
+          "active": false,
+          "label": "Bed",
+          "value": "bed"
+        }
+      ],
+      "rowActions": {
+        "done": {
+          "action": "mark done",
+          "key": "x"
+        },
+        "open": {
+          "action": "open",
+          "key": "↵"
+        },
+        "snooze": {
+          "action": "snooze",
+          "key": "s"
+        }
+      },
+      "sentenceLead": "15 minutes at the ",
+      "sentencePlace": "desk",
+      "snoozeLabel": "Snooze"
+    },
+    "capture": {
+      "addHelp": "Add a link, book, project or course (a or ⌘N)",
+      "addLabel": "Add",
+      "extractHelp": "Fetch the article text for captured links",
+      "extractLabel": "Extract",
+      "extracting": false,
+      "extractingLabel": "extracting…",
+      "refreshHelp": "Refresh the bench and your calendar",
+      "refreshLabel": "Refresh"
+    },
+    "detail": null,
+    "detailEmpty": null,
+    "estimate": {
+      "cancelLabel": "Cancel",
+      "error": "Use minutes, like 45 or 1h30.",
+      "field": {
+        "revision": 0,
+        "text": "soon"
+      },
+      "heading": "Estimate",
+      "hint": "↵ Save · Esc Cancel",
+      "itemTitle": "A long video",
+      "label": "Length",
+      "placeholder": "45, 1h30 or 1:30",
+      "saveLabel": "Save",
+      "saving": false
+    },
+    "focus": {
+      "type": "estimate"
+    },
+    "inbox": null,
+    "nav": {
+      "benchLabel": "Bench",
+      "inboxCount": null,
+      "inboxLabel": "Inbox",
+      "reviewCount": null,
+      "reviewLabel": "Review",
+      "searchLabel": "Search everything",
+      "settingsLabel": "Settings",
+      "shortcutsLabel": "? All shortcuts"
+    },
+    "pairing": null,
+    "palette": null,
+    "reader": null,
+    "readerEmpty": null,
+    "review": null,
+    "settings": null,
+    "shortcuts": null,
+    "view": "bench",
+    "windowTitle": "Lestuds"
+  }
+}

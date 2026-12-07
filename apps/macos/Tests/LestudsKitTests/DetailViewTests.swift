@@ -13,7 +13,9 @@ import Testing
     @Test func fixtureHasNoBannersAndOneActiveField() throws {
         let detail = try #require(try Fixture.state("detail").0.detail)
         #expect(DetailLayout.banners(detail).isEmpty)
-        #expect(detail.card?.fields.map(\.active) == [true])
+        // The notes field is active; the Estimate field follows it.
+        #expect(detail.card?.fields.map(\.active) == [true, false])
+        #expect(detail.card?.fields.last?.label == "Estimate")
     }
 
     @Test func bannersAppearInOrder() throws {

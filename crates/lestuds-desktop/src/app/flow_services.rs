@@ -717,6 +717,9 @@ impl AppState {
                 DetailWrite::Notes { id, notes } => {
                     background::detail_set_notes(service, id, Some(notes.as_str()), moment, now)
                 }
+                DetailWrite::Estimate { id, minutes } => {
+                    background::detail_set_estimate(service, id, minutes, moment, now)
+                }
             },
         )
     }

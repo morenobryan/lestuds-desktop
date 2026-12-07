@@ -28,6 +28,20 @@
               "revision": 0,
               "text": ""
             }
+          },
+          {
+            "active": false,
+            "caption": null,
+            "field": {
+              "field": "estimate",
+              "type": "detail"
+            },
+            "label": "Estimate",
+            "placeholder": "Minutes, like 45 or 1h30",
+            "value": {
+              "revision": 1,
+              "text": "9m"
+            }
           }
         ],
         "help": "Where you stopped, so you can pick up again.",
@@ -103,6 +117,7 @@
       "title": "Watch me"
     },
     "detailEmpty": null,
+    "estimate": null,
     "focus": {
       "field": "positionHint",
       "type": "detail"
