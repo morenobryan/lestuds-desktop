@@ -142,3 +142,35 @@ fn recovers_article_wrapped_in_a_sidebar_named_container() {
     assert!(e.word_count >= 40 * 25, "word_count: {}", e.word_count);
     assert!(e.est_minutes >= 4, "est_minutes: {}", e.est_minutes);
 }
+
+fn page_with_head(head: &str) -> Vec<u8> {
+    format!(
+        "<html><head><title>T</title>{head}</head><body><article><p>{}</p></article></body></html>",
+        "word ".repeat(200)
+    )
+    .into_bytes()
+}
+
+#[test]
+fn description_prefers_og_over_meta() {
+    let page = page_with_head(
+        r#"<meta name="description" content="plain"><meta property="og:description" content="  og   summary ">"#,
+    );
+    let e = extract_html(&page, BASE_URL).expect("extract");
+    assert_eq!(e.description.as_deref(), Some("og summary"));
+}
+
+#[test]
+fn description_falls_back_to_meta_name() {
+    let page = page_with_head(r#"<meta name="Description" content="plain">"#);
+    let e = extract_html(&page, BASE_URL).expect("extract");
+    assert_eq!(e.description.as_deref(), Some("plain"));
+}
+
+#[test]
+fn empty_description_is_none() {
+    let page = page_with_head(r#"<meta property="og:description" content="   ">"#);
+    let e = extract_html(&page, BASE_URL).expect("extract");
+    assert_eq!(e.description, None);
+    assert_eq!(extract_html(ARTICLE, BASE_URL).unwrap().description, None);
+}

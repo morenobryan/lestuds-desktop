@@ -43,6 +43,8 @@ pub struct Extracted {
     pub title: String,
     /// The author byline, from the document meta tags when present.
     pub byline: Option<String>,
+    /// A short summary from `og:description` or `<meta name="description">`, when present.
+    pub description: Option<String>,
     /// The base URL's host.
     pub site: Option<String>,
     /// Sanitized HTML of the article, or of the whole body when readability failed.
@@ -124,6 +126,7 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
 
     let doc = Html::parse_document(&html);
     let byline = extract_byline(&doc);
+    let description = extract_description(&doc);
 
     let (raw, title) = readable_content(&html, &base, &doc);
 
@@ -134,6 +137,7 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
     Ok(Extracted {
         title,
         byline,
+        description,
         site,
         html,
         text,
@@ -256,6 +260,29 @@ fn extract_byline(doc: &Html) -> Option<String> {
             .filter(|content| !content.is_empty())
             .map(ToOwned::to_owned)
     })
+}
+
+/// Read a page summary: `og:description` first, then `<meta name="description">`.
+fn extract_description(doc: &Html) -> Option<String> {
+    let Ok(meta) = Selector::parse("meta") else {
+        return None;
+    };
+    let find = |wanted: &str| {
+        doc.select(&meta).find_map(|el| {
+            let key = el
+                .value()
+                .attr("property")
+                .or_else(|| el.value().attr("name"))?;
+            if !key.eq_ignore_ascii_case(wanted) {
+                return None;
+            }
+            el.value()
+                .attr("content")
+                .map(|content| content.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|content| !content.is_empty())
+        })
+    };
+    find("og:description").or_else(|| find("description"))
 }
 
 /// Serialize the document `<body>`'s inner HTML, used when readability finds nothing.
