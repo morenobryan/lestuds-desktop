@@ -73,9 +73,8 @@ const READER: &[(&str, &str)] = &[
 ];
 const REVIEW: &[(&str, &str)] = &[
     ("j / k", "Move down or up"),
-    ("a", "Accept"),
+    ("a", "Accept, or confirm a delete"),
     ("r", "Reject or dismiss"),
-    ("d", "Confirm delete"),
     ("Tab or 1 / 2", "Switch tab"),
     ("Esc", "Back"),
 ];
@@ -161,6 +160,11 @@ mod tests {
         // Sentence case like every other group, and the Esc key spelled like the others.
         assert_eq!(pairs.first(), Some(&("↵", "Open")));
         assert_eq!(pairs.last(), Some(&("Esc", "Close")));
+        // Review lists `a` once, for accept and for a confirmed delete; `d` is not listed.
+        let review = view.groups.iter().find(|group| group.title == "Review");
+        let review = review.expect("review group");
+        let keys: Vec<&str> = review.rows.iter().map(|row| row.keys.as_str()).collect();
+        assert!(keys.contains(&"a") && !keys.contains(&"d"));
         // `x` reads the same everywhere it appears, matching the Reader's "Mark done".
         assert!(view
             .groups

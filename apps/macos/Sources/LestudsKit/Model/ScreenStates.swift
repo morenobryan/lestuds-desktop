@@ -25,6 +25,8 @@ struct LaneTabState: Codable, Hashable, Sendable {
     let name: String
     let isFocus: Bool
     let count: Int
+    /// No ranked row for this moment: the chip is dimmed and its count hidden.
+    let empty: Bool
     let chosen: Bool
 }
 
@@ -38,7 +40,6 @@ struct BoardColumnsState: Codable, Hashable, Sendable {
     let title: String
     let lane: String
     let kind: String
-    let place: String
     let status: String
 }
 
@@ -53,7 +54,6 @@ struct BoardRowState: Codable, Hashable, Sendable {
     let inFocus: Bool
     let kind: String
     let medium: Medium
-    let place: String
     let status: BoardStatus
     let statusLabel: String
     let progressLabel: String?

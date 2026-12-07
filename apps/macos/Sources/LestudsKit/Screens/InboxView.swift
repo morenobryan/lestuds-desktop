@@ -1,20 +1,10 @@
 // The Inbox as an arrivals board: one ruled table of captured items waiting to be filed.
 // Mirrors crates/lestuds-desktop/src/app/view/inbox.rs. Every word and every show/hide
-// decision comes from `InboxState`; the capture strip is the shell's.
+// decision comes from `InboxState`; the capture field is the title bar's.
 import SwiftUI
 
 /// The few presentation choices that depend on a row's flags, kept pure so they are testable.
 enum InboxStyle {
-    static func mediumColour(_ medium: Medium, _ p: Palette) -> UInt32 {
-        switch medium {
-        case .article: p.article
-        case .video: p.video
-        case .paper: p.paper
-        case .book: p.book
-        case .project: p.project
-        }
-    }
-
     static func pickerLabel(_ lane: PickerLaneState) -> String {
         (lane.highlighted ? "\u{25B8} " : "  ") + lane.name
     }
@@ -174,8 +164,8 @@ private struct InboxRow: View {
             .padding(.leading, 12).padding(.trailing, 4)
             titleCell
             if layout.showsKind {
-                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 500)).lineLimit(1)
-                    .foregroundStyle(Color(hex: InboxStyle.mediumColour(row.medium, p)))
+                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
+                    .foregroundStyle(Color(hex: p.secondary))
                     .padding(.horizontal, 16)
                     .frame(width: layout.kind, alignment: .leading)
             }

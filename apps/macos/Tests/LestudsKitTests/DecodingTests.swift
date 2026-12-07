@@ -47,7 +47,6 @@ enum FixtureError: Error { case notState(String) }
         #expect(boarding.medium == .article)
         #expect(boarding.status == .now)
         #expect(boarding.statusLabel == "Now")
-        #expect(boarding.place == "Desk · Phone")
         #expect(bench.board.dropFirst().allSatisfy { !$0.boarding })
         #expect(bench.board.dropFirst().first?.medium == .video)
         #expect(bench.columns.fits == "Fits")
@@ -57,6 +56,7 @@ enum FixtureError: Error { case notState(String) }
         #expect(bench.minutesOptions.filter(\.active).map(\.label) == ["15"])
         #expect(bench.placeOptions.map(\.value) == ["desk", "phone", "bed"])
         #expect(bench.lanes.first?.name == "AI")
+        #expect(bench.lanes.allSatisfy { $0.empty == ($0.count == 0) })
         #expect(bench.allLanesChosen)
     }
 
@@ -269,32 +269,32 @@ enum FixtureError: Error { case notState(String) }
         for width: CGFloat in [1100, 900, 640] { #expect(BoardLayout.forWidth(width).keyOnlyActions) }
     }
 
-    @Test func theCaptureStripLinesUpWithTheScreenBelow() {
-        #expect(CaptureStripView.leadingInset(screen: .bench, width: 1040) == BoardLayout.forWidth(1040).inset)
-        #expect(CaptureStripView.leadingInset(screen: .bench, width: 1440) == 48)
-        for width: CGFloat in [640, 900, 1040, 1300, 1440] {
-            #expect(
-                CaptureStripView.leadingInset(screen: .inbox, width: width)
-                    == CaptureStripView.leadingInset(screen: .bench, width: width))
-        }
-        #expect(CaptureStripView.leadingInset(screen: .inbox, width: 1440) == 48)
+    @Test func theTitleBarGivesWayToTheCaptureFieldBeforeNavTruncates() {
+        // With a capture field the search collapses to a magnifier sooner.
+        #expect(!TitleBar.compactSearch(width: 1280, hasCapture: true))
+        #expect(TitleBar.compactSearch(width: 1000, hasCapture: true))
+        #expect(!TitleBar.compactSearch(width: 1000, hasCapture: false))
+        #expect(TitleBar.compactSearch(width: 700, hasCapture: false))
+        // Then the capture field shrinks and drops its progress word.
+        #expect(TitleBar.roomyCapture(width: 1000))
+        #expect(!TitleBar.roomyCapture(width: 700))
     }
 
-    @Test func theBoardDropsPlaceThenKindThenLaneAsTheWindowNarrows() {
+    @Test func theBoardDropsKindThenLaneAsTheWindowNarrows() {
         let wide = BoardLayout.forWidth(1440)
-        #expect(wide.showsLane && wide.showsKind && wide.showsPlace)
+        #expect(wide.showsLane && wide.showsKind)
         let mid = BoardLayout.forWidth(1100)
-        #expect(mid.showsLane && mid.showsKind && !mid.showsPlace)
+        #expect(mid.showsLane && mid.showsKind)
         let narrow = BoardLayout.forWidth(900)
-        #expect(narrow.showsLane && !narrow.showsKind && !narrow.showsPlace)
+        #expect(narrow.showsLane && !narrow.showsKind)
         let least = BoardLayout.forWidth(640)
-        #expect(!least.showsLane && !least.showsKind && !least.showsPlace)
+        #expect(!least.showsLane && !least.showsKind)
         // The title always keeps room: what the fixed columns leave of the window.
         for width: CGFloat in [640, 820, 980, 1240, 1440] {
             let layout = BoardLayout.forWidth(width)
             let fixed =
                 layout.fits + layout.status + (layout.showsLane ? layout.lane : 0)
-                + (layout.showsKind ? layout.kind : 0) + (layout.showsPlace ? layout.place : 0)
+                + (layout.showsKind ? layout.kind : 0)
             #expect(width - 2 * layout.inset - fixed >= 120, "width \(width)")
         }
     }

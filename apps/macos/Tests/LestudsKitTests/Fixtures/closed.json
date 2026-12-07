@@ -21,7 +21,6 @@
           "lane": "AI",
           "medium": "article",
           "openLabel": "Open in Reader",
-          "place": "Desk · Phone",
           "progressLabel": null,
           "selected": true,
           "status": "now",
@@ -31,7 +30,7 @@
         },
         {
           "boarding": false,
-          "canReorder": true,
+          "canReorder": false,
           "fits": "9 min",
           "id": "00000000-0000-4000-8000-000000000002",
           "inFocus": false,
@@ -39,7 +38,6 @@
           "lane": "AI",
           "medium": "video",
           "openLabel": "Open",
-          "place": "Desk",
           "progressLabel": null,
           "selected": false,
           "status": "fits",
@@ -52,7 +50,6 @@
         "fits": "Fits",
         "kind": "Kind",
         "lane": "Lane",
-        "place": "Place",
         "status": "Status",
         "title": "Title"
       },
@@ -99,6 +96,7 @@
         {
           "chosen": false,
           "count": 2,
+          "empty": false,
           "id": "00000000-0000-4000-8000-000000000003",
           "isFocus": false,
           "name": "AI"

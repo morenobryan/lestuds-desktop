@@ -605,6 +605,13 @@ struct Banner: View {
 /// off-white, their actions regular and muted. `pinned` is the board's footer: a rule above,
 /// hints from the leading edge and the shortcuts link trailing; otherwise the line is
 /// centred inside its screen's content.
+/// The one spacing and type style every key-hint legend uses.
+enum HintStyle {
+    static let spacing: CGFloat = 22
+    static let lineSpacing: CGFloat = 4
+    @MainActor static var text: TypeStyle { Ty.meta.with(size: 13, line: 18, weight: 400) }
+}
+
 struct HintLine: View {
     let keys: [HintState]
     /// The trailing "all shortcuts" link: its label from Rust and what it does.
@@ -615,11 +622,9 @@ struct HintLine: View {
     @Environment(\.palette) private var p
 
     private var hints: some View {
-        Wrap(spacing: 22, lineSpacing: 4, centered: !pinned) {
+        Wrap(spacing: HintStyle.spacing, lineSpacing: HintStyle.lineSpacing, centered: !pinned) {
             ForEach(Array(keys.enumerated()), id: \.offset) { _, hint in
-                HintText(
-                    hint: hint, style: Ty.meta.with(size: 13, line: 18, weight: 400),
-                    keyColour: Color(hex: p.text))
+                HintText(hint: hint, style: HintStyle.text, keyColour: Color(hex: p.text))
             }
             if let more, !pinned {
                 TextButton(label: more.label, tone: .accent, id: "all-shortcuts", action: more.perform)

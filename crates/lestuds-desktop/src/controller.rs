@@ -2147,19 +2147,24 @@ impl Controller {
         true
     }
 
-    /// Whether a bench row can be reordered (only queued rows are movable).
+    /// Whether a bench row can be reordered: it is queued, ranked, and has another
+    /// queued ranked row in the same lane to swap with (moves stay within a lane).
     #[must_use]
     pub fn can_reorder(&self, id: ItemId) -> bool {
+        let queued_lane = |entry_id: ItemId| {
+            self.bench
+                .row(entry_id)
+                .filter(|row| row.state == ItemState::Queued)
+                .map(|row| row.section_id)
+        };
+        let entries = &self.bench.bench.entries;
         // A later item is not in the ranked run, so it has nowhere to move within.
-        self.bench
-            .bench
-            .entries
-            .iter()
-            .any(|entry| entry.item_id == id)
-            && self
-                .bench
-                .row(id)
-                .is_some_and(|row| row.state == ItemState::Queued)
+        entries.iter().any(|entry| entry.item_id == id)
+            && queued_lane(id).is_some_and(|lane| {
+                entries
+                    .iter()
+                    .any(|entry| entry.item_id != id && queued_lane(entry.item_id) == Some(lane))
+            })
     }
 
     /// Whether `id` is on the bench only as a "later" item: over-long for the moment.

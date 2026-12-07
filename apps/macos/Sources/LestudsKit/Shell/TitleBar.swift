@@ -1,4 +1,5 @@
-// The 52 pt app-drawn bar: nav tab pills with counts, a drag spacer, the search field, the gear,
+// The 52 pt app-drawn bar: nav tab pills with counts, a drag spacer, the capture field (Bench
+// and Inbox), the search field, the gear,
 // and a rule beneath.
 import AppKit
 import SwiftUI
@@ -9,19 +10,31 @@ struct TitleBar: View {
     var fullscreen = false
     @Environment(\.palette) private var p
 
+    /// The bar's own width: below these the search field gives way to a magnifier, then the
+    /// capture field shrinks, so no nav label ever truncates.
+    @State private var width: CGFloat = 1280
+
+    nonisolated static func compactSearch(width: CGFloat, hasCapture: Bool) -> Bool {
+        width < (hasCapture ? 1040 : 760)
+    }
+
+    nonisolated static func roomyCapture(width: CGFloat) -> Bool { width >= 880 }
+
     var body: some View {
-        // The search field gives way to a magnifier before any nav label could truncate.
-        ViewThatFits(in: .horizontal) {
-            bar(compactSearch: false)
-            bar(compactSearch: true)
-        }
-        .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
-        .padding(.trailing, 20)
-        .frame(height: Chrome.barHeight)
-        // R3: the whole bar drags the window; a double-click follows the system setting.
-        .background(Color(hex: p.ground).gesture(WindowDragGesture()))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: p.hairlineGround)).frame(height: 1) }
-        .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
+        bar(compactSearch: Self.compactSearch(width: width, hasCapture: state.capture != nil))
+            .padding(.leading, Chrome.leadingInset(fullscreen: fullscreen))
+            .padding(.trailing, 20)
+            .frame(height: Chrome.barHeight)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            // R3: the whole bar drags the window; a double-click follows the system setting.
+            // The double-click lives on the background only, so it never fires from the
+            // capture field, its key chip or the search field laid over it.
+            .background(
+                Color(hex: p.ground)
+                    .gesture(WindowDragGesture())
+                    .onTapGesture(count: 2) { TitleBarAction.performDoubleClick() }
+            )
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: p.hairlineGround)).frame(height: 1) }
     }
 
     private func bar(compactSearch: Bool) -> some View {
@@ -37,6 +50,11 @@ struct TitleBar: View {
                 store.send(.navigate(.review))
             }
             Spacer(minLength: 8)
+            // Rust gates the capture field to Bench and Inbox.
+            if let capture = state.capture {
+                TitleCapture(store: store, strip: capture, roomy: Self.roomyCapture(width: width))
+                    .padding(.trailing, 8)
+            }
             if compactSearch {
                 IconButton(symbol: "magnifyingglass", label: state.nav.searchLabel, id: "search-pill") {
                     store.send(.toggleSearch)

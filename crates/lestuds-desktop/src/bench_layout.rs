@@ -1,11 +1,11 @@
 //! Pure derivations for the Bench board: the moment sentence, row status, the fit
-//! line, the place column and the "Other lanes" divider.
+//! line and the "Other lanes" divider.
 //!
 //! The controller exposes the ranked entries and the moment; the boards show a little
 //! more than that (for example "12 of your 15 min"). Everything here is derived from
 //! that existing snapshot data so the render code stays declarative.
 
-use lestuds_core::{Medium, Place, PlacePolicy};
+use lestuds_core::Place;
 use serde::Serialize;
 
 /// The heading sentence split around its italic place word.
@@ -96,22 +96,6 @@ pub fn fit_line(budget: Option<u32>, estimate: Option<u32>) -> Option<String> {
     }
 }
 
-/// The Place column: every place the medium fits, in desk, phone, bed order,
-/// such as `"Desk · Phone"`.
-#[must_use]
-pub fn places_label(policy: &PlacePolicy, medium: Medium) -> String {
-    [
-        (Place::Desk, "Desk"),
-        (Place::Phone, "Phone"),
-        (Place::Bed, "Bed"),
-    ]
-    .into_iter()
-    .filter(|(place, _)| policy.allows(medium, *place))
-    .map(|(_, name)| name)
-    .collect::<Vec<_>>()
-    .join(" · ")
-}
-
 /// Where the "Other lanes" divider goes in the ranked entries.
 ///
 /// `in_focus_lane` flags each entry, hero first, by whether it belongs to the focus
@@ -197,16 +181,6 @@ mod tests {
         assert_eq!(fit_line(Some(15), None), None);
         assert_eq!(fit_line(Some(0), Some(12)), None);
         assert_eq!(fit_line(Some(15), Some(0)), None);
-    }
-
-    #[test]
-    fn the_place_column_lists_the_places_each_medium_fits() {
-        let policy = PlacePolicy::default();
-        assert_eq!(places_label(&policy, Medium::Article), "Desk · Phone");
-        assert_eq!(places_label(&policy, Medium::Paper), "Desk");
-        assert_eq!(places_label(&policy, Medium::Video), "Desk");
-        assert_eq!(places_label(&policy, Medium::Book), "Phone · Bed");
-        assert_eq!(places_label(&policy, Medium::Project), "Desk");
     }
 
     #[test]

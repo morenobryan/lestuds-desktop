@@ -1,42 +1,32 @@
-// The capture strip above Bench and Inbox: `Shell::capture_strip` in main.rs.
+// The capture field in the title bar, beside Search, on the Bench and Inbox (Rust gates it).
+// `u` focuses it, Return adds, Esc leaves; import and refresh are icon buttons beside it.
 import SwiftUI
 
-struct CaptureStripView: View {
+struct TitleCapture: View {
     let store: AppStore
     let strip: CaptureStripState
-    /// The screen under the strip, so it lines up with that screen's leading edge.
-    let screen: Screen
-    @State private var width: CGFloat = 1280
+    /// The room the bar has left: below this the field shrinks and the progress word drops.
+    var roomy = true
     @Environment(\.palette) private var p
     @State private var field = TextFieldModel()
     @State private var rules = CaptureFocus()
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack {
-            HStack(spacing: 8) {
-                urlField
-                IconButton(symbol: "arrow.down.doc", label: strip.extractHelp, id: "extract") { store.send(.extract) }
-                    .accessibilityLabel(strip.extractLabel)
-                IconButton(symbol: "arrow.clockwise", label: strip.refreshHelp, id: "refresh") { store.send(.refresh) }
-                    .accessibilityLabel(strip.refreshLabel)
-                if strip.extracting {
-                    Text(strip.extractingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.starText))
-                }
+        HStack(spacing: 4) {
+            urlField
+            IconButton(symbol: "arrow.down.doc", label: strip.extractHelp, tone: strip.extracting ? .accent : .muted, id: "extract") {
+                store.send(.extract)
             }
-            Spacer(minLength: 0)
+            .accessibilityLabel(strip.extractLabel)
+            IconButton(symbol: "arrow.clockwise", label: strip.refreshHelp, id: "refresh") { store.send(.refresh) }
+                .accessibilityLabel(strip.refreshLabel)
+            if strip.extracting && roomy {
+                Text(strip.extractingLabel).ty(Ty.meta).foregroundStyle(Color(hex: p.starText)).lineLimit(1).fixedSize()
+            }
         }
-        .padding(.leading, Self.leadingInset(screen: screen, width: width))
-        .padding(.trailing, 20)
-        .padding(.bottom, 4)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { sync() }
         .onChange(of: strip) { sync() }
-    }
-
-    /// Where the screen below starts its content: both board screens use the page inset.
-    nonisolated static func leadingInset(screen: Screen, width: CGFloat) -> CGFloat {
-        BoardTier.forWidth(width).inset
     }
 
     private var urlField: some View {
@@ -54,16 +44,16 @@ struct CaptureStripView: View {
             .onSubmit { store.send(.submit(.url)) }
             .accessibilityIdentifier("url-field")
             if field.text.isEmpty { KeyChip(label: "u", kind: .ground) }
-            // Return in the field submits too; this is the same action, drawn quietly.
-            TextButton(label: strip.addLabel, id: "add-url") { store.send(.capture) }
+            // Return in the field submits too; this is the same action, drawn quietly, and
+            // only once there is something to add.
+            if !field.text.isEmpty { TextButton(label: strip.addLabel, id: "add-url") { store.send(.capture) } }
         }
         .ty(Ty.meta)
         .foregroundStyle(Color(hex: p.text))
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
-        .padding(.vertical, 2)
-        .frame(minWidth: 220, idealWidth: 340, maxWidth: 400)
-        .frame(minHeight: 34)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(minWidth: 110, idealWidth: 220, maxWidth: 280)
+        .frame(height: 30)
         .background {
             let shape = RoundedRectangle(cornerRadius: Radius.sm)
             ZStack {
