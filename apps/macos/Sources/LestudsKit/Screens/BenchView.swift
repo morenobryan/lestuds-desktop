@@ -27,17 +27,15 @@ enum BenchEntry: Hashable {
     }
 }
 
-/// Which columns the board draws at a window width, and how wide each is. Below the wide
-/// layout Place goes first, then Kind, then Lane; the Fits, Title and Status columns stay.
+/// Which columns the board draws at a window width, and how wide each is. Below the roomy
+/// layout Kind goes first, then Lane; the Fits, Title and Status columns stay.
 /// Only the widest layout has room for the move buttons beside the actions.
 struct BoardLayout: Equatable {
     var showsLane = true
     var showsKind = true
-    var showsPlace = true
     var fits: CGFloat = 110
     var lane: CGFloat = 140
     var kind: CGFloat = 130
-    var place: CGFloat = 130
     var status: CGFloat = 400
     /// The board's leading and trailing page inset.
     var inset: CGFloat = 48
@@ -47,25 +45,12 @@ struct BoardLayout: Equatable {
     nonisolated static func forWidth(_ width: CGFloat) -> BoardLayout {
         if width >= 1240 { return BoardLayout() }
         if width >= 980 {
-            return BoardLayout(showsPlace: false, fits: 100, lane: 120, kind: 100, status: 332, inset: 40, keyOnlyActions: true)
+            return BoardLayout(fits: 100, lane: 120, kind: 100, status: 332, inset: 40, keyOnlyActions: true)
         }
         if width >= 820 {
-            return BoardLayout(showsKind: false, showsPlace: false, fits: 100, lane: 120, status: 332, inset: 32, keyOnlyActions: true)
+            return BoardLayout(showsKind: false, fits: 100, lane: 120, status: 332, inset: 32, keyOnlyActions: true)
         }
-        return BoardLayout(showsLane: false, showsKind: false, showsPlace: false, fits: 90, status: 332, inset: 24, keyOnlyActions: true)
-    }
-}
-
-extension Palette {
-    fileprivate func mediumColour(_ medium: Medium) -> Color {
-        let hex: UInt32 = switch medium {
-        case .article: article
-        case .video: video
-        case .paper: paper
-        case .book: book
-        case .project: project
-        }
-        return Color(hex: hex)
+        return BoardLayout(showsLane: false, showsKind: false, fits: 90, status: 332, inset: 24, keyOnlyActions: true)
     }
 }
 
@@ -237,16 +222,18 @@ struct BenchView: View {
                 }
                 ForEach(bench.lanes, id: \.id) { lane in
                     Pressable(id: "lane-\(lane.name)", action: { store.send(.setLane(lane.id)) }) {
-                        LaneChipFace(focus: lane.isFocus, chosen: lane.chosen) {
+                        LaneChipFace(focus: lane.isFocus, chosen: lane.chosen, dimmed: lane.empty) {
                             HStack(spacing: 6) {
                                 if lane.isFocus {
                                     Image(systemName: "star.fill").font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(Color(hex: p.star))
                                 }
                                 Text(lane.name)
-                                Text("\(lane.count)")
-                                    .ty(Ty.meta.with(weight: 400)).monospacedDigit()
-                                    .foregroundStyle(Color(hex: lane.isFocus ? p.starText : p.muted))
+                                if !lane.empty {
+                                    Text("\(lane.count)")
+                                        .ty(Ty.meta.with(weight: 400)).monospacedDigit()
+                                        .foregroundStyle(Color(hex: lane.isFocus ? p.starText : p.muted))
+                                }
                             }
                         }
                     }
@@ -311,7 +298,6 @@ struct BenchView: View {
             head(bench.columns.title)
             if layout.showsLane { head(bench.columns.lane, width: layout.lane) }
             if layout.showsKind { head(bench.columns.kind, width: layout.kind) }
-            if layout.showsPlace { head(bench.columns.place, width: layout.place) }
             head(bench.columns.status, width: layout.status, trailing: true)
         }
         .frame(height: 36)
@@ -328,8 +314,9 @@ struct BenchView: View {
                 .padding(.horizontal, 16)
                 .frame(width: layout.fits, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
+                // Titles wrap to a second line before they truncate.
                 Text(row.title).ty(titleStyle).foregroundStyle(ink)
-                    .lineLimit(1).truncationMode(.tail)
+                    .lineLimit(2).truncationMode(.tail)
                 if let sub = row.sub {
                     Text(sub).ty(Ty.meta.with(size: 12, line: 16, weight: 400)).monospacedDigit()
                         .foregroundStyle(Color(hex: p.muted))
@@ -351,16 +338,10 @@ struct BenchView: View {
                 .frame(width: layout.lane, alignment: .leading)
             }
             if layout.showsKind {
-                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 500)).lineLimit(1)
-                    .foregroundStyle(later ? Color(hex: p.muted) : p.mediumColour(row.medium))
-                    .padding(.horizontal, 16)
-                    .frame(width: layout.kind, alignment: .leading)
-            }
-            if layout.showsPlace {
-                Text(row.place).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
+                Text(row.kind).ty(Ty.body.with(size: 14, line: 20, weight: 400)).lineLimit(1)
                     .foregroundStyle(secondary)
                     .padding(.horizontal, 16)
-                    .frame(width: layout.place, alignment: .leading)
+                    .frame(width: layout.kind, alignment: .leading)
             }
             statusCell(row)
                 .padding(.horizontal, 16)

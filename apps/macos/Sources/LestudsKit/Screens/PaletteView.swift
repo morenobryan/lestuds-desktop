@@ -48,28 +48,19 @@ extension PaletteView {
     }
 }
 
-/// The palette footer legend: each key bold, its action regular, hints joined by a middle dot.
+/// The palette footer legend: the shared hint style, each key bold and its action regular.
 struct PaletteHints: View {
     let hints: [HintState]
+    @Environment(\.palette) private var p
 
     var body: some View {
-        Text(Self.joined(hints))
-            .lineHeight(.exact(points: 18))
-            .accessibilityLabel(hints.map { [$0.key, $0.action].joined(separator: ", ") }.joined(separator: "; "))
-    }
-
-    nonisolated static func joined(_ hints: [HintState]) -> AttributedString {
-        let style = Ty.meta.with(size: 12, line: 18, weight: 400)
-        var out = AttributedString()
-        for (index, hint) in hints.enumerated() {
-            if index > 0 {
-                var divider = AttributedString(" · ")
-                divider.font = .custom(style.postScriptName, fixedSize: style.size)
-                out += divider
+        Wrap(spacing: HintStyle.spacing, lineSpacing: HintStyle.lineSpacing) {
+            ForEach(Array(hints.enumerated()), id: \.offset) { _, hint in
+                HintText(hint: hint, style: HintStyle.text, keyColour: Color(hex: p.text))
             }
-            out += HintText.attributed(hint, style: style)
         }
-        return out
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hints.map { [$0.key, $0.action].joined(separator: ", ") }.joined(separator: "; "))
     }
 }
 

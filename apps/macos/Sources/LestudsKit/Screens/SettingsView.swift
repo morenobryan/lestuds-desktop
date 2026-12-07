@@ -61,7 +61,16 @@ private struct SettingsSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             BoardSectionHead(label: title)
-            content
+            // One rule above the head; inside, a rule only between neighbours, so the head
+            // and what it introduces share no line.
+            Group(subviews: content) { subviews in
+                ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
+                    VStack(spacing: 0) {
+                        if index > 0 { BoardRule() }
+                        subview
+                    }
+                }
+            }
         }
     }
 }
@@ -76,7 +85,6 @@ private struct SettingRow<Control: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BoardRule()
             HStack(alignment: .center, spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).ty(Ty.body.with(size: 15, line: 22, weight: 500))
@@ -102,7 +110,6 @@ private struct SettingNote: View {
     @Environment(\.palette) private var p
     var body: some View {
         VStack(spacing: 0) {
-            BoardRule()
             Text(text).ty(Ty.body.with(size: 14, line: 20))
                 .foregroundStyle(Color(hex: ink ?? p.muted))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -298,7 +305,6 @@ struct SettingsContent: View {
             }
             SettingNote(text: s.labels.tokenHelp)
             if s.rotate.confirming {
-                BoardRule()
                 VStack(alignment: .leading, spacing: 10) {
                     Text(s.rotate.confirmation).ty(Ty.body.with(size: 14, line: 20))
                         .foregroundStyle(Color(hex: p.danger))
@@ -411,7 +417,6 @@ struct SettingsContent: View {
     private var commands: some View {
         SettingsSection(title: s.labels.sectionCommands) {
             SettingNote(text: s.labels.commandsSummary)
-            BoardRule()
             DisclosureGroup(isExpanded: $showHow) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(s.commandsHelp.enumerated()), id: \.offset) { _, line in
@@ -427,7 +432,6 @@ struct SettingsContent: View {
             .accessibilityIdentifier("commands-how")
             if s.commandRows.isEmpty { SettingNote(text: s.labels.noSections) }
             ForEach(s.commandRows, id: \.section) { row in
-                BoardRule()
                 VStack(alignment: .leading, spacing: 10) {
                     Text(row.name).ty(Ty.body.with(size: 15, line: 22, weight: 600))
                         .foregroundStyle(Color(hex: p.text))

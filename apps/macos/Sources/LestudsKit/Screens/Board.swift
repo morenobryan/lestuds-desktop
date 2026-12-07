@@ -266,6 +266,8 @@ private struct PrimaryChipFace: View {
 struct LaneChipFace<Content: View>: View {
     let focus: Bool
     let chosen: Bool
+    /// A lane with nothing for this moment: muted ink, still clickable.
+    var dimmed = false
     @ViewBuilder let content: Content
     @Environment(\.palette) private var p
     @State private var hover = false
@@ -274,7 +276,7 @@ struct LaneChipFace<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Radius.sm)
         content
             .ty(Ty.label.with(size: 13, line: 18, weight: chosen ? 600 : 500))
-            .foregroundStyle(Color(hex: focus || chosen ? p.text : p.muted))
+            .foregroundStyle(Color(hex: (focus || chosen) && !dimmed ? p.text : p.muted))
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background {

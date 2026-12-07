@@ -23,8 +23,8 @@ import Testing
         #expect(row.title == "Inboxed")
         #expect(row.kind == "Project")
         #expect(row.length == "\u{2014}")
-        #expect(row.urlLine == "no URL")
-        #expect(["Extracting", "Manual"].contains(row.statusLine))
+        #expect(row.urlLine == "Manual · no link")
+        #expect(row.statusLine == nil)
         #expect(row.failed == false)
         #expect(row.inBatch == false)
         #expect(row.selected == true)
@@ -75,11 +75,5 @@ import Testing
         #expect(!InboxLayout.forWidth(700).showsLength)
         #expect(InboxLayout.forWidth(1300).tier.keyOnlyActions == false)
         #expect(InboxLayout.forWidth(1100).tier.keyOnlyActions)
-    }
-
-    @Test func mediumColourPerMedium() {
-        let p = Palette.light
-        #expect(InboxStyle.mediumColour(.book, p) == p.book)
-        #expect(InboxStyle.mediumColour(.project, p) == p.project)
     }
 }
