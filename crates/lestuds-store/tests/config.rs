@@ -396,6 +396,7 @@ fn capture_destination_applies_auto_file_and_reports_a_stale_default() {
         kind: SectionKind::Evergreen,
         position: 0,
         is_focus: false,
+        colour: None,
     };
     store.insert_section(&lane).expect("lane");
 

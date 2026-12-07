@@ -2,11 +2,12 @@
 
 use std::str::FromStr;
 
-use lestuds_core::{IdGen, Section, SectionId, SectionKind};
+use lestuds_core::{IdGen, ItemId, Section, SectionId, SectionKind};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use time::OffsetDateTime;
 
 use crate::error::StoreError;
+use crate::items::MoveDirection;
 use crate::{lock, Store};
 
 impl Store {
@@ -42,8 +43,8 @@ impl Store {
         }
 
         tx.execute(
-            "INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            "INSERT INTO sections (id, name, name_key, kind, position, is_focus, colour, archived_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
             params![
                 section.id.to_string(),
                 section.name,
@@ -51,6 +52,7 @@ impl Store {
                 kind_str(section.kind),
                 section.position,
                 section.is_focus,
+                section.colour,
             ],
         )?;
 
@@ -95,6 +97,7 @@ impl Store {
             kind,
             position: next_position(&tx)?,
             is_focus: false,
+            colour: None,
         };
         insert_section_on(&tx, &section, &name_key)?;
         tx.commit()?;
@@ -145,7 +148,7 @@ impl Store {
     pub fn get_section(&self, id: SectionId) -> Result<Option<Section>, StoreError> {
         self.with_reader(|conn| {
             conn.query_row(
-                "SELECT id, name, kind, position, is_focus \
+                "SELECT id, name, kind, position, is_focus, colour \
                  FROM sections \
                  WHERE id = ?1 AND archived_at IS NULL",
                 [id.to_string()],
@@ -192,6 +195,196 @@ impl Store {
     }
 }
 
+/// What [`Store::archive_section`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedSection {
+    /// Items that went back to the Inbox, in no particular order.
+    pub moved: Vec<ItemId>,
+}
+
+impl Store {
+    /// Create an empty evergreen lane at the end of the lane order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSectionName`] for a blank name,
+    /// [`StoreError::DuplicateSection`] if a live lane already has the name
+    /// (case-insensitively), or [`StoreError::Sqlite`] if the write fails.
+    pub fn create_section(&self, name: &str, ids: &dyn IdGen) -> Result<Section, StoreError> {
+        self.insert_section_with_kind(name, SectionKind::Evergreen, ids)
+    }
+
+    /// Rename a lane. Changing only the case of its own name is allowed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSectionName`] for a blank name,
+    /// [`StoreError::DuplicateSection`] if another lane has the name,
+    /// [`StoreError::InvalidSection`] if the lane is unknown or archived, or
+    /// [`StoreError::Sqlite`] if the write fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn rename_section(&self, id: SectionId, name: &str) -> Result<Section, StoreError> {
+        let trimmed = name.trim();
+        let name_key = section_name_key(trimmed)?;
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let taken_by: Option<String> = tx
+            .query_row(
+                "SELECT id FROM sections WHERE name_key = ?1",
+                [&name_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if taken_by.is_some_and(|other| other != id.to_string()) {
+            return Err(StoreError::DuplicateSection);
+        }
+        let changed = tx.execute(
+            "UPDATE sections SET name = ?2, name_key = ?3 \
+             WHERE id = ?1 AND archived_at IS NULL",
+            params![id.to_string(), trimmed, name_key],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::InvalidSection);
+        }
+        let section = section_by_id_on(&tx, id)?;
+        tx.commit()?;
+        Ok(section)
+    }
+
+    /// Set a lane's colour index (`0..=7`), or `None` for the automatic
+    /// position colour.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidColour`] if the index is above 7,
+    /// [`StoreError::InvalidSection`] if the lane is unknown or archived, or
+    /// [`StoreError::Sqlite`] if the write fails.
+    pub fn set_section_colour(
+        &self,
+        id: SectionId,
+        colour: Option<u8>,
+    ) -> Result<(), StoreError> {
+        if colour.is_some_and(|c| c > 7) {
+            return Err(StoreError::InvalidColour);
+        }
+        let conn = lock(&self.writer);
+        let changed = conn.execute(
+            "UPDATE sections SET colour = ?2 WHERE id = ?1 AND archived_at IS NULL",
+            params![id.to_string(), colour],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::InvalidSection);
+        }
+        Ok(())
+    }
+
+    /// Move a lane one place up or down among the live lanes.
+    ///
+    /// Every live lane is renumbered `0..n` in the same transaction, so gaps
+    /// in `position` are closed. Moving past either end changes nothing but
+    /// the renumbering and returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSection`] if the lane is unknown or
+    /// archived, or [`StoreError::Sqlite`] if the write fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn move_section(
+        &self,
+        id: SectionId,
+        direction: MoveDirection,
+    ) -> Result<bool, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut order = list_sections_on(&tx)?;
+        let index = order
+            .iter()
+            .position(|section| section.id == id)
+            .ok_or(StoreError::InvalidSection)?;
+        let target = match direction {
+            MoveDirection::Up => index.checked_sub(1),
+            MoveDirection::Down => Some(index + 1).filter(|next| *next < order.len()),
+        };
+        if let Some(target) = target {
+            order.swap(index, target);
+        }
+        for (position, section) in order.iter().enumerate() {
+            tx.execute(
+                "UPDATE sections SET position = ?2 WHERE id = ?1",
+                params![section.id.to_string(), i32::try_from(position).unwrap_or(i32::MAX)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(target.is_some())
+    }
+
+    /// Archive a lane: its live items return to the Inbox, done and archived
+    /// items keep their history, focus is cleared if it was here, and the name
+    /// becomes free for reuse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSection`] if the lane is unknown or
+    /// already archived, or [`StoreError::Sqlite`] if the transaction fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn archive_section(
+        &self,
+        id: SectionId,
+        now: OffsetDateTime,
+    ) -> Result<ArchivedSection, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let key = id.to_string();
+        let moved = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM items WHERE section_id = ?1 \
+                 AND state IN ('queued', 'reading') ORDER BY id",
+            )?;
+            let ids = stmt.query_map([&key], |row| row.get::<_, String>(0))?;
+            ids.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        let now_text = crate::items::ts_to_text(now);
+        tx.execute(
+            "UPDATE items SET state = 'inbox', section_id = NULL, snoozed_until = NULL, \
+             updated_at = MAX(updated_at, ?2) \
+             WHERE section_id = ?1 AND state IN ('queued', 'reading')",
+            params![key, now_text],
+        )?;
+        let changed = tx.execute(
+            "UPDATE sections SET archived_at = ?2, is_focus = 0, \
+             name_key = name_key || '#archived:' || id \
+             WHERE id = ?1 AND archived_at IS NULL",
+            params![key, now_text],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::InvalidSection);
+        }
+        tx.commit()?;
+        let moved = moved
+            .iter()
+            .map(|raw| {
+                ItemId::from_str(raw).map_err(|e| {
+                    StoreError::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ArchivedSection { moved })
+    }
+}
+
+fn section_by_id_on(conn: &Connection, id: SectionId) -> Result<Section, StoreError> {
+    conn.query_row(
+        "SELECT id, name, kind, position, is_focus, colour FROM sections WHERE id = ?1",
+        [id.to_string()],
+        section_from_row,
+    )
+    .map_err(StoreError::from)
+}
+
 /// Find or create a section using the caller's immediate transaction.
 pub fn ensure_section_on(
     conn: &Connection,
@@ -209,12 +402,11 @@ pub fn ensure_section_flagged_on(
 ) -> Result<(Section, bool), StoreError> {
     let trimmed = name.trim();
     let name_key = section_name_key(trimmed)?;
-    // DEFERRED(M4): archived rows keep their `name_key`, so an archived name is
-    // returned here rather than recreated. M3 has no section archive surface;
-    // revisit name reuse when archiving lands.
+    // Archiving rewrites the row's `name_key` (see `archive_section`), so an
+    // archived lane never matches here and its name can be reused.
     if let Some(existing) = conn
         .query_row(
-            "SELECT id, name, kind, position, is_focus \
+            "SELECT id, name, kind, position, is_focus, colour \
                  FROM sections \
                  WHERE name_key = ?1",
             [&name_key],
@@ -232,6 +424,7 @@ pub fn ensure_section_flagged_on(
         kind: SectionKind::Evergreen,
         position: next_position(conn)?,
         is_focus: false,
+        colour: None,
     };
     insert_section_on(conn, &section, &name_key)?;
 
@@ -245,8 +438,8 @@ fn insert_section_on(
     name_key: &str,
 ) -> Result<(), StoreError> {
     conn.execute(
-        "INSERT INTO sections (id, name, name_key, kind, position, is_focus, archived_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+        "INSERT INTO sections (id, name, name_key, kind, position, is_focus, colour, archived_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
         params![
             section.id.to_string(),
             section.name,
@@ -254,6 +447,7 @@ fn insert_section_on(
             kind_str(section.kind),
             section.position,
             section.is_focus,
+            section.colour,
         ],
     )?;
     Ok(())
@@ -320,7 +514,7 @@ fn parse_kind(kind: &str) -> rusqlite::Result<SectionKind> {
 /// List every non-archived section on the caller's connection or snapshot.
 pub fn list_sections_on(conn: &Connection) -> Result<Vec<Section>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, kind, position, is_focus \
+        "SELECT id, name, kind, position, is_focus, colour \
          FROM sections \
          WHERE archived_at IS NULL \
          ORDER BY position, id",
@@ -336,6 +530,7 @@ fn section_from_row(row: &Row<'_>) -> rusqlite::Result<Section> {
     let kind: String = row.get(2)?;
     let position: i32 = row.get(3)?;
     let is_focus: bool = row.get(4)?;
+    let colour: Option<u8> = row.get(5)?;
 
     let id = SectionId::from_str(&id).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -347,5 +542,6 @@ fn section_from_row(row: &Row<'_>) -> rusqlite::Result<Section> {
         kind: parse_kind(&kind)?,
         position,
         is_focus,
+        colour,
     })
 }

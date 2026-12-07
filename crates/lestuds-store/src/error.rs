@@ -60,6 +60,10 @@ pub enum StoreError {
     #[error("a focus section already exists")]
     DuplicateFocus,
 
+    /// A lane colour index was outside `0..=7`.
+    #[error("lane colour must be between 0 and 7")]
+    InvalidColour,
+
     /// A section name was empty after trimming.
     #[error("section name cannot be empty")]
     InvalidSectionName,

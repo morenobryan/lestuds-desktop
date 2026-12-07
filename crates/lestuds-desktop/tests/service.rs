@@ -948,6 +948,7 @@ fn create_section(store: &Store, name: &str, position: i32) -> Section {
         kind: SectionKind::Evergreen,
         position,
         is_focus: false,
+        colour: None,
     };
     store.insert_section(&section).unwrap();
     section

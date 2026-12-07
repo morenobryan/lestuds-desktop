@@ -1205,6 +1205,7 @@ fn captures_land_in_the_inbox_unless_auto_file_defaults_apply() {
         kind: SectionKind::Evergreen,
         position: 0,
         is_focus: false,
+        colour: None,
     };
     let expected = lane.id;
     let (_home, handle, token) = start_api_custom(move |config, store| {
@@ -1304,6 +1305,7 @@ fn auto_file_off_ignores_a_configured_default_section() {
         kind: SectionKind::Evergreen,
         position: 0,
         is_focus: false,
+        colour: None,
     };
     let expected = lane.id;
     let (_home, handle, token) = start_api_custom(move |config, store| {
