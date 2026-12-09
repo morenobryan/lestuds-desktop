@@ -33,7 +33,9 @@ private struct ReaderContent: View {
     let store: AppStore
     let reader: ReaderState
     @Environment(\.palette) private var p
-    @State private var scroll = ReaderScroll()
+    /// Scroll bookkeeping lives in a plain object: a scroll tick must not invalidate this body
+    /// (and with it the article), only the progress label and bar that Rust pushes back.
+    @State private var scrollBox = ReaderScrollBox()
     @State private var position = ScrollPosition(edge: .top)
     @State private var throttle: FrameThrottle?
 
@@ -65,23 +67,34 @@ private struct ReaderContent: View {
             if throttle == nil {
                 throttle = FrameThrottle { store.send(.readerScrolled($0)) }
             }
-            apply(scroll.receiveAndUpdate(reader.restore))
-            apply(scroll.setBodyLoaded(reader.endLine != nil))
+            syncBlocks()
+            apply(scrollBox.scroll.receiveAndUpdate(reader.restore))
+            apply(scrollBox.scroll.setBodyLoaded(reader.endLine != nil))
         }
         .onDisappear { throttle?.flushNow() }
         .onChange(of: reader.restore) { _, restore in
-            apply(scroll.receiveAndUpdate(restore))
+            syncBlocks()
+            apply(scrollBox.scroll.receiveAndUpdate(restore))
         }
         .onChange(of: reader.endLine != nil) { _, loaded in
-            apply(scroll.setBodyLoaded(loaded))
+            syncBlocks()
+            apply(scrollBox.scroll.setBodyLoaded(loaded))
         }
         .onChange(of: store.readerScroll) { _, request in
             guard let request else { return }
-            let target = request.step.target(from: scroll.metrics)
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                position.scrollTo(y: target)
+            // Lazy content height is an estimate until the end is realised, so the edges go by
+            // edge, not by offset arithmetic.
+            let jump: (inout ScrollPosition) -> Void
+            if case .edge(let top) = request.step {
+                jump = { $0.scrollTo(edge: top ? .top : .bottom) }
             } else {
-                withAnimation(.easeOut(duration: 0.16)) { position.scrollTo(y: target) }
+                let target = request.step.target(from: scrollBox.scroll.metrics)
+                jump = { $0.scrollTo(y: target) }
+            }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                jump(&position)
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) { jump(&position) }
             }
         }
     }
@@ -178,7 +191,7 @@ private struct ReaderContent: View {
                 container: geometry.containerSize.height - geometry.contentInsets.top
                     - geometry.contentInsets.bottom)
         } action: { _, metrics in
-            apply(scroll.update(metrics))
+            apply(scrollBox.scroll.update(metrics))
         }
         .onScrollPhaseChange { _, phase in
             if phase == .idle { throttle?.flushNow() }
@@ -213,7 +226,10 @@ private struct ReaderContent: View {
                         BoardRule()
                     }
                 } else {
-                    BlockStack(blocks: reader.blocks.items, style: style)
+                    LazyBlockColumn(blocks: reader.blocks.items, style: style) { index, within in
+                        apply(scrollBox.scroll.topBlock(index: index, within: within))
+                    }
+                    .equatable()
                 }
                 if let end = reader.endLine { endOfArticle(end) }
             }
@@ -280,9 +296,15 @@ private struct ReaderContent: View {
 
     // MARK: Scroll actions
 
+    /// Keep the block map in step with the body Rust sent (once per document, not per tick).
+    private func syncBlocks() {
+        scrollBox.sync(blocks: reader.blocks.items, key: reader.documentKey)
+    }
+
     private func apply(_ action: ReaderScroll.Action?) {
         switch action {
         case .scrollTo(let y): position.scrollTo(y: y)
+        case .scrollToBlock(let index): position.scrollTo(id: index, anchor: .top)
         case .report(let fraction): throttle?.submit(fraction)
         case nil: break
         }
@@ -295,5 +317,21 @@ extension ReaderScroll {
         receive(restore)
         guard isRestorePending, metrics.scrollable else { return nil }
         return update(metrics)
+    }
+}
+
+/// Reference-held scroll state: mutating it never re-renders the reader.
+@MainActor
+final class ReaderScrollBox {
+    var scroll = ReaderScroll()
+    private var key: String?
+    private var count = -1
+
+    /// Rebuild the weighted block map when the document (or its loaded body) changed.
+    func sync(blocks: [BlockState], key: String) {
+        guard key != self.key || blocks.count != count else { return }
+        self.key = key
+        count = blocks.count
+        scroll.setBlockMap(ReaderBlockMap(blocks))
     }
 }
