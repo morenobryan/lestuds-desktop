@@ -73,6 +73,9 @@ struct AddSheet: View {
         }
         .task {
             clipboardHasURL = UIPasteboard.general.hasURLs
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("manual") { mode = .manual }
+            #endif
             if let prefill { link = prefill }
         }
         .presentationDetents([.large])

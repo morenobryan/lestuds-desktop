@@ -56,7 +56,7 @@ enum DemoSeed {
 /// Launch arguments that put a screen on screen without taps, for screenshots.
 ///
 /// `-LestudsTab now|lanes|inbox|search`, `-LestudsPresent add|manual|settings|newLane|triage|laneSettings`,
-/// `-LestudsOpen reader|detail|lane`, `-LestudsSearch <text>`, `-LestudsMinutes <n>`.
+/// `-LestudsAction done|snooze` (the first bench row), `-LestudsAddMode manual`, `-LestudsOpen reader|detail|lane`, `-LestudsSearch <text>`, `-LestudsMinutes <n>`.
 enum DebugLaunch {
     @MainActor
     static func apply(to model: AppModel) {
@@ -81,6 +81,8 @@ enum DebugLaunch {
                 if let lane = model.lanes.first { model.selectedTab = .lanes; model.push(.lane(lane.id)) }
             default: break
             }
+            if value("-LestudsAction") == "done", let row = model.bench?.rows.first { await model.complete(row.id) }
+            if value("-LestudsAction") == "snooze", let row = model.bench?.rows.first { await model.snooze(row.id, preset: "tomorrow") }
             switch value("-LestudsPresent") {
             case "add": model.presenting = .add(prefill: nil)
             case "manual": model.presenting = .add(prefill: nil)

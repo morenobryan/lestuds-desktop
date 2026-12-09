@@ -32,6 +32,8 @@ shot search -LestudsSearch "rule"
 shot reader -LestudsOpen reader
 shot detail -LestudsOpen detail
 shot add -LestudsPresent add
+shot add-manual -LestudsPresent add -LestudsAddMode manual
+shot toast -LestudsAction done
 shot settings -LestudsPresent settings
 shot new-lane -LestudsPresent newLane
 shot lane-settings -LestudsPresent laneSettings
