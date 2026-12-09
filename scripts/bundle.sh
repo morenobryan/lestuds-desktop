@@ -3,6 +3,21 @@
 #
 #   scripts/bundle.sh <stable|dev> [--install]
 #
+#   LESTUDS_CLOUD_CONTAINER=iCloud.dev.lestuds scripts/bundle.sh stable   # names the iCloud container
+#
+# iCloud sync is off unless the Info.plist key LestudsCloudContainer names a CloudKit container
+# (R5). It is empty by default, and an empty build never touches CloudKit. Setting the variable
+# only names the container. Actually syncing needs a build that is signed for it, which this
+# script does not do (it signs ad hoc): an Apple Developer team, an App ID with the iCloud
+# (CloudKit) and Push Notifications capabilities, the container created in the developer portal,
+# and a provisioning profile for the app. Sign with that team's identity instead of `-s -`, embed
+# the profile as Contents/embedded.provisionprofile, and sign with entitlements holding
+#   com.apple.application-identifier, com.apple.developer.team-identifier, aps-environment,
+#   com.apple.developer.icloud-services = [CloudKit] and
+#   com.apple.developer.icloud-container-identifiers = [<the container>].
+# Without those entitlements the app shows "This build is not signed for iCloud" and stays
+# offline (CKContainer(identifier:) would crash the process, so the app checks first).
+#
 # Uses the Rust toolchain, SwiftPM (apps/macos) and macOS built-ins (sips, iconutil, plutil,
 # codesign). The bundle is ad-hoc signed, not notarized. The icon is the committed
 # 1024 PNG from crates/lestuds-desktop/assets/icon (regenerate: scripts/render-icons.sh).
@@ -16,6 +31,9 @@ case "$channel" in
     dev) name="Lestuds Dev"; bundle_id="dev.lestuds.Lestuds.dev" ;;
     *) echo "usage: $0 <stable|dev> [--install]" >&2; exit 2 ;;
 esac
+
+cloud_container="${LESTUDS_CLOUD_CONTAINER:-}"
+[[ "$cloud_container" =~ ^[A-Za-z0-9._-]*$ ]] || { echo "LESTUDS_CLOUD_CONTAINER may hold only letters, digits, '.', '_' and '-'" >&2; exit 2; }
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="${CARGO_TARGET_DIR:-$root/target}"
@@ -105,6 +123,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 $icon_name_key
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LestudsChannel</key><string>$channel</string>
+    <key>LestudsCloudContainer</key><string>$cloud_container</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -135,6 +154,7 @@ expect CFBundleIconFile AppIcon
 expect CFBundleExecutable Lestuds
 expect LSMinimumSystemVersion 26.0
 expect LestudsChannel "$channel"
+expect LestudsCloudContainer "$cloud_container"
 expect LSApplicationCategoryType public.app-category.education
 expect NSHighResolutionCapable true
 expect LSEnvironment.MallocSpaceEfficient 1
@@ -154,6 +174,7 @@ font_count="$(find "$fonts" -name '*.ttf' | wc -l | tr -d ' ')"
 "$app/Contents/MacOS/Lestuds" --check-fonts || { echo "Lestuds --check-fonts failed" >&2; exit 1; }
 
 echo "==> ad-hoc sign"
+[[ -z "$cloud_container" ]] || echo "warning: LESTUDS_CLOUD_CONTAINER is set but the bundle is ad-hoc signed without iCloud entitlements; sync will report 'not signed for iCloud' (see the header)" >&2
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict "$app"
 

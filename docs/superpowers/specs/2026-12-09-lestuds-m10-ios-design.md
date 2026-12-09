@@ -168,3 +168,7 @@ The theme tokens come from the same generator as the Mac (`theme_swift.rs`). The
 2. Set `DEVELOPMENT_TEAM` in `apps/ios/Config/Signing.xcconfig`.
 3. Set `LestudsCloudContainer` in both apps' Info.plist (or the xcconfig), and sign the Mac bundle with a provisioning profile that has the iCloud entitlement.
 4. Deploy the CloudKit schema to production from the CloudKit console after the first development run.
+
+### Enabling iCloud sync on the Mac (differs from step 3)
+
+`scripts/bundle.sh` writes the key from the environment (`LESTUDS_CLOUD_CONTAINER=iCloud.dev.lestuds scripts/bundle.sh stable`; it is empty by default) but still signs ad hoc. An ad-hoc bundle that names a container does not crash: the app finds no iCloud entitlement in its own signature, shows "This build is not signed for iCloud" in Settings, and stays offline. To sync, re-sign the bundle with the team's identity, embed the provisioning profile as `Contents/embedded.provisionprofile`, and sign with these entitlements: `com.apple.application-identifier`, `com.apple.developer.team-identifier`, `aps-environment` (Push Notifications; `CKSyncEngine` hears about the iPhone's changes through silent pushes), `com.apple.developer.icloud-services = [CloudKit]` and `com.apple.developer.icloud-container-identifiers = [iCloud.dev.lestuds]`. Then switch "Sync with iCloud" on in Settings.

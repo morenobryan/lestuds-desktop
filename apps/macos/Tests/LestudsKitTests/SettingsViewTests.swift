@@ -50,10 +50,10 @@ import Testing
     }
 
     @Test func everydayPanelsComeBeforeTheAdvancedOnes() {
-        #expect(SettingsContent.everydayPanels == [.reader, .capture, .calendar, .lanes, .backup])
+        #expect(SettingsContent.everydayPanels == [.reader, .capture, .calendar, .lanes, .backup, .icloud])
         #expect(SettingsContent.advancedPanels == [.connection, .token, .origins, .commands])
         let all = SettingsContent.everydayPanels + SettingsContent.advancedPanels
-        #expect(Set(all).count == 9)
+        #expect(Set(all).count == 10)
     }
 
     @Test func laneCommandsReadPlainlyAndKeepTheDetailBehindADisclosure() throws {

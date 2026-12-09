@@ -26,6 +26,10 @@ final class AppStore {
     @ObservationIgnored var onPush: (Push) -> Void = { _ in }
     private static let log = Logger(subsystem: "dev.lestuds.Lestuds", category: "bridge")
 
+    /// The Mac's iCloud sync host (nil in tests). It starts after the first push.
+    @ObservationIgnored var sync: MacSyncHost?
+    @ObservationIgnored private var firstPushSeen = false
+
     /// Opt-in latency log (LESTUDS_PERF_LOG=1); nil, and free, otherwise.
     @ObservationIgnored var perf: PerfProbe? = PerfProbe.isEnabled ? PerfProbe() : nil
 
@@ -109,6 +113,11 @@ final class AppStore {
             for problem in heldRows.resolve(&state) { report(problem) }
             self.state = state
             for effect in effects { run(effect) }
+            if !firstPushSeen {
+                // The core has migrated the database: a second handle can open now.
+                firstPushSeen = true
+                sync?.coreDidPush()
+            }
         case .fatal(let message):
             fatal = message
             onFatal(message)

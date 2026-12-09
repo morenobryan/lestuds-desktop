@@ -43,10 +43,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         self.window = window
         NSApp.activate()
+        // CKSyncEngine hears about other devices' changes through silent pushes. Only a build
+        // that names an iCloud container (and so carries the entitlements) registers.
+        if store.sync?.isConfigured == true { NSApp.registerForRemoteNotifications() }
         installKeyMonitor()
         if core == nil { store.apply(.fatal("The core did not start.")) }
         if let snapshotPath { Snapshot.schedule(to: snapshotPath) }
     }
+
+    func applicationDidBecomeActive(_ notification: Notification) { store.sync?.setActive(true) }
+    func applicationDidResignActive(_ notification: Notification) { store.sync?.setActive(false) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

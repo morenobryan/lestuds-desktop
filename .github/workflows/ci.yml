@@ -56,6 +56,9 @@ jobs:
       - name: Swift build and test
         run: cd apps/macos && swift build && swift test
 
+      - name: Shared Swift package tests (LestudsSync, no iCloud needed)
+        run: cd apps/shared && swift test
+
       - name: Swift generated sources are current
         run: cargo test -p lestuds-desktop --test swift_generated
 
