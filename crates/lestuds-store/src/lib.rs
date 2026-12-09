@@ -24,6 +24,7 @@ mod jobs;
 pub mod paths;
 mod retag;
 mod sections;
+pub mod sync;
 
 pub use backup::{
     local_now, BackupInfo, BackupRun, DEFAULT_BACKUP_RETENTION, MAX_BACKUP_COLLISION_SUFFIX,
@@ -106,6 +107,10 @@ const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         sql: include_str!("migrations/0008_fts_rowid.sql"),
+        rebuild: false,
+    },
+    Migration {
+        sql: include_str!("migrations/0009_sync.sql"),
         rebuild: false,
     },
 ];
