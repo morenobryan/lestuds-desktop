@@ -30,6 +30,9 @@ pub enum DesktopError {
     /// The background extraction worker failed.
     #[error(transparent)]
     Worker(#[from] lestuds_extract::WorkerError),
+    /// The shared extraction worker reported a failed pass.
+    #[error(transparent)]
+    Extraction(#[from] lestuds_api::ExtractionRunError),
     /// The action needs a selected item, but none is selected.
     #[error("no item is selected")]
     NoSelection,

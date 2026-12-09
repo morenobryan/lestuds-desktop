@@ -184,7 +184,7 @@ impl AppState {
         let mut controller = Controller::open(&home, &service)?;
         // Host the API over the store the study loop already opened.
         let mut hosted = HostedApi::start(&home, Arc::clone(service.store()));
-        controller.set_extraction_gate(hosted.extraction_gate());
+        controller.set_extraction_trigger(hosted.extraction_trigger());
         controller.set_settings(hosted.settings().cloned());
         controller.set_run_trigger(hosted.run_trigger());
         let change_inbox = match hosted.change_inbox_with_wake(Arc::clone(&wake)) {

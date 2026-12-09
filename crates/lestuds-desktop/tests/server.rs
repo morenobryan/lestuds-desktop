@@ -8,6 +8,7 @@
 )]
 
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,7 @@ const ARTICLE: &str = r#"<!DOCTYPE html>
 
 struct ArticleServer {
     url: String,
+    hits: Arc<AtomicUsize>,
     server: Arc<Server>,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -39,8 +41,11 @@ impl ArticleServer {
         let server = Arc::new(Server::http("127.0.0.1:0").expect("article server"));
         let url = format!("http://{}", server.server_addr());
         let cloned = Arc::clone(&server);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let thread_hits = Arc::clone(&hits);
         let thread = thread::spawn(move || {
             while let Ok(request) = cloned.recv() {
+                thread_hits.fetch_add(1, Ordering::SeqCst);
                 let content_type =
                     Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
                         .expect("content type");
@@ -49,6 +54,7 @@ impl ArticleServer {
         });
         Self {
             url,
+            hits,
             server,
             thread: Some(thread),
         }
@@ -348,4 +354,95 @@ fn change_inbox_wakes_the_core_without_a_poll_and_drops_promptly() {
     drop(inbox);
     assert!(started.elapsed() < Duration::from_secs(1));
     drop(events);
+}
+
+#[test]
+fn manual_extract_with_the_api_running_goes_through_the_api_worker_once() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut session = Session::open(home.path()).expect("session opens");
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = 0;
+    config.save(home.path()).expect("save config");
+    let article = ArticleServer::start();
+    let hosted = HostedApi::start(home.path(), session.store());
+    assert!(matches!(hosted.state(), ServerState::Running(_)));
+    let trigger = hosted.extraction_trigger();
+    assert!(trigger.is_running(), "the API worker loop is the extractor");
+    session.set_extraction_trigger(trigger);
+    let inbox = hosted.change_inbox().expect("change inbox");
+
+    let now = OffsetDateTime::now_utc();
+    session
+        .capture(&format!("{}/manual", article.url), now)
+        .expect("capture");
+    let report = session.extract_pending(now).expect("extract");
+
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(article.hits.load(Ordering::SeqCst), 1, "fetched once");
+    assert_eq!(
+        session.inbox().first().map(|item| item.extraction_status),
+        Some(ExtractionStatus::Ok)
+    );
+    assert!(
+        wait_until(|| inbox.has_pending(), Duration::from_secs(2)),
+        "the worker's Extracted event reaches the app"
+    );
+}
+
+#[test]
+fn retry_with_the_api_running_goes_through_the_api_worker_once() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut session = Session::open(home.path()).expect("session opens");
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = 0;
+    config.save(home.path()).expect("save config");
+    let article = ArticleServer::start();
+    let hosted = HostedApi::start(home.path(), session.store());
+    let trigger = hosted.extraction_trigger();
+    assert!(trigger.is_running());
+
+    let now = OffsetDateTime::now_utc();
+    let service = session.service_handle();
+    session
+        .service()
+        .capture(&format!("{}/retry", article.url), now)
+        .expect("capture");
+    session.refresh(now).expect("refresh");
+    let id = session.inbox().first().expect("captured item").id;
+    let moment = session.moment();
+    let (report, refresh) = lestuds_desktop::background::retry_extraction_and_refresh(
+        &service, &trigger, id, &moment, now,
+    );
+
+    assert_eq!(report.expect("report").succeeded, 1);
+    assert!(refresh.is_ok());
+    assert_eq!(article.hits.load(Ordering::SeqCst), 1, "fetched once");
+}
+
+#[test]
+fn extraction_still_works_when_no_worker_loop_is_running() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut session = Session::open(home.path()).expect("session opens");
+    let mut config = Config::load(home.path()).expect("config");
+    config.port = 0;
+    config.save(home.path()).expect("save config");
+    let article = ArticleServer::start();
+    let mut hosted = HostedApi::start(home.path(), session.store());
+    let trigger = hosted.extraction_trigger();
+    hosted.shutdown();
+    assert!(!trigger.is_running());
+    session.set_extraction_trigger(trigger);
+
+    let now = OffsetDateTime::now_utc();
+    session
+        .capture(&format!("{}/inline", article.url), now)
+        .expect("capture");
+    let report = session.extract_pending(now).expect("inline extract");
+
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(article.hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        session.inbox().first().map(|item| item.extraction_status),
+        Some(ExtractionStatus::Ok)
+    );
 }

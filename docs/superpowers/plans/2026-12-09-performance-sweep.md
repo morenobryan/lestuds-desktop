@@ -180,3 +180,4 @@ constant stay in the app path. `swift_generated` keeps checking `Theme.swift`. S
 - 2026-12-09 (follow-ups): `lestuds-desktop`'s `pub` surface stays: the integration tests
   under `crates/lestuds-desktop/tests/` import it, so `pub(crate)` narrowing would mean
   moving those tests; not worth it. K removes the generator code instead.
+- 2026-12-09 (I): one extraction path. `WorkerTrigger::run_until_idle` (lestuds-api) wakes the loop and blocks until a pass that began after the request finds the queue empty, returning the accumulated `WorkerReport`; with no loop attached it drains inline via `run_worker_gated`. Desktop Extract/Retry call it; `extract_worker*` and the duplicate gated orchestration are gone, as is `MAX_EXTRACTION_JOBS` (the queue is drained, not capped at 4).

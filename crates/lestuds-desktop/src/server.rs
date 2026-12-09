@@ -53,8 +53,7 @@ pub struct HostedApi {
     store: Arc<Store>,
     worker: Option<ExtractionWorker>,
     events: broadcast::Sender<ChangeEvent>,
-    gate: ExtractionGate,
-    notify: Arc<Notify>,
+    trigger: WorkerTrigger,
     pairing: Option<PairingManager>,
     settings: Option<SettingsService>,
     config_lock: ConfigLock,
@@ -125,16 +124,13 @@ impl HostedApi {
             ),
         };
 
-        let worker = ExtractionWorker::start(
-            Arc::clone(&store),
-            WORKER_INTERVAL,
-            WorkerTrigger::with_status(
-                Arc::clone(&gate),
-                events.clone(),
-                Arc::clone(&notify),
-                worker_status.clone(),
-            ),
+        let trigger = WorkerTrigger::with_status(
+            Arc::clone(&gate),
+            events.clone(),
+            Arc::clone(&notify),
+            worker_status.clone(),
         );
+        let worker = ExtractionWorker::start(Arc::clone(&store), WORKER_INTERVAL, trigger.clone());
         let mut worker_error = None;
         let worker = match worker {
             Ok(worker) => Some(worker),
@@ -149,8 +145,7 @@ impl HostedApi {
             store,
             worker,
             events,
-            gate,
-            notify,
+            trigger,
             pairing,
             settings,
             config_lock,
@@ -268,15 +263,18 @@ impl HostedApi {
         ))
     }
 
-    /// The process-wide gate shared with the app's manual Extract.
+    /// The handle to the extraction loop, shared with the app's manual Extract.
+    ///
+    /// Works even when the API did not bind or the worker thread failed to start:
+    /// without a running loop, [`WorkerTrigger::run_until_idle`] drains inline.
     #[must_use]
-    pub fn extraction_gate(&self) -> ExtractionGate {
-        Arc::clone(&self.gate)
+    pub fn extraction_trigger(&self) -> WorkerTrigger {
+        self.trigger.clone()
     }
 
     /// Ask the extraction loop for an immediate pass.
     pub fn trigger_extraction(&self) {
-        self.notify.notify_one();
+        self.trigger.notify();
     }
 
     /// Subscribe a [`ChangeInbox`] forwarding thread to this host's events.
