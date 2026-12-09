@@ -1452,10 +1452,7 @@ pub fn insert_item_row_on(
 
     // Seed the full-text row with the title and an empty body so a title-only
     // search works before any content is extracted.
-    conn.execute(
-        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-        params![item.id.to_string(), item.title],
-    )?;
+    fts_replace_on(conn, &item.id.to_string(), &item.title, "")?;
 
     if enqueue_extract {
         enqueue_job_on(conn, JobKind::Extract, item.id, now)?;
@@ -1504,10 +1501,7 @@ pub fn insert_item_raw_on(
             ts_to_text(item.updated_at),
         ],
     )?;
-    conn.execute(
-        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-        params![item.id.to_string(), item.title],
-    )?;
+    fts_replace_on(conn, &item.id.to_string(), &item.title, "")?;
     Ok(())
 }
 
@@ -1560,16 +1554,40 @@ fn update_metadata_on(
 
 /// Keep the full-text title in sync, seeding an empty-body row when none exists.
 fn sync_fts_title_on(conn: &Connection, id: ItemId, title: &str) -> Result<(), StoreError> {
-    let changed = conn.execute(
-        "UPDATE item_fts SET title = ?1 WHERE item_id = ?2",
-        params![title, id.to_string()],
-    )?;
+    let changed = conn.execute(FTS_SET_TITLE_SQL, params![title, id.to_string()])?;
     if changed == 0 {
-        conn.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, '')",
-            params![id.to_string(), title],
-        )?;
+        fts_replace_on(conn, &id.to_string(), title, "")?;
     }
+    Ok(())
+}
+
+pub const FTS_SET_TITLE_SQL: &str = "UPDATE item_fts SET title = ?1 \
+     WHERE rowid = (SELECT key FROM item_fts_map WHERE item_id = ?2)";
+pub const FTS_INSERT_SQL: &str = "INSERT INTO item_fts (rowid, title, body) \
+     SELECT key, ?2, ?3 FROM item_fts_map WHERE item_id = ?1";
+pub const FTS_DELETE_SQL: &str =
+    "DELETE FROM item_fts WHERE rowid = (SELECT key FROM item_fts_map WHERE item_id = ?1)";
+
+/// Replace an item's full-text row. Every lookup is by the stable integer key in
+/// `item_fts_map`, never a scan of `item_fts`.
+pub fn fts_replace_on(
+    conn: &Connection,
+    item: &str,
+    title: &str,
+    body: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO item_fts_map (item_id) VALUES (?1)",
+        [item],
+    )?;
+    fts_delete_on(conn, item)?;
+    conn.execute(FTS_INSERT_SQL, params![item, title, body])?;
+    Ok(())
+}
+
+/// Remove an item's full-text row (its map row goes with the item).
+pub fn fts_delete_on(conn: &Connection, item: &str) -> rusqlite::Result<()> {
+    conn.execute(FTS_DELETE_SQL, [item])?;
     Ok(())
 }
 

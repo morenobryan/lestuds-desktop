@@ -101,6 +101,10 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0007_items_state_index.sql"),
         rebuild: false,
     },
+    Migration {
+        sql: include_str!("migrations/0008_fts_rowid.sql"),
+        rebuild: false,
+    },
 ];
 
 /// A handle to the lestuds SQLite database.

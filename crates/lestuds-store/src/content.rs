@@ -9,7 +9,7 @@ use serde::Serialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::error::StoreError;
-use crate::items::{get_item_on, insert_item_raw_on, ts_to_text};
+use crate::items::{fts_delete_on, fts_replace_on, get_item_on, insert_item_raw_on, ts_to_text};
 use crate::{lock, Store};
 
 /// Upper bound on the number of hits a search may return. Larger limits are
@@ -410,10 +410,11 @@ impl Store {
             let mut stmt = conn.prepare(
                 "SELECT items.id, \
                         items.title, \
-                        snippet(item_fts, 2, ?3, ?4, '…', 12), \
+                        snippet(item_fts, 1, ?3, ?4, '…', 12), \
                         -bm25(item_fts) AS score \
                  FROM item_fts \
-                 JOIN items ON items.id = item_fts.item_id \
+                 JOIN item_fts_map ON item_fts_map.key = item_fts.rowid \
+                 JOIN items ON items.id = item_fts_map.item_id \
                  WHERE item_fts MATCH ?1 \
                  ORDER BY score DESC \
                  LIMIT ?2",
@@ -508,6 +509,9 @@ fn estimate_unedited(item: &Item, guard: &CaptureGuard) -> bool {
             && item.est_minutes == item.total_minutes)
 }
 
+pub const FTS_SNAPSHOT_SQL: &str = "SELECT title, body FROM item_fts \
+     WHERE rowid = (SELECT key FROM item_fts_map WHERE item_id = ?1)";
+
 fn snapshot_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<DeletedItem, StoreError> {
     let id = item_id.to_string();
     let item = get_item_on(conn, item_id)?.ok_or(StoreError::NotFound)?;
@@ -515,11 +519,9 @@ fn snapshot_on(conn: &rusqlite::Connection, item_id: ItemId) -> Result<DeletedIt
         row.get::<_, Option<String>>(0)
     })?;
     let fts = conn
-        .query_row(
-            "SELECT title, body FROM item_fts WHERE item_id = ?1",
-            [&id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
+        .query_row(FTS_SNAPSHOT_SQL, [&id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .optional()?;
     let mut stmt = conn
         .prepare("SELECT id, kind, attempts, last_error, run_after FROM jobs WHERE item_id = ?1")?;
@@ -586,12 +588,9 @@ fn restore_on(conn: &rusqlite::Connection, snap: &DeletedItem) -> Result<(), Sto
         [&id],
     )?;
     // The row insert seeds an empty full-text row; replace it with the snapshot.
-    conn.execute("DELETE FROM item_fts WHERE item_id = ?1", [&id])?;
+    fts_delete_on(conn, &id)?;
     if let Some((title, body)) = &snap.fts {
-        conn.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
-            params![id, title, body],
-        )?;
+        fts_replace_on(conn, &id, title, body)?;
     }
     if let Some(content) = &snap.content {
         conn.execute(
@@ -652,10 +651,7 @@ pub fn delete_item_keeping_verdict_on(
          WHERE item_id = ?1 AND status = 'pending' AND (?2 IS NULL OR id != ?2)",
         params![item_id.to_string(), keep.map(|id| id.to_string())],
     )?;
-    conn.execute(
-        "DELETE FROM item_fts WHERE item_id = ?1",
-        [item_id.to_string()],
-    )?;
+    fts_delete_on(conn, &item_id.to_string())?;
     conn.execute("DELETE FROM items WHERE id = ?1", [item_id.to_string()])?;
     Ok(())
 }
@@ -705,12 +701,7 @@ fn replace_search_on(
     title: &str,
     body: &str,
 ) -> rusqlite::Result<()> {
-    tx.execute("DELETE FROM item_fts WHERE item_id = ?1", [item])?;
-    tx.execute(
-        "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
-        params![item, title, searchable_body(body)],
-    )?;
-    Ok(())
+    fts_replace_on(tx, item, title, &searchable_body(body))
 }
 
 fn complete_item_job_on(tx: &Transaction<'_>, job: JobId, item: &str) -> Result<(), StoreError> {
