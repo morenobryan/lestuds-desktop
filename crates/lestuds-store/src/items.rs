@@ -1,5 +1,6 @@
 //! Typed persistence, filtering and pagination over the `items` table.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -539,6 +540,51 @@ impl Store {
             .optional()
         })?
         .ok_or(StoreError::NotFound)
+    }
+
+    /// Extraction status and pending-retry flag for many items in one pass.
+    ///
+    /// Equivalent to calling [`Store::extraction_state`] per id, except that unknown
+    /// ids are simply absent from the map instead of being an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if a query fails.
+    pub fn extraction_states(
+        &self,
+        ids: &[ItemId],
+    ) -> Result<HashMap<ItemId, (ExtractionStatus, bool)>, StoreError> {
+        // Stay well under SQLite's bound-variable limit.
+        const CHUNK: usize = 500;
+        let mut states = HashMap::with_capacity(ids.len());
+        self.with_reader_store(|conn| {
+            for chunk in ids.chunks(CHUNK) {
+                let placeholders = vec!["?"; chunk.len()].join(", ");
+                let sql = format!(
+                    "SELECT id, extraction_status, extraction_status = 'pending' AND EXISTS (\
+                         SELECT 1 FROM jobs WHERE item_id = items.id AND kind = 'extract' \
+                         AND attempts > 0 AND run_after != ?) FROM items \
+                         WHERE id IN ({placeholders})"
+                );
+                let mut values: Vec<Value> = Vec::with_capacity(chunk.len() + 1);
+                values.push(Value::Text(DEAD_RUN_AFTER.to_string()));
+                values.extend(chunk.iter().map(|id| Value::Text(id.to_string())));
+                let mut stmt = conn.prepare_cached(&sql)?;
+                let rows = stmt.query_map(params_from_iter(values.iter()), |row| {
+                    let id = ItemId::from_str(&row.get::<_, String>(0)?).map_err(id_error)?;
+                    Ok((
+                        id,
+                        (parse_extraction(&row.get::<_, String>(1)?)?, row.get(2)?),
+                    ))
+                })?;
+                for row in rows {
+                    let (id, state) = row?;
+                    states.insert(id, state);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(states)
     }
 
     /// Move an inbox item to the end of the section's estimate group (or, for
@@ -1224,6 +1270,24 @@ impl Store {
         self.with_reader_store(|conn| list_items_on(conn, f))
     }
 
+    /// Every item in `state`, ordered like [`Store::list_items`] (`updated_at DESC, id DESC`).
+    ///
+    /// One query on one snapshot, with no paging.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] if the query fails.
+    pub fn list_all_in_state(&self, state: ItemState) -> Result<Vec<Item>, StoreError> {
+        self.with_reader(|conn| {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {ITEM_COLS} FROM items WHERE state = ?1 \
+                 ORDER BY updated_at DESC, id DESC"
+            ))?;
+            let rows = stmt.query_map([state_str(state)], item_from_row)?;
+            rows.collect()
+        })
+    }
+
     /// Overwrite the mutable columns of the item with the given id.
     ///
     /// `id`, `url`, `url_key` and `added_at` are set only at insert time;
@@ -1239,7 +1303,7 @@ impl Store {
     #[allow(clippy::significant_drop_tightening)]
     pub fn update_item(&self, item: &Item) -> Result<(), StoreError> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         update_item_on(&tx, item)?;
         tx.commit()?;
         Ok(())
@@ -1320,7 +1384,7 @@ pub fn list_items_on(conn: &Connection, f: &ItemFilter) -> Result<Page, StoreErr
     );
     values.push(Value::Integer(fetch));
 
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let mut rows = stmt
         .query_map(params_from_iter(values.iter()), item_from_row)?
         .collect::<rusqlite::Result<Vec<Item>>>()?;
@@ -1640,10 +1704,15 @@ fn set_progress_on(
         return Err(StoreError::ProgressNotAllowed(item.state));
     }
 
-    let changed = conn.execute(
-        "UPDATE items SET progress = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
-        params![id.to_string(), fraction.clamp(0.0, 1.0), ts_to_text(now)],
-    )?;
+    let changed = conn
+        .prepare_cached(
+            "UPDATE items SET progress = ?2, updated_at = MAX(updated_at, ?3) WHERE id = ?1",
+        )?
+        .execute(params![
+            id.to_string(),
+            fraction.clamp(0.0, 1.0),
+            ts_to_text(now)
+        ])?;
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
@@ -1883,7 +1952,7 @@ impl Store {
     /// Returns [`StoreError::Sqlite`] if the query fails.
     pub fn lane_items(&self, section: SectionId) -> Result<Vec<Item>, StoreError> {
         self.with_reader(|conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT id, url, title, byline, site, medium, section_id, est_minutes, \
                  total_minutes, state, priority, progress, position_hint, total_pages, \
                  snoozed_until, extraction_status, word_count, notes, added_at, \
@@ -1933,12 +2002,13 @@ pub fn append_priority(
     est_minutes: Option<u32>,
 ) -> Result<f64, StoreError> {
     let tail = || {
-        conn.query_row(
+        conn.prepare_cached(
             "SELECT MAX(priority) FROM items \
              WHERE section_id = ?1 AND state = 'queued' AND (est_minutes IS NULL) = ?2",
-            params![section.to_string(), est_minutes.is_none()],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![section.to_string(), est_minutes.is_none()], |row| {
+            row.get(0)
+        })
     };
     if let Ok(priority) = priority_between(tail()?, None) {
         return Ok(priority);
@@ -1953,7 +2023,7 @@ pub fn append_priority(
 /// renumber can never shuffle the lane relative to what the UI shows: known
 /// estimates first, then `priority`, then `id`.
 fn queued_lane_on(conn: &Connection, section: SectionId) -> Result<Vec<LaneEntry>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, priority, (est_minutes IS NOT NULL) FROM items \
          WHERE section_id = ?1 AND state = 'queued' \
          ORDER BY (est_minutes IS NULL), priority, id",
@@ -1990,12 +2060,9 @@ fn renumber_lane_on(conn: &Connection, section: SectionId) -> Result<(), StoreEr
 }
 
 pub fn get_item_on(conn: &Connection, id: ItemId) -> rusqlite::Result<Option<Item>> {
-    conn.query_row(
-        &format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1"),
-        [id.to_string()],
-        item_from_row,
-    )
-    .optional()
+    conn.prepare_cached(&format!("SELECT {ITEM_COLS} FROM items WHERE id = ?1"))?
+        .query_row([id.to_string()], item_from_row)
+        .optional()
 }
 
 fn resolve_item_id_on(conn: &Connection, input: &str) -> Result<ItemId, StoreError> {

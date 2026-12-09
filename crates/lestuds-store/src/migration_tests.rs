@@ -188,7 +188,7 @@ fn version_four_database_upgrades_to_five_without_losing_anything() {
         "v4 does not know course"
     );
 
-    apply_migrations(&mut conn, MIGRATIONS).unwrap();
+    apply_migrations(&mut conn, &MIGRATIONS[..6]).unwrap();
 
     assert_eq!(version(&conn), 6);
     assert_eq!(foreign_keys(&conn), 1, "foreign keys restored");
