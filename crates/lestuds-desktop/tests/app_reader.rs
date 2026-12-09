@@ -801,9 +801,14 @@ fn a_frame_with_effects_is_never_coalescable() {
 fn the_envelope_starts_with_the_coalesce_flag() {
     let (mut h, _) = reader_harness();
     let mut delivery = Delivery::new();
-    let view = h.state.view_state();
+    // The first frame carries the bench rows, so it must not be coalesced away.
+    let first = delivery
+        .frame(h.state.view_state(), Vec::new(), serde_json::to_string)
+        .unwrap();
+    assert!(first.starts_with(r#"{"kind":"state","coalesce":false,"state":"#));
+    h.send(Command::ToggleSearch);
     let json = delivery
-        .frame(view, Vec::new(), serde_json::to_string)
+        .frame(h.state.view_state(), Vec::new(), serde_json::to_string)
         .unwrap();
     assert!(
         json.starts_with(r#"{"kind":"state","coalesce":true,"state":"#),

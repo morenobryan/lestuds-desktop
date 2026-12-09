@@ -11,7 +11,7 @@ use crate::controller::{ReviewTab, RunNotice};
 use crate::{SuggestionRow, VerdictRow};
 
 /// A visible link target attached to a review row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct LinkTarget {
     /// Short description of what the URL points at.
     pub label: &'static str,
@@ -63,7 +63,7 @@ pub struct ReviewTrigger {
 }
 
 /// One pending refresh suggestion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionCard {
     /// The suggestion.
@@ -103,7 +103,7 @@ pub struct SuggestionCard {
 }
 
 /// One pending audit verdict.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerdictCard {
     /// The verdict.
@@ -194,6 +194,12 @@ pub struct ReviewView {
     pub run: Option<RunView>,
     /// Pending suggestions under the lane filter.
     pub suggestions: Vec<SuggestionCard>,
+    /// Names the cards (suggestions and verdicts together); see `LibraryView::rows_key`.
+    pub rows_key: String,
+    /// The selected suggestion, kept out of `suggestions`.
+    pub selected_suggestion_id: Option<String>,
+    /// The selected verdict, kept out of `verdicts`.
+    pub selected_verdict_id: Option<String>,
     /// Pending verdicts under the lane filter.
     pub verdicts: Vec<VerdictCard>,
     /// Shown when the visible tab is empty.
@@ -370,6 +376,9 @@ impl AppState {
 
         ReviewView {
             heading: "Review".to_owned(),
+            rows_key: String::new(),
+            selected_suggestion_id: None,
+            selected_verdict_id: None,
             columns: match state.tab {
                 ReviewTab::Suggestions => ReviewColumns {
                     title: "Title".to_owned(),

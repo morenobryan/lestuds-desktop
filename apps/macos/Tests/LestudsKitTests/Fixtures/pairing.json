@@ -231,6 +231,8 @@
           "key": "s"
         }
       },
+      "rowsKey": "",
+      "selectedId": null,
       "sentenceLead": "15 minutes at the ",
       "sentencePlace": "desk",
       "snoozeLabel": "Snooze"

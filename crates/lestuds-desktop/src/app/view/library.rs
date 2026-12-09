@@ -26,7 +26,7 @@ pub struct LibraryColumns {
 }
 
 /// One item in the table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryRow {
     /// The item.
@@ -77,6 +77,11 @@ pub struct LibraryView {
     pub columns: LibraryColumns,
     /// The listed items, in order.
     pub rows: Vec<LibraryRow>,
+    /// Names the rows. The runtime sets it and sends `rows` only while the front end does
+    /// not hold them; empty when there are none. See `Delivery`.
+    pub rows_key: String,
+    /// The selected row, kept out of `rows` so moving the cursor does not resend them.
+    pub selected_id: Option<String>,
     /// The kinds the Kind cell's context menu offers.
     pub kinds: Vec<CaptureMediumOption>,
     /// The Length cell's context menu.
@@ -174,6 +179,8 @@ impl AppState {
         let empty = rows.is_empty();
         LibraryView {
             heading: "Library".to_owned(),
+            rows_key: String::new(),
+            selected_id: None,
             count_line: count_line(rows.len()),
             status_caption: "status".to_owned(),
             status_options,

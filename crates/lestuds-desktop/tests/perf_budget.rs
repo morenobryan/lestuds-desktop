@@ -150,7 +150,9 @@ struct Rig {
     rx: Receiver<Pushed>,
     /// The most recent frame seen, fully decoded.
     last: Value,
-    /// Reader blocks are sent once per document; keep the last count seen.
+    /// Rows the core leaves out when it knows we hold them, per list: what the Swift store
+    /// keeps. Library, Inbox and Bench only.
+    held: std::collections::HashMap<&'static str, Value>,
     results: Vec<(String, Vec<Sample>)>,
 }
 
@@ -194,10 +196,62 @@ impl Rig {
             core: Some(core),
             rx,
             last: Value::Null,
+            held: std::collections::HashMap::new(),
             results: Vec::new(),
         };
         rig.quiesce(Duration::from_millis(600));
         rig
+    }
+
+    /// What the Swift store does: remember pushed rows per list, fill omitted ones, then lay the
+    /// cursor over them.
+    fn fill_rows(&mut self, frame: &mut Value) {
+        for (screen, field) in [("library", "rows"), ("inbox", "rows"), ("bench", "board")] {
+            let list = &mut frame["state"][screen];
+            if list.is_null() {
+                continue;
+            }
+            let key = list["rowsKey"].as_str().unwrap_or("").to_owned();
+            if key.is_empty() {
+                self.held.remove(screen);
+            } else if list[field].as_array().is_some_and(|r| !r.is_empty()) {
+                self.held.insert(screen, list[field].clone());
+            } else if let Some(rows) = self.held.get(screen) {
+                list[field] = rows.clone();
+            }
+            let cursor = list["selectedId"]
+                .as_str()
+                .or_else(|| list["cursorId"].as_str())
+                .map(str::to_owned);
+            if let (Some(cursor), Some(rows)) = (cursor, list[field].as_array_mut()) {
+                for row in rows {
+                    if row["id"] == cursor.as_str() {
+                        row["selected"] = true.into();
+                    }
+                }
+            }
+        }
+    }
+
+    /// `LESTUDS_PERF_TRACE=1`: one line per push during a measured interaction, with the
+    /// top-level parts of the frame that differ from the previous one.
+    fn trace(&self, name: &str, t0: Instant, push: &Pushed) {
+        let now: Value = serde_json::from_str(&push.json).unwrap_or(Value::Null);
+        let changed: Vec<&str> = now["state"]
+            .as_object()
+            .map(|map| {
+                map.iter()
+                    .filter(|(key, value)| self.last["state"].get(key.as_str()) != Some(*value))
+                    .map(|(key, _)| key.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        println!(
+            "TRACE {name}: +{:.1} ms {} B coalesce={} changed {changed:?}",
+            push.at.duration_since(t0).as_secs_f64() * 1000.0,
+            push.json.len(),
+            now["coalesce"],
+        );
     }
 
     fn core(&self) -> &AppCore {
@@ -216,7 +270,8 @@ impl Rig {
     }
 
     fn absorb(&mut self, json: &str) {
-        let value: Value = serde_json::from_str(json).expect("push is JSON");
+        let mut value: Value = serde_json::from_str(json).expect("push is JSON");
+        self.fill_rows(&mut value);
         self.last = value;
     }
 
@@ -255,6 +310,9 @@ impl Rig {
                 Ok(p) => {
                     pushes += 1;
                     last_at = p.at;
+                    if std::env::var_os("LESTUDS_PERF_TRACE").is_some() {
+                        self.trace(name, t0, &p);
+                    }
                     self.absorb(&p.json);
                     if hit.is_none() && accept(&self.last, &before) {
                         hit = Some((p.at.duration_since(t0), p.json.len()));
@@ -386,6 +444,7 @@ struct Row {
     max: f64,
     settle_max: f64,
     bytes: usize,
+    bytes_max: usize,
     pushes: f64,
 }
 
@@ -402,7 +461,12 @@ fn summarise(results: &[(String, Vec<Sample>)]) -> Vec<Row> {
                 p95: ms(percentile(&latencies, 0.95)),
                 max: ms(*latencies.last().unwrap()),
                 settle_max: samples.iter().map(|s| ms(s.settle)).fold(0.0, f64::max),
-                bytes: samples.iter().map(|s| s.bytes).max().unwrap_or(0),
+                bytes: {
+                    let mut sizes: Vec<usize> = samples.iter().map(|s| s.bytes).collect();
+                    sizes.sort_unstable();
+                    sizes[sizes.len() / 2]
+                },
+                bytes_max: samples.iter().map(|s| s.bytes).max().unwrap_or(0),
                 pushes: samples.iter().map(|s| s.pushes as f64).sum::<f64>() / samples.len() as f64,
             }
         })
@@ -411,8 +475,16 @@ fn summarise(results: &[(String, Vec<Sample>)]) -> Vec<Row> {
 
 fn print_table(rows: &[Row]) {
     println!(
-        "\n{:<38} {:>3} {:>8} {:>8} {:>8} {:>9} {:>10} {:>7}",
-        "interaction", "n", "p50 ms", "p95 ms", "max ms", "settle ms", "payload B", "pushes"
+        "\n{:<38} {:>3} {:>8} {:>8} {:>8} {:>9} {:>10} {:>10} {:>7}",
+        "interaction",
+        "n",
+        "p50 ms",
+        "p95 ms",
+        "max ms",
+        "settle ms",
+        "bytes p50",
+        "bytes max",
+        "pushes"
     );
     for row in rows {
         let flag = if row.p95 > 150.0 {
@@ -421,8 +493,16 @@ fn print_table(rows: &[Row]) {
             ""
         };
         println!(
-            "{:<38} {:>3} {:>8.1} {:>8.1} {:>8.1} {:>9.1} {:>10} {:>7.1}{flag}",
-            row.name, row.n, row.p50, row.p95, row.max, row.settle_max, row.bytes, row.pushes
+            "{:<38} {:>3} {:>8.1} {:>8.1} {:>8.1} {:>9.1} {:>10} {:>10} {:>7.1}{flag}",
+            row.name,
+            row.n,
+            row.p50,
+            row.p95,
+            row.max,
+            row.settle_max,
+            row.bytes,
+            row.bytes_max,
+            row.pushes
         );
     }
 }
@@ -881,6 +961,7 @@ fn memory_suspects() {
         core: Some(core),
         rx,
         last: Value::Null,
+        held: std::collections::HashMap::new(),
         results: Vec::new(),
     };
     rig.quiesce(Duration::from_millis(800));
@@ -896,6 +977,7 @@ fn memory_suspects() {
         core: Some(core),
         rx,
         last: Value::Null,
+        held: std::collections::HashMap::new(),
         results: Vec::new(),
     };
     rig.quiesce(Duration::from_millis(1500));

@@ -11,7 +11,7 @@ use crate::app::view_state::{kind_options, CaptureMediumOption};
 use crate::app::AppState;
 
 /// One captured item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxRow {
     /// The item.
@@ -46,7 +46,7 @@ pub struct InboxRow {
 }
 
 /// What a row whose extraction did not succeed can do about it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxRowActions {
     /// `"Retry"`.
@@ -148,6 +148,14 @@ pub struct InboxView {
     pub batch_bar: Option<BatchBar>,
     /// The captured items.
     pub rows: Vec<InboxRow>,
+    /// Names the rows; see `LibraryView::rows_key`.
+    pub rows_key: String,
+    /// The cursor row. Its `selected`, `delete` and `delete_hint` travel here, not in `rows`.
+    pub cursor_id: Option<String>,
+    /// The cursor row's Delete button.
+    pub cursor_delete: Option<super::DeleteControl>,
+    /// The cursor row's delete chip.
+    pub cursor_delete_hint: Option<Hint>,
     /// Lane names for the per-row "File to…" menu.
     pub triage_lanes: Vec<TriageLane>,
     /// The per-row menu button, `"File to…"`.
@@ -398,6 +406,10 @@ impl AppState {
         };
         InboxView {
             heading: "Inbox".to_owned(),
+            rows_key: String::new(),
+            cursor_id: None,
+            cursor_delete: None,
+            cursor_delete_hint: None,
             count_line: (!no_rows).then(|| format!("{} to file", rows.len())),
             columns: InboxColumns {
                 title: "Title".to_owned(),

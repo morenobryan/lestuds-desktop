@@ -19,6 +19,7 @@ pub mod flow_services;
 mod flow_undo;
 pub mod job;
 mod keys;
+mod rows;
 pub mod runtime;
 pub mod text;
 pub mod view;

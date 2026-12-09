@@ -34,6 +34,9 @@
         "title": "Title"
       },
       "countLine": "1 to file",
+      "cursorDelete": null,
+      "cursorDeleteHint": null,
+      "cursorId": null,
       "emptyMessage": null,
       "estimates": {
         "clearLabel": "Clear estimate",
@@ -141,6 +144,7 @@
           "urlLine": "Manual · no link"
         }
       ],
+      "rowsKey": "",
       "triageLanes": [
         {
           "colour": 0,

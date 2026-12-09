@@ -53,7 +53,7 @@ use crate::controller::View;
 /// One footer key hint: the key as typed and what it does, kept apart so the front end can
 /// set the key bold. Keys are written out, never split from a sentence, so a key may hold
 /// spaces (`"Tab or 1/2"`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hint {
     /// The key or keys, e.g. `"x"`, `"j/k"`, `"⌘⌫"`.
@@ -74,7 +74,7 @@ impl Hint {
 }
 
 /// The Delete button on a row, header or palette result, and its confirmation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteControl {
     /// `"Delete…"`, or `"Confirm delete"` once armed.

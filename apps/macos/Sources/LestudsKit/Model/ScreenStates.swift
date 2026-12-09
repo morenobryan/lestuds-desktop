@@ -68,7 +68,7 @@ struct BoardRowState: Codable, Hashable, Sendable {
     let statusLabel: String
     let progressLabel: String?
     let boarding: Bool
-    let selected: Bool
+    var selected: Bool
     /// The open action's full name (`Open in Reader`).
     let openLabel: String
     let canReorder: Bool
@@ -113,7 +113,11 @@ struct BenchState: Codable, Hashable, Sendable {
     let nextLaneLabel: String
     let focusButtonLabel: String
     let columns: BoardColumnsState
-    let board: [BoardRowState]
+    var board: [BoardRowState]
+    /// Names `board`; Rust leaves the rows out while the store holds this key (see `HeldRows`).
+    var rowsKey: String = ""
+    /// The selected board row, laid over the held rows.
+    var selectedId: ItemId? = nil
     let otherLanesBefore: Int?
     let laterBefore: Int?
     let laterLabel: String
@@ -157,7 +161,7 @@ struct LibraryRowState: Codable, Hashable, Sendable {
     var estMinutes: UInt32? = nil
     let statusLabel: String
     let done: Bool
-    let selected: Bool
+    var selected: Bool
 }
 
 struct LibraryState: Codable, Hashable, Sendable {
@@ -170,7 +174,11 @@ struct LibraryState: Codable, Hashable, Sendable {
     /// A segment's `value` is a lane id, empty for all lanes.
     let laneOptions: [SegmentState]
     let columns: LibraryColumnsState
-    let rows: [LibraryRowState]
+    var rows: [LibraryRowState]
+    /// Names `rows`; Rust leaves the rows out while the store holds this key (see `HeldRows`).
+    var rowsKey: String = ""
+    /// The selected row, laid over the held rows.
+    var selectedId: ItemId? = nil
     var kinds: [CaptureMediumOption] = []
     var estimates: EstimateMenuState? = nil
     let hints: [HintState]
@@ -199,7 +207,7 @@ struct InboxRowState: Codable, Hashable, Sendable {
     let statusLine: String?
     /// Extraction failed: the status line is drawn as a problem.
     let failed: Bool
-    let selected: Bool
+    var selected: Bool
     let inBatch: Bool
     /// Recovery actions, only on a row whose extraction failed or is retrying.
     var actions: InboxRowActionsState?
@@ -259,7 +267,13 @@ struct InboxState: Codable, Hashable, Sendable {
     let columns: InboxColumnsState
     let batchCount: Int
     let batchBar: BatchBarState?
-    let rows: [InboxRowState]
+    var rows: [InboxRowState]
+    /// Names `rows`; Rust leaves the rows out while the store holds this key (see `HeldRows`).
+    var rowsKey: String = ""
+    /// The cursor row and its delete controls, laid over the held rows.
+    var cursorId: ItemId? = nil
+    var cursorDelete: DeleteControlState? = nil
+    var cursorDeleteHint: HintState? = nil
     let triageLanes: [TriageLaneState]
     let fileLabel: String
     /// The kinds the Kind cell's context menu offers.
@@ -581,7 +595,7 @@ struct SuggestionCardState: Codable, Hashable, Sendable {
     let from: String
     let body: String
     let links: [LinkTargetState]
-    let selected: Bool
+    var selected: Bool
     let acceptLabel: String
     let rejectLabel: String
     let accept: HintState
@@ -600,7 +614,7 @@ struct VerdictCardState: Codable, Hashable, Sendable {
     let from: String
     let body: String
     let links: [LinkTargetState]
-    let selected: Bool
+    var selected: Bool
     let acceptLabel: String
     let rejectLabel: String
     let accept: HintState
@@ -636,8 +650,12 @@ struct ReviewState: Codable, Hashable, Sendable {
     let notice: String?
     let noticeTone: Tone
     let run: RunState?
-    let suggestions: [SuggestionCardState]
-    let verdicts: [VerdictCardState]
+    var suggestions: [SuggestionCardState]
+    var verdicts: [VerdictCardState]
+    /// Names both card lists; Rust leaves them out while the store holds this key.
+    var rowsKey: String = ""
+    var selectedSuggestionId: SuggestionId? = nil
+    var selectedVerdictId: VerdictId? = nil
     let emptyMessage: String?
     let hints: [HintState]
 }

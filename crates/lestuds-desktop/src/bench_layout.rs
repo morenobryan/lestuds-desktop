@@ -42,7 +42,7 @@ pub fn moment_sentence(minutes: Option<u32>, place: Place) -> MomentSentence {
 }
 
 /// Where a row stands against the moment: the board's Status column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BoardStatus {
     /// The boarding row: the first ranked item.
