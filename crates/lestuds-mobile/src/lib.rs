@@ -19,8 +19,8 @@
 //! ```text
 //! <home>/lestuds.db       SQLite (plus -wal and -shm)
 //! <home>/config.json      reader settings and local preferences
-//! <home>/captures/*.json  share extension drop box, see [`captures`]
-//! <home>/widget.json      the widget's snapshot, see [`captures`]
+//! <home>/captures/*.json  share extension drop box (format in `captures.rs`)
+//! <home>/widget.json      the widget snapshot (format in `captures.rs`)
 //! ```
 
 mod captures;
