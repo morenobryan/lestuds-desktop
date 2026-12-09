@@ -62,33 +62,41 @@ fn error_json(message: &str) -> *mut c_char {
     CString::new(body).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Open the core on `home` (the App Group container's root).
+/// Open the core on `home` and `shared`.
 ///
-/// Returns NULL when `home` is NULL or not a usable directory, or the database cannot be
-/// opened; [`lestuds_mobile_last_error`] then says why. `callback` may be NULL.
+/// `home` is the app's private data directory, which holds the database. `shared` is the App
+/// Group container's root, which holds only the extensions' captures and the widget snapshot.
+/// A library an earlier build left in `shared` moves to `home` once.
+///
+/// Returns NULL when `home` or `shared` is NULL or not a usable directory, or the database
+/// cannot be opened; [`lestuds_mobile_last_error`] then says why. `callback` may be NULL.
 ///
 /// # Safety
 ///
-/// `home` must be null or a valid NUL-terminated string. `context` must stay valid, and
-/// `callback` callable from any thread, until [`lestuds_mobile_close`] returns for the
-/// returned handle.
+/// `home` and `shared` must each be null or a valid NUL-terminated string. `context` must stay
+/// valid, and `callback` callable from any thread, until [`lestuds_mobile_close`] returns for
+/// the returned handle.
 #[no_mangle]
 pub unsafe extern "C" fn lestuds_mobile_open(
     home: *const c_char,
+    shared: *const c_char,
     callback: Option<ChangeFn>,
     context: *mut c_void,
 ) -> *mut LestudsMobile {
     catch_unwind(AssertUnwindSafe(|| {
         set_last_error(None);
-        if home.is_null() {
+        if home.is_null() || shared.is_null() {
             set_last_error(Some("no data directory was given".to_owned()));
             return None;
         }
         // SAFETY: non-null, and the caller guarantees a valid NUL-terminated string.
-        let bytes = unsafe { CStr::from_ptr(home) }.to_bytes();
-        let home = PathBuf::from(OsStr::from_bytes(bytes));
+        let home = unsafe { CStr::from_ptr(home) }.to_bytes();
+        // SAFETY: as above.
+        let shared = unsafe { CStr::from_ptr(shared) }.to_bytes();
+        let home = PathBuf::from(OsStr::from_bytes(home));
+        let shared = PathBuf::from(OsStr::from_bytes(shared));
         let target = ChangeTarget { callback, context };
-        match MobileCore::open(home, Box::new(move || target.fire())) {
+        match MobileCore::open(home, shared, Box::new(move || target.fire())) {
             Ok(core) => Some(Box::into_raw(Box::new(LestudsMobile { core }))),
             Err(error) => {
                 set_last_error(Some(error.to_string()));

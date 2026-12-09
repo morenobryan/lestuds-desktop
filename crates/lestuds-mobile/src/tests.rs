@@ -32,6 +32,7 @@ impl Harness {
         let seen = Arc::clone(&changes);
         let core = MobileCore::open(
             dir.path().join("home"),
+            dir.path().join("shared"),
             Box::new(move || {
                 seen.fetch_add(1, Ordering::SeqCst);
             }),
@@ -784,7 +785,7 @@ fn settings_describe_the_policy_and_persist_reader_choices() {
 // ---- share captures and the widget ----
 
 fn drop_capture(h: &Harness, name: &str, body: &str) {
-    let dir = h.dir.path().join("home").join("captures");
+    let dir = h.dir.path().join("shared").join("captures");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(name), body).unwrap();
 }
@@ -817,7 +818,7 @@ fn ingest_takes_in_capture_files_and_deletes_them() {
     assert_eq!(report["retained"], 0);
     assert_eq!(report["items"].as_array().unwrap().len(), 3);
 
-    let dir = h.dir.path().join("home").join("captures");
+    let dir = h.dir.path().join("shared").join("captures");
     let left: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -841,7 +842,7 @@ fn the_widget_snapshot_is_written_atomically_for_the_phone() {
 
     let response = h.ok(&json!({"type": "widgetSnapshot"}));
     let path = std::path::PathBuf::from(response["path"].as_str().unwrap());
-    assert_eq!(path, h.dir.path().join("home").join("widget.json"));
+    assert_eq!(path, h.dir.path().join("shared").join("widget.json"));
     let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(file, response["snapshot"]);
     assert_eq!(file["version"], 1);
@@ -858,7 +859,7 @@ fn the_widget_snapshot_is_written_atomically_for_the_phone() {
         format!("lestuds://item/{article}")
     );
     assert!(file["updatedAt"].is_string());
-    assert!(!h.dir.path().join("home").join("widget.json.tmp").exists());
+    assert!(!h.dir.path().join("shared").join("widget.json.tmp").exists());
 
     let wide = h.ok(&json!({"type": "widgetSnapshot", "minutes": 5}));
     assert_eq!(wide["snapshot"]["rows"].as_array().unwrap().len(), 0);
@@ -881,12 +882,33 @@ fn the_worker_runs_this_devices_jobs_and_calls_back() {
 }
 
 #[test]
+fn an_inactive_core_starts_no_job_until_it_is_active_again() {
+    let h = Harness::new();
+    h.ok(&json!({"type": "setActive", "active": false}));
+    let lane = h.lane("Read");
+    let id = h.queued("Side project", &lane, 30);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        h.changes.load(Ordering::SeqCst),
+        0,
+        "a job ran in the background"
+    );
+    assert_ne!(h.item(&id)["extraction"]["status"], "manual");
+    h.ok(&json!({"type": "setActive", "active": true}));
+    wait_for("the job after the app became active", || {
+        h.changes.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(h.item(&id)["extraction"]["status"], "manual");
+}
+
+#[test]
 fn close_returns_and_no_callback_runs_afterwards() {
     let dir = tempfile::tempdir().unwrap();
     let changes = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&changes);
     let core = MobileCore::open(
         dir.path().join("home"),
+        dir.path().join("shared"),
         Box::new(move || {
             seen.fetch_add(1, Ordering::SeqCst);
         }),
@@ -994,7 +1016,7 @@ fn the_default_minutes_are_kept_and_used_by_the_widget() {
     assert_eq!(second["snapshot"]["minutes"], 30);
     assert_eq!(second["snapshot"]["sentence"], "30 minutes on the phone");
     let file: Value = serde_json::from_slice(
-        &std::fs::read(h.dir.path().join("home").join("widget.json")).unwrap(),
+        &std::fs::read(h.dir.path().join("shared").join("widget.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(file["minutes"], 30);

@@ -221,6 +221,12 @@ impl MobileCore {
                 }
             }
 
+            // lifecycle
+            Request::SetActive { active } => {
+                self.set_active(active);
+                Response::Ok(Done::default())
+            }
+
             // sync
             Request::Sync { request } => {
                 let response = lestuds_desktop::sync::call(self.service.store(), &request)
