@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use super::command::{AddFieldId, Command, FieldId};
 use super::{AppState, Done, Job, JobLabel, Output, Tick, Timer};
 use crate::background::{self, Preview, PreviewPage};
-use crate::service::{DesktopService, NewEntry};
+use crate::service::NewEntry;
 
 /// How long the link must be quiet before typing reads the page.
 const PREVIEW_IDLE: Duration = Duration::from_millis(500);
@@ -372,10 +372,11 @@ impl AppState {
             self.add.medium = guess_medium(&link);
         }
         self.add.sync_length();
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         Some(Job::new(JobLabel::AddPreview, move || {
-            let preview = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
-                .map(|service| background::preview_link_live(&service, &link));
+            let preview = Ok::<_, crate::service::DesktopError>(background::preview_link_live(
+                &service, &link,
+            ));
             Done::new(JobLabel::AddPreview, move |state, _| {
                 state.apply_preview(ticket, preview.ok())
             })
@@ -440,13 +441,12 @@ impl AppState {
         self.add.saving = true;
         self.add.error = None;
         let generation = self.controller.begin_action();
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let id = entry.id;
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Capture, move || {
-            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
-                .and_then(|service| background::create_entry(&service, entry, &moment, now));
+            let result = background::create_entry(&service, entry, &moment, now);
             Done::new(JobLabel::Capture, move |state, now| match result {
                 Ok((outcome, refresh)) => {
                     state.controller.apply_capture_commit_of(

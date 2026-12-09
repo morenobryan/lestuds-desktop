@@ -200,15 +200,13 @@ impl AppState {
         let Some(ticket) = ticket else {
             return output;
         };
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         output
             .jobs
             .push(Job::new(JobLabel::ReviewDecision, move || {
-                let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
-                    .and_then(|service| {
-                        background::review_decision(&service, ticket.decision, &moment, now)
-                    });
+                let result =
+                    { background::review_decision(&service, ticket.decision, &moment, now) };
                 Done::new(JobLabel::ReviewDecision, move |state, _| {
                     state
                         .controller
@@ -765,12 +763,11 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(label, move || {
-            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
-                .and_then(|service| write(&service, &moment, now));
+            let result = write(&service, &moment, now);
             Done::new(label, move |state, _| {
                 match result {
                     Ok((snapshot, refresh)) => {

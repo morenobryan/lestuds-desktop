@@ -440,11 +440,10 @@ impl AppState {
     /// The refresh, optionally re-arming failed extractions first (startup). A start-up
     /// pass that re-armed nothing reads nothing: the first frame already holds the data.
     fn refresh_job_inner(&mut self, now: OffsetDateTime, rearm: bool) -> Job {
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let generation = self.controller.begin_refresh();
         Job::new(JobLabel::Refresh, move || {
-            let service = service_handle;
             let result = (|| {
                 if rearm && service.rearm_failed_extractions(now)? == 0 {
                     return Ok(None);

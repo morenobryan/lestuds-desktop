@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use super::command::BannerKind;
 use super::{AppState, Done, Job, JobLabel, Output, Timer};
 use crate::background::{self, UndoAction};
-use crate::service::{DesktopError, DesktopService};
+use crate::service::DesktopError;
 
 /// How long a confirmation stays before it clears itself.
 const NOTICE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(6);
@@ -169,13 +169,12 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service_handle = self.controller.service_handle();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let action = entry.action;
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Undo, move || {
-            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
-                .and_then(|service| background::undo(&service, &action, &moment, now))
+            let result = background::undo(&service, &action, &moment, now)
                 .map(|(refresh, restored)| (refresh, action.undone_notice(restored)));
             Done::new(JobLabel::Undo, move |state, _| {
                 match result {
