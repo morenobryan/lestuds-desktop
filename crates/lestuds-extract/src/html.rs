@@ -7,10 +7,8 @@
 //! URL, and tracking pixels are dropped.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::OnceLock;
 
 use ammonia::{Builder, UrlRelative};
 use ego_tree::NodeRef;
@@ -323,48 +321,29 @@ fn fallback_title(doc: &Html) -> String {
     String::new()
 }
 
-thread_local! {
-    /// The base URL the current `sanitize` call resolves relative URLs against.
-    static SANITIZE_BASE: RefCell<Option<Url>> = const { RefCell::new(None) };
-}
+/// The sanitizer for one page: the structural allowlist, resolving relative URLs against
+/// `base`. `width` and `height` pass through only so the pixel pass can see them; they are
+/// removed again before the result is returned.
+fn sanitizer(base: &Url) -> Builder<'static> {
+    let tags = ALLOWED_TAGS.iter().copied().collect::<HashSet<_>>();
 
-/// Resolve a relative URL against the current call's base, as
-/// `UrlRelative::RewriteWithBase` would; `None` drops the attribute.
-fn resolve_against_base(url: &str) -> Option<Cow<'_, str>> {
-    SANITIZE_BASE.with(|base| {
-        base.borrow()
-            .as_ref()
-            .and_then(|base| base.join(url).ok())
-            .map(|joined| Cow::Owned(joined.as_str().to_owned()))
-    })
-}
+    let mut tag_attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
+    tag_attrs.insert("a", std::iter::once("href").collect());
+    tag_attrs.insert(
+        "img",
+        ["src", "alt", "width", "height"].into_iter().collect(),
+    );
 
-/// The sanitizer configuration that does not depend on the page, built once.
-fn sanitizer() -> &'static Builder<'static> {
-    static SANITIZER: OnceLock<Builder<'static>> = OnceLock::new();
-    SANITIZER.get_or_init(|| {
-        let tags = ALLOWED_TAGS.iter().copied().collect::<HashSet<_>>();
+    let schemes = ["http", "https"].into_iter().collect::<HashSet<_>>();
 
-        // `width` and `height` pass through only so the pixel pass can see them; they
-        // are removed again before the result is returned.
-        let mut tag_attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
-        tag_attrs.insert("a", std::iter::once("href").collect());
-        tag_attrs.insert(
-            "img",
-            ["src", "alt", "width", "height"].into_iter().collect(),
-        );
-
-        let schemes = ["http", "https"].into_iter().collect::<HashSet<_>>();
-
-        let mut builder = Builder::default();
-        builder
-            .tags(tags)
-            .tag_attributes(tag_attrs)
-            .url_schemes(schemes)
-            .url_relative(UrlRelative::Custom(Box::new(resolve_against_base)))
-            .link_rel(None);
-        builder
-    })
+    let mut builder = Builder::default();
+    builder
+        .tags(tags)
+        .tag_attributes(tag_attrs)
+        .url_schemes(schemes)
+        .url_relative(UrlRelative::RewriteWithBase(base.clone()))
+        .link_rel(None);
+    builder
 }
 
 /// Remove tracking pixels: images whose `src` path mentions "tracking" or that are 1×1.
@@ -422,9 +401,7 @@ fn sanitize(html: &str, base: &Url) -> (String, String) {
         Cow::Borrowed(html)
     };
 
-    SANITIZE_BASE.with(|slot| *slot.borrow_mut() = Some(base.clone()));
-    let cleaned = sanitizer().clean(&prepared).to_string();
-    SANITIZE_BASE.with(|slot| *slot.borrow_mut() = None);
+    let cleaned = sanitizer(base).clean(&prepared).to_string();
 
     let mut doc = Html::parse_fragment(&cleaned);
     let mut detach = Vec::new();
