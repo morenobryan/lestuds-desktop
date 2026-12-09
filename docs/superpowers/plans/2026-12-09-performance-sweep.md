@@ -1,0 +1,107 @@
+# Performance and efficiency sweep
+
+Bryan asked for a full sweep for efficiency, architecture and performance improvements
+(2026-12-09), then said "Go ahead" on the proposed batches. Four read-only audits (store;
+desktop; api/cli/mcp/extract; Swift/FFI/extension) produced the findings below; each one
+was checked against the source before it went into this plan. Nothing here changes
+user-visible behaviour except that things get faster and the app idles quietly.
+
+## Batches (one PR each)
+
+Waves: A, B and C are independent and run in parallel. D needs A. E needs D.
+
+### A — `perf/store` (lestuds-store, workspace Cargo.toml)
+
+1. `configure`: `PRAGMA synchronous = NORMAL` (safe under WAL: never corrupts, only the
+   last commits can be lost on power loss) and `temp_store = MEMORY`.
+2. Migration `0007`: `CREATE INDEX items_state_updated ON items (state, updated_at DESC,
+   id DESC)`. `EXPLAIN QUERY PLAN` for the state-filtered list must lose `SCAN items` and
+   `USE TEMP B-TREE FOR ORDER BY` (assert it in a test).
+3. `Store::list_all_in_state(state) -> Vec<Item>`: one ordered query, no paging.
+4. `Store::extraction_states(&[ItemId])` (or one set-returning query) so callers stop
+   calling `extraction_state` per row.
+5. `claim_job`: peek for a due job on a reader first; take the writer and `BEGIN
+   IMMEDIATE` only when one exists. The in-transaction re-check stays, so it is race-safe.
+6. Backup: run `VACUUM INTO` (and the `user_version` read) on a reader snapshot, not
+   under the writer mutex.
+7. Reader pool: `try_lock` the readers starting at the round-robin index; block on the
+   start index only when all are busy.
+8. `update_item`: `TransactionBehavior::Immediate`, like every other write.
+9. `Store::rearm_failed_extractions(now)`: one statement over inbox items instead of the
+   desktop's per-item loop (desktop switches to it in D).
+10. `prepare_cached` on the hot reads/writes (`get_item_on`, `list_items_on`,
+    `append_priority`, lane queries, progress write).
+11. Workspace `[profile.release]`: `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`.
+
+### B — `perf/api-worker` (lestuds-api, lestuds-extract)
+
+1. Store calls in axum handlers go through one `spawn_blocking` helper so a busy SQLite
+   write cannot stall the current-thread runtime (every connection, SSE, auth).
+2. Extraction worker: when a pass processed a job, loop again immediately; wait on the
+   notify/interval only when the queue is empty.
+3. `config_store::update_config` and token rotation: disk writes off the runtime thread.
+4. `HttpFetcher` holds one `ureq::Agent` (connection/TLS reuse); avoid the extra
+   `from_utf8_lossy(..).into_owned()` copy when the bytes are valid UTF-8.
+5. Extraction parses less: tracking pixels are dropped inside the ammonia pass instead of
+   a separate parse+serialize; text is built once from the cleaned output; the ammonia
+   `Builder` setup that doesn't depend on `base` is built once; `is_whole_document` stops
+   lowercasing the whole article. Output must stay byte-identical on the existing
+   fixtures.
+
+### C — `perf/swift-lists` (apps/macos only)
+
+1. `LazyVStack` for the Inbox, Library, Review and Palette row lists (stable `id: \.id`
+   already).
+2. Reader: keep the eager `VStack` (scroll restore and progress depend on full content
+   height) but make each block an `Equatable` view and memoise its `AttributedString`.
+3. Cache `NSImage.laneSwatch` by colour (and size).
+4. One shared `JSONEncoder` for `Command.encoded()`.
+
+### D — `perf/desktop-refresh` (lestuds-desktop; needs A)
+
+1. Jobs reuse the controller's `DesktopService`/`Arc<Store>` instead of
+   `DesktopService::open(&home)` (five SQLite opens + migrate check per job).
+2. Refresh: load queued/reading/done once via `list_all_in_state`, derive bench, library
+   and inbox from it; bulk extraction states instead of per-row queries.
+3. Startup: `rearm_failed_extractions` uses the store's single statement and runs as a job
+   after the first frame, not inside `Controller::open` on the core thread.
+4. Idle wakeups: the `ChangeInbox` and `PairingInbox` threads block on their receivers and
+   send to the core channel; drop the 100 ms `ChangePoll` timer (keep a 1 s timer only
+   while a pairing countdown is visible).
+5. `search_text`: a pure text echo that Swift already holds does not set `changed`; only
+   derived changes (debounced results, validation) push.
+
+### E — `perf/reader-push` (lestuds-desktop app/runtime + view, lestuds-ffi, Swift; needs D)
+
+1. The reader's article blocks cross the FFI once per opened document, not on every push:
+   blocks are shared (`Arc`) and sent only when the document id/revision changes; later
+   pushes carry progress and chrome. Swift keeps the last blocks for that id.
+2. `deliver` compares `ViewState` values (`PartialEq`) instead of serialised strings.
+
+## Verification
+
+Each PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -D warnings`,
+workspace tests (the CLI integration tests fail while the installed app holds port 8765 —
+pre-existing), and for C/E `cd apps/macos && swift build && swift test` plus
+`cargo test -p lestuds-desktop --test swift_generated`. Merge, then `just install` and
+relaunch the stable app.
+
+## Deferred (not in these batches)
+
+- Split `controller.rs` (6.2k lines) by screen; move `DesktopService` out of `Controller`;
+  `pub(crate)` most of `lestuds-desktop`'s surface.
+- `lestuds-wire` crate shared by api/cli/mcp.
+- Replace `readability` 0.3 (second html5ever stack) with a scraper-based extractor.
+- One extraction path: desktop triggers the API worker instead of its own pass.
+- FTS maintenance by `rowid` / external-content FTS (body stored three times).
+- Theme codegen (`theme.rs`, `theme_swift.rs`, `titlebar.rs`) behind a feature/xtask.
+
+## SDD ledger
+
+- 2026-12-09: Scope is the four batches Bryan approved (store, desktop refresh+push,
+  API+worker, Swift laziness); the push split is its own batch E because it spans Rust and
+  Swift. Tier-3 refactors are deferred and reported, not done.
+- 2026-12-09: Reader stays an eager `VStack`; laziness there would break fraction-based
+  scroll restore. Equatable blocks give most of the win.
+- 2026-12-09: `synchronous = NORMAL` accepted: WAL makes it corruption-safe; the local
+  read-later data can lose at most the last commits on power loss.
