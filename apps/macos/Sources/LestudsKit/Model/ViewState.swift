@@ -238,7 +238,7 @@ struct ViewState: Codable, Hashable, Sendable {
     let bench: BenchState?
     let inbox: InboxState?
     let library: LibraryState?
-    let reader: ReaderState?
+    var reader: ReaderState?
     let readerEmpty: String?
     let detail: DetailState?
     let detailEmpty: DetailEmptyState?

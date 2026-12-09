@@ -201,6 +201,10 @@ impl std::fmt::Debug for Effect {
 pub enum Push {
     /// A new frame, with the effects gathered while building it.
     State {
+        /// True when a later frame may replace this one unseen: no effects, and no reader
+        /// document that only this frame carries. Serialised first so a front end can read
+        /// it from the envelope's prefix without decoding.
+        coalesce: bool,
         /// The frame.
         state: ViewState,
         /// One-shot actions.

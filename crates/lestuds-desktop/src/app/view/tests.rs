@@ -873,7 +873,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
     assert_eq!(reader.meta_line, "Article · 12 min · 0% read");
     assert_eq!(reader.side_meta, "Article · 12 min");
     assert_eq!(reader.progress_label, "0% read");
-    assert!(reader.blocks.is_empty());
+    assert!(reader.blocks.as_deref().is_some_and(<[_]>::is_empty));
     assert_eq!(
         reader.empty_message.as_deref(),
         Some("Extraction is still pending. The text will appear when it finishes.")
@@ -1073,7 +1073,7 @@ fn reader_view_with_content_has_blocks() {
     controller.select_bench(id);
     controller.open_selected(now).expect("open");
     let reader = harness.state.view_state().reader.expect("reader");
-    assert!(!reader.blocks.is_empty());
+    assert!(!reader.blocks.as_deref().is_some_and(<[_]>::is_empty));
     assert_eq!(reader.empty_message, None);
     assert_eq!(reader.end_line.as_deref(), Some("End of article"));
     let json = serde_json::to_value(&reader.blocks).unwrap();

@@ -34,7 +34,7 @@ pub use event::{Done, Event, Tick};
 pub use flow_items::Restore;
 pub use flow_services::Opener;
 pub use job::{Job, JobLabel};
-pub use runtime::AppCore;
+pub use runtime::{AppCore, Delivery};
 pub use view_state::{Effect, Push, ViewState};
 
 use crate::background;

@@ -15,10 +15,10 @@ use std::path::Path;
 
 use lestuds_core::{Item, ItemId, Medium, NewItem, Section, SectionId, SectionKind};
 use lestuds_desktop::app::command::Modifiers;
-use lestuds_desktop::app::{Command, Effect, Event, JobLabel, KeyInput, Tick};
+use lestuds_desktop::app::{Command, Delivery, Effect, Event, JobLabel, KeyInput, Tick};
 use lestuds_desktop::{View, SCROLL_DEBOUNCE, SEARCH_DEBOUNCE};
 use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
-use lestuds_store::Store;
+use lestuds_store::{Content, Store};
 use serde_json::{json, Value};
 use support::{fixed_now, harness_with, Harness};
 use time::Duration;
@@ -72,6 +72,16 @@ fn seed(home: &Path) -> Seed {
     for it in [&article, &other, &video, &inbox] {
         store.insert_item(it).unwrap();
     }
+    store
+        .put_content(
+            article.id,
+            &Content {
+                html: "<p>Zebrafish body.</p>".to_owned(),
+                text: "Zebrafish body.".to_owned(),
+                word_count: 2,
+            },
+        )
+        .unwrap();
     Seed {
         article,
         other,
@@ -733,4 +743,126 @@ fn a_search_keystroke_echo_is_not_a_change_but_derived_state_is() {
         h.now,
     );
     assert!(cleared.changed);
+}
+
+// The article body crosses the FFI once per opened document.
+
+fn encode_frame(h: &mut Harness, delivery: &mut Delivery, effects: Vec<Effect>) -> Option<Value> {
+    let view = h.state.view_state();
+    delivery
+        .frame(view, effects, serde_json::to_string)
+        .map(|json| serde_json::from_str(&json).unwrap())
+}
+
+fn reader_of(frame: &Value) -> &Value {
+    &frame["state"]["reader"]
+}
+
+#[test]
+fn the_first_reader_push_carries_the_blocks_and_later_scrolls_do_not() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    open_via_palette(&mut h, "zebrafish");
+    let first = encode_frame(&mut h, &mut delivery, Vec::new()).expect("a frame");
+    let key = reader_of(&first)["documentKey"].clone();
+    assert!(reader_of(&first)["blocks"]
+        .as_array()
+        .is_some_and(|b| !b.is_empty()));
+    assert_eq!(
+        first["coalesce"], false,
+        "the body-carrying frame must survive"
+    );
+
+    for fraction in [0.1, 0.3, 0.5] {
+        h.send(Command::ReaderScrolled { fraction });
+        let frame = encode_frame(&mut h, &mut delivery, Vec::new()).expect("a frame");
+        assert!(reader_of(&frame)["blocks"].is_null(), "{frame}");
+        assert_eq!(reader_of(&frame)["documentKey"], key);
+        assert_eq!(frame["coalesce"], true);
+    }
+    // An identical frame is still dropped.
+    assert!(encode_frame(&mut h, &mut delivery, Vec::new()).is_none());
+}
+
+#[test]
+fn a_frame_with_effects_is_never_coalescable() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    open_via_palette(&mut h, "zebrafish");
+    encode_frame(&mut h, &mut delivery, Vec::new());
+    let frame = encode_frame(&mut h, &mut delivery, vec![Effect::Closed]).expect("a frame");
+    assert_eq!(frame["coalesce"], false);
+    // The flag leads the envelope so a front end can read it without decoding.
+    let json = serde_json::to_string(&frame).unwrap();
+    assert!(json.contains("\"coalesce\":false"));
+}
+
+#[test]
+fn the_envelope_starts_with_the_coalesce_flag() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    let view = h.state.view_state();
+    let json = delivery
+        .frame(view, Vec::new(), serde_json::to_string)
+        .unwrap();
+    assert!(
+        json.starts_with(r#"{"kind":"state","coalesce":true,"state":"#),
+        "{json}"
+    );
+}
+
+#[test]
+fn reopening_the_reader_sends_the_blocks_again() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    open_via_palette(&mut h, "zebrafish");
+    let first = encode_frame(&mut h, &mut delivery, Vec::new()).unwrap();
+    key(&mut h, "escape");
+    h.settle();
+    let closed = encode_frame(&mut h, &mut delivery, Vec::new()).expect("a frame");
+    assert!(reader_of(&closed).is_null());
+    open_via_palette(&mut h, "zebrafish");
+    let reopened = encode_frame(&mut h, &mut delivery, Vec::new()).expect("a frame");
+    assert!(reader_of(&reopened)["blocks"]
+        .as_array()
+        .is_some_and(|b| !b.is_empty()));
+    assert_ne!(
+        reader_of(&reopened)["documentKey"],
+        reader_of(&first)["documentKey"],
+        "a fresh open is a new revision"
+    );
+}
+
+#[test]
+fn opening_a_different_item_changes_the_key_and_resends() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    open_via_palette(&mut h, "zebrafish");
+    let first = encode_frame(&mut h, &mut delivery, Vec::new()).unwrap();
+    key(&mut h, "escape");
+    h.settle();
+    open_via_palette(&mut h, "quokka");
+    let other = encode_frame(&mut h, &mut delivery, Vec::new()).unwrap();
+    assert_ne!(
+        reader_of(&other)["documentKey"],
+        reader_of(&first)["documentKey"]
+    );
+    assert!(!reader_of(&other)["blocks"].is_null());
+}
+
+#[test]
+fn a_frame_that_failed_to_encode_does_not_count_as_delivered_blocks() {
+    let (mut h, _) = reader_harness();
+    let mut delivery = Delivery::new();
+    open_via_palette(&mut h, "zebrafish");
+    let view = h.state.view_state();
+    let failed = delivery.frame(view, Vec::new(), |_| {
+        Err(serde::ser::Error::custom("cannot encode"))
+    });
+    assert!(failed.is_none());
+    let retry = encode_frame(&mut h, &mut delivery, Vec::new()).expect("a frame");
+    assert!(
+        !reader_of(&retry)["blocks"].is_null(),
+        "blocks were never delivered"
+    );
 }

@@ -30,6 +30,9 @@ final class AppStore {
     @ObservationIgnored private let pasteboard: NSPasteboard
     @ObservationIgnored private let openURL: (URL) -> Void
     @ObservationIgnored private var closedReported = false
+    /// The last reader body Rust sent, with its document key. Later reader pushes for the
+    /// same key omit the blocks and are filled in from here.
+    @ObservationIgnored private var readerBody: (key: String, blocks: BlockList)?
 
     init(
         bridge: any CoreBridge,
@@ -88,12 +91,28 @@ final class AppStore {
 
     func apply(_ push: Push) {
         switch push {
-        case .state(let state, let effects):
+        case .state(var state, let effects):
+            resolveBody(&state)
             self.state = state
             for effect in effects { run(effect) }
         case .fatal(let message):
             fatal = message
             onFatal(message)
+        }
+    }
+
+    /// Remember a pushed reader body, or fill in one the push left out.
+    private func resolveBody(_ state: inout ViewState) {
+        guard let reader = state.reader else {
+            readerBody = nil
+            return
+        }
+        if !reader.blocks.omitted {
+            readerBody = (reader.documentKey, reader.blocks)
+        } else if let body = readerBody, body.key == reader.documentKey {
+            state.reader?.blocks = body.blocks
+        } else {
+            report("reader body missing for its document key")
         }
     }
 
