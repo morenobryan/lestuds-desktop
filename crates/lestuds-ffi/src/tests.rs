@@ -324,7 +324,7 @@ fn sync_call(handle: *mut super::LestudsSync, request: &str) -> Value {
 }
 
 #[test]
-fn sync_handle_opens_its_own_store_and_routes_to_the_single_stub() {
+fn sync_handle_opens_its_own_store_and_answers_sync_calls() {
     let dir = tempfile::tempdir().unwrap();
     let home = home_with_port_zero(dir.path());
     let path = c(home.to_str().unwrap());
@@ -332,12 +332,13 @@ fn sync_handle_opens_its_own_store_and_routes_to_the_single_stub() {
     let handle = unsafe { lestuds_sync_open(path.as_ptr()) };
     assert!(!handle.is_null());
 
-    // Until the store's sync API is wired, every request answers with the stub's error.
-    let answer = sync_call(handle, r#"{"type":"status"}"#);
+    let answer = sync_call(handle, r#"{"call":"enable"}"#);
     assert_eq!(
         answer,
-        json!({"type": "error", "message": "sync unavailable"})
+        json!({"type": "sync", "response": {"result": "ok"}})
     );
+    let status = sync_call(handle, r#"{"call":"status"}"#);
+    assert_eq!(status["response"]["enabled"], true);
     // Unparsable input and NULL arguments are error envelopes, never NULL.
     assert_eq!(sync_call(handle, "{")["type"], "error");
     // SAFETY: a NULL request on a live handle is allowed by the contract.
@@ -366,7 +367,10 @@ fn sync_handle_works_beside_the_app_core() {
     // SAFETY: `path` outlives the call.
     let handle = unsafe { lestuds_sync_open(path.as_ptr()) };
     assert!(!handle.is_null());
-    assert_eq!(sync_call(handle, r#"{"type":"status"}"#)["type"], "error");
+    assert_eq!(
+        sync_call(handle, r#"{"call":"status"}"#)["response"]["result"],
+        "status"
+    );
     // SAFETY: closed once.
     unsafe { lestuds_sync_close(handle) };
     stop(app);

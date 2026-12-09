@@ -168,7 +168,7 @@ fn every_request_variant_parses_from_its_documented_json() {
         json!({"type": "setReaderSettings", "fontSize": "l", "lineWidth": "wide"}),
         json!({"type": "ingestCaptures"}),
         json!({"type": "widgetSnapshot", "minutes": 15}),
-        json!({"type": "sync", "request": {"type": "status"}}),
+        json!({"type": "sync", "request": {"call": "status"}}),
     ];
     for sample in samples {
         serde_json::from_value::<Request>(sample.clone())
@@ -193,12 +193,18 @@ fn malformed_requests_become_error_responses() {
 }
 
 #[test]
-fn sync_requests_reach_the_single_stub() {
+fn sync_requests_reach_the_store() {
     let h = Harness::new();
-    assert_eq!(
-        h.err(&json!({"type": "sync", "request": {"type": "status"}})),
-        "sync unavailable"
-    );
+    let answer: serde_json::Value = serde_json::from_str(
+        &h.core
+            .call_json(&json!({"type": "sync", "request": {"call": "status"}}).to_string()),
+    )
+    .unwrap();
+    assert_eq!(answer["type"], "sync");
+    assert_eq!(answer["response"]["result"], "status");
+    assert!(h
+        .err(&json!({"type": "sync", "request": {"call": "nope"}}))
+        .starts_with("invalid sync request"));
 }
 
 #[test]

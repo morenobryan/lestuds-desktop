@@ -210,8 +210,7 @@ pub unsafe extern "C" fn lestuds_sync_open(home: *const c_char) -> *mut LestudsS
 /// Run one sync request (UTF-8 JSON) and return the answer (UTF-8 JSON), blocking until done.
 ///
 /// Success is `{"type":"sync","response":<the sync API's response>}`; failure, including a
-/// NULL handle or request, is `{"type":"error","message":"…"}`. Until the store's sync API
-/// is wired the answer is always the error `sync unavailable`. Free the result with
+/// NULL handle or request, is `{"type":"error","message":"…"}`. Free the result with
 /// [`lestuds_string_free`]. Never call it on the main thread.
 ///
 /// # Safety

@@ -188,3 +188,30 @@ Inline types:
           "deepLink":"lestuds://item/<uuid>"}],
  "inboxCount":3,"emptyMessage":"Nothing fits right now."}
 ```
+
+## Sync API (`lestuds_store::sync`)
+
+Both apps reach it in the same way. The iPhone sends `{"type":"sync","request":…}` through `lestuds_mobile_call`. The Mac sends the bare request through `lestuds_sync_call` on its own handle. Both answer `{"type":"sync","response":…}` or `{"type":"error","message":…}`. Requests are tagged by `call`, and responses by `result`. Field names are snake_case here, as the store defines them.
+
+| Request | Response |
+|---|---|
+| `{"call":"status"}` | `{"result":"status","enabled","pending","failed","deferred","has_state","last_sent_at","last_applied_at"}` |
+| `{"call":"enable"}`, `disable`, `reset` | `{"result":"ok"}` |
+| `{"call":"pending","limit":50}` | `{"result":"pending","records":[SyncRecord]}`. The default limit is 100 and the maximum is 500. |
+| `{"call":"pending_ids"}` | `{"result":"pending_ids","ids":[{kind,id,modified_at,deleted}]}` |
+| `{"call":"sent","acks":[{kind,id,modified_at,system_fields}]}` | `{"result":"ok"}` |
+| `{"call":"apply","records":[SyncRecord]}` | `{"result":"applied","applied","deferred","dropped","local_won":[{kind,id}],"dropped_records":[{kind,id,reason}]}` |
+| `{"call":"failed","kind","id"}` | `{"result":"ok"}`. After 5 failures, the record is left out of `pending` until it is edited locally again or reset. |
+| `{"call":"load_state"}` | `{"result":"state","state":"base64 or null"}` |
+| `{"call":"save_state","state":"base64 or null"}` | `{"result":"ok"}` |
+
+`SyncRecord` is `{kind: section|item|progress|content, id, modified_at (Unix ms), deleted, payload, system_fields (base64 or null)}`. A tombstone has `deleted: true` and no payload. CloudKit deletions have no time, so apply them with `modified_at: 0`, which beats any pending local edit. Records in `local_won` stay in the outbox, so the next `pending_ids` poll picks them up again.
+
+Payload fields:
+
+- `section`: name, kind, position, is_focus, archived_at, colour.
+- `item`: url, title, byline, site, medium, section_id, est_minutes, total_minutes, state, priority, total_pages, snoozed_until, extraction_status, word_count, notes, added_at, started_at, finished_at.
+- `progress`: progress, position_hint, last_opened_at.
+- `content`: html, text, word_count, extracted_title.
+
+The triggers capture changes whether or not sync is on. `enable` backfills every existing row into the outbox, and `disable` clears every sync table.
