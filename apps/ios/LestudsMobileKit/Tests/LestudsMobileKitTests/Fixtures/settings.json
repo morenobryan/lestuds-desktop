@@ -1,0 +1,154 @@
+{
+  "autoFileCaptures": false,
+  "defaultMinutes": 15,
+  "estimatePresets": [
+    {
+      "label": "15 min",
+      "minutes": 15
+    },
+    {
+      "label": "30 min",
+      "minutes": 30
+    },
+    {
+      "label": "45 min",
+      "minutes": 45
+    },
+    {
+      "label": "60 min",
+      "minutes": 60
+    },
+    {
+      "label": "2 h",
+      "minutes": 120
+    }
+  ],
+  "fontOptions": [
+    {
+      "label": "S",
+      "value": "s"
+    },
+    {
+      "label": "M",
+      "value": "m"
+    },
+    {
+      "label": "L",
+      "value": "l"
+    }
+  ],
+  "kinds": [
+    {
+      "label": "Article",
+      "medium": "article",
+      "needsLink": true
+    },
+    {
+      "label": "Paper",
+      "medium": "paper",
+      "needsLink": true
+    },
+    {
+      "label": "Video",
+      "medium": "video",
+      "needsLink": true
+    },
+    {
+      "label": "Book",
+      "medium": "book",
+      "needsLink": false
+    },
+    {
+      "label": "Project",
+      "medium": "project",
+      "needsLink": false
+    },
+    {
+      "label": "Course",
+      "medium": "course",
+      "needsLink": false
+    },
+    {
+      "label": "Podcast",
+      "medium": "podcast",
+      "needsLink": false
+    }
+  ],
+  "laneColourSlots": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "places": [
+    {
+      "kinds": [
+        "article",
+        "paper",
+        "video",
+        "project",
+        "course",
+        "podcast"
+      ],
+      "label": "Desk",
+      "place": "desk"
+    },
+    {
+      "kinds": [
+        "article",
+        "book",
+        "podcast"
+      ],
+      "label": "Phone",
+      "place": "phone"
+    },
+    {
+      "kinds": [
+        "book",
+        "podcast"
+      ],
+      "label": "Bed",
+      "place": "bed"
+    }
+  ],
+  "reader": {
+    "columnPoints": 680.0,
+    "fontPoints": 17.0,
+    "fontSize": "m",
+    "lineHeightFactor": 1.62,
+    "lineWidth": "medium"
+  },
+  "snoozeOptions": [
+    {
+      "label": "Later today",
+      "preset": "laterToday"
+    },
+    {
+      "label": "Tomorrow",
+      "preset": "tomorrow"
+    },
+    {
+      "label": "Next week",
+      "preset": "nextWeek"
+    }
+  ],
+  "type": "settings",
+  "widthOptions": [
+    {
+      "label": "Narrow",
+      "value": "narrow"
+    },
+    {
+      "label": "Medium",
+      "value": "medium"
+    },
+    {
+      "label": "Wide",
+      "value": "wide"
+    }
+  ]
+}

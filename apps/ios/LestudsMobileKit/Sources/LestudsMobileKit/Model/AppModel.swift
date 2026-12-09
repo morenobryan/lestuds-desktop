@@ -1,0 +1,354 @@
+import Foundation
+import LestudsCommon
+import Observation
+import SwiftUI
+import UIKit
+import WidgetKit
+
+/// Where a push goes in a tab's navigation stack.
+public enum Route: Hashable, Sendable {
+    case item(String)
+    case reader(String)
+    case lane(String)
+}
+
+public enum AppTab: String, Hashable, Sendable, CaseIterable {
+    case now, lanes, inbox, search
+}
+
+/// The bottom capsule after Done, Snooze, Delete and Triage.
+public struct Toast: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let label: String
+    public let undoToken: String?
+}
+
+/// Everything the screens share: the moment, the cached top-level screens, navigation, the undo
+/// toast and the bridge to the core. Rust owns the data and the labels; this owns what is on
+/// screen and when to fetch again.
+@MainActor @Observable
+public final class AppModel {
+    // The moment (the bench's inputs).
+    public var minutes: Int? = 15
+    public var place: Place = .phone
+    public var laneFilter: String?
+
+    // Cached screens.
+    public private(set) var bench: BenchData?
+    public private(set) var lanes: [LaneInfo] = []
+    public private(set) var inbox: InboxData?
+    public private(set) var settings: SettingsData?
+    public private(set) var inboxCount = 0
+    public private(set) var openError: String?
+    public private(set) var isReady = false
+
+    /// Bumped after every change, so detail screens load again with `.task(id:)`.
+    public private(set) var revision = 0
+
+    // Navigation and presentation.
+    public var selectedTab: AppTab = .now
+    public var nowPath: [Route] = []
+    public var lanesPath: [Route] = []
+    public var inboxPath: [Route] = []
+    public var searchPath: [Route] = []
+    public var safariURL: URL?
+    public var presenting: Sheet?
+    public var searchText = ""
+
+    public enum Sheet: Identifiable, Hashable {
+        case add(prefill: String?)
+        case settings
+        case newLane
+        case laneSettings(String)
+        case triage([String])
+
+        public var id: String {
+            switch self {
+            case .add: "add"
+            case .settings: "settings"
+            case .newLane: "newLane"
+            case .laneSettings(let id): "lane-\(id)"
+            case .triage(let ids): "triage-\(ids.joined())"
+            }
+        }
+    }
+
+    // Feedback.
+    public private(set) var toast: Toast?
+    public var errorMessage: String?
+    public private(set) var doneTick = 0
+    public private(set) var snoozeTick = 0
+    public private(set) var reorderTick = 0
+
+    public let sync = SyncStatus()
+
+    private var core: MobileCore?
+    private var toastTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var widgetTask: Task<Void, Never>?
+    private let home: URL
+
+    public init(home: URL = AppGroup.root) {
+        self.home = home
+    }
+
+    // MARK: Lifecycle
+
+    /// Open the core and load the first screens. Safe to call again.
+    public func start() async {
+        guard core == nil else { return }
+        do {
+            let opened = try MobileCore(home: home) { [weak self] in
+                Task { @MainActor in self?.coreChanged() }
+            }
+            core = opened
+            openError = nil
+        } catch {
+            openError = error.localizedDescription
+            return
+        }
+        #if DEBUG
+        await DemoSeed.runIfRequested(model: self)
+        #endif
+        await loadSettings()
+        await ingestCaptures()
+        await refreshAll()
+        isReady = true
+        #if DEBUG
+        DebugLaunch.apply(to: self)
+        #endif
+    }
+
+    /// The scene became active: take in share captures, then refresh.
+    public func sceneBecameActive() async {
+        guard core != nil else { return }
+        await ingestCaptures()
+        await refreshAll()
+        refreshWidget()
+    }
+
+    /// The app is ending: release the database.
+    public func shutDown() async {
+        await core?.close()
+        core = nil
+    }
+
+    // MARK: Calls
+
+    public func query(_ request: Request) async -> CoreResponse {
+        guard let core else { return .error(openError ?? "The library is not open.") }
+        return await core.send(request)
+    }
+
+    /// Run a command. Returns what it did, or nil after showing the core's message. A command
+    /// that carries an undo token shows the toast.
+    @discardableResult
+    public func perform(_ request: Request, announce: Bool = true) async -> Done? {
+        switch await query(request) {
+        case .ok(let done):
+            changed()
+            if announce {
+                if let undo = done.undo {
+                    showToast(undo.label, undoToken: undo.token)
+                } else if done.duplicate == true, let message = done.message {
+                    showToast(message, undoToken: nil)
+                }
+            }
+            return done
+        case .error(let message):
+            errorMessage = message
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    public func complete(_ id: String) async {
+        if await perform(.complete(id)) != nil { doneTick += 1 }
+    }
+
+    public func snooze(_ id: String, preset: String) async {
+        if await perform(.snooze(id, preset: preset)) != nil { snoozeTick += 1 }
+    }
+
+    func reorderTickBump() { reorderTick += 1 }
+
+    public func undo(_ toast: Toast) async {
+        guard let token = toast.undoToken else { return }
+        dismissToast()
+        await perform(.undo(token), announce: false)
+    }
+
+    // MARK: Toast
+
+    public func showToast(_ label: String, undoToken: String?) {
+        let next = Toast(label: label, undoToken: undoToken)
+        withAnimation(.snappy) { toast = next }
+        AccessibilityNotification.Announcement(undoToken == nil ? label : "\(label). Undo available.").post()
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.dismissToast(ifShowing: next.id)
+        }
+    }
+
+    public func dismissToast(ifShowing id: UUID? = nil) {
+        if let id, toast?.id != id { return }
+        toastTask?.cancel()
+        withAnimation(.snappy) { toast = nil }
+    }
+
+    // MARK: Refresh
+
+    /// Something changed in the core outside a command of ours (extraction finished).
+    func coreChanged() {
+        revision += 1
+        scheduleRefresh()
+        refreshWidget()
+    }
+
+    /// A command of ours changed data.
+    func changed() {
+        revision += 1
+        scheduleRefresh()
+        refreshWidget()
+    }
+
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { await refreshAll() }
+    }
+
+    public func refreshAll() async {
+        async let benchResponse = query(.bench(minutes: minutes, place: place, lane: laneFilter))
+        async let lanesResponse = query(.lanes)
+        async let inboxResponse = query(.inbox)
+        let (b, l, i) = await (benchResponse, lanesResponse, inboxResponse)
+        if let value = try? b.asBench { bench = value; inboxCount = value.inboxCount }
+        if let value = try? l.asLanes { lanes = value.lanes; inboxCount = value.inboxCount }
+        if let value = try? i.asInbox { inbox = value }
+    }
+
+    public func refreshBench() async {
+        if let value = try? await query(.bench(minutes: minutes, place: place, lane: laneFilter)).asBench {
+            bench = value
+        }
+    }
+
+    public func reloadSettings() async { await loadSettings() }
+
+    /// A removed lane's detail screen must not stay on the stack.
+    public func popLane(_ id: String) {
+        lanesPath.removeAll { $0 == .lane(id) }
+    }
+
+    private func loadSettings() async {
+        if let value = try? await query(.settings).asSettings { settings = value }
+    }
+
+    // MARK: Moment
+
+    public func setMinutes(_ value: Int?) async {
+        minutes = value
+        await refreshBench()
+    }
+
+    public func setPlace(_ value: Place) async {
+        place = value
+        await refreshBench()
+    }
+
+    public func setLaneFilter(_ id: String?) async {
+        laneFilter = id
+        await refreshBench()
+    }
+
+    // MARK: Captures and the widget
+
+    private func ingestCaptures() async {
+        guard case .ingested(let report) = await query(.ingestCaptures) else { return }
+        if report.captured > 0 {
+            revision += 1
+            let label = report.captured == 1 ? "Saved 1 link to the inbox" : "Saved \(report.captured) links to the inbox"
+            showToast(label, undoToken: nil)
+        }
+    }
+
+    /// Write `widget.json` and ask WidgetKit to draw it again.
+    func refreshWidget() {
+        widgetTask?.cancel()
+        widgetTask = Task { [weak self] in
+            guard let self, core != nil else { return }
+            _ = await query(.widgetSnapshot(minutes: settings?.defaultMinutes))
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    // MARK: Navigation
+
+    public func push(_ route: Route) {
+        switch selectedTab {
+        case .now: nowPath.append(route)
+        case .lanes: lanesPath.append(route)
+        case .inbox: inboxPath.append(route)
+        case .search: searchPath.append(route)
+        }
+    }
+
+    public func popToRoot() {
+        nowPath = []
+        lanesPath = []
+        inboxPath = []
+        searchPath = []
+    }
+
+    /// Pop the top screen of the current tab.
+    public func pop() {
+        switch selectedTab {
+        case .now: if !nowPath.isEmpty { nowPath.removeLast() }
+        case .lanes: if !lanesPath.isEmpty { lanesPath.removeLast() }
+        case .inbox: if !inboxPath.isEmpty { inboxPath.removeLast() }
+        case .search: if !searchPath.isEmpty { searchPath.removeLast() }
+        }
+    }
+
+    /// A bench row was tapped: the reader for a readable article, else the link in Safari, else
+    /// the detail screen.
+    public func open(_ row: BenchRow) async {
+        if row.canRead {
+            push(.reader(row.id))
+        } else if row.hasLink, let url = await link(for: row.id) {
+            safariURL = url
+        } else {
+            push(.item(row.id))
+        }
+    }
+
+    /// A row in a lane, the inbox or the library was tapped.
+    public func open(_ row: ItemRow) {
+        let readable = row.medium == .article && (row.state == .queued || row.state == .reading)
+            && row.extraction.status == .ok
+        push(readable ? .reader(row.id) : .item(row.id))
+    }
+
+    public func openOriginal(_ id: String) async {
+        if let url = await link(for: id) { safariURL = url }
+    }
+
+    public func link(for id: String) async -> URL? {
+        guard let item = try? await query(.item(id)).asItem, let text = item.row.url else { return nil }
+        return URL(string: text)
+    }
+
+    /// `lestuds://item/<uuid>`: the reader when the item is readable, else its detail.
+    public func handle(deepLink url: URL) async {
+        guard url.scheme == "lestuds", url.host() == "item" else { return }
+        let id = url.lastPathComponent
+        guard let item = try? await query(.item(id)).asItem else { return }
+        presenting = nil
+        popToRoot()
+        selectedTab = .now
+        nowPath = [item.actions.openReader ? .reader(id) : .item(id)]
+    }
+}

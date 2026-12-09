@@ -1,0 +1,35 @@
+{
+  "query": "borrowing",
+  "results": [
+    {
+      "estMinutes": 12,
+      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "kind": "Article",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "12 min",
+      "medium": "article",
+      "score": 0.8530133909807917,
+      "snippet": [
+        {
+          "hit": false,
+          "text": "Why it matters "
+        },
+        {
+          "hit": true,
+          "text": "Borrowing"
+        },
+        {
+          "hit": false,
+          "text": " is the idea; ownership everywhere."
+        }
+      ],
+      "snippetPlain": "Why it matters [Borrowing] is the idea; ownership everywhere.",
+      "state": "reading",
+      "stateLabel": "In progress",
+      "title": "Ownership, from first principles"
+    }
+  ],
+  "type": "search"
+}
