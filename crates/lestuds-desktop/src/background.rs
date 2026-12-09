@@ -4,11 +4,9 @@
 //! returns the snapshots the controller applies on the UI thread. Keeping the
 //! flows here makes the native path directly testable without a window.
 
-use std::sync::PoisonError;
-
-use lestuds_api::ExtractionGate;
-use lestuds_core::{ItemId, ItemState, Medium, Moment, Section, SectionId, SystemClock, UrlError};
-use lestuds_extract::{extract, run_worker, Fetcher, HttpFetcher, Limits, WorkerReport};
+use lestuds_api::WorkerTrigger;
+use lestuds_core::{ItemId, ItemState, Medium, Moment, Section, SectionId, UrlError};
+use lestuds_extract::{extract, Fetcher, HttpFetcher, Limits, WorkerReport};
 use lestuds_store::{
     Content, DeletedItem, ExtractionWrite, FiledItem, InsertOutcome, MoveDirection, MoveOutcome,
 };
@@ -390,81 +388,34 @@ mod capture_input_tests {
     }
 }
 
-/// Run one bounded extraction pass with the real fetcher and clock.
+/// Ask the one extraction loop to drain the queue and wait for it.
 ///
-/// # Errors
-///
-/// Returns a worker or storage error if the pass cannot run.
-pub fn extract_worker(
+/// The desktop owns no extraction loop of its own: the API's worker does the
+/// work (or, with no worker thread, the same pass runs inline).
+fn run_extraction(
     service: &DesktopService,
-    max_jobs: usize,
+    trigger: &WorkerTrigger,
 ) -> Result<WorkerReport, DesktopError> {
-    Ok(run_worker(
-        service.store().as_ref(),
-        &HttpFetcher,
-        &SystemClock,
-        max_jobs,
-    )?)
+    Ok(trigger.run_until_idle(service.store().as_ref())?)
 }
 
-/// Run one extraction pass while holding the process-wide guard.
+/// Re-arm failed jobs, run extraction to idle and always attempt a refreshed read.
 ///
-/// The server loop and every manual Extract action share this gate, so two
-/// passes can never overlap inside one process.
-///
-/// # Errors
-///
-/// Returns a worker or storage error if the pass cannot run.
-pub fn extract_worker_gated(
-    service: &DesktopService,
-    max_jobs: usize,
-    gate: &ExtractionGate,
-) -> Result<WorkerReport, DesktopError> {
-    let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
-    extract_worker(service, max_jobs)
-}
-
-/// Run extraction and always attempt a refreshed read.
-///
-/// A fetch or storage failure still returns the refreshed collections so the UI
-/// can show the item's failed/pending extraction state.
+/// This is the manual **Extract** path in the native shell. A fetch or storage
+/// failure still returns the refreshed collections so the UI can show the item's
+/// failed/pending extraction state.
 pub fn extract_and_refresh(
     service: &DesktopService,
+    trigger: &WorkerTrigger,
     moment: &Moment,
     now: OffsetDateTime,
-    max_jobs: usize,
 ) -> (
     Result<WorkerReport, DesktopError>,
     Result<Refresh, DesktopError>,
 ) {
     let report = service
         .rearm_failed_extractions(now)
-        .and_then(|_| extract_worker(service, max_jobs));
-    let refresh = collect(service, moment, now);
-    (report, refresh)
-}
-
-/// Run extraction and a refreshed read while holding the shared gate.
-///
-/// This is the manual **Extract** path in the native shell. Re-arming failed
-/// jobs happens inside the same gate, so the server loop cannot start a second
-/// pass between the re-arm and the claim.
-pub fn extract_and_refresh_gated(
-    service: &DesktopService,
-    moment: &Moment,
-    now: OffsetDateTime,
-    max_jobs: usize,
-    gate: &ExtractionGate,
-) -> (
-    Result<WorkerReport, DesktopError>,
-    Result<Refresh, DesktopError>,
-) {
-    let report = {
-        let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
-        service
-            .rearm_failed_extractions(now)
-            .and_then(|_| extract_worker(service, max_jobs))
-    };
+        .and_then(|_| run_extraction(service, trigger));
     let refresh = collect(service, moment, now);
     (report, refresh)
 }
@@ -1043,29 +994,25 @@ pub fn undo(
     Ok((collect(service, moment, now)?, restored))
 }
 
-/// Retry one inbox item's extraction now, run a pass and re-read the collections.
+/// Retry one inbox item's extraction now, run extraction to idle and re-read.
 ///
-/// The retry and the pass share the extraction gate, so the server loop cannot
-/// slip a second pass between them.
-pub fn retry_extraction_and_refresh_gated(
+/// The job is re-queued, then the API worker (or its in-process fallback) drains
+/// the queue; see [`WorkerTrigger::run_until_idle`].
+pub fn retry_extraction_and_refresh(
     service: &DesktopService,
+    trigger: &WorkerTrigger,
     id: ItemId,
     moment: &Moment,
     now: OffsetDateTime,
-    max_jobs: usize,
-    gate: &ExtractionGate,
 ) -> (
     Result<WorkerReport, DesktopError>,
     Result<Refresh, DesktopError>,
 ) {
-    let report = {
-        let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
-        service
-            .store()
-            .retry_extraction(id, now)
-            .map_err(DesktopError::from)
-            .and_then(|_| extract_worker(service, max_jobs))
-    };
+    let report = service
+        .store()
+        .retry_extraction(id, now)
+        .map_err(DesktopError::from)
+        .and_then(|_| run_extraction(service, trigger));
     let refresh = collect(service, moment, now);
     (report, refresh)
 }

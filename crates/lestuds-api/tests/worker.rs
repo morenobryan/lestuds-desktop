@@ -480,3 +480,123 @@ fn a_manual_pass_cannot_overlap_the_real_worker_loop() {
     assert_eq!(article.hits.load(Ordering::SeqCst), 2);
     worker.shutdown();
 }
+
+#[test]
+fn run_until_idle_with_a_loop_drains_the_queue_through_it_without_a_second_pass() {
+    let fixture = Fixture::new();
+    let article = ArticleServer::start(Duration::from_millis(0));
+    let first = fixture.capture(&format!("{}/one", article.url));
+    let second = fixture.capture(&format!("{}/two", article.url));
+    let trigger = fixture.trigger();
+    let worker =
+        ExtractionWorker::start(Arc::clone(&fixture.store), WORKER_INTERVAL, trigger.clone())
+            .expect("start worker");
+
+    let report = trigger.run_until_idle(&fixture.store).expect("run");
+
+    assert_eq!(report.succeeded, 2, "both queued jobs are reported");
+    assert_eq!(
+        extraction_status(&fixture.store, first),
+        lestuds_core::ExtractionStatus::Ok
+    );
+    assert_eq!(
+        extraction_status(&fixture.store, second),
+        lestuds_core::ExtractionStatus::Ok
+    );
+    assert_eq!(article.hits.load(Ordering::SeqCst), 2, "one fetch per job");
+    assert_eq!(article.max_concurrent.load(Ordering::SeqCst), 1);
+    worker.shutdown();
+}
+
+#[test]
+fn concurrent_requests_never_overlap_passes_or_refetch() {
+    let fixture = Fixture::new();
+    let article = ArticleServer::start(Duration::from_millis(30));
+    for index in 0..3 {
+        fixture.capture(&format!("{}/{index}", article.url));
+    }
+    let trigger = fixture.trigger();
+    let worker =
+        ExtractionWorker::start(Arc::clone(&fixture.store), WORKER_INTERVAL, trigger.clone())
+            .expect("start worker");
+
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let trigger = trigger.clone();
+            let store = Arc::clone(&fixture.store);
+            thread::spawn(move || trigger.run_until_idle(&store).expect("run"))
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("join");
+    }
+
+    assert_eq!(article.hits.load(Ordering::SeqCst), 3);
+    assert_eq!(article.max_concurrent.load(Ordering::SeqCst), 1);
+    worker.shutdown();
+}
+
+#[test]
+fn run_until_idle_reports_a_failing_fetch_as_a_retry() {
+    let fixture = Fixture::new();
+    let id = fixture.capture("http://127.0.0.1:1/unreachable");
+    let trigger = fixture.trigger();
+    let worker =
+        ExtractionWorker::start(Arc::clone(&fixture.store), WORKER_INTERVAL, trigger.clone())
+            .expect("start worker");
+
+    let report = trigger.run_until_idle(&fixture.store).expect("run");
+
+    assert_eq!(report.processed, 1);
+    assert_eq!(report.retried + report.dead, 1);
+    assert_ne!(
+        extraction_status(&fixture.store, id),
+        lestuds_core::ExtractionStatus::Ok
+    );
+    worker.shutdown();
+}
+
+#[test]
+fn run_until_idle_without_a_loop_drains_inline_and_announces_it() {
+    let fixture = Fixture::new();
+    let article = ArticleServer::start(Duration::from_millis(0));
+    let id = fixture.capture(&format!("{}/article", article.url));
+    let mut events = fixture.events.subscribe();
+
+    let report = fixture
+        .trigger()
+        .run_until_idle(&fixture.store)
+        .expect("fallback run");
+
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(
+        extraction_status(&fixture.store, id),
+        lestuds_core::ExtractionStatus::Ok
+    );
+    assert!(matches!(
+        events.try_recv(),
+        Ok(event) if event.kind == ChangeKind::Extracted
+    ));
+}
+
+#[test]
+fn run_until_idle_falls_back_when_the_loop_has_stopped() {
+    let fixture = Fixture::new();
+    let article = ArticleServer::start(Duration::from_millis(0));
+    let id = fixture.capture(&format!("{}/article", article.url));
+    let trigger = fixture.trigger();
+    let worker =
+        ExtractionWorker::start(Arc::clone(&fixture.store), WORKER_INTERVAL, trigger.clone())
+            .expect("start worker");
+    worker.shutdown();
+
+    let report = trigger
+        .run_until_idle(&fixture.store)
+        .expect("fallback run");
+
+    assert_eq!(report.succeeded, 1);
+    assert_eq!(
+        extraction_status(&fixture.store, id),
+        lestuds_core::ExtractionStatus::Ok
+    );
+}

@@ -8,9 +8,6 @@ use lestuds_extract::WorkerReport;
 use lestuds_store::InsertOutcome;
 use time::OffsetDateTime;
 
-/// Maximum number of due extraction jobs one bounded worker pass may claim.
-pub const MAX_EXTRACTION_JOBS: usize = 4;
-
 /// How far a keyboard snooze pushes an item.
 /// The palette notice after a filing that succeeded while its snapshot went stale.
 pub const FILED_REFRESHING: &str = "Filed; refreshing.";
@@ -414,13 +411,8 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Result<WorkerReport, DesktopError> {
         let ticket = self.begin_extraction();
-        let (report, refresh) = background::extract_and_refresh_gated(
-            service,
-            &self.moment,
-            now,
-            MAX_EXTRACTION_JOBS,
-            &self.extraction_gate,
-        );
+        let (report, refresh) =
+            background::extract_and_refresh(service, &self.extraction, &self.moment, now);
         self.apply_extraction_result(ticket, &report, refresh);
         report
     }

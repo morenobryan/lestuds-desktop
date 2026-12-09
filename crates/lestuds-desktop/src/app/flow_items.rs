@@ -14,7 +14,7 @@ use super::command::{Command, FieldId};
 use super::{AppState, Done, Job, JobLabel, Output};
 use crate::background::{self, UndoAction};
 use crate::controller::View;
-use crate::{MAX_EXTRACTION_JOBS, SNOOZE_WINDOW};
+use crate::SNOOZE_WINDOW;
 
 /// Where a freshly opened reader should scroll to, handed to the front end once.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,18 +221,11 @@ impl AppState {
         let generation = self.controller.begin_extraction();
         let service = self.service.clone();
         let moment = self.controller.moment();
-        let gate = self.controller.extraction_gate();
+        let trigger = self.controller.extraction_trigger();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Extract, move || {
             let result = Ok::<_, crate::service::DesktopError>({
-                background::retry_extraction_and_refresh_gated(
-                    &service,
-                    id,
-                    &moment,
-                    now,
-                    MAX_EXTRACTION_JOBS,
-                    &gate,
-                )
+                background::retry_extraction_and_refresh(&service, &trigger, id, &moment, now)
             });
             Done::new(JobLabel::Extract, move |state, _| {
                 match result {
@@ -271,16 +264,10 @@ impl AppState {
         let generation = self.controller.begin_extraction();
         let service = self.service.clone();
         let moment = self.controller.moment();
-        let gate = self.controller.extraction_gate();
+        let trigger = self.controller.extraction_trigger();
         Job::new(JobLabel::Extract, move || {
             let result = Ok::<_, crate::service::DesktopError>({
-                background::extract_and_refresh_gated(
-                    &service,
-                    &moment,
-                    now,
-                    MAX_EXTRACTION_JOBS,
-                    &gate,
-                )
+                background::extract_and_refresh(&service, &trigger, &moment, now)
             });
             Done::new(JobLabel::Extract, move |state, _| {
                 match result {

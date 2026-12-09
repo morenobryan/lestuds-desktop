@@ -57,8 +57,8 @@ pub use pairing::{
 };
 pub use state::{is_canonical_host, start, ApiConfig, ApiHandle, ApiMode, StartError};
 pub use worker::{
-    run_worker_gated, run_worker_loop, worker_status_channel, ExtractionGate, ExtractionWorker,
-    WorkerStartError, WorkerTrigger, WORKER_INTERVAL,
+    run_worker_gated, run_worker_loop, worker_status_channel, ExtractionGate, ExtractionRunError,
+    ExtractionWorker, WorkerStartError, WorkerTrigger, WORKER_INTERVAL,
 };
 
 /// The single unauthenticated route besides pairing.

@@ -13,7 +13,7 @@ use crate::calendar::CalendarState;
 use crate::library::LibraryStatus;
 use crate::service::{BenchSnapshot, DesktopError, DesktopService, ExtractionView, ProgressBuffer};
 use crate::settings::SettingsService;
-use lestuds_api::{ExtractionGate, RunTrigger};
+use lestuds_api::{ChangeEvent, ExtractionGate, RunTrigger, WorkerTrigger};
 use lestuds_core::{Bench, Item, ItemId, Moment, Place, Section, SectionId};
 use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
 use lestuds_store::RunId;
@@ -41,8 +41,8 @@ mod review;
 mod search;
 mod session;
 
+pub use capture::FILED_REFRESHING;
 use capture::{EXTRACTION_FAILED, EXTRACTION_RETRYING};
-pub use capture::{FILED_REFRESHING, MAX_EXTRACTION_JOBS};
 pub(crate) use detail::{estimate_input_text, ESTIMATE_HELP};
 pub use detail::{external_open_url, DetailField, DetailState, DetailWrite};
 pub use focus::{focus_toggle_target, FocusChange};
@@ -70,7 +70,7 @@ pub use session::Session;
 // URL editing and pass state; grouping them into enums would obscure the actions.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Controller {
-    extraction_gate: ExtractionGate,
+    extraction: WorkerTrigger,
     settings: Option<SettingsService>,
     moment: Moment,
     bench: BenchSnapshot,
@@ -197,7 +197,11 @@ impl Controller {
         // falls back to the documented defaults rather than failing the app.
         let config = Config::load(home).unwrap_or_default();
         let mut controller = Self {
-            extraction_gate: ExtractionGate::default(),
+            extraction: WorkerTrigger::new(
+                ExtractionGate::default(),
+                tokio::sync::broadcast::channel::<ChangeEvent>(1).0,
+                Arc::default(),
+            ),
             settings: None,
             moment: Moment {
                 minutes: Some(15),
@@ -283,15 +287,15 @@ impl Controller {
         background::collect(service, moment, now)
     }
 
-    /// The process-wide extraction gate shared with the server loop.
+    /// The handle to the one extraction loop (the hosted API's worker).
     #[must_use]
-    pub fn extraction_gate(&self) -> ExtractionGate {
-        Arc::clone(&self.extraction_gate)
+    pub fn extraction_trigger(&self) -> WorkerTrigger {
+        self.extraction.clone()
     }
 
-    /// Adopt the gate owned by the hosted API and its worker loop.
-    pub fn set_extraction_gate(&mut self, gate: ExtractionGate) {
-        self.extraction_gate = gate;
+    /// Adopt the trigger of the hosted API's worker loop.
+    pub fn set_extraction_trigger(&mut self, trigger: WorkerTrigger) {
+        self.extraction = trigger;
     }
 
     /// Adopt the settings service so triage can remember the last-used lane.

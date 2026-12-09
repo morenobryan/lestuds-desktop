@@ -1383,7 +1383,9 @@ fn a_fresh_extraction_snapshot_wins_over_an_event_refresh_begun_mid_pass() {
 
     // The extraction snapshot was collected after the event refresh, so it must
     // win and show the completed pass.
-    let report = background::extract_worker(&service, 1).expect("extract");
+    let report =
+        lestuds_api::run_worker_gated(service.store(), 1, &lestuds_api::ExtractionGate::default())
+            .expect("extract");
     let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
     assert!(controller.apply_extraction_result(extraction, &Ok(report), Ok(extraction_snapshot),));
     assert_eq!(

@@ -676,3 +676,52 @@ fn an_undo_banner_expires_even_when_the_lane_name_says_failed() {
     harness.fire(Tick::NoticeExpire { revision });
     assert_eq!(harness.state.controller().notice(), None);
 }
+
+#[test]
+fn retry_extracts_through_the_hosted_worker_and_the_ui_sees_completion() {
+    let (url, server, handle) = support::start_article_server();
+    let mut failed = item("retry-real", None, 1.0);
+    failed.url = Some(format!("{url}/retry"));
+    failed.extraction_status = ExtractionStatus::Failed;
+    let mut harness = seeded_late(vec![lane("Study", 0)], &[failed.clone()]);
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "inbox"})));
+
+    let labels = harness.send(cmd(&id_json("retryExtraction", failed.id)));
+    assert_eq!(labels, vec![JobLabel::Extract]);
+    harness.settle();
+
+    assert_eq!(
+        stored(&harness, failed.id).extraction_status,
+        ExtractionStatus::Ok,
+        "the hosted worker ran the retried job"
+    );
+    assert_eq!(
+        harness
+            .state
+            .controller()
+            .inbox_extraction(failed.id)
+            .map(|view| view.status),
+        Some(ExtractionStatus::Ok),
+        "the Extract job result reached the controller"
+    );
+    assert!(!harness.state.controller().extraction_running());
+    support::stop_server(&server, handle);
+}
+
+#[test]
+fn a_failing_retry_reports_the_failure_to_the_ui() {
+    let mut failed = item("retry-dead", None, 1.0);
+    failed.url = Some("http://127.0.0.1:1/dead".to_owned());
+    failed.extraction_status = ExtractionStatus::Failed;
+    let mut harness = seeded_late(vec![lane("Study", 0)], &[failed.clone()]);
+    harness.send_and_settle(cmd(&json!({"type": "navigate", "view": "inbox"})));
+
+    harness.send(cmd(&id_json("retryExtraction", failed.id)));
+    harness.settle();
+
+    assert!(!harness.state.controller().extraction_running());
+    assert_ne!(
+        stored(&harness, failed.id).extraction_status,
+        ExtractionStatus::Ok
+    );
+}
