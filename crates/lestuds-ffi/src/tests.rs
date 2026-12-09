@@ -20,7 +20,8 @@ use lestuds_store::config::{Channel, Config};
 use serde_json::{json, Value};
 
 use super::{
-    lestuds_app_send, lestuds_app_start, lestuds_app_stop, lestuds_string_free, LestudsApp,
+    lestuds_app_send, lestuds_app_start, lestuds_app_stop, lestuds_string_free, lestuds_sync_call,
+    lestuds_sync_close, lestuds_sync_open, LestudsApp,
 };
 
 /// Everything the callback has received.
@@ -296,9 +297,77 @@ fn header_declares_exactly_the_exported_symbols() {
         "lestuds_app_stop",
         "lestuds_string_free",
         "lestuds_push_fn",
+        "lestuds_sync_open",
+        "lestuds_sync_call",
+        "lestuds_sync_close",
     ]
     .into_iter()
     .collect();
     assert_eq!(declared, expected);
     assert!(header.contains("typedef struct LestudsApp LestudsApp;"));
+    assert!(header.contains("typedef struct LestudsSync LestudsSync;"));
+}
+
+/// The sync handle's answer to one request, parsed.
+fn sync_call(handle: *mut super::LestudsSync, request: &str) -> Value {
+    let request = c(request);
+    // SAFETY: `handle` is live (or NULL, which the contract allows) and `request` is valid.
+    let raw = unsafe { lestuds_sync_call(handle, request.as_ptr()) };
+    assert!(!raw.is_null());
+    // SAFETY: `raw` is a NUL-terminated string this crate produced with `into_raw`.
+    let text = unsafe { CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .into_owned();
+    // SAFETY: freed exactly once.
+    unsafe { lestuds_string_free(raw) };
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn sync_handle_opens_its_own_store_and_routes_to_the_single_stub() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = home_with_port_zero(dir.path());
+    let path = c(home.to_str().unwrap());
+    // SAFETY: `path` outlives the call.
+    let handle = unsafe { lestuds_sync_open(path.as_ptr()) };
+    assert!(!handle.is_null());
+
+    // Until the store's sync API is wired, every request answers with the stub's error.
+    let answer = sync_call(handle, r#"{"type":"status"}"#);
+    assert_eq!(
+        answer,
+        json!({"type": "error", "message": "sync unavailable"})
+    );
+    // Unparsable input and NULL arguments are error envelopes, never NULL.
+    assert_eq!(sync_call(handle, "{")["type"], "error");
+    // SAFETY: a NULL request on a live handle is allowed by the contract.
+    let raw = unsafe { lestuds_sync_call(handle, std::ptr::null()) };
+    assert!(!raw.is_null());
+    // SAFETY: freed once.
+    unsafe { lestuds_string_free(raw) };
+    assert_eq!(sync_call(std::ptr::null_mut(), "{}")["type"], "error");
+
+    // SAFETY: closed once, then NULL is a no-op.
+    unsafe { lestuds_sync_close(handle) };
+    // SAFETY: NULL is a no-op.
+    unsafe { lestuds_sync_close(std::ptr::null_mut()) };
+}
+
+#[test]
+fn sync_handle_works_beside_the_app_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = home_with_port_zero(dir.path());
+    let collector = Collector::default();
+    let app = start(&home, None, &collector);
+    assert!(!app.is_null());
+    // The core's first push says its database is open and migrated; sync opens after that.
+    collector.wait_for(|_| true);
+    let path = c(home.to_str().unwrap());
+    // SAFETY: `path` outlives the call.
+    let handle = unsafe { lestuds_sync_open(path.as_ptr()) };
+    assert!(!handle.is_null());
+    assert_eq!(sync_call(handle, r#"{"type":"status"}"#)["type"], "error");
+    // SAFETY: closed once.
+    unsafe { lestuds_sync_close(handle) };
+    stop(app);
 }

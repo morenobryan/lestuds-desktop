@@ -12,11 +12,11 @@ crate-type = ["staticlib", "lib"]
 
 [dependencies]
 lestuds-desktop = { path = "../lestuds-desktop", version = "0.1.0" }
+lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde_json = "1"
 
 [dev-dependencies]
 lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
-lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
-serde_json = "1"
 tempfile = "3"
 time = "0.3"
 tiny_http = "0.12"

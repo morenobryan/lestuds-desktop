@@ -58,23 +58,8 @@ fn set_last_error(message: Option<String>) {
 
 /// A JSON error response, for failures that have no core to answer.
 fn error_json(message: &str) -> *mut c_char {
-    let body = escape_json(message);
-    CString::new(format!(r#"{{"type":"error","message":"{body}"}}"#))
-        .map_or(std::ptr::null_mut(), CString::into_raw)
-}
-
-/// Escape `text` for the inside of a JSON string (quotes, backslashes, control characters).
-fn escape_json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if u32::from(c) < 0x20 => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out
+    let body = serde_json::json!({"type": "error", "message": message}).to_string();
+    CString::new(body).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// Open the core on `home` (the App Group container's root).
