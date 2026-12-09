@@ -163,7 +163,6 @@ public struct LestudsTheme: ViewModifier {
         content
             .environment(\.palette, palette)
             .tint(Color(hex: palette.accent))
-            .foregroundStyle(Color(hex: palette.text))
     }
 }
 

@@ -29,7 +29,7 @@ enum DemoSeed {
 
         // Real links: the core extracts them in the background.
         let links: [(String, String)] = [
-            ("https://blog.rust-lang.org/2015/04/10/Fearless-Concurrency/", rust),
+            ("https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html", rust),
             ("https://practicaltypography.com/summary-of-key-rules.html", design),
             ("https://paulgraham.com/greatwork.html", essays),
             ("https://en.wikipedia.org/wiki/Split-flap_display", ""),
@@ -39,17 +39,17 @@ enum DemoSeed {
             if !target.isEmpty { await model.perform(.triage(id, lane: target, minutes: nil), announce: false) }
         }
 
-        _ = await add("Why Rust's borrow checker says no", .video, rust, 22, url: "https://example.com/borrow-talk")
+        _ = await add("Why Rust's borrow checker says no", .video, rust, 22, url: "https://en.wikipedia.org/wiki/Rust_(programming_language)")
         let book = await add("The Rust Programming Language", .book, rust, 540, notes: "Chapters 4 and 10 first.")
         await model.perform(.setPages(book, page: 118, totalPages: 560), announce: false)
-        _ = await add("Types and programming languages, ch. 1", .paper, rust, 35, url: "https://example.com/tapl")
-        _ = await add("Refactoring UI, the colour chapter", .article, design, 9, url: "https://example.com/colour")
+        _ = await add("Types and programming languages, ch. 1", .paper, rust, 35, url: "https://en.wikipedia.org/wiki/Type_system")
+        _ = await add("Refactoring UI, the colour chapter", .article, design, 9, url: "https://en.wikipedia.org/wiki/Color_theory")
         _ = await add("Port the tokenizer to the new parser", .project, design, 45)
-        _ = await add("A conversation about reading slowly", .podcast, later, 48, url: "https://example.com/slow")
-        let course = await add("Swift concurrency, in depth", .course, later, 180, url: "https://example.com/course")
+        _ = await add("A conversation about reading slowly", .podcast, later, 48, url: "https://en.wikipedia.org/wiki/Slow_reading")
+        let course = await add("Swift concurrency, in depth", .course, later, 180, url: "https://en.wikipedia.org/wiki/Concurrency_(computer_science)")
         await model.perform(.setCourseProgress(course, percent: 35), announce: false)
         _ = await add("Look at the departure board typeface", .project, nil, nil)
-        _ = await add("Notes on the lamp metaphor", .article, nil, 6, url: "https://example.com/lamp")
+        _ = await add("Notes on the lamp metaphor", .article, nil, 6, url: "https://en.wikipedia.org/wiki/Oil_lamp")
     }
 }
 
@@ -64,7 +64,7 @@ enum DebugLaunch {
         func value(_ key: String) -> String? {
             args.firstIndex(of: key).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
         }
-        if let minutes = value("-LestudsMinutes").flatMap(Int.init) { Task { await model.setMinutes(minutes) } }
+        if let minutes = value("-LestudsMinutes").flatMap(Int.init) { Task { await model.setMinutes(minutes > 0 ? minutes : nil) } }
         if let tab = value("-LestudsTab").flatMap(AppTab.init(rawValue:)) { model.selectedTab = tab }
         if let text = value("-LestudsSearch") {
             model.selectedTab = .search

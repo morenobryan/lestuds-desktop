@@ -13,6 +13,7 @@ struct InboxScreen: View {
         @Bindable var model = model
         NavigationStack(path: $model.inboxPath) {
             List(selection: $selection) {
+                SerifTitle("Inbox").selectionDisabled()
                 if let inbox = model.inbox {
                     if inbox.items.isEmpty {
                         ContentUnavailableView {
@@ -63,7 +64,7 @@ struct InboxScreen: View {
             .listStyle(.plain)
             .lestudsGround()
             .environment(\.editMode, $editMode)
-            .navigationTitle("Inbox")
+            .serifScreen("Inbox")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !(model.inbox?.items.isEmpty ?? true) { EditButton() }

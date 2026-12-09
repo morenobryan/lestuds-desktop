@@ -58,14 +58,14 @@ final class ShareViewController: UIViewController {
             let title = item.attributedTitle?.string ?? item.attributedContentText?.string.components(separatedBy: .newlines).first
             for provider in item.attachments ?? [] {
                 if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                    let url = try? await provider.loadObject(ofClass: URL.self), isWeb(url)
+                    let url = await load(provider, UTType.url.identifier, as: URL.self), isWeb(url)
                 {
                     return (url, cleaned(title, for: url))
                 }
             }
             for provider in item.attachments ?? [] {
                 if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                    let text = try? await provider.loadObject(ofClass: String.self),
+                    let text = await load(provider, UTType.plainText.identifier, as: String.self),
                     let url = CaptureFile.firstWebURL(in: text)
                 {
                     return (url, nil)
@@ -76,6 +76,25 @@ final class ShareViewController: UIViewController {
             }
         }
         return nil
+    }
+
+    /// One attachment, read as `T` (a URL attachment sometimes arrives as text or data).
+    private static func load<T: Sendable>(_ provider: NSItemProvider, _ type: String, as: T.Type) async -> T? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: type) { item, _ in
+                if let value = item as? T {
+                    continuation.resume(returning: value)
+                } else if T.self == URL.self, let text = item as? String, let url = URL(string: text) {
+                    continuation.resume(returning: url as? T)
+                } else if T.self == URL.self, let data = item as? Data, let text = String(data: data, encoding: .utf8),
+                    let url = URL(string: text)
+                {
+                    continuation.resume(returning: url as? T)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
     }
 
     private static func isWeb(_ url: URL) -> Bool {

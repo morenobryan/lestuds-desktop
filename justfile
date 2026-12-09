@@ -25,6 +25,15 @@ swift:
 ios-ffi:
     scripts/build-ios-ffi.sh
 
+# The iPhone app for the simulator: the Rust library, then the Xcode build (no signing).
+ios: ios-ffi
+    xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd CODE_SIGNING_ALLOWED=NO build
+
+# The iPhone package's tests on the iPhone 17 simulator: decoding against fixtures from the real
+# core, the live core, the capture and widget files, the widget's drawing.
+ios-test: ios-ffi
+    cd apps/ios/LestudsMobileKit && xcodebuild -scheme LestudsMobileKit-Package -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath ../../../target/ios-dd-pkg test
+
 # Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
 app:
     @test -n "$LESTUDS_HOME" || (echo "set LESTUDS_HOME to a throwaway home" >&2; exit 1)

@@ -13,6 +13,7 @@ struct SearchScreen: View {
         @Bindable var model = model
         NavigationStack(path: $model.searchPath) {
             List {
+                SerifTitle("Search")
                 if model.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     ContentUnavailableView {
                         Label("Search your library", systemImage: "magnifyingglass")
@@ -36,7 +37,7 @@ struct SearchScreen: View {
             }
             .listStyle(.plain)
             .lestudsGround()
-            .navigationTitle("Search")
+            .serifScreen("Search")
             .searchable(text: $model.searchText, prompt: "Titles and saved text")
             .autocorrectionDisabled()
             .task(id: model.searchText) { await run(model.searchText) }

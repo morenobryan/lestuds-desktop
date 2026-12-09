@@ -13,6 +13,7 @@ struct LanesView: View {
         @Bindable var model = model
         NavigationStack(path: $model.lanesPath) {
             List {
+                SerifTitle("Lanes")
                 if ordered.isEmpty {
                     ContentUnavailableView {
                         Label("No lanes yet", systemImage: "rectangle.split.3x1")
@@ -46,7 +47,7 @@ struct LanesView: View {
             }
             .listStyle(.plain)
             .lestudsGround()
-            .navigationTitle("Lanes")
+            .serifScreen("Lanes")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -142,6 +143,7 @@ struct LaneDetailScreen: View {
 
     var body: some View {
         List {
+            SerifTitle(data?.lane.name ?? "", laneSlot: data?.lane.colourSlot)
             if let data, items.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing in \(data.lane.name)", systemImage: "tray")
@@ -166,8 +168,7 @@ struct LaneDetailScreen: View {
         }
         .listStyle(.plain)
         .lestudsGround()
-        .navigationTitle(data?.lane.name ?? "Lane")
-        .navigationBarTitleDisplayMode(.large)
+        .serifScreen(data?.lane.name ?? "Lane")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { EditButton() }
             ToolbarItem(placement: .topBarTrailing) {
@@ -263,7 +264,7 @@ private struct ItemSwipeActions: ViewModifier {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) { confirmDelete = row } label: { Label("Delete", systemImage: "trash") }
                 if row.state == .queued || row.state == .reading {
-                    SnoozeMenu(id: row.id) { Label("Snooze", systemImage: "moon.zzz") }
+                    Button { model.snoozeTarget = row.id } label: { Label("Snooze", systemImage: "moon.zzz") }
                         .tint(Color(hex: Palette.light.star))
                 }
             }

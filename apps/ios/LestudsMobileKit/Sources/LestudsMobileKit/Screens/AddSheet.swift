@@ -98,7 +98,9 @@ struct AddSheet: View {
         } header: {
             Text("Link")
         } footer: {
-            Text("The page is saved to your inbox and its text is fetched for the reader.")
+            Text(clipboardHasURL
+                ? "Your clipboard has a link. Tap Paste to use it."
+                : "The page is saved to your inbox and its text is fetched for the reader.")
         }
     }
 

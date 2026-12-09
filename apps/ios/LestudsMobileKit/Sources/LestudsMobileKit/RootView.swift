@@ -50,6 +50,16 @@ private struct ThemedRoot: View {
         .fullScreenCover(item: $model.safariURL) { url in
             SafariView(url: url).ignoresSafeArea()
         }
+        .confirmationDialog(
+            "Snooze until", isPresented: Binding(get: { model.snoozeTarget != nil }, set: { if !$0 { model.snoozeTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            ForEach(model.settings?.snoozeOptions ?? []) { option in
+                Button(option.label) {
+                    if let id = model.snoozeTarget { Task { await model.snooze(id, preset: option.preset) } }
+                }
+            }
+        }
         .alert("That didn't work", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
         ) {

@@ -171,8 +171,7 @@ private struct MomentHeader: View {
         HStack(spacing: 8) {
             ForEach(bench.minutesOptions, id: \.label) { option in
                 Button { Task { await model.setMinutes(option.minutes) } } label: {
-                    ChipLabel(title: option.label, chosen: option.active)
-                        .frame(maxWidth: .infinity)
+                    ChipLabel(title: option.label, chosen: option.active, fills: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(option.minutes.map { "\($0) minutes" } ?? "60 minutes or more")
@@ -225,13 +224,14 @@ private struct BenchRowView: View {
                 .tint(Color(hex: p.success))
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            SnoozeMenu(id: row.id) { Label("Snooze", systemImage: "moon.zzz") }
+            Button { model.snoozeTarget = row.id } label: { Label("Snooze", systemImage: "moon.zzz") }
                 .tint(Color(hex: Palette.light.star))
         }
         .contextMenu {
+            Button { Task { await model.open(row) } } label: {
+                Label(row.canRead ? "Read" : "Open", systemImage: row.canRead ? "book" : "arrow.up.forward.square")
+            }
             RowMenu(id: row.id, title: row.title, laneId: row.laneId, hasLink: row.hasLink, delete: { confirmDelete = row })
-        } preview: {
-            Text(row.title).padding()
         }
     }
 

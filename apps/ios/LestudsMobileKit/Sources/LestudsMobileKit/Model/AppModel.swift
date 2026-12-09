@@ -54,6 +54,8 @@ public final class AppModel {
     public var safariURL: URL?
     public var presenting: Sheet?
     public var searchText = ""
+    /// The item a Snooze swipe asked about; the root shows the presets for it.
+    public var snoozeTarget: String?
 
     public enum Sheet: Identifiable, Hashable {
         case add(prefill: String?)

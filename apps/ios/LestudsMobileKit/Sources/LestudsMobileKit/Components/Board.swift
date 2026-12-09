@@ -136,12 +136,6 @@ struct BoardRow: View {
     }
 }
 
-extension Palette {
-    func laneColorOrClear(_ slot: Int?) -> Color {
-        slot.map { Color(hex: lane($0)) } ?? .clear
-    }
-}
-
 struct ProgressBar: View {
     let value: Double
     @Environment(\.palette) private var p
@@ -177,6 +171,7 @@ struct ChipLabel: View {
     let title: String
     var chosen = false
     var laneSlot: Int?
+    var fills = false
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -188,7 +183,7 @@ struct ChipLabel: View {
         }
         .foregroundStyle(Color(hex: chosen ? p.onAccent : p.text))
         .padding(.horizontal, 14)
-        .frame(minHeight: 44)
+        .frame(maxWidth: fills ? .infinity : nil, minHeight: 44)
         .background(Capsule().fill(Color(hex: chosen ? p.accent : p.inset1)))
         .overlay(Capsule().strokeBorder(Color(hex: chosen ? p.accent : p.outline), lineWidth: 1))
         .contentShape(Capsule())
@@ -245,4 +240,41 @@ struct SafariView: UIViewControllerRepresentable {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+/// A screen's title in the serif, as the first row of a list (the nav bar keeps only its buttons).
+struct SerifTitle: View {
+    let text: String
+    var laneSlot: Int?
+    @Environment(\.palette) private var p
+
+    init(_ text: String, laneSlot: Int? = nil) {
+        self.text = text
+        self.laneSlot = laneSlot
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if laneSlot != nil { LaneDot(slot: laneSlot, size: 14) }
+            Text(text)
+                .font(.custom("NewsreaderRoman-SemiBold", size: 34, relativeTo: .largeTitle))
+                .tracking(-0.5)
+                .foregroundStyle(Color(hex: p.text))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 20))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+}
+
+extension View {
+    /// Keeps the title for accessibility and the back button's label, without drawing it.
+    func serifScreen(_ title: String) -> some View {
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar(removing: .title)
+    }
 }
