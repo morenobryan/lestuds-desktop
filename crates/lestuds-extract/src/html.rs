@@ -13,9 +13,10 @@ use std::fmt;
 use ammonia::{Builder, UrlRelative};
 use ego_tree::NodeRef;
 use lestuds_core::reading_minutes;
-use readability::extractor::extract;
 use scraper::{ElementRef, Html, Node, Selector};
 use url::Url;
+
+use crate::readable;
 
 /// Errors that can occur while extracting readable content from a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +131,7 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
     let byline = extract_byline(&doc);
     let description = extract_description(&doc);
 
-    let (raw, title) = readable_content(&html, &base, &doc);
+    let (raw, title) = readable_content(&doc);
 
     let (html, text) = sanitize(&raw, &base);
     let word_count = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
@@ -147,34 +148,31 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
     })
 }
 
-/// Below this many characters of article text, readability is retried without class hints.
+/// Below this many characters of article text, the scorer is retried without class hints.
 ///
 /// Mirrors Readability.js's `charThreshold`.
 const MIN_ARTICLE_CHARS: usize = 500;
 
-/// Run readability and fall back to the document body when it yields nothing.
+/// Find the article on the already-parsed document, falling back to the body when none.
 ///
-/// The `readability` crate deletes every element whose class or id looks "unlikely" (for
-/// example `sidebar-container`) before scoring, which can discard the real article and leave
-/// a related-post card as the winner. Like Readability.js, a short result triggers a second
-/// pass over the document with class and id attributes removed, and the longer article wins.
+/// The first pass skips elements whose class or id looks like chrome (`sidebar-container`),
+/// which can discard the real article. Like Readability.js, a short result triggers a second
+/// pass ignoring class and id names, and the longer article wins.
 ///
 /// Returns the fragment to sanitize together with the article title.
-fn readable_content(html: &str, base: &Url, doc: &Html) -> (String, String) {
-    let text_len = |article: &(String, String, String)| article.0.trim().chars().count();
-    let mut best = readability_article(html, base);
-    if best
-        .as_ref()
-        .is_none_or(|a| text_len(a) < MIN_ARTICLE_CHARS)
-    {
-        if let Some(retry) = readability_article(&without_class_hints(doc), base) {
-            if best.as_ref().is_none_or(|a| text_len(&retry) > text_len(a)) {
+fn readable_content(doc: &Html) -> (String, String) {
+    let root = doc.root_element();
+    let title = article_title(doc);
+    let mut best = readable::find_article(root, true, &title);
+    if best.as_ref().is_none_or(|a| a.text_len < MIN_ARTICLE_CHARS) {
+        if let Some(retry) = readable::find_article(root, false, &title) {
+            if best.as_ref().is_none_or(|a| retry.text_len > a.text_len) {
                 best = Some(retry);
             }
         }
     }
-    if let Some((_, content, title)) = best {
-        return (content, title);
+    if let Some(article) = best {
+        return (article.html, title);
     }
     let body = body_inner_html(doc);
     if body.trim().is_empty() {
@@ -184,54 +182,24 @@ fn readable_content(html: &str, base: &Url, doc: &Html) -> (String, String) {
     }
 }
 
-/// Run one readability pass, returning `(text, content, title)` when it isolated an article.
-fn readability_article(html: &str, base: &Url) -> Option<(String, String, String)> {
-    let mut bytes = html.as_bytes();
-    let product = extract(&mut bytes, base).ok()?;
-    found_article(&product.text, &product.content).then_some((
-        product.text,
-        product.content,
-        product.title,
-    ))
-}
-
-/// Serialize `doc` with every `class` and `id` attribute removed.
-///
-/// Without those hints readability scores the page on its text alone, so a wrapper named like
-/// chrome (`sidebar-container`, `comment-area`) can no longer hide the article.
-fn without_class_hints(doc: &Html) -> String {
-    let mut doc = doc.clone();
-    let ids: Vec<_> = doc.tree.nodes().map(|node| node.id()).collect();
-    for id in ids {
-        if let Some(mut node) = doc.tree.get_mut(id) {
-            if let Node::Element(element) = node.value() {
-                element
-                    .attrs
-                    .retain(|(name, _)| &*name.local != "class" && &*name.local != "id");
-            }
-        }
+/// The article title: the `<title>`, or the first `<h1>` when the title is the h1 plus a
+/// site suffix such as "Post | Site".
+fn article_title(doc: &Html) -> String {
+    let title = fallback_title(doc);
+    let Ok(h1) = Selector::parse("h1") else {
+        return title;
+    };
+    let heading = doc.select(&h1).next().map_or_else(String::new, |el| {
+        el.text()
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    if !heading.is_empty() && heading != title && title.contains(&heading) {
+        heading
+    } else {
+        title
     }
-    doc.html()
-}
-
-/// Return whether readability isolated a real article rather than the whole document.
-///
-/// When readability finds no candidate it degenerates to the document node, so its content is
-/// the serialized `<html>` document (head included) and its text carries the page `<title>`.
-/// That is treated as "found nothing" so the caller falls back to the body.
-fn found_article(text: &str, content: &str) -> bool {
-    !text.trim().is_empty() && !content.trim().is_empty() && !is_whole_document(content)
-}
-
-/// Return whether `html` is a serialized whole document rather than an article fragment.
-fn is_whole_document(html: &str) -> bool {
-    const MARKERS: [&[u8]; 3] = [b"<html", b"<head", b"<body"];
-    // Case-insensitive scan without lowercasing (and so copying) the whole article.
-    html.as_bytes().windows(5).any(|window| {
-        MARKERS
-            .iter()
-            .any(|marker| window.eq_ignore_ascii_case(marker))
-    })
 }
 
 /// Parse and validate the base URL, requiring an http(s) scheme.

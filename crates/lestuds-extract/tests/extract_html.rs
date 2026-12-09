@@ -174,3 +174,31 @@ fn empty_description_is_none() {
     assert_eq!(e.description, None);
     assert_eq!(extract_html(ARTICLE, BASE_URL).unwrap().description, None);
 }
+
+#[test]
+fn prefers_the_text_block_over_a_link_list_and_strips_the_title_suffix() {
+    let para = "Prose, with commas, and enough length to score well as a paragraph of text.";
+    let links = "<li><a href=\"/x\">A link that is only a link</a></li>".repeat(30);
+    let html = format!(
+        "<html><head><title>Real Title | The Site</title></head><body>\
+         <div id=\"links\"><ul>{links}</ul></div>\
+         <div class=\"story\"><h1>Real Title</h1><p>{para}</p><p>{para}</p><p>{para}</p></div>\
+         </body></html>"
+    );
+    let e = extract_html(html.as_bytes(), BASE_URL).expect("extract");
+    assert_eq!(e.title, "Real Title");
+    assert!(e.text.contains("enough length to score"), "{}", e.text);
+    assert!(!e.text.contains("only a link"), "{}", e.text);
+    assert!(!e.text.starts_with("Real Title"), "{}", e.text);
+}
+
+#[test]
+fn keeps_paragraphs_split_across_sibling_containers() {
+    let para = "A reasonably long paragraph, with commas, that belongs to the article body.";
+    let html = format!(
+        "<html><body><div><div class=\"a\"><p>{para}</p><p>{para}</p></div>\
+         <p>{para} Trailing paragraph sibling that should be kept as well.</p></div></body></html>"
+    );
+    let e = extract_html(html.as_bytes(), BASE_URL).expect("extract");
+    assert!(e.text.contains("Trailing paragraph sibling"), "{}", e.text);
+}

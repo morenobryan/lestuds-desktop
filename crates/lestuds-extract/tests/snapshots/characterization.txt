@@ -106,9 +106,9 @@ Extracted {
     site: Some(
         "example.com",
     ),
-    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><a href=\"https://example.com/up\">up</a><a href=\"https://cdn.example.org/x\">scheme-rel</a><a href=\"https://example.com/blog/post#frag\">frag</a><a href=\"https://example.com/blog/post?q=1\">query</a><a>mail</a><a>js</a><a href=\"https://upper.example/Path\">upper</a><a href=\"https://example.com/sp%20ace/%C3%A9\">space</a>",
-    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. upscheme-relfragquerymailjsupperspace",
-    word_count: 121,
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><a href=\"https://example.com/up\">up</a><a href=\"https://cdn.example.org/x\">scheme-rel</a><a href=\"https://example.com/blog/post#frag\">frag</a><a href=\"https://example.com/blog/post?q=1\">query</a><a>mail</a><a>js</a><a href=\"HTTPS://UPPER.example/Path\">upper</a><a href=\"https://example.com/sp%20ace/%C3%A9\">space</a><a>no href</a>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. upscheme-relfragquerymailjsupperspaceno href",
+    word_count: 122,
     est_minutes: 1,
 }
 === structure (base https://example.com/blog/post) ===
@@ -123,9 +123,9 @@ Extracted {
     site: Some(
         "example.com",
     ),
-    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><ol><li>a</li></ol><blockquote><p>quote</p></blockquote><hr><p>br<br>break</p><h2>Heading</h2><h6>Six</h6><p>unclosed <em>em <strong>strong</strong></em></p>",
-    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. a quote br break Heading Six unclosed em strong",
-    word_count: 129,
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><ul><li>one<ul><li>nested</li></ul></li><li>two</li></ul><ol><li>a</li></ol><blockquote><p>quote</p></blockquote>celltwo<hr><p>br<br>break</p><h2>Heading</h2><h6>Six</h6><p>unclosed <em>em <strong>strong</strong></em></p><em><strong>span text</strong></em>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. one nested two a quote celltwo br break Heading Six unclosed em strong span text",
+    word_count: 135,
     est_minutes: 1,
 }
 === noscript and picture (base https://example.com/blog/post) ===
@@ -157,7 +157,7 @@ Extracted {
     site: Some(
         "tracking.example.com",
     ),
-    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p>",
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><img alt=\"ok\" src=\"https://tracking.example.com/pic.png\">",
     text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph.",
     word_count: 120,
     est_minutes: 1,
@@ -216,7 +216,7 @@ Extracted {
 }
 === invalid utf8 (base https://example.com/blog/post) ===
 Extracted {
-    title: "",
+    title: "Bad �� bytes",
     byline: None,
     description: None,
     site: Some(
@@ -255,7 +255,7 @@ Extracted {
 }
 === article tag mentions html in text (base https://example.com/blog/post) ===
 Extracted {
-    title: "",
+    title: "HTML",
     byline: None,
     description: None,
     site: Some(
