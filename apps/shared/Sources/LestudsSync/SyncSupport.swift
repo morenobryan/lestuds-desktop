@@ -39,6 +39,8 @@ enum SyncErrorClass: Equatable {
     case zoneGone
     /// The server has no such record: save it afresh, without the change tag.
     case unknownRecord
+    /// The request was too big (400 items or 2 MB): send fewer records at a time.
+    case limitExceeded
     /// Anything else: count a failure so the record parks after a few.
     case permanent
 
@@ -47,10 +49,11 @@ enum SyncErrorClass: Equatable {
         case .serverRecordChanged: self = .conflict
         case .zoneNotFound, .userDeletedZone: self = .zoneGone
         case .unknownItem: self = .unknownRecord
+        case .limitExceeded: self = .limitExceeded
         case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .notAuthenticated,
             .operationCancelled, .requestRateLimited, .accountTemporarilyUnavailable:
             self = .engineRetries
-        case .quotaExceeded, .managedAccountRestricted, .changeTokenExpired, .limitExceeded:
+        case .quotaExceeded, .managedAccountRestricted, .changeTokenExpired:
             self = .environment
         default: self = .permanent
         }

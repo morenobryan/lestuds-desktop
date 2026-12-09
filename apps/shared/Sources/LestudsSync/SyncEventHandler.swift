@@ -14,10 +14,18 @@ public actor SyncEventHandler {
         public var resyncNeeded: @Sendable () -> Void
         /// The iCloud account changed; read its status again.
         public var accountChanged: @Sendable () -> Void
+        /// Rows were written to the local library by sync (records applied from iCloud), or the
+        /// store was reset. A host whose UI only learns of its own handle's writes (the Mac,
+        /// which writes through a second store handle) refreshes here. Fired off the main thread.
+        public var remoteApplied: @Sendable () -> Void
 
-        public init(resyncNeeded: @escaping @Sendable () -> Void = {}, accountChanged: @escaping @Sendable () -> Void = {}) {
+        public init(
+            resyncNeeded: @escaping @Sendable () -> Void = {}, accountChanged: @escaping @Sendable () -> Void = {},
+            remoteApplied: @escaping @Sendable () -> Void = {}
+        ) {
             self.resyncNeeded = resyncNeeded
             self.accountChanged = accountChanged
+            self.remoteApplied = remoteApplied
         }
     }
 
@@ -41,6 +49,12 @@ public actor SyncEventHandler {
     /// Records in a batch that was handed to the engine and not yet answered, with the
     /// `modified_at` that was sent.
     private var inFlight: [RecordRef: Int64] = [:]
+    /// The current caps on a batch. CloudKit answers `limitExceeded` to a request that is too
+    /// big (400 items, 2 MB); each such answer halves them, each success doubles them back.
+    private var recordLimit = SyncEventHandler.batchLimit
+    private var byteBudget = SyncEventHandler.batchByteBudget
+    /// Payload bytes of the batch handed out last.
+    private var lastBatchBytes = 0
     /// Records to save without their stored change tag (the server said it has no such record).
     private var fresh: Set<RecordRef> = []
     private var fetching = false
@@ -107,6 +121,8 @@ public actor SyncEventHandler {
             status.send(.phase(.syncing))
         case .didSendChanges:
             sending = false
+            // Whatever was handed out and never answered is offered again next cycle.
+            inFlight.removeAll()
             assets.cleanup()
             finishCycleIfIdle()
         }
@@ -151,6 +167,7 @@ public actor SyncEventHandler {
         fresh.removeAll()
         if change != .signOut { control.ensureZone(mapper.zoneID) }
         await reconcile(control: control)
+        hooks.remoteApplied()
         hooks.accountChanged()
     }
 
@@ -164,6 +181,7 @@ public actor SyncEventHandler {
         fresh.removeAll()
         control.ensureZone(mapper.zoneID)
         await reconcile(control: control)
+        hooks.remoteApplied()
     }
 
     // MARK: Fetched changes
@@ -188,6 +206,7 @@ public actor SyncEventHandler {
     /// local copy won again.
     private func applyRemote(_ records: [SyncRecord], control: any SyncEngineControl) async {
         var localWon = false
+        var applied = 0
         for start in stride(from: 0, to: records.count, by: Self.applyChunk) {
             let chunk = Array(records[start..<min(start + Self.applyChunk, records.count)])
             do {
@@ -196,6 +215,7 @@ public actor SyncEventHandler {
                     log(.error, "dropped \(dropped.kind.rawValue).\(dropped.id): \(dropped.reason)")
                 }
                 if !report.localWon.isEmpty { localWon = true }
+                applied += report.applied
             } catch {
                 // The engine has already moved its change token past these records, so they
                 // would be lost. Throw its state away: the next fetch asks for everything.
@@ -203,10 +223,12 @@ public actor SyncEventHandler {
                 recordError("Could not save changes from iCloud. Sync will start over.")
                 stateSavesSuppressed = true
                 try? await store.saveState(nil)
+                if applied > 0 { hooks.remoteApplied() }
                 hooks.resyncNeeded()
                 return
             }
         }
+        if applied > 0 { hooks.remoteApplied() }
         if localWon { await reconcile(control: control) }
         await refreshPending()
     }
@@ -260,7 +282,7 @@ public actor SyncEventHandler {
         guard active else { return nil }
         let records: [SyncRecord]
         do {
-            records = try await store.pending(limit: Self.batchLimit)
+            records = try await store.pending(limit: recordLimit)
         } catch {
             log(.error, "reading pending records failed: \(error.localizedDescription)")
             recordError(SyncErrorText.message(for: error))
@@ -282,7 +304,7 @@ public actor SyncEventHandler {
                 inFlight[ref] = record.modifiedAt
                 continue
             }
-            if bytes >= Self.batchByteBudget, !batch.saves.isEmpty { continue }
+            if bytes >= byteBudget, !batch.saves.isEmpty { continue }
             do {
                 let ck = try mapper.makeRecord(from: record, assets: assets, useSystemFields: !fresh.contains(ref))
                 batch.saves.append(ck)
@@ -298,13 +320,14 @@ public actor SyncEventHandler {
         // Engine entries the store no longer has (acknowledged, merged away, or parked after too
         // many failures) would be asked for again and again. Only judge when the store showed
         // its whole outbox.
-        if records.count < Self.batchLimit {
+        if records.count < recordLimit {
             for change in control.pendingChanges where inScope(change) && !known.contains(change.recordID) {
                 if let ref = mapper.ref(for: change.recordID), inFlight[ref] != nil { continue }
                 stale.append(change)
             }
         }
         if !stale.isEmpty { control.remove(stale) }
+        lastBatchBytes = bytes
         return batch.isEmpty ? nil : batch
     }
 
@@ -344,22 +367,44 @@ public actor SyncEventHandler {
             }
         }
 
+        let oversized = sent.failedSaves.filter { SyncErrorClass($0.error) == .limitExceeded }.count
+            + sent.failedDeletes.values.filter { SyncErrorClass($0) == .limitExceeded }.count
+        if oversized > 0 {
+            shrinkBatches(failedCount: oversized)
+        } else if !sent.saved.isEmpty || !sent.deleted.isEmpty {
+            growBatches()
+        }
+
         var zoneRecovered = false
         for failure in sent.failedSaves {
             guard let ref = mapper.ref(for: failure.record.recordID) else { continue }
             inFlight[ref] = nil
-            await failedSave(failure, ref: ref, control: control, zoneRecovered: &zoneRecovered)
+            await failedSave(failure, ref: ref, control: control, zoneRecovered: &zoneRecovered, alone: oversized == 1)
         }
         for (recordID, error) in sent.failedDeletes where SyncErrorClass(error) != .unknownRecord {
             guard let ref = mapper.ref(for: recordID) else { continue }
             inFlight[ref] = nil
-            await failedDelete(error, ref: ref, control: control, zoneRecovered: &zoneRecovered)
+            await failedDelete(error, ref: ref, control: control, zoneRecovered: &zoneRecovered, alone: oversized == 1)
         }
         await refreshPending()
     }
 
+    /// CloudKit refused a request as too big: the next ones carry half as many records and bytes.
+    private func shrinkBatches(failedCount: Int) {
+        recordLimit = max(1, min(recordLimit, failedCount) / 2)
+        byteBudget = max(1, min(byteBudget, max(lastBatchBytes, 1)) / 2)
+        log(.info, "a request was too big; batches are now at most \(recordLimit) records")
+    }
+
+    /// A batch got through: let the next ones grow back toward the defaults.
+    private func growBatches() {
+        recordLimit = min(Self.batchLimit, recordLimit * 2)
+        byteBudget = min(Self.batchByteBudget, byteBudget * 2)
+    }
+
     private func failedSave(
-        _ failure: FailedRecordSave, ref: RecordRef, control: any SyncEngineControl, zoneRecovered: inout Bool
+        _ failure: FailedRecordSave, ref: RecordRef, control: any SyncEngineControl, zoneRecovered: inout Bool,
+        alone: Bool
     ) async {
         let recordID = failure.record.recordID
         switch SyncErrorClass(failure.error) {
@@ -381,6 +426,10 @@ public actor SyncEventHandler {
         case .unknownRecord:
             fresh.insert(ref)
             control.add([.save(recordID)])
+        case .limitExceeded:
+            // Smaller batches follow. A request of one record that is still too big is this
+            // record's own fault: park it.
+            if alone { await markFailed(ref, failure.error) }
         case .engineRetries:
             log(.info, "save of \(ref.kind.rawValue).\(ref.id) will be retried: \(failure.error.code.rawValue)")
             recordError(SyncErrorText.message(for: failure.error))
@@ -392,8 +441,12 @@ public actor SyncEventHandler {
         }
     }
 
-    private func failedDelete(_ error: CKError, ref: RecordRef, control: any SyncEngineControl, zoneRecovered: inout Bool) async {
+    private func failedDelete(
+        _ error: CKError, ref: RecordRef, control: any SyncEngineControl, zoneRecovered: inout Bool, alone: Bool
+    ) async {
         switch SyncErrorClass(error) {
+        case .limitExceeded:
+            if alone { await markFailed(ref, error) }
         case .zoneGone:
             if !zoneRecovered {
                 zoneRecovered = true
