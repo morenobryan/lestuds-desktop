@@ -1,11 +1,11 @@
 //! The threads around the reducer.
 //!
-//! One core thread owns [`AppState`]. A fixed worker pool runs [`Job`]s and
-//! sends each [`Done`] back; a timer thread delivers [`Tick`]s. The core thread
+//! One core thread owns [`AppState`]. Two small worker pools run [`Job`]s (one for slow
+//! jobs, so a network fetch never delays a keypress) and send each [`Done`] back; a timer thread delivers [`Tick`]s. The core thread
 //! blocks on its inbox, drains whatever else is queued, and builds one
 //! [`ViewState`] for the whole batch, so a burst of commands costs one push.
 //! A frame equal to the last one, with no effects, is not delivered. The reader's blocks
-//! are encoded once per opened document (see [`Delivery`]).
+//! are encoded once per opened document, and list rows once per change (see [`Delivery`]).
 //!
 //! Nothing on the caller's thread waits on SQLite or on running jobs: `stop`
 //! waits at most [`STOP_GRACE`] for the core's final flush and then returns,
@@ -28,12 +28,16 @@ use time::OffsetDateTime;
 use super::command::Command;
 use super::event::{Done, Event, Tick};
 use super::job::Job;
+use super::rows::{clear_rows, HeldRows};
 use super::view_state::{Effect, Push, ViewState};
 use super::{AppDeps, AppState, Output, Timer};
 use crate::reader_document::Block;
 
-/// Worker threads blocking work runs on.
+/// Worker threads the jobs a keypress waits on run on.
 pub const WORKERS: usize = 4;
+/// Worker threads for jobs that may hold a worker for a long time (see
+/// [`JobLabel::is_slow`]): a slow job never delays a quick one.
+pub const SLOW_WORKERS: usize = 2;
 /// How often a newly due daily backup is looked for.
 pub const BACKUP_PROBE: Duration = Duration::from_secs(60);
 /// How often one running section command is polled.
@@ -251,11 +255,15 @@ fn take_batch(first: CoreMsg, inbox: &mpsc::Receiver<CoreMsg>) -> Vec<CoreMsg> {
 ///
 /// It decides which frames carry the reader's blocks: the article body crosses once per
 /// opened document and the front end reuses it for later frames with the same
-/// `documentKey`. It also drops a frame that repeats the last one.
+/// `documentKey`. List rows (Library, Inbox, Bench, Review) are named by a `rowsKey` and sent
+/// only while the front end does not hold that key. It also drops a frame that repeats the
+/// last one.
 #[derive(Debug, Default)]
 pub struct Delivery {
-    /// The last delivered frame, with its reader blocks removed.
+    /// The last delivered frame, with its reader blocks and list rows removed.
     last: Option<ViewState>,
+    /// The list rows the front end holds.
+    held: HeldRows,
     /// The document the front end holds: item id, blocks, and the key it was sent under.
     document: Option<(String, Arc<[Block]>, String)>,
     revision: u64,
@@ -303,12 +311,15 @@ impl Delivery {
         } else {
             self.document = None;
         }
+        let mut rows = self.held.strip(&mut view);
         let has_effects = !effects.is_empty();
-        if !has_effects && fresh.is_none() && self.last.as_ref() == Some(&view) {
+        let fresh_rows = rows.carries_rows();
+        if !has_effects && fresh.is_none() && !fresh_rows && self.last.as_ref() == Some(&view) {
             return None;
         }
+        rows.restore(&mut view);
         let push = Push::State {
-            coalesce: !has_effects && fresh.is_none(),
+            coalesce: !has_effects && fresh.is_none() && !fresh_rows,
             state: view,
             effects,
         };
@@ -317,10 +328,12 @@ impl Delivery {
                 self.revision += 1;
                 self.document = fresh;
             }
+            self.held = rows.held_after();
             if let Push::State { mut state, .. } = push {
                 if let Some(reader) = state.reader.as_mut() {
                     reader.blocks = None;
                 }
+                clear_rows(&mut state);
                 self.last = Some(state);
             }
             Some(json)
@@ -372,6 +385,53 @@ fn core_wake(core_sender: &mpsc::Sender<CoreMsg>) -> crate::server::Wake {
     })
 }
 
+/// The two worker pools. Slow jobs go to their own pool when it started at all.
+struct Pools {
+    quick: mpsc::Sender<Job>,
+    slow: Option<mpsc::Sender<Job>>,
+}
+
+impl Pools {
+    /// Start both pools. `None` when not even one quick worker could start; a slow pool that
+    /// could not start is not fatal, its jobs share the quick one.
+    fn start(spawn: SpawnFn, done: &mpsc::Sender<CoreMsg>) -> Option<Self> {
+        let quick = start_pool(spawn, done, "lestuds-worker", WORKERS)?;
+        let slow = start_pool(spawn, done, "lestuds-slow-worker", SLOW_WORKERS);
+        Some(Self { quick, slow })
+    }
+
+    fn submit(&self, job: Job) {
+        let pool = match &self.slow {
+            Some(slow) if job.label.is_slow() => slow,
+            _ => &self.quick,
+        };
+        let _ = pool.send(job);
+    }
+}
+
+/// `count` detached workers sharing one queue, or `None` if none could start.
+fn start_pool(
+    spawn: SpawnFn,
+    done: &mpsc::Sender<CoreMsg>,
+    name: &str,
+    count: usize,
+) -> Option<mpsc::Sender<Job>> {
+    let (jobs, inbox) = mpsc::channel::<Job>();
+    let inbox = Arc::new(Mutex::new(inbox));
+    let mut started = 0_usize;
+    for index in 0..count {
+        let inbox = Arc::clone(&inbox);
+        let done = done.clone();
+        // Threads are detached: nothing joins a worker that may be in a long job.
+        let spawned = spawn(
+            format!("{name}-{index}"),
+            Box::new(move || worker_main(&inbox, &done)),
+        );
+        started += usize::from(spawned.is_ok());
+    }
+    (started > 0).then_some(jobs)
+}
+
 fn core_main(
     deps_factory: impl FnOnce() -> Result<AppDeps, String>,
     sink: &Shared,
@@ -389,26 +449,14 @@ fn core_main(
             Ok(opened) => opened,
             Err(error) => return push_fatal(sink, error.to_string()),
         };
-    let (jobs, job_inbox) = mpsc::channel::<Job>();
     let (timers, timer_inbox) = mpsc::channel::<TimerRequest>();
-    let job_inbox = Arc::new(Mutex::new(job_inbox));
-    let mut workers = 0_usize;
-    for index in 0..WORKERS {
-        let job_inbox = Arc::clone(&job_inbox);
-        let done_sender = core_sender.clone();
-        // Threads are detached: nothing joins a worker that may be in a long job.
-        let spawned = spawn(
-            format!("lestuds-worker-{index}"),
-            Box::new(move || worker_main(&job_inbox, &done_sender)),
-        );
-        workers += usize::from(spawned.is_ok());
-    }
+    let pools = Pools::start(spawn, core_sender);
     let timer_sender = core_sender.clone();
     let timer_thread = spawn(
         "lestuds-timers".to_owned(),
         Box::new(move || timer_main(&timer_inbox, &timer_sender)),
     );
-    if workers == 0 || timer_thread.is_err() {
+    if pools.is_none() || timer_thread.is_err() {
         push_fatal(
             sink,
             "could not start the background threads this app needs".to_owned(),
@@ -416,6 +464,9 @@ fn core_main(
         let _ = state.shutdown(OffsetDateTime::now_utc());
         return;
     }
+    let Some(pools) = pools else {
+        return;
+    };
 
     let mut delivery = Delivery::new();
     let mut pending = Some(startup);
@@ -427,7 +478,7 @@ fn core_main(
             changed |= output.changed;
             effects.extend(output.effects);
             for job in output.jobs {
-                let _ = jobs.send(job);
+                pools.submit(job);
             }
             for Timer { after, tick } in output.timers {
                 let _ = timers.send(TimerRequest {
@@ -481,16 +532,15 @@ fn core_main(
     // The flush is done: let `stop` return. Workers and timers are detached and
     // exit when their channels close; a worker in a long job is not waited for.
     drop(closed);
-    drop(jobs);
+    drop(pools);
     drop(timers);
 }
 
 fn worker_main(jobs: &Mutex<mpsc::Receiver<Job>>, done: &mpsc::Sender<CoreMsg>) {
-    // One current-thread runtime per worker (R17). Without one, async jobs
-    // cannot run, but blocking jobs still can, so a failure is not fatal here.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build();
+    // One current-thread runtime per worker (R17), built when the first async job arrives.
+    // Without one, async jobs cannot run, but blocking jobs still can, so a failure is not
+    // fatal here.
+    let mut runtime: Option<io::Result<tokio::runtime::Runtime>> = None;
     loop {
         let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
         let Ok(job) = job else {
@@ -498,9 +548,19 @@ fn worker_main(jobs: &Mutex<mpsc::Receiver<Job>>, done: &mpsc::Sender<CoreMsg>) 
         };
         let label = job.label;
         // A panicking job must still answer, or the state waiting on it sticks.
-        let result = catch_unwind(AssertUnwindSafe(|| match &runtime {
-            Ok(runtime) => job.run_in(runtime),
-            Err(_) => job.run(),
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if !job.needs_runtime() {
+                return job.run();
+            }
+            let runtime = runtime.get_or_insert_with(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+            });
+            match runtime {
+                Ok(runtime) => job.run_in(runtime),
+                Err(_) => job.run(),
+            }
         }))
         .unwrap_or_else(|_| Done::panicked(label));
         if done.send(CoreMsg::Event(Event::Done(result))).is_err() {
@@ -708,6 +768,113 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, vec![JobLabel::BackupDaily, JobLabel::Refresh]);
+    }
+
+    fn done_labels(inbox: &mpsc::Receiver<CoreMsg>, count: usize, wait: Duration) -> Vec<JobLabel> {
+        let deadline = Instant::now() + wait;
+        let mut labels = Vec::new();
+        while labels.len() < count {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match inbox.recv_timeout(left) {
+                Ok(CoreMsg::Event(Event::Done(done))) => labels.push(done.label),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        labels
+    }
+
+    /// `slow` Extract jobs that hold their worker until `release` can be locked again.
+    fn blocked_slow_jobs(
+        pools: &Pools,
+        slow: usize,
+        release: &Arc<Mutex<()>>,
+    ) -> mpsc::Receiver<()> {
+        let (started, started_inbox) = mpsc::channel();
+        for _ in 0..slow {
+            let release = Arc::clone(release);
+            let started = started.clone();
+            pools.submit(Job::new(JobLabel::Extract, move || {
+                let _ = started.send(());
+                drop(release.lock().unwrap());
+                Done::new(JobLabel::Extract, |_, _| Output::default())
+            }));
+        }
+        started_inbox
+    }
+
+    #[test]
+    fn a_quick_job_completes_while_every_slow_worker_is_busy() {
+        let (done, done_inbox) = mpsc::channel();
+        let pools = Pools::start(os_spawn, &done).unwrap();
+        let release = Arc::new(Mutex::new(()));
+        let held = release.lock().unwrap();
+        // More slow jobs than slow workers: the extras queue, the pool stays full.
+        let started = blocked_slow_jobs(&pools, SLOW_WORKERS + 3, &release);
+        for _ in 0..SLOW_WORKERS {
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        let begun = Instant::now();
+        for label in [JobLabel::Complete, JobLabel::Snooze, JobLabel::Refresh] {
+            pools.submit(Job::new(label, move || {
+                Done::new(label, |_, _| Output::default())
+            }));
+        }
+        let labels = done_labels(&done_inbox, 3, Duration::from_secs(2));
+        assert_eq!(
+            labels.len(),
+            3,
+            "quick jobs queued behind slow ones: {labels:?}"
+        );
+        assert!(labels.iter().all(|label| !label.is_slow()));
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        drop(held);
+        let rest = done_labels(&done_inbox, SLOW_WORKERS + 3, Duration::from_secs(5));
+        assert_eq!(rest.len(), SLOW_WORKERS + 3);
+    }
+
+    #[test]
+    fn slow_jobs_share_the_quick_pool_when_their_own_cannot_start() {
+        fn no_slow_workers(name: String, body: Body) -> io::Result<JoinHandle<()>> {
+            if name.starts_with("lestuds-slow-worker") {
+                return Err(io::Error::other("no threads"));
+            }
+            os_spawn(name, body)
+        }
+        let (done, done_inbox) = mpsc::channel();
+        let pools = Pools::start(no_slow_workers, &done).unwrap();
+        assert!(pools.slow.is_none());
+        pools.submit(Job::new(JobLabel::Extract, || {
+            Done::new(JobLabel::Extract, |_, _| Output::default())
+        }));
+        assert_eq!(
+            done_labels(&done_inbox, 1, Duration::from_secs(2)),
+            vec![JobLabel::Extract]
+        );
+    }
+
+    #[test]
+    fn only_long_running_labels_are_slow() {
+        for label in [
+            JobLabel::Extract,
+            JobLabel::SectionCommand,
+            JobLabel::ReviewTrigger,
+            JobLabel::BackupNow,
+        ] {
+            assert!(label.is_slow(), "{label:?}");
+        }
+        for label in [
+            JobLabel::Open,
+            JobLabel::Complete,
+            JobLabel::Snooze,
+            JobLabel::Triage,
+            JobLabel::TriageMany,
+            JobLabel::SaveProgress,
+            JobLabel::Refresh,
+            JobLabel::Search,
+        ] {
+            assert!(!label.is_slow(), "{label:?}");
+        }
     }
 
     #[test]

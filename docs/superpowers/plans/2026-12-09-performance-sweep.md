@@ -203,3 +203,37 @@ constant stay in the app path. `swift_generated` keeps checking `Theme.swift`. S
   59 -> 37, latency neutral over three runs each (no 196 ms outlier). `malloc_zone_pressure_relief`
   (off-main, 2 s after the last push and on resign-active) was tried and gave no footprint gain
   (81 vs 79 MB without), so it was removed.
+- 2026-12-09 (M2, `perf/list-deltas`): list rows travel once.
+  - `Delivery` (via `app/rows.rs`, `HeldRows`) names the rows of Library, Inbox, Bench and
+    Review with `rowsKey` (a 64-bit digest of the rows with cursor state removed) and leaves
+    `rows`/`board`/`suggestions`+`verdicts` empty while the front end holds that key. Empty
+    list = empty key = Swift clears what it holds. A frame that carries rows has
+    `coalesce:false`; a failed encode marks nothing delivered; `last` no longer holds rows
+    (saves memory), the key and cursor fields stand in for them in the repeat-frame check.
+  - Ruling: held keys persist while a list is off screen (both sides), so a tab visit costs
+    nothing if the rows did not change; the spec's "anything that clears the list clears the
+    held key" is applied to the empty list only. A changed list gets a new key, so a stale
+    hold cannot be shown.
+  - Ruling: the cursor travels beside the rows, not in them: `selectedId` (Library, Bench),
+    `cursorId` + `cursorDelete` + `cursorDeleteHint` (Inbox), `selectedSuggestionId` +
+    `selectedVerdictId` (Review). Swift (`HeldRows.swift`) lays them over the held rows.
+    Review's armed-confirm state stays in the cards (content): arming resends the cards once.
+    Inbox `inBatch` is content: batch toggles resend the inbox rows.
+  - Ruling: a cursor frame is about 2.4 KB on the seeded home (8 lanes), not under 2 KB: the
+    rest is chrome, the lane chips with their ids, the kind and estimate menus and the hints.
+    Shrinking that means splitting static menus out of every frame; not done here.
+  - Triage: the first push (about 2.4 KB, coalescable) clears the previous Undo banner as the
+    command starts; the second carries the result. Only the second changes the list, so
+    the 96 KB crosses once instead of twice. Not collapsed to one push: the first is cheap
+    and is what dismisses the old banner immediately.
+  - Worker pools: `JobLabel::is_slow` (Extract, AddPreview, SectionCommand, ReviewTrigger,
+    CalendarPrefill, CalendarOptIn, Backup*) runs on `SLOW_WORKERS = 2` threads; everything
+    else on the existing 4. If the slow pool cannot start its jobs share the quick one.
+    Per-worker tokio runtimes are built on the first async job.
+  - SQLite: `cache_size = -128` KiB per connection and 2 readers instead of 4. Measured with
+    the perf harness at cache 2000 KiB vs 128 KiB (same code otherwise): no latency
+    difference beyond run-to-run noise on any interaction, so 128 KiB won over 256/512
+    (footprint: idle core 13 MB default, 8.7 at 512, 8.1 at 256, 7.4 at 128, 7.3 at 64). The
+    >= 8 MB idle target is not reached by SQLite alone: idle falls 13 -> 7.3 MB (-5.7);
+    the floor is the bare process (2 MB) plus infrastructure (3 MB) plus the controller's
+    in-memory lists.

@@ -50,6 +50,30 @@ pub enum JobLabel {
     PairingApprove,
 }
 
+impl JobLabel {
+    /// Whether the job can hold a worker for a long time: network fetches, section commands,
+    /// helper processes (the calendar) and backups. These run on their own small pool so the
+    /// jobs a keypress waits on (open, complete, snooze, triage, save progress, refresh)
+    /// never queue behind them.
+    #[must_use]
+    pub const fn is_slow(self) -> bool {
+        matches!(
+            self,
+            Self::Extract
+                | Self::AddPreview
+                | Self::SectionCommand
+                | Self::ReviewTrigger
+                | Self::CalendarPrefill
+                | Self::CalendarOptIn
+                | Self::BackupDaily
+                | Self::BackupDue
+                | Self::BackupCheck
+                | Self::BackupNow
+                | Self::BackupSnapshot
+        )
+    }
+}
+
 type Blocking = Box<dyn FnOnce() -> Done + Send>;
 type WithRuntime = Box<dyn FnOnce(&Runtime) -> Done + Send>;
 
@@ -83,6 +107,12 @@ impl Job {
             label,
             body: Body::WithRuntime(Box::new(run)),
         }
+    }
+
+    /// Whether the job needs an async runtime; a worker builds its own only for such a job.
+    #[must_use]
+    pub const fn needs_runtime(&self) -> bool {
+        matches!(self.body, Body::WithRuntime(_))
     }
 
     /// Run on a worker that owns `runtime`.

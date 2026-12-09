@@ -49,7 +49,7 @@ pub struct BoardColumns {
 }
 
 /// One departure on the board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags the shell draws as-is"
@@ -168,6 +168,10 @@ pub struct BenchView {
     pub columns: BoardColumns,
     /// The ranked rows; the first is the boarding row.
     pub board: Vec<BoardRow>,
+    /// Names the board; see `LibraryView::rows_key`.
+    pub rows_key: String,
+    /// The selected row, kept out of `board`.
+    pub selected_id: Option<String>,
     /// The "Other lanes" divider goes before this index of `board`; it only splits the
     /// fitting rows.
     pub other_lanes_before: Option<usize>,
@@ -418,6 +422,8 @@ impl AppState {
         });
 
         BenchView {
+            rows_key: String::new(),
+            selected_id: None,
             guide,
             sentence_lead: sentence.lead,
             sentence_place: sentence.place.to_owned(),

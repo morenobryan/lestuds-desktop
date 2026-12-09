@@ -36,6 +36,8 @@ final class AppStore {
     /// The last reader body Rust sent, with its document key. Later reader pushes for the
     /// same key omit the blocks and are filled in from here.
     @ObservationIgnored private var readerBody: (key: String, blocks: BlockList)?
+    /// The list rows Rust sent last. Later frames for the same key omit them.
+    @ObservationIgnored private var heldRows = HeldRows()
 
     init(
         bridge: any CoreBridge,
@@ -104,6 +106,7 @@ final class AppStore {
         switch push {
         case .state(var state, let effects):
             resolveBody(&state)
+            for problem in heldRows.resolve(&state) { report(problem) }
             self.state = state
             for effect in effects { run(effect) }
         case .fatal(let message):

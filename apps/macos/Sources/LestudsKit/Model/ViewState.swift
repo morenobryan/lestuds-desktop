@@ -235,14 +235,14 @@ struct ViewState: Codable, Hashable, Sendable {
     let nav: Nav
     let banners: [BannerState]
     let capture: CaptureStripState?
-    let bench: BenchState?
-    let inbox: InboxState?
-    let library: LibraryState?
+    var bench: BenchState?
+    var inbox: InboxState?
+    var library: LibraryState?
     var reader: ReaderState?
     let readerEmpty: String?
     let detail: DetailState?
     let detailEmpty: DetailEmptyState?
-    let review: ReviewState?
+    var review: ReviewState?
     let settings: SettingsState?
     let palette: PaletteState?
     let pairing: PairingState?

@@ -83,7 +83,10 @@
       "openLabel": "Open",
       "pendingLine": "2 to review",
       "refreshLabel": "Find new items",
+      "rowsKey": "",
       "run": null,
+      "selectedSuggestionId": null,
+      "selectedVerdictId": null,
       "suggestions": [
         {
           "accept": {
