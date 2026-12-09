@@ -394,3 +394,109 @@ fn a_good_rebuild_keeps_children_and_leaves_foreign_keys_on() {
     apply_migrations(&mut conn, &migrations).unwrap();
     assert_eq!(version(&conn), 2);
 }
+
+/// Hits as `(item_id, title, snippet, score)`, via the pre-0008 schema (`item_id` column,
+/// snippet column 2) or the keyed one.
+fn fts_hits(conn: &Connection, keyed: bool, query: &str) -> Vec<(String, String, String, f64)> {
+    let sql = if keyed {
+        "SELECT items.id, items.title, snippet(item_fts, 1, '<', '>', '…', 12), \
+                -bm25(item_fts) AS score \
+         FROM item_fts JOIN item_fts_map ON item_fts_map.key = item_fts.rowid \
+         JOIN items ON items.id = item_fts_map.item_id \
+         WHERE item_fts MATCH ?1 ORDER BY score DESC, items.id"
+    } else {
+        "SELECT items.id, items.title, snippet(item_fts, 2, '<', '>', '…', 12), \
+                -bm25(item_fts) AS score \
+         FROM item_fts JOIN items ON items.id = item_fts.item_id \
+         WHERE item_fts MATCH ?1 ORDER BY score DESC, items.id"
+    };
+    conn.prepare(sql)
+        .unwrap()
+        .query_map([query], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn version_seven_database_upgrades_to_eight_with_identical_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = open(&dir);
+    apply_migrations(&mut conn, &MIGRATIONS[..7]).unwrap();
+    assert_eq!(version(&conn), 7);
+    conn.execute_batch(
+        "INSERT INTO items (id, title, medium, state, extraction_status, added_at, updated_at)
+           VALUES ('a', 'Rust ownership', 'paper', 'inbox', 'ok', 'x', 'x'),
+                  ('b', 'Gardening notes', 'paper', 'inbox', 'ok', 'x', 'x'),
+                  ('c', 'Title only', 'project', 'inbox', 'manual', 'x', 'x');
+         INSERT INTO item_fts (item_id, title, body) VALUES
+           ('a', 'Rust ownership', 'Ownership and borrowing make rust memory safe. Rust rust.'),
+           ('b', 'Gardening notes', 'Tomatoes need sun; borrowing a spade helps.'),
+           ('c', 'Title only', '');",
+    )
+    .unwrap();
+    let queries = [
+        "rust",
+        "borrowing",
+        "\"title only\"",
+        "tomatoes OR ownership",
+    ];
+    let before: Vec<_> = queries.iter().map(|q| fts_hits(&conn, false, q)).collect();
+    assert!(before.iter().all(|hits| !hits.is_empty()));
+
+    apply_migrations(&mut conn, MIGRATIONS).unwrap();
+
+    assert_eq!(version(&conn), 8);
+    // Hits, snippets and scores are unchanged.
+    for (query, before) in queries.iter().zip(&before) {
+        let after = fts_hits(&conn, true, query);
+        assert_eq!(before.len(), after.len(), "{query}");
+        for (x, y) in before.iter().zip(&after) {
+            assert_eq!((&x.0, &x.1, &x.2), (&y.0, &y.1, &y.2), "{query}");
+            assert!((x.3 - y.3).abs() < 1e-9, "score {} vs {}", x.3, y.3);
+        }
+    }
+    assert_eq!(count(&conn, "item_fts_map"), 3);
+    // Deleting an item cascades its map row.
+    conn.execute("DELETE FROM items WHERE id = 'b'", [])
+        .unwrap();
+    assert_eq!(count(&conn, "item_fts_map"), 2);
+}
+
+#[test]
+fn full_text_maintenance_never_scans_the_index() {
+    use crate::content::FTS_SNAPSHOT_SQL;
+    use crate::items::{FTS_DELETE_SQL, FTS_INSERT_SQL, FTS_SET_TITLE_SQL};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = open(&dir);
+    apply_migrations(&mut conn, MIGRATIONS).unwrap();
+    for (sql, params) in [
+        (FTS_DELETE_SQL, 1),
+        (FTS_INSERT_SQL, 3),
+        (FTS_SET_TITLE_SQL, 2),
+        (FTS_SNAPSHOT_SQL, 1),
+    ] {
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(
+                rusqlite::params_from_iter(["x", "y", "z"].iter().take(params)),
+                |r| r.get::<_, String>(3),
+            )
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let plan = plan.join(" | ");
+        // FTS5 reports a rowid-equality lookup as `INDEX 0:=`; a full scan is `INDEX 0:`.
+        for step in plan
+            .split(" | ")
+            .filter(|s| s.contains("item_fts VIRTUAL TABLE"))
+        {
+            assert!(step.contains("INDEX 0:="), "{sql}\n{plan}");
+        }
+        assert!(!plan.contains("SCAN item_fts_map"), "{sql}\n{plan}");
+    }
+}

@@ -688,10 +688,11 @@ fn update_item_keeps_fts_title_in_sync() {
     {
         let conn = Connection::open(&path).expect("external connection");
         conn.execute(
-            "INSERT INTO item_fts (item_id, title, body) VALUES (?1, ?2, ?3)",
+            "UPDATE item_fts SET title = ?2, body = ?3 \
+             WHERE rowid = (SELECT key FROM item_fts_map WHERE item_id = ?1)",
             rusqlite::params![it.id.to_string(), "old title", "some body"],
         )
-        .expect("fts insert");
+        .expect("fts update");
     }
 
     it.title = "new title".to_string();
@@ -1069,7 +1070,8 @@ fn update_metadata_writes_only_provided_columns_and_syncs_fts() {
     let fts_title: String = store
         .with_reader(|conn| {
             conn.query_row(
-                "SELECT title FROM item_fts WHERE item_id = ?1",
+                "SELECT title FROM item_fts \
+                 WHERE rowid = (SELECT key FROM item_fts_map WHERE item_id = ?1)",
                 [item.id.to_string()],
                 |row| row.get(0),
             )

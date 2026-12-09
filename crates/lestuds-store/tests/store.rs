@@ -20,7 +20,7 @@ fn fresh_database_migrates_to_the_latest_version() {
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 7);
+    assert_eq!(store.schema_version().expect("version"), 8);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn migration_is_idempotent() {
     let mut store = Store::open(&dir.path().join("t.db")).expect("open");
     store.migrate().expect("first migrate");
     store.migrate().expect("second migrate");
-    assert_eq!(store.schema_version().expect("version"), 7);
+    assert_eq!(store.schema_version().expect("version"), 8);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn open_in_memory_migrates_to_the_latest_version() {
     let mut store = Store::open_in_memory().expect("open");
     assert_eq!(store.schema_version().expect("version"), 0);
     store.migrate().expect("migrate");
-    assert_eq!(store.schema_version().expect("version"), 7);
+    assert_eq!(store.schema_version().expect("version"), 8);
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn open_existing_opens_an_existing_database() {
     }
 
     let mut store = Store::open_existing(&path).expect("open an existing database");
-    assert_eq!(store.schema_version().expect("schema version"), 7);
+    assert_eq!(store.schema_version().expect("schema version"), 8);
     store.migrate().expect("migrate is idempotent");
 }
 
@@ -728,6 +728,9 @@ fn a_version_two_database_upgrades_to_the_latest_keeping_its_data() {
         let conn = Connection::open(&path).expect("raw");
         conn.execute_batch(
             "DROP TABLE restored_items; \
+             DROP TABLE item_fts_map; \
+             DROP TABLE item_fts; \
+             CREATE VIRTUAL TABLE item_fts USING fts5 (item_id UNINDEXED, title, body); \
              ALTER TABLE item_content DROP COLUMN extracted_title; \
              ALTER TABLE sections DROP COLUMN colour; \
              PRAGMA user_version = 2;",
@@ -737,7 +740,7 @@ fn a_version_two_database_upgrades_to_the_latest_keeping_its_data() {
     let mut store = Store::open(&path).expect("reopen");
     assert_eq!(store.schema_version().expect("version"), 2);
     store.migrate().expect("upgrade");
-    assert_eq!(store.schema_version().expect("version"), 7);
+    assert_eq!(store.schema_version().expect("version"), 8);
     let conn = Connection::open(&path).expect("raw");
     conn.execute("SELECT item_id, restored_at FROM restored_items", [])
         .expect("table exists");
