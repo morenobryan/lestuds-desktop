@@ -20,12 +20,17 @@ mod shortcuts;
 use serde::Serialize;
 
 pub use add::{AddLaneOption, AddSheetView, AddStatus};
-pub use bench::{BenchView, BoardColumns, BoardRow, LaneTab, RowActions};
+pub use bench::{
+    extraction_word, footer_line, progress_label, BenchView, BoardColumns, BoardRow, LaneTab,
+    RowActions, FINISHED_PROGRESS,
+};
 pub use detail::{
     CardProgress, DetailActions, DetailCard, DetailEmpty, DetailField, DetailView, MetadataLine,
 };
 pub use estimate::{EstimateMenu, EstimatePreset, EstimateSheetView};
 pub use inbox::cut_at_grapheme;
+pub use inbox::{length_label, status_line as extraction_status_line, url_line};
+pub use library::site_line;
 pub use inbox::{
     BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
     TriageLane,
@@ -127,7 +132,7 @@ impl Segment {
 }
 
 /// The plain lifecycle word used on bench rows.
-pub(crate) const fn status_word(state: ItemState) -> &'static str {
+pub const fn status_word(state: ItemState) -> &'static str {
     match state {
         ItemState::Inbox => "inbox",
         ItemState::Queued => "queued",
@@ -138,7 +143,7 @@ pub(crate) const fn status_word(state: ItemState) -> &'static str {
 }
 
 /// The capitalised lifecycle word used on the detail rail.
-pub(crate) const fn state_label(state: ItemState) -> &'static str {
+pub const fn state_label(state: ItemState) -> &'static str {
     match state {
         ItemState::Inbox => "Inbox",
         ItemState::Queued => "Queued",
@@ -158,7 +163,7 @@ pub(crate) fn back_label(list: crate::controller::View) -> String {
     }
 }
 
-pub(crate) fn duration_label(minutes: u32) -> String {
+pub fn duration_label(minutes: u32) -> String {
     if minutes < 120 {
         return format!("{minutes} min");
     }

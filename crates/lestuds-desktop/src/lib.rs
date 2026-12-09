@@ -13,6 +13,7 @@ pub mod review;
 pub mod server;
 mod service;
 pub mod settings;
+pub mod sync;
 pub mod theme;
 
 pub use backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
