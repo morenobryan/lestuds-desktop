@@ -39,8 +39,30 @@ void lestuds_app_send(LestudsApp *app, const char *command_json);
  * from inside the push callback: it deadlocks. */
 void lestuds_app_stop(LestudsApp *app);
 
-/* Free a string received through the callback. NULL is a no-op. */
+/* Free a string received through the callback, or returned by lestuds_sync_call.
+ * NULL is a no-op. */
 void lestuds_string_free(char *s);
+
+/* ---- Sync (the Mac's CloudKit coordinator) ----
+ *
+ * A second, independent store handle: the app core thread is never involved.
+ * Both may be open on the same home. */
+typedef struct LestudsSync LestudsSync;
+
+/* Open a sync handle on `home` (NULL means the default home). Open it after the
+ * app core's first push: both migrate the database, and a first-run race can make
+ * this return NULL (retry). Returns NULL when the database cannot be opened. */
+LestudsSync *lestuds_sync_open(const char *home);
+
+/* Run one sync request (UTF-8 JSON) and return the answer (UTF-8 JSON). Blocks
+ * until done: never call it on the main thread. Never returns NULL. Success is
+ * {"type":"sync","response":{...}}; failure, including a NULL handle or request,
+ * is {"type":"error","message":"..."}. Free the result with lestuds_string_free.
+ * Never call it while lestuds_sync_close runs on the same handle. */
+char *lestuds_sync_call(LestudsSync *handle, const char *request_json);
+
+/* Release a sync handle, consuming it. NULL is a no-op. */
+void lestuds_sync_close(LestudsSync *handle);
 
 #ifdef __cplusplus
 }

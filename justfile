@@ -21,6 +21,10 @@ swift:
     cargo test -p lestuds-desktop --test swift_generated
     cargo test -p lestuds-themegen
 
+# The iPhone core as target/ios/LestudsMobileFFI.xcframework (device and simulator).
+ios-ffi:
+    scripts/build-ios-ffi.sh
+
 # Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
 app:
     @test -n "$LESTUDS_HOME" || (echo "set LESTUDS_HOME to a throwaway home" >&2; exit 1)
