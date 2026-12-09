@@ -237,3 +237,9 @@ constant stay in the app path. `swift_generated` keeps checking `Theme.swift`. S
     >= 8 MB idle target is not reached by SQLite alone: idle falls 13 -> 7.3 MB (-5.7);
     the floor is the bare process (2 MB) plus infrastructure (3 MB) plus the controller's
     in-memory lists.
+- 2026-12-09 (final measurement, installed release build after #71/#72, seeded 3,000-item
+  home, `LESTUDS_PERF_DRIVE`, send to main-loop idle): slowest interaction is a first tab
+  visit carrying the Library rows, 53 ms p50 / 104 ms max; close reader 68/79; search
+  toggle 88; j/k 7/30; reader scroll tick 4.7/18.6; library filter 26/30. Nothing over
+  200 ms (budget) or 150 ms (headroom). First frame after launch 244 ms. Footprint after
+  the drive 54 MB (was 112 MB, peak 282 MB); Bryan's real home idle 36 MB (was 39–43).
