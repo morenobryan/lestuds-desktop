@@ -126,7 +126,7 @@ struct PaletteList: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 0) {
+                VStack(spacing: 0) {
                     if palette.phase == .results {
                         BoardHead(label: palette.resultsCaps)
                             .frame(height: 36)
