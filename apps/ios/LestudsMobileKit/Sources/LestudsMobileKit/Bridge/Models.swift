@@ -62,6 +62,7 @@ public struct ItemRow: Codable, Sendable, Hashable, Identifiable {
     public var extraction: Extraction
     public var extractionLine: String?
     public var hasLink: Bool
+    public var canRead: Bool
     public var url: String?
     public var urlLine: String
     public var siteLine: String?
@@ -86,6 +87,7 @@ public struct BenchRow: Codable, Sendable, Hashable, Identifiable {
     public var extraction: Extraction
     public var extractionWord: String?
     public var hasLink: Bool
+    public var url: String?
     public var status: BoardStatus
     public var statusLabel: String
     public var fit: String?
@@ -423,6 +425,7 @@ public struct SearchResult: Codable, Sendable, Hashable, Identifiable {
     public var laneColour: Int?
     public var estMinutes: Int?
     public var length: String
+    public var canRead: Bool
     public var snippet: [SnippetPart]
     public var snippetPlain: String
     public var score: Double
@@ -468,6 +471,7 @@ public struct SettingsData: Codable, Sendable, Hashable {
     public var snoozeOptions: [SnoozeOption]
     public var laneColourSlots: [Int]
     public var defaultMinutes: Int
+    public var defaultMinutesOptions: [EstimatePreset]
     public var autoFileCaptures: Bool
 }
 

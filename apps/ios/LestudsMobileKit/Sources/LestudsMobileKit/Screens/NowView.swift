@@ -210,7 +210,7 @@ private struct BenchRowView: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        Button { Task { await model.open(row) } } label: {
+        Button { model.open(row) } label: {
             BoardRow(
                 laneSlot: row.laneColour, medium: row.medium, title: row.title,
                 meta: meta, length: row.length, status: (row.status, row.statusLabel),
@@ -228,10 +228,10 @@ private struct BenchRowView: View {
                 .tint(Color(hex: Palette.light.star))
         }
         .contextMenu {
-            Button { Task { await model.open(row) } } label: {
+            Button { model.open(row) } label: {
                 Label(row.canRead ? "Read" : "Open", systemImage: row.canRead ? "book" : "arrow.up.forward.square")
             }
-            RowMenu(id: row.id, title: row.title, laneId: row.laneId, hasLink: row.hasLink, delete: { confirmDelete = row })
+            RowMenu(id: row.id, title: row.title, laneId: row.laneId, url: row.url, delete: { confirmDelete = row })
         }
     }
 
@@ -260,14 +260,14 @@ struct RowMenu: View {
     let id: String
     let title: String
     let laneId: String?
-    let hasLink: Bool
+    let url: String?
     let delete: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Button { model.push(.item(id)) } label: { Label("Details", systemImage: "info.circle") }
-        if hasLink {
-            Button { Task { await model.openOriginal(id) } } label: { Label("Open original", systemImage: "safari") }
+        if url != nil {
+            Button { model.openLink(url) } label: { Label("Open original", systemImage: "safari") }
         }
         Menu {
             ForEach(model.lanes) { lane in

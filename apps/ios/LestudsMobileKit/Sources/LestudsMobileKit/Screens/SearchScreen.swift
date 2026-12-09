@@ -65,10 +65,7 @@ struct SearchScreen: View {
         }
     }
 
-    private func open(_ result: SearchResult) {
-        let readable = result.medium == .article && (result.state == .queued || result.state == .reading)
-        model.push(readable ? .reader(result.id) : .item(result.id))
-    }
+    private func open(_ result: SearchResult) { model.open(result) }
 }
 
 private struct SearchRow: View {

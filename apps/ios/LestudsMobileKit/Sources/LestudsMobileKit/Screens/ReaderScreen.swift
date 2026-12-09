@@ -177,7 +177,7 @@ struct ReaderScreen: View {
                     }
                 }
             if document?.url != nil {
-                Button { Task { await model.openOriginal(id) } } label: { Image(systemName: "safari") }
+                Button { model.openLink(document?.url) } label: { Image(systemName: "safari") }
                     .accessibilityLabel("Open original")
             }
         }

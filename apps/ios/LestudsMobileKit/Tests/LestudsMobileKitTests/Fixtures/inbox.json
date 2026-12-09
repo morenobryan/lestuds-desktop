@@ -26,6 +26,7 @@
   ],
   "items": [
     {
+      "canRead": false,
       "estMinutes": null,
       "extraction": {
         "retrying": false,
@@ -33,7 +34,7 @@
       },
       "extractionLine": "Extracting",
       "hasLink": true,
-      "id": "d7efc424-be2b-4835-8a19-fa9dc0025ee2",
+      "id": "55ebd804-7e65-47c5-8c68-dacd113b2484",
       "kind": "Article",
       "lane": null,
       "laneColour": null,
@@ -52,6 +53,7 @@
       "urlLine": "https://example.invalid/captured"
     },
     {
+      "canRead": false,
       "estMinutes": null,
       "extraction": {
         "retrying": false,
@@ -59,7 +61,7 @@
       },
       "extractionLine": null,
       "hasLink": false,
-      "id": "fdc08847-3a6d-4e9e-89a2-b4e6a84e4ac7",
+      "id": "6c2c7c14-e8d5-43df-8067-5c39e51b81c9",
       "kind": "Project",
       "lane": null,
       "laneColour": null,
@@ -89,7 +91,7 @@
         "queued": 3,
         "reading": 0
       },
-      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "id": "bbaef29a-975b-43db-9130-b431295674ab",
       "isFocus": true,
       "name": "Rust",
       "position": 0
@@ -104,7 +106,7 @@
         "queued": 1,
         "reading": 0
       },
-      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "id": "5c295e1e-8b71-4c51-be9a-7b5e88852e23",
       "isFocus": false,
       "name": "Design",
       "position": 1

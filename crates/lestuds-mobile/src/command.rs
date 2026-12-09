@@ -8,6 +8,7 @@ use lestuds_desktop::{DesktopError, NewEntry};
 use lestuds_store::{InsertOutcome, MoveDirection, MoveOutcome};
 use time::Duration;
 
+use crate::captures::MAX_DEFAULT_MINUTES;
 use crate::error::MobileError;
 use crate::labels::{item_id, parse_instant, section_id};
 use crate::protocol::{Direction, Done, Request, Response, SnoozePreset, UndoInfo};
@@ -194,6 +195,18 @@ impl MobileCore {
                 if let Some(width) = line_width {
                     config.reader_line_width = width;
                 }
+                config.save(&self.home)?;
+                Response::Ok(Done::default())
+            }
+
+            Request::SetDefaultMinutes { minutes } => {
+                if !(1..=MAX_DEFAULT_MINUTES).contains(&minutes) {
+                    return Err(MobileError::invalid(format!(
+                        "the widget's minutes must be between 1 and {MAX_DEFAULT_MINUTES}"
+                    )));
+                }
+                let mut config = lestuds_store::config::Config::load(&self.home)?;
+                config.widget_minutes = minutes;
                 config.save(&self.home)?;
                 Response::Ok(Done::default())
             }

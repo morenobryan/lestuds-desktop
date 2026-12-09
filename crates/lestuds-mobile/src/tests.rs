@@ -168,6 +168,7 @@ fn every_request_variant_parses_from_its_documented_json() {
         json!({"type": "setReaderSettings", "fontSize": "l", "lineWidth": "wide"}),
         json!({"type": "ingestCaptures"}),
         json!({"type": "widgetSnapshot", "minutes": 15}),
+        json!({"type": "setDefaultMinutes", "minutes": 30}),
         json!({"type": "sync", "request": {"call": "status"}}),
     ];
     for sample in samples {
@@ -756,6 +757,15 @@ fn settings_describe_the_policy_and_persist_reader_choices() {
     assert_eq!(settings["snoozeOptions"][1]["label"], "Tomorrow");
     assert_eq!(settings["laneColourSlots"].as_array().unwrap().len(), 8);
     assert_eq!(settings["defaultMinutes"], 15);
+    assert_eq!(
+        settings["defaultMinutesOptions"],
+        json!([
+            {"minutes": 5, "label": "5 min"},
+            {"minutes": 15, "label": "15 min"},
+            {"minutes": 30, "label": "30 min"},
+            {"minutes": 60, "label": "60 min"},
+        ])
+    );
     assert_eq!(settings["reader"]["lineWidth"], "medium");
     assert_eq!(settings["fontOptions"][2]["value"], "l");
 
@@ -886,4 +896,122 @@ fn close_returns_and_no_callback_runs_afterwards() {
     let after = changes.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(changes.load(Ordering::SeqCst), after);
+}
+
+// ---- rows say what they link to and whether the reader can open them ----
+
+#[test]
+fn rows_carry_the_link_and_whether_the_reader_can_open_them() {
+    let h = Harness::new();
+    let lane = h.lane("Rust");
+    let article = stored_article(&h, &lane, "Readable", "<p>Hello</p>", "Hello");
+    let video = h.ok(&json!({
+        "type": "addEntry", "title": "A talk", "medium": "video", "lane": lane,
+        "url": "https://example.invalid/talk", "minutes": 5
+    }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let manual = h.queued("By hand", &lane, 5);
+
+    // The bench: a link where there is one, and the reader only for articles.
+    let bench = h.ok(&json!({"type": "bench", "minutes": null, "place": "desk"}));
+    let row = |id: &str| -> Value {
+        bench["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        row(&article)["url"],
+        format!("https://example.invalid/{article}")
+    );
+    assert_eq!(row(&article)["canRead"], true);
+    assert_eq!(row(&video)["url"], "https://example.invalid/talk");
+    assert_eq!(row(&video)["canRead"], false);
+    assert_eq!(row(&manual)["url"], Value::Null);
+    assert_eq!(row(&manual)["hasLink"], false);
+
+    // Lists use the same rule as `actions.openReader`: an article that is queued or reading.
+    let items = h.ok(&json!({"type": "laneItems", "lane": lane}));
+    let list = |id: &str| -> Value {
+        items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(list(&article)["canRead"], true);
+    assert_eq!(list(&video)["canRead"], false);
+    for id in [&article, &video, &manual] {
+        assert_eq!(
+            list(id)["canRead"],
+            h.item(id)["actions"]["openReader"],
+            "the row and the detail agree"
+        );
+    }
+
+    let found = h.ok(&json!({"type": "search", "query": "Hello"}));
+    assert_eq!(found["results"][0]["id"], article.as_str());
+    assert_eq!(found["results"][0]["canRead"], true);
+
+    // Done, archived and inbox articles cannot be opened in the reader.
+    h.ok(&json!({"type": "complete", "id": article}));
+    let done = h.ok(&json!({"type": "library", "status": "done"}));
+    assert_eq!(done["items"][0]["id"], article.as_str());
+    assert_eq!(done["items"][0]["canRead"], false);
+    let inbox_article = h.capture("https://example.invalid/new");
+    let inbox = h.ok(&json!({"type": "inbox"}));
+    let waiting = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == inbox_article.as_str())
+        .unwrap();
+    assert_eq!(waiting["canRead"], false);
+    assert_eq!(h.item(&inbox_article)["canRead"], false);
+}
+
+// ---- the widget's default minutes ----
+
+#[test]
+fn the_default_minutes_are_kept_and_used_by_the_widget() {
+    let h = Harness::new();
+    let lane = h.lane("Read");
+    stored_article(&h, &lane, "Next up", "<p>Hello</p>", "Hello");
+
+    let first = h.ok(&json!({"type": "widgetSnapshot"}));
+    assert_eq!(first["snapshot"]["minutes"], 15);
+
+    h.ok(&json!({"type": "setDefaultMinutes", "minutes": 30}));
+    assert_eq!(h.ok(&json!({"type": "settings"}))["defaultMinutes"], 30);
+    let second = h.ok(&json!({"type": "widgetSnapshot"}));
+    assert_eq!(second["snapshot"]["minutes"], 30);
+    assert_eq!(second["snapshot"]["sentence"], "30 minutes on the phone");
+    let file: Value = serde_json::from_slice(
+        &std::fs::read(h.dir.path().join("home").join("widget.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(file["minutes"], 30);
+
+    // Minutes given in the request still win, and do not change the setting.
+    let explicit = h.ok(&json!({"type": "widgetSnapshot", "minutes": 5}));
+    assert_eq!(explicit["snapshot"]["minutes"], 5);
+    assert_eq!(h.ok(&json!({"type": "settings"}))["defaultMinutes"], 30);
+
+    // Other settings keep it, and nonsense is refused.
+    h.ok(&json!({"type": "setReaderSettings", "fontSize": "l"}));
+    assert_eq!(h.ok(&json!({"type": "settings"}))["defaultMinutes"], 30);
+    assert!(h
+        .err(&json!({"type": "setDefaultMinutes", "minutes": 0}))
+        .contains("minutes"));
+    assert!(h
+        .err(&json!({"type": "setDefaultMinutes", "minutes": 100_000}))
+        .contains("minutes"));
+    assert_eq!(h.ok(&json!({"type": "settings"}))["defaultMinutes"], 30);
 }

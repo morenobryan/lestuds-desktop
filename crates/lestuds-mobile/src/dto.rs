@@ -97,6 +97,8 @@ pub struct ItemRow {
     pub extraction_line: Option<String>,
     /// Whether the item has a link.
     pub has_link: bool,
+    /// Whether the reader can open it (an article that is queued or reading).
+    pub can_read: bool,
     /// The link.
     pub url: Option<String>,
     /// The link, or `Manual · no link`.
@@ -188,6 +190,8 @@ pub struct BenchRow {
     pub extraction_word: Option<String>,
     /// Whether the item has a link.
     pub has_link: bool,
+    /// The link, when there is one.
+    pub url: Option<String>,
     /// `now`, `fits` or `later`.
     pub status: BoardStatus,
     /// `Now`, `Fits` or `Later`.
@@ -201,7 +205,7 @@ pub struct BenchRow {
     pub boarding: bool,
     /// A reading item that is nearly finished: offer Done.
     pub almost_done: bool,
-    /// Whether the reader can open it (an article).
+    /// Whether the reader can open it (an article that is queued or reading).
     pub can_read: bool,
 }
 
@@ -483,6 +487,8 @@ pub struct SearchResult {
     pub est_minutes: Option<u32>,
     /// `15 min` or an em dash.
     pub length: String,
+    /// Whether the reader can open it (an article that is queued or reading).
+    pub can_read: bool,
     /// The text around the match, split so matches can be highlighted.
     pub snippet: Vec<SnippetPart>,
     /// The same text with `[` and `]` around matches.
@@ -567,6 +573,8 @@ pub struct SettingsView {
     pub lane_colour_slots: Vec<u8>,
     /// The widget's default time budget.
     pub default_minutes: u32,
+    /// The choices for it: 5, 15, 30 and 60 minutes.
+    pub default_minutes_options: Vec<EstimatePreset>,
     /// Whether captures file themselves into the last used lane.
     pub auto_file_captures: bool,
 }

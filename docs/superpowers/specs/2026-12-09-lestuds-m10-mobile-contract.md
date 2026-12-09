@@ -82,7 +82,8 @@ Build the library with `just ios-ffi` (`scripts/build-ios-ffi.sh`). It writes `t
 
 - `{"type":"setReaderSettings","fontSize":"s|m|l","lineWidth":"narrow|medium|wide"}`
 - `{"type":"ingestCaptures"}`
-- `{"type":"widgetSnapshot","minutes":15}`
+- `{"type":"widgetSnapshot","minutes":15}`: `minutes` defaults to the saved widget time (15 until `setDefaultMinutes` changes it).
+- `{"type":"setDefaultMinutes","minutes":n}`: the widget's time budget, 1 to 1440, saved in `config.json` as `widget_minutes`. The choices the app offers are in `settings.defaultMinutesOptions`.
 - `{"type":"sync","request":{…}}`: passed to the store's sync API. The response is `{"type":"sync","response":…}`.
 
 ## Responses
@@ -105,9 +106,9 @@ Top-level fields:
 - Lane: `lane`, `laneId`, `laneColour`, `inFocus`.
 - Length and progress: `estMinutes`, `length`, `progress`, `progressLabel`, `positionHint`.
 - Extraction: `extraction {status, retrying}` and `extractionWord`.
-- `hasLink`.
+- Link: `hasLink` and `url` (null when there is none).
 - Status: `status` (`now`, `fits` or `later`), `statusLabel`, `fit` (the line that says how the item fits your time), and `sub`.
-- Flags: `boarding`, `almostDone`, `canRead`.
+- Flags: `boarding`, `almostDone`, and `canRead` (the reader can open it: an article that is queued or reading, the same rule as the detail's `actions.openReader`).
 
 ### Lanes and lists
 
@@ -124,6 +125,7 @@ Top-level fields:
 - Length and progress: `estMinutes`, `length`, `progress`, `progressLabel`, `positionHint`, `snoozedUntil`.
 - Extraction: `extraction {status, retrying}` and `extractionLine`.
 - Link: `hasLink`, `url`, `urlLine`, `siteLine`.
+- `canRead`: the reader can open the item (an article that is queued or reading). Rows, search results and the detail's `actions.openReader` all use this one rule, so Swift never guesses.
 
 ### `item`
 
@@ -160,8 +162,8 @@ Inline types:
 
 ### Search, settings and command results
 
-- **`search`:** `{query, results:[{id, title, medium, kind, state, stateLabel, lane, laneId, laneColour, estMinutes, length, snippet:[{text, hit}], snippetPlain, score}]}`.
-- **`settings`:** `{places:[{place, label, kinds}], kinds:[{medium, label, needsLink}], reader, fontOptions, widthOptions, estimatePresets, snoozeOptions:[{preset, label}], laneColourSlots, defaultMinutes, autoFileCaptures}`.
+- **`search`:** `{query, results:[{id, title, medium, kind, state, stateLabel, lane, laneId, laneColour, estMinutes, length, canRead, snippet:[{text, hit}], snippetPlain, score}]}`.
+- **`settings`:** `{places:[{place, label, kinds}], kinds:[{medium, label, needsLink}], reader, fontOptions, widthOptions, estimatePresets, snoozeOptions:[{preset, label}], laneColourSlots, defaultMinutes, defaultMinutesOptions:[{minutes,label}], autoFileCaptures}`.
 - **`ok`:** `{id?, laneId?, count?, changed?, message?, duplicate?, outcome?, undo?: {token, label}}`. Undo tokens are kept in memory, the newest 32 stay valid, and each works once.
 - **`ingested`:** `{captured, duplicates, rejected:[{file, message}], retained, items:[{id, url, duplicate}]}`.
 - **`widget`:** `{path, snapshot}`.

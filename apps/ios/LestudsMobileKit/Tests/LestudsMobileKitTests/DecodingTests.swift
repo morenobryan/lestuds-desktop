@@ -29,6 +29,12 @@ private func fixture(_ name: String) throws -> Data {
         #expect(bench.footerAction?.place == .desk)
         #expect(bench.lanes.first?.isFocus == true)
         #expect(bench.inboxCount == 2)
+        // The core says what a row opens: the reader for an article, else its link.
+        let article = try #require((bench.rows + bench.later).first { $0.medium == .article })
+        #expect(article.canRead)
+        #expect(article.url == "https://example.invalid/ownership")
+        let other = try #require((bench.rows + bench.later).first { $0.medium != .article })
+        #expect(!other.canRead)
     }
 
     @Test func openEndedBench() throws {
@@ -150,6 +156,7 @@ private func fixture(_ name: String) throws -> Data {
         #expect(hit.snippet.contains { $0.hit && $0.text.lowercased() == "borrowing" })
         #expect(hit.snippetPlain.contains("[Borrowing]"))
         #expect(hit.score > 0)
+        #expect(hit.canRead)
     }
 
     @Test func settings() throws {
@@ -162,6 +169,7 @@ private func fixture(_ name: String) throws -> Data {
         #expect(settings.snoozeOptions.map(\.preset) == ["laterToday", "tomorrow", "nextWeek"])
         #expect(settings.laneColourSlots == Array(0..<8))
         #expect(settings.defaultMinutes == 15)
+        #expect(settings.defaultMinutesOptions.map(\.minutes) == [5, 15, 30, 60])
     }
 
     @Test func commandResults() throws {

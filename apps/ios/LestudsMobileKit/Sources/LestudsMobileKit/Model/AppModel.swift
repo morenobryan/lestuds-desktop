@@ -305,7 +305,7 @@ public final class AppModel {
         widgetTask?.cancel()
         widgetTask = Task { [weak self] in
             guard let self, core != nil else { return }
-            _ = await query(.widgetSnapshot(minutes: settings?.defaultMinutes))
+            _ = await query(.widgetSnapshot(minutes: nil))
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
@@ -339,31 +339,31 @@ public final class AppModel {
     }
 
     /// A bench row was tapped: the reader for a readable article, else the link in Safari, else
-    /// the detail screen.
-    public func open(_ row: BenchRow) async {
+    /// the detail screen. The core says which (`canRead`, `url`).
+    public func open(_ row: BenchRow) {
         if row.canRead {
             push(.reader(row.id))
-        } else if row.hasLink, let url = await link(for: row.id) {
-            safariURL = url
-        } else {
+        } else if !openLink(row.url) {
             push(.item(row.id))
         }
     }
 
     /// A row in a lane, the inbox or the library was tapped.
     public func open(_ row: ItemRow) {
-        let readable = row.medium == .article && (row.state == .queued || row.state == .reading)
-            && row.extraction.status == .ok
-        push(readable ? .reader(row.id) : .item(row.id))
+        push(row.canRead ? .reader(row.id) : .item(row.id))
     }
 
-    public func openOriginal(_ id: String) async {
-        if let url = await link(for: id) { safariURL = url }
+    /// A search result was tapped.
+    public func open(_ result: SearchResult) {
+        push(result.canRead ? .reader(result.id) : .item(result.id))
     }
 
-    public func link(for id: String) async -> URL? {
-        guard let item = try? await query(.item(id)).asItem, let text = item.row.url else { return nil }
-        return URL(string: text)
+    /// Show a web address in Safari. False when there is none.
+    @discardableResult
+    public func openLink(_ address: String?) -> Bool {
+        guard let address, let url = URL(string: address) else { return false }
+        safariURL = url
+        return true
     }
 
     /// `lestuds://item/<uuid>`: the reader when the item is readable, else its detail.

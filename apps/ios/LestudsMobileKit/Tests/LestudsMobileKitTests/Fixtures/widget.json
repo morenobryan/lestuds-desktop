@@ -1,5 +1,5 @@
 {
-  "path": "/var/folders/6l/3ptzvx9j7vl3gpn8vb6w41b80000gn/T/lestuds-fixtures-2d58c20a-38bc-48fc-ac70-673b4eaa20e0/widget.json",
+  "path": "/var/folders/6l/3ptzvx9j7vl3gpn8vb6w41b80000gn/T/lestuds-fixtures-4435d9f6-baf2-406d-a361-951aba0196d8/widget.json",
   "snapshot": {
     "emptyMessage": "Nothing fits right now.",
     "inboxCount": 2,
@@ -7,9 +7,9 @@
     "place": "phone",
     "rows": [
       {
-        "deepLink": "lestuds://item/13e252fb-e568-43ec-963d-a696d057e576",
+        "deepLink": "lestuds://item/2a55a44a-3266-4b40-99ee-0362197f35a6",
         "estMinutes": 12,
-        "id": "13e252fb-e568-43ec-963d-a696d057e576",
+        "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
         "kind": "Article",
         "lane": "Rust",
         "laneColour": 0,
@@ -21,7 +21,7 @@
       }
     ],
     "sentence": "30 minutes on the phone",
-    "updatedAt": "2026-12-09T22:15:29.327493Z",
+    "updatedAt": "2026-12-09T23:11:53.918898Z",
     "version": 1
   },
   "type": "widget"

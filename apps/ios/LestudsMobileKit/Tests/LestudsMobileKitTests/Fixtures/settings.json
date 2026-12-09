@@ -1,6 +1,24 @@
 {
   "autoFileCaptures": false,
   "defaultMinutes": 15,
+  "defaultMinutesOptions": [
+    {
+      "label": "5 min",
+      "minutes": 5
+    },
+    {
+      "label": "15 min",
+      "minutes": 15
+    },
+    {
+      "label": "30 min",
+      "minutes": 30
+    },
+    {
+      "label": "60 min",
+      "minutes": 60
+    }
+  ],
   "estimatePresets": [
     {
       "label": "15 min",

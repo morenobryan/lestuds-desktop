@@ -340,6 +340,12 @@ pub enum Request {
         line_width: Option<ReaderLineWidth>,
     },
 
+    /// Save the widget's default time budget (5 to 1440 minutes).
+    SetDefaultMinutes {
+        /// The minutes.
+        minutes: u32,
+    },
+
     // ---- files shared with the extensions ----
     /// Take in `<home>/captures/*.json` (the share extension's files) and delete them.
     IngestCaptures,

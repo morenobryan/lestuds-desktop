@@ -1,6 +1,6 @@
 //! Small shared builders: ids, instants, the label words not in the desktop's helpers.
 
-use lestuds_core::{ItemId, Medium, Place, SectionId};
+use lestuds_core::{ItemId, ItemState, Medium, Place, SectionId};
 use lestuds_desktop::app::view::duration_label;
 use lestuds_desktop::medium_label;
 use time::format_description::well_known::Rfc3339;
@@ -59,9 +59,28 @@ pub fn estimate_presets() -> Vec<EstimatePreset> {
         .collect()
 }
 
+/// The widget's time budgets, as one-tap choices.
+pub const DEFAULT_MINUTES_CHOICES: [u32; 4] = [5, 15, 30, 60];
+
+pub fn default_minutes_options() -> Vec<EstimatePreset> {
+    DEFAULT_MINUTES_CHOICES
+        .iter()
+        .map(|&minutes| EstimatePreset {
+            minutes,
+            label: duration_label(minutes),
+        })
+        .collect()
+}
+
 /// Whether the kind needs a link to exist (`Medium::requires_url` is private to the core).
 pub const fn needs_link(medium: Medium) -> bool {
     matches!(medium, Medium::Article | Medium::Paper | Medium::Video)
+}
+
+/// Whether the reader can open the item: an article that is queued or reading. One rule for
+/// bench rows, list rows, search results and the detail's `openReader`.
+pub const fn can_read(medium: Medium, state: ItemState) -> bool {
+    matches!(medium, Medium::Article) && matches!(state, ItemState::Queued | ItemState::Reading)
 }
 
 /// `Progress` as a whole-percent word, `40%`, once it rounds above zero.

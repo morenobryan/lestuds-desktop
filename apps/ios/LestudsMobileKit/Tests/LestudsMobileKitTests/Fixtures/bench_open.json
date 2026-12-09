@@ -12,7 +12,7 @@
       "chosen": true,
       "colourSlot": 0,
       "count": 2,
-      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "id": "bbaef29a-975b-43db-9130-b431295674ab",
       "isFocus": true,
       "name": "Rust"
     },
@@ -20,7 +20,7 @@
       "chosen": false,
       "colourSlot": 3,
       "count": 0,
-      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "id": "5c295e1e-8b71-4c51-be9a-7b5e88852e23",
       "isFocus": false,
       "name": "Design"
     }
@@ -50,7 +50,7 @@
     }
   ],
   "moment": {
-    "lane": "92ce3e8d-6197-4d48-af76-534c688abd15",
+    "lane": "bbaef29a-975b-43db-9130-b431295674ab",
     "minutes": null,
     "place": "desk"
   },
@@ -84,12 +84,12 @@
       "extractionWord": null,
       "fit": null,
       "hasLink": true,
-      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
       "inFocus": true,
       "kind": "Article",
       "lane": "Rust",
       "laneColour": 0,
-      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
       "length": "12 min",
       "medium": "article",
       "positionHint": null,
@@ -100,7 +100,8 @@
       "status": "now",
       "statusLabel": "Now",
       "sub": null,
-      "title": "Ownership, from first principles"
+      "title": "Ownership, from first principles",
+      "url": "https://example.invalid/ownership"
     },
     {
       "almostDone": false,
@@ -114,12 +115,12 @@
       "extractionWord": null,
       "fit": null,
       "hasLink": true,
-      "id": "74fa2ffa-d695-40b1-a83d-fb34b2182376",
+      "id": "c35106a9-bc34-47c8-81ae-5826631edc87",
       "inFocus": true,
       "kind": "Video",
       "lane": "Rust",
       "laneColour": 0,
-      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
       "length": "25 min",
       "medium": "video",
       "positionHint": null,
@@ -130,7 +131,8 @@
       "status": "fits",
       "statusLabel": "Fits",
       "sub": null,
-      "title": "A talk on lifetimes"
+      "title": "A talk on lifetimes",
+      "url": "https://example.invalid/a-talk-on-lifetimes"
     }
   ],
   "sentence": "60+ minutes at the desk",

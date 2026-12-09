@@ -164,6 +164,9 @@ extension Request {
     public static func setReaderSettings(fontSize: String?, lineWidth: String?) -> Self {
         Self("setReaderSettings", ["fontSize": .optional(fontSize), "lineWidth": .optional(lineWidth)])
     }
+    public static func setDefaultMinutes(_ minutes: Int) -> Self {
+        Self("setDefaultMinutes", ["minutes": .number(Double(minutes))])
+    }
     public static let ingestCaptures = Self("ingestCaptures")
     public static func widgetSnapshot(minutes: Int?) -> Self {
         Self("widgetSnapshot", ["minutes": .optional(minutes)])

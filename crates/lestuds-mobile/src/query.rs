@@ -25,8 +25,8 @@ use crate::dto::{
 };
 use crate::error::MobileError;
 use crate::labels::{
-    estimate_presets, item_id, kind, length, needs_link, place_label, progress_label, rfc3339,
-    section_id,
+    can_read, default_minutes_options, estimate_presets, item_id, kind, length, needs_link,
+    place_label, progress_label, rfc3339, section_id,
 };
 use crate::protocol::{PlaceArg, SnoozePreset, StatusArg};
 use crate::MobileCore;
@@ -117,6 +117,7 @@ pub fn item_row(item: &Item, lanes: &LaneBook, view: ExtractionView) -> ItemRow 
             .flatten()
             .map(str::to_owned),
         has_link: item.url.is_some(),
+        can_read: can_read(item.medium, item.state),
         url: item.url.clone(),
         url_line: url_line(item.url.as_deref()),
         site_line: site_line(item),
@@ -325,7 +326,7 @@ impl MobileCore {
                 plain("Progress", &format!("{:.0}%", item.progress * 100.0)),
             ],
             actions: DetailActions {
-                open_reader: item.medium == Medium::Article && live,
+                open_reader: can_read(item.medium, item.state),
                 open_original: item.url.is_some(),
                 complete: live,
                 snooze: live,
@@ -415,6 +416,7 @@ impl MobileCore {
                     lane_colour: lanes.colour(row.section_id),
                     est_minutes: row.est_minutes,
                     length: length(row.est_minutes),
+                    can_read: can_read(row.medium, row.state),
                     snippet_plain: lestuds_store::bracket_snippet(&row.snippet),
                     snippet: snippet_parts(&row.snippet),
                     score: row.score,
@@ -500,7 +502,8 @@ impl MobileCore {
             })
             .collect(),
             lane_colour_slots: (0..8).collect(),
-            default_minutes: crate::captures::DEFAULT_WIDGET_MINUTES,
+            default_minutes: config.widget_minutes,
+            default_minutes_options: default_minutes_options(),
             auto_file_captures: config.auto_file_captures,
         }
     }
@@ -646,13 +649,14 @@ impl RowContext<'_> {
             extraction: extraction(row.extraction),
             extraction_word: word.map(str::to_owned),
             has_link: row.has_link,
+            url: row.url.clone(),
             status,
             status_label: status.label().to_owned(),
             fit,
             sub: (!sub.is_empty()).then(|| sub.join(" · ")),
             boarding,
             almost_done: row.state == ItemState::Reading && row.progress >= FINISHED_PROGRESS,
-            can_read: row.medium == Medium::Article,
+            can_read: can_read(row.medium, row.state),
         })
     }
 }

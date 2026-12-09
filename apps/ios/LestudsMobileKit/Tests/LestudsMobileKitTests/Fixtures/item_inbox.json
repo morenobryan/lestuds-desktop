@@ -15,16 +15,17 @@
     "snooze": false,
     "triage": true
   },
-  "addedAt": "2026-12-09T22:15:29.302553Z",
+  "addedAt": "2026-12-09T23:11:53.905486Z",
   "byline": null,
+  "canRead": false,
   "estMinutes": null,
   "extraction": {
     "retrying": false,
-    "status": "manual"
+    "status": "pending"
   },
   "extractionLine": null,
   "hasLink": false,
-  "id": "fdc08847-3a6d-4e9e-89a2-b4e6a84e4ac7",
+  "id": "6c2c7c14-e8d5-43df-8067-5c39e51b81c9",
   "kind": "Project",
   "lane": null,
   "laneColour": null,

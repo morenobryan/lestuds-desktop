@@ -49,7 +49,7 @@ struct InboxScreen: View {
                         .contextMenu {
                             Button { model.presenting = .triage([row.id]) } label: { Label("File…", systemImage: "tray.and.arrow.down") }
                             if row.hasLink {
-                                Button { Task { await model.openOriginal(row.id) } } label: { Label("Open original", systemImage: "safari") }
+                                Button { model.openLink(row.url) } label: { Label("Open original", systemImage: "safari") }
                             }
                             if row.extraction.status == .failed {
                                 Button { Task { await model.perform(.retryExtraction(row.id)) } } label: {

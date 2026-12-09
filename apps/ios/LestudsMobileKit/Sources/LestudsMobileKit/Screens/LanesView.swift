@@ -161,7 +161,7 @@ struct LaneDetailScreen: View {
                     .moveDisabled(row.state != .queued)
                     .itemSwipeActions(row, confirmDelete: $confirmDelete)
                     .contextMenu {
-                        RowMenu(id: row.id, title: row.title, laneId: row.laneId, hasLink: row.hasLink, delete: { confirmDelete = row })
+                        RowMenu(id: row.id, title: row.title, laneId: row.laneId, url: row.url, delete: { confirmDelete = row })
                     }
             }
             .onMove(perform: move)

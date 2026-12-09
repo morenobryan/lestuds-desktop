@@ -2,12 +2,13 @@
   "query": "borrowing",
   "results": [
     {
+      "canRead": true,
       "estMinutes": 12,
-      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
       "kind": "Article",
       "lane": "Rust",
       "laneColour": 0,
-      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
       "length": "12 min",
       "medium": "article",
       "score": 0.8530133909807917,

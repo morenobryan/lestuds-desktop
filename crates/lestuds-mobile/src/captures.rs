@@ -56,8 +56,8 @@ use crate::labels::{parse_instant, rfc3339};
 use crate::protocol::{IngestFailure, IngestReport, IngestedItem, PlaceArg};
 use crate::MobileCore;
 
-/// The widget's default time budget, as the Mac's default moment.
-pub const DEFAULT_WIDGET_MINUTES: u32 = 15;
+/// The widget's time budget never exceeds a day.
+pub const MAX_DEFAULT_MINUTES: u32 = 24 * 60;
 
 /// Capture files are tiny; anything bigger is not one.
 const MAX_CAPTURE_BYTES: u64 = 256 * 1024;
@@ -193,7 +193,7 @@ impl MobileCore {
         &self,
         minutes: Option<u32>,
     ) -> Result<(PathBuf, WidgetFile), MobileError> {
-        let minutes = minutes.unwrap_or(DEFAULT_WIDGET_MINUTES);
+        let minutes = minutes.unwrap_or_else(|| self.config().widget_minutes);
         let bench = self.bench(Some(minutes), PlaceArg::Phone, None)?;
         let snapshot = WidgetFile {
             version: 1,

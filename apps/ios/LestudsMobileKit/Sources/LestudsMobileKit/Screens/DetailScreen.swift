@@ -87,7 +87,7 @@ struct DetailScreen: View {
                             .fontWeight(.semibold)
                     }
                     if actions.openOriginal {
-                        Button { Task { await model.openOriginal(id) } } label: { Label("Open original", systemImage: "safari") }
+                        Button { model.openLink(item.row.url) } label: { Label("Open original", systemImage: "safari") }
                     }
                 }
             }

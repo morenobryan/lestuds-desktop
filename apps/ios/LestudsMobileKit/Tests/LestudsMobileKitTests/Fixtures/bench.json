@@ -15,7 +15,7 @@
       "chosen": false,
       "colourSlot": 0,
       "count": 2,
-      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "id": "bbaef29a-975b-43db-9130-b431295674ab",
       "isFocus": true,
       "name": "Rust"
     },
@@ -23,7 +23,7 @@
       "chosen": false,
       "colourSlot": 3,
       "count": 0,
-      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "id": "5c295e1e-8b71-4c51-be9a-7b5e88852e23",
       "isFocus": false,
       "name": "Design"
     }
@@ -41,12 +41,12 @@
       "extractionWord": null,
       "fit": null,
       "hasLink": false,
-      "id": "1d909513-91bd-4e56-b880-e825883fbc3e",
+      "id": "00aa28f8-3e4f-4445-8ea5-1a3dc3f853c7",
       "inFocus": true,
       "kind": "Book",
       "lane": "Rust",
       "laneColour": 0,
-      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
       "length": "10 h",
       "medium": "book",
       "positionHint": "p. 120 / 560",
@@ -57,7 +57,8 @@
       "status": "later",
       "statusLabel": "Later",
       "sub": null,
-      "title": "The Rust Programming Language"
+      "title": "The Rust Programming Language",
+      "url": null
     }
   ],
   "laterLabel": "LONGER THAN 30 MIN",
@@ -118,12 +119,12 @@
       "extractionWord": null,
       "fit": "18 min to spare",
       "hasLink": true,
-      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
       "inFocus": true,
       "kind": "Article",
       "lane": "Rust",
       "laneColour": 0,
-      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
       "length": "12 min",
       "medium": "article",
       "positionHint": null,
@@ -134,7 +135,8 @@
       "status": "now",
       "statusLabel": "Now",
       "sub": "18 min to spare",
-      "title": "Ownership, from first principles"
+      "title": "Ownership, from first principles",
+      "url": "https://example.invalid/ownership"
     }
   ],
   "sentence": "30 minutes on the phone",

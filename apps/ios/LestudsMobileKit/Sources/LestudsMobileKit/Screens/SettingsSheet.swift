@@ -28,6 +28,7 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 if let settings = model.settings { readerSection(settings) }
+                if let settings = model.settings { widgetSection(settings) }
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.label).tag($0) }
@@ -74,6 +75,22 @@ struct SettingsSheet: View {
             Text("Reader")
         } footer: {
             Text("Applies to the next article you open, and the one you are reading.")
+        }
+    }
+
+    private func widgetSection(_ settings: SettingsData) -> some View {
+        Section {
+            Picker("Widget time", selection: Binding(
+                get: { settings.defaultMinutes },
+                set: { value in Task { await model.perform(.setDefaultMinutes(value), announce: false); await model.reloadSettings() } })
+            ) {
+                ForEach(settings.defaultMinutesOptions) { Text($0.label).tag($0.minutes) }
+            }
+            .accessibilityIdentifier("widget-time")
+        } header: {
+            Text("Widget")
+        } footer: {
+            Text("The Home Screen and Lock Screen widget shows what fits this much time on the phone.")
         }
     }
 

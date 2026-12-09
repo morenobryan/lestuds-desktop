@@ -31,6 +31,19 @@ import Testing
         await model.shutDown()
     }
 
+    @Test func theWidgetTimeIsKeptByTheCoreAndUsedForTheWidgetFile() async throws {
+        let (model, home) = makeModel()
+        defer { try? FileManager.default.removeItem(at: home) }
+        await model.start()
+        #expect(model.settings?.defaultMinutes == 15)
+        await model.perform(.setDefaultMinutes(30), announce: false)
+        await model.reloadSettings()
+        #expect(model.settings?.defaultMinutes == 30)
+        for _ in 0..<50 where WidgetFile.load(from: home)?.minutes != 30 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(WidgetFile.load(from: home)?.minutes == 30)
+        await model.shutDown()
+    }
+
     @Test func aCommandRefreshesTheScreensAndTheWidgetFile() async throws {
         let (model, home) = makeModel()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -141,9 +154,13 @@ import Testing
         await model.refreshAll()
         let row = try #require(model.bench?.rows.first)
         #expect(!row.canRead)
-        // A podcast with a link goes to the browser: the core's detail names the address.
-        let target = try #require(await model.link(for: item))
-        #expect(target.host() == "example.invalid")
+        // A podcast with a link goes to the browser: the bench row carries the address.
+        #expect(row.id == item)
+        #expect(row.url == "https://example.invalid/v")
+        model.open(row)
+        #expect(model.safariURL?.host() == "example.invalid")
+        #expect(model.nowPath.isEmpty)
+        model.safariURL = nil
         model.selectedTab = .lanes
         model.push(.lane("x"))
         #expect(model.lanesPath == [.lane("x")])
