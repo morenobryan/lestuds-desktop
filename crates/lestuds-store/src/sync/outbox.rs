@@ -420,14 +420,6 @@ pub(super) fn outbox_row_on(
     .optional()
 }
 
-pub(super) fn has_pending_delete_on(
-    conn: &Connection,
-    kind: SyncKind,
-    id: &str,
-) -> rusqlite::Result<bool> {
-    Ok(outbox_row_on(conn, kind, id)?.is_some_and(|(_, deleted)| deleted))
-}
-
 pub(super) fn system_fields_on(
     conn: &Connection,
     kind: SyncKind,

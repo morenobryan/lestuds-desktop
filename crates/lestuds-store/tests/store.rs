@@ -727,7 +727,14 @@ fn a_version_two_database_upgrades_to_the_latest_keeping_its_data() {
         // Rewind to the schema as shipped at version 2.
         let conn = Connection::open(&path).expect("raw");
         conn.execute_batch(
-            "DROP TABLE restored_items; \
+            "DROP TRIGGER sync_sections_insert; DROP TRIGGER sync_sections_update; \
+             DROP TRIGGER sync_sections_delete; DROP TRIGGER sync_items_insert; \
+             DROP TRIGGER sync_items_update_progress; DROP TRIGGER sync_items_update_item; \
+             DROP TRIGGER sync_items_delete; DROP TRIGGER sync_content_insert; \
+             DROP TRIGGER sync_content_update; DROP TRIGGER sync_content_delete; \
+             DROP TABLE sync_outbox; DROP TABLE sync_records; DROP TABLE sync_state; \
+             DROP TABLE sync_deferred; DROP TABLE sync_aliases; DROP TABLE sync_applying; \
+             DROP TABLE restored_items; \
              DROP TABLE item_fts_map; \
              DROP TABLE item_fts; \
              CREATE VIRTUAL TABLE item_fts USING fts5 (item_id UNINDEXED, title, body); \

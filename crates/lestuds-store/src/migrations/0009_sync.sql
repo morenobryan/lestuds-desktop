@@ -41,12 +41,14 @@ CREATE TABLE sync_state (
 ) WITHOUT ROWID;
 
 -- Incoming records that cannot be applied yet (an item whose lane has not arrived, progress
--- or content whose item has not arrived). Every apply retries them.
+-- or content whose item has not arrived). Every apply retries them. `deferred_at` is when the
+-- record first arrived (unix milliseconds); rows older than 30 days are discarded.
 CREATE TABLE sync_deferred (
     kind        TEXT NOT NULL,
     id          TEXT NOT NULL,
     payload     TEXT NOT NULL,
     modified_at INTEGER NOT NULL,
+    deferred_at INTEGER NOT NULL,
     PRIMARY KEY (kind, id)
 ) WITHOUT ROWID;
 

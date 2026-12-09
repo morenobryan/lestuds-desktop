@@ -19,8 +19,8 @@ use super::merge::{
     Remote, Winner,
 };
 use super::outbox::{
-    drop_outbox_on, enqueue_on, has_pending_delete_on, outbox_row_on, payload_on,
-    set_system_fields_on, state_set, KEY_LAST_APPLIED,
+    drop_outbox_on, enqueue_on, outbox_row_on, payload_on, set_system_fields_on, state_set,
+    KEY_LAST_APPLIED,
 };
 use super::record::{
     ContentPayload, ItemPayload, ProgressPayload, RecordRef, SectionPayload, SyncKind, SyncRecord,
@@ -103,10 +103,15 @@ fn decode<P: serde::de::DeserializeOwned>(rec: &SyncRecord) -> Result<P, String>
     serde_json::from_value(payload).map_err(|e| format!("unreadable payload: {e}"))
 }
 
+/// Deferred records are discarded after this long (30 days, in milliseconds).
+const DEFERRED_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
 struct Apply<'c> {
     conn: &'c Connection,
     now: String,
     report: ApplyReport,
+    /// When each currently deferred record first arrived, so a retry keeps its age.
+    deferred_since: BTreeMap<(SyncKind, String), i64>,
 }
 
 impl<'c> Apply<'c> {
@@ -115,6 +120,7 @@ impl<'c> Apply<'c> {
             conn,
             now: ts_to_text(OffsetDateTime::now_utc()),
             report: ApplyReport::default(),
+            deferred_since: BTreeMap::new(),
         }
     }
 
@@ -173,10 +179,14 @@ impl<'c> Apply<'c> {
         incoming: &[SyncRecord],
     ) -> Result<BTreeMap<(SyncKind, String), SyncRecord>, StoreError> {
         let mut work = BTreeMap::new();
+        self.conn.execute(
+            "DELETE FROM sync_deferred WHERE deferred_at < ?1",
+            [unix_ms() - DEFERRED_TTL_MS],
+        )?;
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT kind, id, payload, modified_at FROM sync_deferred")?;
+                .prepare("SELECT kind, id, payload, modified_at, deferred_at FROM sync_deferred")?;
             let rows = stmt
                 .query_map([], |r| {
                     Ok((
@@ -184,11 +194,13 @@ impl<'c> Apply<'c> {
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (kind, id, payload, modified_at) in rows {
+            for (kind, id, payload, modified_at, since) in rows {
                 if let (Ok(kind), Ok(payload)) = (kind.parse(), serde_json::from_str(&payload)) {
+                    self.deferred_since.insert((kind, id.clone()), since);
                     work.insert(
                         (kind, id.clone()),
                         SyncRecord {
@@ -248,10 +260,15 @@ impl<'c> Apply<'c> {
             .payload
             .as_ref()
             .map_or_else(String::new, Value::to_string);
+        let since = self
+            .deferred_since
+            .get(&(rec.kind, rec.id.clone()))
+            .copied()
+            .unwrap_or_else(unix_ms);
         self.conn.execute(
-            "INSERT OR REPLACE INTO sync_deferred (kind, id, payload, modified_at) \
-             VALUES (?1, ?2, ?3, ?4)",
-            params![rec.kind.as_str(), rec.id, payload, rec.modified_at],
+            "INSERT OR REPLACE INTO sync_deferred (kind, id, payload, modified_at, deferred_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![rec.kind.as_str(), rec.id, payload, rec.modified_at, since],
         )?;
         Ok(())
     }
@@ -663,17 +680,14 @@ impl<'c> Apply<'c> {
 
     // -- progress and content ---------------------------------------------------------------
 
-    /// For a record that belongs to an item: apply it only once the item is here. An item
-    /// deleted on this device, with the deletion still unsent, makes the record moot.
-    fn needs_item(&mut self, rec: &SyncRecord) -> Result<bool, StoreError> {
+    /// For a record that belongs to an item: apply it only once the item is here. Until then
+    /// it waits, even when the item was deleted here with the deletion still unsent, because
+    /// a newer edit of the item may be about to bring it back.
+    fn needs_item(&self, rec: &SyncRecord) -> Result<bool, StoreError> {
         if self.item_exists(&rec.id)? {
             return Ok(true);
         }
-        if has_pending_delete_on(self.conn, SyncKind::Item, &rec.id)? {
-            self.drop_record(rec, "item was deleted")?;
-        } else {
-            self.defer(rec)?;
-        }
+        self.defer(rec)?;
         Ok(false)
     }
 
@@ -761,41 +775,56 @@ impl<'c> Apply<'c> {
                     [&rec.id],
                 )?;
             }
-            SyncKind::Section => self.archive_remote_deleted_lane(&rec.id)?,
+            SyncKind::Section => self.delete_remote_lane(&rec.id)?,
         }
         self.applied(rec)
     }
 
-    /// A remote lane deletion. The store never hard-deletes a lane (archiving keeps done
-    /// items' history), so it is applied the way [`Store::archive_section`] does: live items
-    /// return to the inbox and the lane is archived.
-    fn archive_remote_deleted_lane(&self, id: &str) -> Result<(), StoreError> {
+    /// A remote lane deletion (the other device folded the lane into a duplicate, or a newer
+    /// client removed it). Items, runs and suggestions that still point at it move to the lane
+    /// it was merged into, or when there is none the items go back to the inbox and the
+    /// runs and suggestions are dropped, then the row goes.
+    fn delete_remote_lane(&self, id: &str) -> Result<(), StoreError> {
         if !self.section_exists(id)? {
             return Ok(());
         }
-        let moved: Vec<String> = self
+        let target = self.resolve_section(id)?;
+        let target = (target != id && self.section_exists(&target)?).then_some(target);
+        let referencing: Vec<String> = self
             .conn
-            .prepare(
-                "SELECT id FROM items WHERE section_id = ?1 AND state IN ('queued', 'reading')",
-            )?
+            .prepare("SELECT id FROM items WHERE section_id = ?1")?
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        self.conn.execute(
-            "UPDATE items SET state = ?3, section_id = NULL, snoozed_until = NULL, \
-                 updated_at = MAX(updated_at, ?2) \
-             WHERE section_id = ?1 AND state IN ('queued', 'reading')",
-            params![id, self.now, state_str(ItemState::Inbox)],
-        )?;
-        for item in &moved {
+        if let Some(target) = &target {
+            self.conn.execute(
+                "UPDATE items SET section_id = ?2 WHERE section_id = ?1",
+                params![id, target],
+            )?;
+            self.conn.execute(
+                "UPDATE runs SET section_id = ?2 WHERE section_id = ?1",
+                params![id, target],
+            )?;
+            self.conn.execute(
+                "UPDATE suggestions SET section_id = ?2 WHERE section_id = ?1",
+                params![id, target],
+            )?;
+        } else {
+            self.conn.execute(
+                "UPDATE items SET state = ?3, section_id = NULL, snoozed_until = NULL, \
+                     finished_at = NULL, updated_at = MAX(updated_at, ?2) \
+                 WHERE section_id = ?1",
+                params![id, self.now, state_str(ItemState::Inbox)],
+            )?;
+            self.conn
+                .execute("DELETE FROM suggestions WHERE section_id = ?1", [id])?;
+            self.conn
+                .execute("DELETE FROM runs WHERE section_id = ?1", [id])?;
+        }
+        for item in &referencing {
             enqueue_on(self.conn, SyncKind::Item, item, false)?;
         }
-        self.conn.execute(
-            "UPDATE sections SET archived_at = COALESCE(archived_at, ?2), is_focus = 0, \
-                 name_key = CASE WHEN archived_at IS NULL THEN name_key || '#archived:' || id \
-                                 ELSE name_key END \
-             WHERE id = ?1",
-            params![id, self.now],
-        )?;
+        self.conn
+            .execute("DELETE FROM sections WHERE id = ?1", [id])?;
         Ok(())
     }
 }

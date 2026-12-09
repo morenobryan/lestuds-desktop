@@ -381,14 +381,52 @@ fn a_deleted_item_discards_what_was_deferred_for_it() {
 }
 
 #[test]
-fn records_for_an_item_deleted_here_are_dropped_not_deferred() {
+fn records_for_an_item_deleted_here_wait_in_case_a_newer_edit_revives_it() {
     let (_dir, store) = store();
     let id = inbox_item(&store, Some("https://example.com/a"), "A");
     store.delete_item(id).unwrap();
+    let at = pending_ids(&store)
+        .iter()
+        .find(|p| p.kind == SyncKind::Item)
+        .unwrap()
+        .modified_at;
+
     let report = store
-        .sync_apply(&[progress_rec(&id.to_string(), 1, 0.4)])
+        .sync_apply(&[content_rec(&id.to_string(), at, "late words")])
         .unwrap();
-    assert_eq!((report.deferred, report.dropped), (0, 1));
+    assert_eq!((report.deferred, report.dropped), (1, 0));
+
+    // A newer edit of the item brings it back, and the waiting content with it.
+    let report = store
+        .sync_apply(&[item_rec(
+            &id.to_string(),
+            at + 1,
+            "revived",
+            Some("https://example.com/a"),
+            None,
+        )])
+        .unwrap();
+    assert_eq!((report.applied, report.deferred), (2, 0));
+    assert_eq!(store.search("late", 5).unwrap().len(), 1);
+}
+
+#[test]
+fn deferred_records_expire_after_thirty_days() {
+    let (_dir, store) = store();
+    let id = new_id();
+    store.sync_apply(&[progress_rec(&id, 10, 0.4)]).unwrap();
+    assert_eq!(store.sync_status().unwrap().deferred, 1);
+    // Age the row by a month and a day.
+    store
+        .with_reader(|conn| {
+            conn.execute(
+                "UPDATE sync_deferred SET deferred_at = deferred_at - 2678400000",
+                [],
+            )
+        })
+        .unwrap();
+    store.sync_apply(&[]).unwrap();
+    assert_eq!(store.sync_status().unwrap().deferred, 0);
 }
 
 #[test]

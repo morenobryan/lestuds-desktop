@@ -258,12 +258,43 @@ impl Device {
 /// A server that keeps a log of changes. A fetch returns each record changed by the other
 /// devices since the caller's cursor, at its latest state; deletions carry no time and no
 /// payload, as in `CloudKit`.
-#[derive(Default)]
 pub struct Relay {
     log: Vec<(usize, SyncRecord)>,
+    /// What the merges did, so a test can check that it exercised them.
+    pub stats: Stats,
+    /// Records per `apply` call.
+    pub chunk: usize,
+}
+
+/// Counts of notable merge outcomes seen while relaying.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Stats {
+    pub local_won: usize,
+    pub deferred: usize,
+    pub duplicate_urls: usize,
+    pub lane_merges: usize,
+    pub dropped_other: usize,
+}
+
+impl Default for Relay {
+    fn default() -> Self {
+        Self {
+            log: Vec::new(),
+            stats: Stats::default(),
+            chunk: usize::MAX,
+        }
+    }
 }
 
 impl Relay {
+    /// A relay that hands records over `chunk` at a time.
+    pub fn chunked(chunk: usize) -> Self {
+        Self {
+            chunk,
+            ..Self::default()
+        }
+    }
+
     pub fn pull(&self, device: &mut Device) -> ApplyReport {
         let mut latest: BTreeMap<(SyncKind, String), (usize, usize)> = BTreeMap::new();
         for (index, (origin, record)) in self.log.iter().enumerate().skip(device.cursor) {
@@ -288,7 +319,17 @@ impl Relay {
                 record
             })
             .collect();
-        device.store.sync_apply(&records).expect("apply")
+        // CloudKit hands records over in batches; small ones split dependencies apart.
+        let mut total = ApplyReport::default();
+        for chunk in records.chunks(self.chunk.max(1)) {
+            let report = device.store.sync_apply(chunk).expect("apply");
+            total.applied += report.applied;
+            total.deferred = total.deferred.max(report.deferred);
+            total.dropped += report.dropped;
+            total.local_won.extend(report.local_won);
+            total.dropped_records.extend(report.dropped_records);
+        }
+        total
     }
 
     /// Send everything pending and acknowledge it. Returns how many records were sent.
@@ -296,6 +337,9 @@ impl Relay {
         let records = device.store.sync_pending(Some(500)).expect("pending");
         let mut acks = Vec::new();
         for record in &records {
+            if record.kind == SyncKind::Section && record.deleted {
+                self.stats.lane_merges += 1;
+            }
             self.log.push((device.id, record.clone()));
             acks.push(Ack {
                 kind: record.kind,
@@ -311,6 +355,15 @@ impl Relay {
     /// Fetch, then send: the order `CKSyncEngine` uses.
     pub fn sync(&mut self, device: &mut Device) -> (ApplyReport, usize) {
         let report = self.pull(device);
+        self.stats.local_won += report.local_won.len();
+        self.stats.deferred += usize::try_from(report.deferred).unwrap_or(0);
+        for dropped in &report.dropped_records {
+            if dropped.reason.starts_with("duplicate url") {
+                self.stats.duplicate_urls += 1;
+            } else {
+                self.stats.dropped_other += 1;
+            }
+        }
         let sent = self.push(device);
         (report, sent)
     }
