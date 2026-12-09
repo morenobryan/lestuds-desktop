@@ -1,0 +1,12 @@
+[package]
+name = "lestuds-themegen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Generates apps/macos/Sources/LestudsKit/Theme.swift from the Rust design tokens (dev/test only)."
+
+[dependencies]
+lestuds-desktop = { path = "../lestuds-desktop", version = "0.1.0" }
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-//! The service flows of the GPUI-free app core: review decisions and run polling,
+//! The service flows of the UI-free app core: review decisions and run polling,
 //! settings, section commands, token copy, backup, calendar, pairing and links.
 //!
 //! Jobs are queued by the harness and run only when a test says so, so each test

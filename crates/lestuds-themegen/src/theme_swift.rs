@@ -2,9 +2,9 @@
 //!
 //! The `SwiftUI` front end never transcribes a colour, shadow, radius or type size: this
 //! module walks [`crate::theme`] and [`crate::titlebar`] and prints Swift declarations.
-//! `tests/swift_generated.rs` fails when the committed file is stale.
+//! `tests/theme_swift.rs` fails when the committed file is stale.
 //!
-//! GPUI's `TypeStyle` has no letter spacing, so the tracking table lives here, next to
+//! `TypeStyle` carries no letter spacing, so the tracking table lives here, next to
 //! the scale it annotates (ruling R13; the token values are the board's).
 
 use std::fmt::Write;

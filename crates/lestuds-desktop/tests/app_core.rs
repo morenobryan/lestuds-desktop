@@ -1,4 +1,4 @@
-//! The GPUI-free application core: startup wiring, polling, refresh ordering,
+//! The UI-free application core: startup wiring, polling, refresh ordering,
 //! text echo revisions and the threaded runtime, driven without a window.
 
 #![allow(

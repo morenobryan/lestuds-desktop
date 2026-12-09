@@ -1,4 +1,4 @@
-//! GPUI-free backup state and daily check.
+//! UI-free backup state and daily check.
 //!
 //! [`BackupService`] is the only UI-side entry point to the store's backup
 //! module. It reads the newest backup and retention for Settings, runs the daily
@@ -54,7 +54,7 @@ const fn month_abbreviation(month: time::Month) -> &'static str {
     }
 }
 
-/// The Backup card's state, independent of GPUI.
+/// The Backup card's state, independent of any UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupState {
     /// The newest backup file, if the directory holds one.

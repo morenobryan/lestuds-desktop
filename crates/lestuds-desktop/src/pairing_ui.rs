@@ -1,4 +1,4 @@
-//! GPUI-free state for the native pairing approval prompt.
+//! UI-free state for the native pairing approval prompt.
 //!
 //! The app's timer drains pending requests from the API's watch channel, feeds them
 //! through [`PairingUi::sync`], and renders the one visible prompt. Approval and denial

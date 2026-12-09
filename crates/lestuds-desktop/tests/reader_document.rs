@@ -1,4 +1,4 @@
-//! Fixture tests for the GPUI-free reader document conversion.
+//! Fixture tests for the UI-free reader document conversion.
 
 #![allow(
     clippy::unwrap_used,

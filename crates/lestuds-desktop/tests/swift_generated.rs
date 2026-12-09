@@ -1,5 +1,6 @@
-//! The generated Swift input `Theme.swift`. (The `ViewState` fixtures are written by
-//! `view_state_fixtures_are_current` in `src/app/view/tests.rs`, which owns the harness.)
+//! The generated Swift input `commands.json`. (`Theme.swift` is checked by `lestuds-themegen`; the
+//! `ViewState` fixtures are written by `view_state_fixtures_are_current` in
+//! `src/app/view/tests.rs`, which owns the harness.)
 //!
 //! Each test compares freshly generated text with the committed file and rewrites
 //! it when `LESTUDS_BLESS=1`:
@@ -13,8 +14,6 @@
 )]
 
 use std::path::PathBuf;
-
-use lestuds_desktop::theme_swift;
 
 fn macos_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/macos")
@@ -33,12 +32,6 @@ fn check_or_bless(path: &std::path::Path, generated: &str) {
         "{} is stale; run LESTUDS_BLESS=1 cargo test -p lestuds-desktop --test swift_generated",
         path.display()
     );
-}
-
-#[test]
-fn theme_swift_is_current() {
-    let path = macos_root().join("Sources/LestudsKit/Theme.swift");
-    check_or_bless(&path, &theme_swift::source());
 }
 
 mod commands {

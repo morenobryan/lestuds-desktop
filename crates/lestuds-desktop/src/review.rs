@@ -1,4 +1,4 @@
-//! GPUI-free freshness review state over the shared store.
+//! UI-free freshness review state over the shared store.
 //!
 //! Every decision goes through the store's own methods, so caps, dedup,
 //! lane insertion at the end of the estimate group, archive/delete/replace rules and pending-only guards

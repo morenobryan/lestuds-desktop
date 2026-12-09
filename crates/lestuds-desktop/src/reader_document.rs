@@ -1,4 +1,4 @@
-//! Convert stored article HTML into an inert, GPUI-free reader document.
+//! Convert stored article HTML into an inert, UI-free reader document.
 //!
 //! The document keeps only structural text: scripts and styles are dropped,
 //! link actions are limited to absolute HTTP(S) targets, and images are
