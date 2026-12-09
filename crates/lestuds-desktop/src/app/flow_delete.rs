@@ -171,7 +171,7 @@ impl AppState {
             }
             DeleteScope::Inbox => {}
         }
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Delete, move || {

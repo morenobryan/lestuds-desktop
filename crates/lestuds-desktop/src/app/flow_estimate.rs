@@ -170,7 +170,7 @@ impl AppState {
         }
         let text = notice(minutes);
         let ticket = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Estimate, move || {

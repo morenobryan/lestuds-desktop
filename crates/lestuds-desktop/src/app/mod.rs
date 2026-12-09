@@ -43,7 +43,7 @@ use crate::calendar::{CalendarProvider, HelperCalendar};
 use crate::controller::{Controller, View};
 use crate::pairing_ui::PairingUi;
 use crate::server::{no_wake, ChangeInbox, HostedApi, PairingInbox, StatusWatcher, Wake};
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use crate::settings::{
     SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
 };
@@ -116,6 +116,10 @@ impl Output {
 )]
 pub struct AppState {
     controller: Controller,
+    /// The one service handle the session shares with its worker jobs.
+    service: DesktopService,
+    /// The home directory the database and config live under.
+    home: PathBuf,
     hosted: HostedApi,
     change_inbox: Option<ChangeInbox>,
     pairing_inbox: Option<PairingInbox>,
@@ -176,9 +180,10 @@ impl AppState {
             backup_clock,
             opener,
         } = deps;
-        let mut controller = Controller::open(&home)?;
+        let service = DesktopService::open(&home)?;
+        let mut controller = Controller::open(&home, &service)?;
         // Host the API over the store the study loop already opened.
-        let mut hosted = HostedApi::start(&home, controller.store());
+        let mut hosted = HostedApi::start(&home, Arc::clone(service.store()));
         controller.set_extraction_gate(hosted.extraction_gate());
         controller.set_settings(hosted.settings().cloned());
         controller.set_run_trigger(hosted.run_trigger());
@@ -201,6 +206,8 @@ impl AppState {
         let api_unavailable = hosted.status_message();
         let mut state = Self {
             controller,
+            service,
+            home,
             hosted,
             change_inbox,
             pairing_inbox,
@@ -295,7 +302,7 @@ impl AppState {
         }
         self.closed = true;
         // The single acknowledged synchronous teardown write, as in the GPUI shell.
-        let flushed = self.controller.flush_reader_on_close(now);
+        let flushed = self.controller.flush_reader_on_close(&self.service, now);
         self.hosted.shutdown();
         flushed
     }
@@ -440,7 +447,7 @@ impl AppState {
     /// The refresh, optionally re-arming failed extractions first (startup). A start-up
     /// pass that re-armed nothing reads nothing: the first frame already holds the data.
     fn refresh_job_inner(&mut self, now: OffsetDateTime, rearm: bool) -> Job {
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let generation = self.controller.begin_refresh();
         Job::new(JobLabel::Refresh, move || {
@@ -539,8 +546,8 @@ impl AppState {
 
     fn backup_service(&self) -> BackupService {
         BackupService::new(
-            self.controller.home().to_path_buf(),
-            self.controller.store(),
+            self.home.clone(),
+            Arc::clone(self.service.store()),
             Arc::clone(&self.backup_clock),
         )
     }

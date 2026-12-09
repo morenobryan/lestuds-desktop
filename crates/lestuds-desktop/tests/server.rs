@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use lestuds_api::{ChangeEvent, ChangeKind};
 use lestuds_core::{Clock, ExtractionStatus, SectionKind, SystemClock, UuidGen};
 use lestuds_desktop::server::{ChangeInbox, HostedApi, ServerState};
-use lestuds_desktop::Controller;
+use lestuds_desktop::Session;
 use lestuds_store::config::Config;
 use lestuds_store::RunKind;
 use time::OffsetDateTime;
@@ -121,7 +121,7 @@ fn change_events_schedule_controller_refresh_only_when_due() {
     let (events, receiver) = broadcast::channel(8);
     let inbox = ChangeInbox::spawn(receiver).expect("change inbox");
     let home = tempfile::tempdir().expect("tempdir");
-    let mut controller = Controller::open(home.path()).expect("controller opens");
+    let mut controller = Session::open(home.path()).expect("controller opens");
     let initial = controller.refresh_generation();
 
     assert!(
@@ -145,7 +145,7 @@ fn change_events_schedule_controller_refresh_only_when_due() {
 #[test]
 fn pairing_inbox_forwards_prompts_and_clears_after_denial() {
     let home = tempfile::tempdir().expect("tempdir");
-    let controller = Controller::open(home.path()).expect("controller opens");
+    let controller = Session::open(home.path()).expect("controller opens");
     let mut config = Config::load(home.path()).expect("config");
     config.port = 0;
     config.save(home.path()).expect("save config");
@@ -217,7 +217,7 @@ fn canonical_desktop_start_reconciles_a_fresh_running_run() {
     config.port = port;
     config.save(home.path()).expect("save config");
 
-    let controller = Controller::open(home.path()).expect("controller opens");
+    let controller = Session::open(home.path()).expect("controller opens");
     let store = controller.store();
     let section = store
         .insert_section_with_kind("Reading", SectionKind::Evergreen, &UuidGen)
@@ -240,7 +240,7 @@ fn canonical_desktop_start_reconciles_a_fresh_running_run() {
 #[test]
 fn occupied_port_reports_unavailable_and_leaves_the_controller_usable() {
     let home = tempfile::tempdir().expect("tempdir");
-    let controller = Controller::open(home.path()).expect("controller opens");
+    let controller = Session::open(home.path()).expect("controller opens");
     let blocker = TcpListener::bind(("127.0.0.1", 0)).expect("blocker");
     let port = blocker.local_addr().expect("addr").port();
     let mut config = Config::load(home.path()).expect("config");
@@ -268,7 +268,7 @@ fn occupied_port_reports_unavailable_and_leaves_the_controller_usable() {
 #[test]
 fn unavailable_api_still_captures_refreshes_and_extracts() {
     let home = tempfile::tempdir().expect("tempdir");
-    let mut controller = Controller::open(home.path()).expect("controller opens");
+    let mut controller = Session::open(home.path()).expect("controller opens");
     let blocker = TcpListener::bind(("127.0.0.1", 0)).expect("blocker");
     let port = blocker.local_addr().expect("addr").port();
     let mut config = Config::load(home.path()).expect("config");
@@ -305,7 +305,7 @@ fn unavailable_api_still_captures_refreshes_and_extracts() {
 #[test]
 fn a_free_port_starts_a_running_server() {
     let home = tempfile::tempdir().expect("tempdir");
-    let controller = Controller::open(home.path()).expect("controller opens");
+    let controller = Session::open(home.path()).expect("controller opens");
     let mut config = Config::load(home.path()).expect("config");
     config.port = 0;
     config.save(home.path()).expect("save config");

@@ -20,8 +20,8 @@ use lestuds_core::{
     Item, ItemId, ItemState, Medium, NewItem, Section, SectionId, SectionKind, UuidGen,
 };
 use lestuds_desktop::{
-    background, ChangeInbox, Controller, DesktopError, DesktopService, KeyAction, KeyModifiers,
-    ReviewDecision, ReviewTab, RunNotice, RunUpdate, View,
+    background, ChangeInbox, DesktopError, DesktopService, KeyAction, KeyModifiers, ReviewDecision,
+    ReviewTab, RunNotice, RunUpdate, Session, View,
 };
 use lestuds_store::config::{CommandSpec, Config, Token};
 use lestuds_store::{
@@ -88,7 +88,7 @@ fn verdict(item_id: ItemId, action: VerdictAction) -> NewVerdict {
 /// Seed two pending suggestions (oldest first) and two pending verdicts.
 fn seeded() -> (
     TempDir,
-    Controller,
+    Session,
     Section,
     Vec<SuggestionId>,
     Item,
@@ -151,7 +151,7 @@ fn seeded() -> (
         .finish_run(audit.id, RunStatus::Finished, None, 2, NOW)
         .expect("finish audit");
 
-    let controller = Controller::open(home).expect("controller");
+    let controller = Session::open(home).expect("controller");
     (
         dir,
         controller,
@@ -162,11 +162,11 @@ fn seeded() -> (
     )
 }
 
-fn press(controller: &mut Controller, key: &str) -> KeyAction {
+fn press(controller: &mut Session, key: &str) -> KeyAction {
     controller.handle_key(key, false, KeyModifiers::default(), false)
 }
 
-fn open_review(controller: &mut Controller) {
+fn open_review(controller: &mut Session) {
     controller.set_view(View::Review);
 }
 
@@ -581,7 +581,7 @@ fn a_failing_trigger_command_shows_a_failed_notice() {
 #[test]
 fn empty_queue_and_missing_trigger_are_safe() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut controller = Controller::open(dir.path()).expect("controller");
+    let mut controller = Session::open(dir.path()).expect("controller");
     open_review(&mut controller);
     assert!(controller.review().queue.suggestions.is_empty());
     assert!(controller.review().queue.verdicts.is_empty());
@@ -709,7 +709,7 @@ fn section_filter_limits_rows_and_scopes_the_trigger_target() {
         )
         .expect("systems suggestion");
 
-    let mut controller = Controller::open(home).expect("controller");
+    let mut controller = Session::open(home).expect("controller");
     open_review(&mut controller);
     assert_eq!(controller.review().queue.suggestions.len(), 2);
     assert_eq!(controller.review_total_pending_count(), 2);
@@ -851,7 +851,7 @@ fn delete_confirmation_is_bound_to_the_armed_verdict() {
         .finish_run(audit.id, RunStatus::Finished, None, 2, NOW)
         .expect("finish");
 
-    let mut controller = Controller::open(home).expect("controller");
+    let mut controller = Session::open(home).expect("controller");
     open_review(&mut controller);
     press(&mut controller, "2");
     assert_eq!(controller.review().selected_verdict, Some(first[0].id));

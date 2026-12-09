@@ -28,9 +28,9 @@ use lestuds_desktop::calendar::{
 };
 use lestuds_desktop::settings::SettingsService;
 use lestuds_desktop::{
-    background, focus_toggle_target, medium_label, CalendarApplied, CalendarTrigger, Controller,
-    DesktopError, DesktopService, DetailField, FocusChange, KeyAction, KeyModifiers, MomentSource,
-    Refresh, SearchPalettePhase, View, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
+    background, focus_toggle_target, medium_label, CalendarApplied, CalendarTrigger, DesktopError,
+    DesktopService, DetailField, FocusChange, KeyAction, KeyModifiers, MomentSource, Refresh,
+    SearchPalettePhase, Session, View, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 use lestuds_extract::WorkerReport;
 use lestuds_store::config::{init, Config, ReaderFontSize, ReaderLineWidth};
@@ -76,7 +76,7 @@ fn stop_server(server: &Server, handle: thread::JoinHandle<()>) {
     handle.join().expect("server thread joins");
 }
 
-fn entry_ids(controller: &Controller) -> Vec<ItemId> {
+fn entry_ids(controller: &Session) -> Vec<ItemId> {
     controller
         .bench()
         .bench
@@ -86,7 +86,7 @@ fn entry_ids(controller: &Controller) -> Vec<ItemId> {
         .collect()
 }
 
-fn id_for_url(controller: &Controller, suffix: &str) -> ItemId {
+fn id_for_url(controller: &Session, suffix: &str) -> ItemId {
     controller
         .inbox()
         .iter()
@@ -95,15 +95,15 @@ fn id_for_url(controller: &Controller, suffix: &str) -> ItemId {
         .expect("captured inbox item")
 }
 
-fn refresh_moment(controller: &mut Controller, now: OffsetDateTime) {
+fn refresh_moment(controller: &mut Session, now: OffsetDateTime) {
     controller.refresh(now).unwrap();
 }
 
-fn press(controller: &mut Controller, key: &str, editing: bool) -> KeyAction {
+fn press(controller: &mut Session, key: &str, editing: bool) -> KeyAction {
     controller.handle_key(key, editing, KeyModifiers::default(), false)
 }
 
-fn press_shift(controller: &mut Controller, key: &str) -> KeyAction {
+fn press_shift(controller: &mut lestuds_desktop::Controller, key: &str) -> KeyAction {
     controller.handle_key(
         key,
         controller.url_editing(),
@@ -124,7 +124,7 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.view(), View::Bench);
     assert!(controller.bench().bench.entries.is_empty());
 
@@ -181,7 +181,7 @@ fn capture_extract_triage_read_offline_resume_and_advance() {
 
     // A fresh controller over the same home must resume the last fraction and
     // still read the article with the fixture gone.
-    let mut reopened = Controller::open(&home).unwrap();
+    let mut reopened = Session::open(&home).unwrap();
     reopened.set_minutes_manual(Some(15));
     reopened.set_place(Place::Desk);
     reopened.set_section(None);
@@ -245,7 +245,7 @@ fn editable_focus_suppresses_bench_shortcuts() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
@@ -317,7 +317,7 @@ fn section_filter_cycles_through_all_and_each_lane() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_id(), Some(first.id));
@@ -355,7 +355,7 @@ fn section_filter_cycles_through_all_and_each_lane() {
 fn a_stale_capture_failure_preserves_the_newer_error_and_clears_its_own_hint() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert!(controller.begin_capture());
     assert_eq!(controller.notice(), Some("capturing…"));
     let stale = controller.begin_action();
@@ -383,7 +383,7 @@ fn a_stale_capture_failure_does_not_clear_a_newer_notice() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert!(controller.begin_capture());
     let stale = controller.begin_action();
     let newer = controller.begin_action();
@@ -411,7 +411,7 @@ fn a_stale_capture_failure_does_not_clear_a_newer_notice() {
 fn a_stale_capture_failure_clears_the_capture_in_progress_hint() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert!(controller.begin_capture());
     assert!(!controller.begin_capture());
     assert_eq!(controller.notice(), Some("capture in progress…"));
@@ -431,7 +431,7 @@ fn a_stale_capture_success_does_not_touch_the_url_or_newer_banner() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert!(controller.begin_capture());
     controller.begin_url_edit();
     controller.append_url_text("https://example.test/draft");
@@ -470,7 +470,7 @@ fn background_flows_drive_the_same_state_as_the_native_shell() {
     assert_eq!(refresh.inbox.len(), 1);
     let id = refresh.inbox.first().expect("inbox row").id;
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.apply_capture(outcome, refresh);
     assert!(!controller.capture_in_flight());
     assert!(controller.inbox().iter().any(|item| item.id == id));
@@ -530,7 +530,7 @@ fn successor_picks_same_index_then_preceding_for_middle_and_last_rows() {
     for item in &items {
         store.insert_item(item).unwrap();
     }
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
@@ -576,7 +576,7 @@ fn inbox_successor_picks_same_index_then_preceding() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let inbox = controller
         .inbox()
         .iter()
@@ -609,7 +609,7 @@ fn snooze_key_and_reader_completion_route_through_handle_key() {
     for item in [&first, &second, &third] {
         store.insert_item(item).unwrap();
     }
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
 
@@ -657,7 +657,7 @@ fn scroll_debounce_waits_five_hundred_ms_and_close_flushes() {
     let item = article_queued_item("debounced", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.select_bench(item.id);
     controller.open_selected(now).unwrap();
     let recorded = now + Duration::seconds(1);
@@ -710,7 +710,7 @@ fn scroll_debounce_waits_five_hundred_ms_and_close_flushes() {
 fn capture_guard_blocks_duplicates_and_success_clears_errors() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let now = OffsetDateTime::now_utc();
 
     assert!(controller.capture("not a URL", now).is_err());
@@ -763,7 +763,7 @@ fn repeated_complete_and_snooze_are_noops_while_in_flight() {
     for item in [&first, &second] {
         store.insert_item(item).unwrap();
     }
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
 
@@ -820,7 +820,7 @@ fn extraction_outcomes_set_banners_and_keep_refresh_errors() {
         now,
     )
     .unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     let ticket = controller.begin_extraction();
     controller.apply_extraction_result(
@@ -880,7 +880,7 @@ fn stale_refresh_generation_is_discarded() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let old_moment = controller.moment();
     let old_generation = controller.begin_refresh();
     controller.set_minutes_manual(Some(30));
@@ -910,7 +910,7 @@ fn modified_and_repeated_destructive_keys_are_inert() {
     for item in [&first, &second] {
         store.insert_item(item).unwrap();
     }
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
@@ -988,7 +988,7 @@ fn modified_and_repeated_destructive_keys_are_inert() {
 fn pasted_url_text_is_appended_and_modified_chars_stay_inert() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.begin_url_edit();
     controller.append_url_text("https://example.test/\narticle");
     assert_eq!(controller.url_input(), "https://example.test/article");
@@ -1019,7 +1019,7 @@ fn double_open_and_double_triage_are_noops_while_in_flight() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(article.id);
@@ -1052,7 +1052,7 @@ fn progress_writes_are_single_flight_and_close_emits_the_newest() {
     let item = article_queued_item("progress", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.select_bench(item.id);
     controller.open_selected(now).unwrap();
     controller
@@ -1136,7 +1136,7 @@ fn every_reader_exit_target_flushes_the_latest_fraction() {
     store.insert_item(&item).unwrap();
 
     for (target, fraction) in [(View::Bench, 0.35), (View::Inbox, 0.70)] {
-        let mut controller = Controller::open(&home).unwrap();
+        let mut controller = Session::open(&home).unwrap();
         controller.select_bench(item.id);
         controller.open_selected(now).unwrap();
         controller.record_scroll(fraction, now).unwrap();
@@ -1189,7 +1189,7 @@ fn an_event_refresh_does_not_invalidate_an_in_flight_action() {
     let item = queued_item("action", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
 
     // The action starts, then an event-driven refresh begins and captures the
@@ -1231,7 +1231,7 @@ fn a_newer_action_retires_an_older_action_snapshot() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let older = controller.begin_action();
     let older_refresh =
@@ -1269,7 +1269,7 @@ fn an_older_extraction_snapshot_cannot_reverse_a_newer_completion() {
     let item = queued_item("extract", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
@@ -1301,7 +1301,7 @@ fn an_extraction_result_does_not_retire_a_user_action() {
     let item = queued_item("race", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     let extraction_snapshot = background::collect(&service, &controller.moment(), now).unwrap();
@@ -1328,7 +1328,7 @@ fn a_retired_extraction_does_not_overwrite_a_newer_action_notice() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let extraction = controller.begin_extraction();
 
     let action = controller.begin_action();
@@ -1363,7 +1363,7 @@ fn a_fresh_extraction_snapshot_wins_over_an_event_refresh_begun_mid_pass() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller
         .capture(&format!("{base}/mid-pass"), now)
         .expect("capture");
@@ -1411,7 +1411,7 @@ fn an_extraction_snapshot_is_rejected_after_a_filter_change() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     controller.set_minutes_manual(Some(30));
@@ -1430,7 +1430,7 @@ fn a_newer_extraction_pass_retires_an_older_one() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
     let older = controller.begin_extraction();
     let newer = controller.begin_extraction();
@@ -1472,7 +1472,7 @@ fn a_newer_extraction_pass_retires_an_older_one() {
 fn a_failed_background_refresh_does_not_clear_the_extraction_indicator() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let _extraction = controller.begin_extraction();
     assert!(controller.extraction_running());
 
@@ -1490,7 +1490,7 @@ fn a_filter_retired_extraction_still_clears_the_running_indicator() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     controller.set_minutes_manual(Some(30));
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
@@ -1512,7 +1512,7 @@ fn an_action_retired_extraction_still_clears_the_running_indicator() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     let action = controller.begin_action();
     let snapshot = background::collect(&service, &controller.moment(), now).unwrap();
@@ -1533,7 +1533,7 @@ fn an_action_retired_extraction_still_clears_the_running_indicator() {
 fn a_filter_retired_setup_failure_still_clears_the_running_indicator() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     controller.set_minutes_manual(Some(30));
 
@@ -1551,7 +1551,7 @@ fn an_event_refresh_after_a_failed_extraction_refresh_still_applies() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let extraction = controller.begin_extraction();
     let event_generation = controller.begin_refresh();
 
@@ -1575,7 +1575,7 @@ fn an_event_refresh_after_a_failed_extraction_refresh_still_applies() {
 fn a_stale_extraction_setup_failure_keeps_the_newer_running_state() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let stale = controller.begin_extraction();
     let newer = controller.begin_extraction();
 
@@ -1603,7 +1603,7 @@ fn a_background_refresh_after_an_accepted_action_applies_normally() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let action = controller.begin_action();
     let action_refresh =
@@ -1634,7 +1634,7 @@ fn a_stale_action_error_cannot_overwrite_a_newer_success() {
     let item = queued_item("error", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let service = DesktopService::open(&home).unwrap();
     let stale = controller.begin_action();
     let newer = controller.begin_action();
@@ -1658,7 +1658,7 @@ fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
     let item = queued_item("action", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(5));
     let action_generation = controller.begin_action();
     // No refresh starts between the ticket and the commit: only the filter
@@ -1709,9 +1709,9 @@ fn failed_extraction_can_be_rearmed_on_extract() {
     let claimed = store.claim_job(now).unwrap().expect("fresh job");
     assert_eq!(claimed.item_id, Some(inbox.id));
 
-    // Controller::open no longer re-arms on the core thread; the app's startup job does.
+    // Session::open no longer re-arms on the core thread; the app's startup job does.
     store.fail_job(claimed.id, "boom again", now, 1).unwrap();
-    let controller = Controller::open(&home).unwrap();
+    let controller = Session::open(&home).unwrap();
     assert_eq!(
         controller
             .inbox_extraction(inbox.id)
@@ -1737,7 +1737,7 @@ fn focus_set_and_clear_refresh_the_bench_and_header() {
     store.insert_item(&first).unwrap();
     store.insert_item(&second).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert!(controller.focus_section().is_none());
@@ -1799,7 +1799,7 @@ fn shift_j_and_k_reorder_the_selected_queued_item_and_keep_selection() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.selected_bench_id(), Some(first.id));
@@ -1848,7 +1848,7 @@ fn reorder_edges_and_group_boundaries_show_a_notice_without_an_error() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
@@ -1913,7 +1913,7 @@ fn space_multi_selects_inbox_rows_and_the_lane_picker_triages_the_batch() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let config = attach_settings(&mut controller, &home);
     controller.set_view(View::Inbox);
     let inbox_ids: Vec<ItemId> = controller.inbox().iter().map(|item| item.id).collect();
@@ -1992,7 +1992,7 @@ fn a_batch_with_one_invalid_item_writes_nothing_and_keeps_the_selection() {
     store.insert_item(&first).unwrap();
     store.insert_item(&second).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let config = attach_settings(&mut controller, &home);
     controller.set_view(View::Inbox);
     assert_eq!(press(&mut controller, "space", false), KeyAction::None);
@@ -2044,7 +2044,7 @@ fn editable_focus_and_other_views_suppress_focus_reorder_and_batch_keys() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
@@ -2136,7 +2136,7 @@ fn the_controller_refuses_to_reorder_a_later_row() {
     store.insert_item(&fits).unwrap();
     store.insert_item(&long).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert!(controller.is_later(long.id));
@@ -2175,7 +2175,7 @@ fn reorder_is_gated_for_reading_rows_and_store_rejection_is_a_notice() {
     store.insert_item(&reading).unwrap();
     store.open_item(reading.id, now).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(reading.id);
@@ -2212,7 +2212,7 @@ fn a_reorder_does_not_restore_an_older_selection() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
@@ -2259,7 +2259,7 @@ fn a_batch_commit_retains_new_selections_and_a_newer_row_selection() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(first.id);
     controller.toggle_batch(second.id);
@@ -2284,14 +2284,9 @@ fn a_batch_commit_retains_new_selections_and_a_newer_row_selection() {
     // A concurrent toggle and a newer row selection happen before the commit.
     controller.toggle_batch(third.id);
     controller.select_inbox(third.id);
-    assert!(controller.apply_triage_many_commit(
-        ticket,
-        refresh,
-        &committed,
-        requested,
-        old_index,
-        controller.lane_picker_generation()
-    ));
+    let generation = controller.lane_picker_generation();
+    assert!(controller
+        .apply_triage_many_commit(ticket, refresh, &committed, requested, old_index, generation));
 
     assert_eq!(controller.inbox_batch_ids(), vec![third.id]);
     assert_eq!(controller.selected_inbox_id(), Some(third.id));
@@ -2310,7 +2305,7 @@ fn fast_double_f_uses_the_committed_and_pending_snapshot() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(controller.focus_label(), "No focus");
@@ -2365,7 +2360,7 @@ fn a_stale_focus_commit_releases_pending_for_the_next_f() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let service = DesktopService::open(&home).unwrap();
@@ -2409,7 +2404,7 @@ fn a_stale_focus_commit_still_promotes_a_queued_press() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let service = DesktopService::open(&home).unwrap();
@@ -2447,7 +2442,7 @@ fn a_failed_focus_write_clears_pending_and_queued_then_f_writes_again() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let ticket = controller.begin_action();
@@ -2488,7 +2483,7 @@ fn a_stale_focus_failure_still_releases_the_pending_slot() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     let ticket = controller.begin_action();
@@ -2525,7 +2520,7 @@ fn an_explicit_focus_write_discards_a_queued_toggle() {
     let item = queued_item("first", &first, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     assert_eq!(
@@ -2556,7 +2551,7 @@ fn an_older_batch_commit_does_not_close_a_reopened_picker() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(inbox.id);
     assert!(controller.open_lane_picker());
@@ -2605,7 +2600,7 @@ fn toggle_focus_sets_then_clears_and_without_selection_shows_a_notice() {
     let item = queued_item("first", &lane, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.toggle_focus(now).unwrap();
@@ -2614,7 +2609,7 @@ fn toggle_focus_sets_then_clears_and_without_selection_shows_a_notice() {
     assert_eq!(controller.focus_label(), "No focus");
 
     let empty_home = dir.path().join("empty");
-    let mut empty = Controller::open(&empty_home).unwrap();
+    let mut empty = Session::open(&empty_home).unwrap();
     empty.toggle_focus(now).unwrap();
     assert!(empty
         .notice()
@@ -2638,7 +2633,7 @@ fn shift_other_shortcuts_fall_through_but_shift_j_and_k_reorder() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(Some(15));
     refresh_moment(&mut controller, now);
     controller.select_bench(first.id);
@@ -2674,7 +2669,7 @@ fn lane_picker_clamps_by_section_id_across_inserts_and_removals() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(inbox.id);
     controller.open_lane_picker();
@@ -2719,7 +2714,7 @@ fn t_with_an_empty_batch_files_the_highlighted_row_and_picker_clicks_share_the_n
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     // With nothing selected, `t` opens the picker for the highlighted row, and
     // closing it leaves no selection behind.
@@ -2756,7 +2751,7 @@ fn escape_closes_the_lane_picker_without_triaging() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(inbox.id);
     assert_eq!(press(&mut controller, "t", false), KeyAction::None);
@@ -2780,7 +2775,7 @@ fn editable_focus_suppresses_new_shortcuts_from_the_inbox() {
     let inbox = inbox_item("inbox", "https://example.test/inbox", now);
     store.insert_item(&inbox).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.begin_url_edit();
     assert_eq!(press_shift(&mut controller, "K"), KeyAction::None);
@@ -2792,7 +2787,7 @@ fn editable_focus_suppresses_new_shortcuts_from_the_inbox() {
     assert_eq!(controller.view(), View::Inbox);
 }
 
-fn press_cmd(controller: &mut Controller, key: &str) -> KeyAction {
+fn press_cmd(controller: &mut lestuds_desktop::Controller, key: &str) -> KeyAction {
     controller.handle_key(
         key,
         controller.url_editing(),
@@ -2808,7 +2803,7 @@ fn press_cmd(controller: &mut Controller, key: &str) -> KeyAction {
 fn cmd_k_opens_the_palette_and_escape_restores_the_previous_view() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
 
     assert_eq!(press_cmd(&mut controller, "k"), KeyAction::None);
@@ -2844,7 +2839,7 @@ fn palette_search_lists_enriched_rows_and_arrows_select_by_id() {
     store.insert_item(&article).unwrap();
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     assert_eq!(controller.search(now).unwrap(), 2);
@@ -2890,7 +2885,7 @@ fn palette_enter_routes_articles_to_the_reader_and_other_media_to_detail() {
     store.insert_item(&article).unwrap();
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -2927,7 +2922,7 @@ fn palette_t_triages_the_selected_inbox_row_through_the_lane_picker() {
     let capture = inbox_item("Rust Inbox Item", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -2963,7 +2958,7 @@ fn palette_triage_rejects_items_outside_the_inbox_with_a_notice() {
     let book = queued_item("Rust Book", &section, 240, 2.0, now);
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -2991,7 +2986,7 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
     let book = queued_item("Rust Book", &section, 240, 2.0, now);
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3027,7 +3022,7 @@ fn palette_x_completes_the_selected_result_and_removes_its_row() {
 fn palette_editing_requests_a_debounced_search_without_querying_inline() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
 
     // A key only edits the query and asks the shell to run the search later.
@@ -3070,7 +3065,7 @@ fn palette_suppresses_bench_shortcuts_until_it_closes() {
     store.insert_item(&first).unwrap();
     store.insert_item(&second).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.selected_bench_id(), Some(first.id));
     controller.open_search();
 
@@ -3095,7 +3090,7 @@ fn palette_complete_reports_a_store_error_and_keeps_the_row() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3119,7 +3114,7 @@ fn palette_complete_reports_a_store_error_and_keeps_the_row() {
 fn palette_plain_letters_type_while_commands_need_the_modifier() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
 
     // Plain letters are query text again, including t and x.
@@ -3149,7 +3144,7 @@ fn palette_triage_restores_an_existing_inbox_batch_when_cancelled() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(first.id);
     controller.toggle_batch(second.id);
@@ -3192,7 +3187,7 @@ fn palette_reports_blank_searching_no_matches_and_results() {
         .insert_item(&queued_item("Rust Book", &section, 240, 1.0, now))
         .unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert_eq!(controller.search_palette_phase(), SearchPalettePhase::Blank);
 
@@ -3221,7 +3216,7 @@ fn palette_reports_blank_searching_no_matches_and_results() {
 fn palette_search_errors_are_stale_gated_and_keep_unrelated_errors() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
 
     assert!(controller.set_search_query("rust"));
@@ -3262,7 +3257,7 @@ fn clear_selection_during_palette_triage_always_ends_with_an_empty_batch() {
     for item in [&first, &third] {
         store.insert_capture(item, false).unwrap();
     }
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(first.id);
     controller.open_search();
@@ -3291,7 +3286,7 @@ fn palette_triage_respects_the_item_in_flight_guard() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3325,7 +3320,7 @@ fn palette_escape_restores_the_reader_and_detail_views() {
     store.insert_item(&article).unwrap();
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.select_bench(article.id);
     controller.open_selected(now).unwrap();
     assert_eq!(controller.view(), View::Reader);
@@ -3384,7 +3379,7 @@ fn palette_triage_keeps_the_rest_of_an_existing_batch_after_commit() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(first.id);
     controller.toggle_batch(second.id);
@@ -3422,7 +3417,7 @@ fn palette_triage_submits_once_for_held_or_repeated_enter() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3467,7 +3462,7 @@ fn palette_triage_failure_keeps_the_picker_retryable() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3509,7 +3504,7 @@ fn a_refresh_that_removes_the_palette_triage_lane_restores_the_palette() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.open_search();
     assert!(controller.set_search_query("rust"));
@@ -3554,7 +3549,7 @@ fn palette_triage_without_a_lane_restores_the_palette_and_previous_view() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.view(), View::Bench);
     controller.open_search();
     assert!(controller.set_search_query("rust"));
@@ -3584,7 +3579,7 @@ fn palette_does_not_copy_an_unrelated_notice_and_hints_use_cmd() {
     store.migrate().unwrap();
 
     // `t` on an empty Inbox has nothing to file and leaves a notice behind.
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     assert_eq!(press(&mut controller, "t", false), KeyAction::None);
     assert!(controller.notice().is_some());
@@ -3606,7 +3601,7 @@ fn leaving_detail_clears_the_route_id() {
     let book = queued_item("Rust Book", &section, 240, 1.0, now);
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3635,7 +3630,7 @@ fn a_stale_palette_triage_commit_restores_search_and_releases_the_guard() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.open_search();
     assert!(controller.set_search_query("rust"));
@@ -3702,7 +3697,7 @@ fn palette_triage_holds_the_guard_until_the_commit_resolves() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -3734,7 +3729,7 @@ fn cmd_k_during_palette_triage_keeps_the_original_previous_view() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.view(), View::Bench);
     controller.open_search();
     assert!(controller.set_search_query("rust"));
@@ -3768,7 +3763,7 @@ fn a_concurrent_batch_commit_does_not_abort_a_palette_triage() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     let w0_ticket = controller.begin_action();
 
@@ -3849,7 +3844,7 @@ fn a_concurrent_batch_failure_does_not_release_the_palette_guard() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let w0_ticket = controller.begin_action();
     controller.open_search();
     assert!(controller.set_search_query("second"));
@@ -3891,7 +3886,7 @@ fn a_second_palette_triage_cannot_orphan_the_first_guard() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("first"));
     controller.search(now).unwrap();
@@ -3940,7 +3935,7 @@ fn a_pointer_submitted_palette_triage_restores_on_success() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.toggle_batch(first.id);
     controller.toggle_batch(second.id);
@@ -3995,7 +3990,7 @@ fn a_lingering_palette_guard_does_not_block_an_inbox_batch() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.open_search();
     assert!(controller.set_search_query("first"));
@@ -4039,7 +4034,7 @@ fn a_pruned_palette_batch_does_not_lock_the_palette() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -4076,7 +4071,7 @@ fn a_palette_commit_without_its_restored_selection_falls_back() {
         store.insert_capture(item, false).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.select_inbox(third.id);
     controller.open_search();
@@ -4106,7 +4101,7 @@ fn the_shell_pointer_gate_is_inert_and_does_not_resubmit() {
     let capture = inbox_item("Rust Inbox", "https://example.test/rust", now);
     store.insert_capture(&capture, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_search();
     assert!(controller.set_search_query("rust"));
     controller.search(now).unwrap();
@@ -4140,7 +4135,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-fn attach_settings(controller: &mut Controller, home: &std::path::Path) -> Arc<RwLock<Config>> {
+fn attach_settings(controller: &mut Session, home: &std::path::Path) -> Arc<RwLock<Config>> {
     let (settings, config) = settings_service(home);
     controller.set_settings(Some(settings));
     config
@@ -4160,7 +4155,7 @@ fn reader_typography_applies_immediately_and_survives_item_switches() {
     store.insert_item(&first).unwrap();
     store.insert_item(&second).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
     assert_eq!(controller.reader_line_width(), ReaderLineWidth::Medium);
 
@@ -4231,7 +4226,7 @@ fn open_routes_articles_to_the_reader_and_other_media_to_detail() {
     store.insert_item(&article).unwrap();
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(article.id);
@@ -4270,7 +4265,7 @@ fn detail_routes_from_the_live_selection_not_a_stale_id() {
     store.insert_item(&first).unwrap();
     store.insert_item(&second).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -4313,7 +4308,7 @@ fn video_detail_opens_external_marks_watched_and_saves_a_hint() {
     );
     store.insert_item(&video).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(video.id);
@@ -4386,7 +4381,7 @@ fn course_detail_saves_a_percent_while_queued_and_rejects_out_of_range() {
     let course = queued_medium_item("A Course", Medium::Course, None, &lane, 600, 1.0, now);
     store.insert_item(&course).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Desk);
     refresh_moment(&mut controller, now);
@@ -4433,7 +4428,7 @@ fn book_detail_saves_page_progress_and_rejects_invalid_bounds() {
     let book = queued_medium_item("A Book", Medium::Book, None, &lane, 600, 1.0, now);
     store.insert_item(&book).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -4500,7 +4495,7 @@ fn project_detail_saves_notes_and_completes_back_to_the_bench() {
     let project = queued_medium_item("Ship It", Medium::Project, None, &lane, 30, 1.0, now);
     store.insert_item(&project).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     refresh_moment(&mut controller, now);
     controller.select_bench(project.id);
@@ -4525,7 +4520,7 @@ fn project_detail_saves_notes_and_completes_back_to_the_bench() {
     assert_eq!(saved.notes.as_deref(), Some("Ship v1x"));
 
     // A fresh controller reloads the note into the detail inputs.
-    let mut reopened = Controller::open(&home).unwrap();
+    let mut reopened = Session::open(&home).unwrap();
     reopened.set_minutes_manual(None);
     refresh_moment(&mut reopened, now);
     reopened.select_bench(project.id);
@@ -4567,7 +4562,7 @@ fn detail_writes_refuse_done_and_archived_items() {
     store.insert_item(&done).unwrap();
     store.insert_item(&archived).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_detail(done.id, now).unwrap();
     assert_eq!(
         controller.detail().map(|detail| detail.item.state),
@@ -4619,7 +4614,7 @@ fn settings_focus_star_sets_and_clears_the_single_focus() {
     let item = queued_item("Work", &first, 5, 1.0, now);
     store.insert_item(&item).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert!(controller.focus_section().is_none());
     controller.toggle_section_focus(first.id, now).unwrap();
     assert_eq!(
@@ -4657,9 +4652,7 @@ fn settings_focus_star_sets_and_clears_the_single_focus() {
         .all(|section| !section.is_focus));
 }
 
-fn detail_book_controller(
-    now: OffsetDateTime,
-) -> (tempfile::TempDir, Store, Controller, Item, Item) {
+fn detail_book_controller(now: OffsetDateTime) -> (tempfile::TempDir, Store, Session, Item, Item) {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let mut store = Store::open(&home.join("lestuds.db")).unwrap();
@@ -4670,7 +4663,7 @@ fn detail_book_controller(
     let other = queued_medium_item("Other Book", Medium::Book, None, &lane, 300, 2.0, now);
     store.insert_item(&book).unwrap();
     store.insert_item(&other).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -4691,7 +4684,7 @@ fn mark_consumed_is_inert_for_books_and_projects() {
     store.insert_item(&book).unwrap();
     store.insert_item(&project).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -4883,7 +4876,7 @@ fn blank_project_notes_are_stored_as_null() {
     let mut project = queued_medium_item("Ship It", Medium::Project, None, &lane, 30, 1.0, now);
     project.notes = Some("old".to_owned());
     store.insert_item(&project).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.open_detail(project.id, now).unwrap();
     assert_eq!(press(&mut controller, "n", false), KeyAction::None);
     controller.detail_mut().unwrap().notes_input = "  \n ".to_owned();
@@ -4901,7 +4894,7 @@ fn blank_project_notes_are_stored_as_null() {
 fn reader_typography_persists_latest_wins_with_one_write_in_flight() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     assert_eq!(controller.reader_font_size(), ReaderFontSize::Medium);
 
     controller.set_reader_font_size(ReaderFontSize::Large);
@@ -5030,7 +5023,7 @@ fn inbox_item(title: &str, url: &str, at: OffsetDateTime) -> Item {
 fn capture_rejects_invalid_urls_without_losing_the_inbox() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let now = OffsetDateTime::now_utc();
     assert!(controller.capture("not a URL", now).is_err());
     assert!(controller.inbox().is_empty());
@@ -5074,7 +5067,7 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
         store.insert_item(item).unwrap();
     }
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     let config = attach_settings(&mut controller, &home);
     controller.set_minutes_manual(Some(60));
     refresh_moment(&mut controller, now);
@@ -5279,7 +5272,7 @@ fn m6_acceptance_flow_focus_reorder_triage_search_book_project_complete() {
 
 fn reader_over_palette_controller(
     now: OffsetDateTime,
-) -> (tempfile::TempDir, Store, Controller, Item, Item, Item, Item) {
+) -> (tempfile::TempDir, Store, Session, Item, Item, Item, Item) {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let mut store = Store::open(&home.join("lestuds.db")).unwrap();
@@ -5294,7 +5287,7 @@ fn reader_over_palette_controller(
     store.insert_item(&second).unwrap();
     store.insert_item(&book).unwrap();
     store.insert_capture(&capture, false).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.select_bench(first.id);
     controller.open_selected(now).unwrap();
     assert_eq!(controller.view(), View::Reader);
@@ -5436,7 +5429,7 @@ fn tab_is_inert_for_a_single_field_editor() {
     store.insert_section(&lane).unwrap();
     let project = queued_medium_item("A Project", Medium::Project, None, &lane, 30, 1.0, now);
     store.insert_item(&project).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -5455,7 +5448,7 @@ fn tab_is_inert_for_a_single_field_editor() {
 fn only_a_reading_item_reorder_failure_says_it_is_pinned() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     let ticket = controller.begin_action();
     let reading = DesktopError::Store(StoreError::ReorderNotAllowed(ItemState::Reading));
@@ -5491,7 +5484,7 @@ fn a_stale_palette_triage_commit_prunes_the_triaged_row_from_the_restored_state(
     store.insert_capture(&capture, false).unwrap();
     store.insert_capture(&other, false).unwrap();
 
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_view(View::Inbox);
     controller.open_search();
     assert!(controller.set_search_query("rust"));
@@ -5589,7 +5582,7 @@ fn the_detail_external_target_is_the_validated_url_and_absent_without_one() {
     let book = queued_medium_item("A Book", Medium::Book, None, &lane, 30, 2.0, now);
     store.insert_item(&linked).unwrap();
     store.insert_item(&book).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     controller.set_minutes_manual(None);
     controller.set_place(Place::Phone);
     refresh_moment(&mut controller, now);
@@ -5685,15 +5678,15 @@ fn busy_in(now: OffsetDateTime, start_min: i64, end_min: i64) -> BusyInterval {
     }
 }
 
-fn calendar_controller() -> (tempfile::TempDir, Controller) {
+fn calendar_controller() -> (tempfile::TempDir, Session) {
     let dir = tempdir().unwrap();
-    let controller = Controller::open(&dir.path().join("home")).unwrap();
+    let controller = Session::open(&dir.path().join("home")).unwrap();
     (dir, controller)
 }
 
 /// Begin and complete one prefill the way the shell does, on this thread.
 fn run_prefill(
-    controller: &mut Controller,
+    controller: &mut Session,
     provider: &dyn CalendarProvider,
     trigger: CalendarTrigger,
     now: OffsetDateTime,
@@ -5730,7 +5723,7 @@ fn a_persisted_opt_in_is_loaded_at_startup() {
     let mut config = Config::load(&home).unwrap();
     config.calendar_awareness = true;
     config.save(&home).unwrap();
-    assert!(Controller::open(&home).unwrap().calendar_enabled());
+    assert!(Session::open(&home).unwrap().calendar_enabled());
 }
 
 #[test]
@@ -6089,7 +6082,7 @@ fn calendar_acceptance_opt_in_prefill_manual_override_and_opt_out() {
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
     let (settings, _config) = settings_service(&home);
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     // Free for 35 minutes: the largest option that fits is 30.
     let provider =
         FakeCalendar::undecided_then(CalendarAccess::Granted, vec![busy_in(now, 35, 95)]);
@@ -6258,7 +6251,7 @@ fn an_older_result_cannot_overwrite_a_newer_access_state() {
 
 /// Capture through the background path and commit it, as the app does.
 fn capture_and_commit(
-    controller: &mut Controller,
+    controller: &mut Session,
     service: &DesktopService,
     url: &str,
     now: OffsetDateTime,
@@ -6277,7 +6270,7 @@ fn a_clean_extraction_pass_keeps_the_capture_notice() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     capture_and_commit(&mut controller, &service, "https://example.test/kept", now);
     assert_eq!(controller.notice(), Some("Saved to Inbox"));
@@ -6303,7 +6296,7 @@ fn a_retrying_extraction_keeps_the_capture_notice_alongside_its_own() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     capture_and_commit(&mut controller, &service, "https://example.test/retry", now);
     let extraction = controller.begin_extraction();
@@ -6340,7 +6333,7 @@ fn a_dead_extraction_names_the_one_page_that_failed() {
     .unwrap();
     failed.extraction_status = lestuds_core::ExtractionStatus::Failed;
     // Opening re-arms failed pages, so the failure is stored after it.
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     Store::open_existing(&home.join("lestuds.db"))
         .unwrap()
         .insert_item(&failed)
@@ -6370,7 +6363,7 @@ fn a_clean_extraction_pass_still_clears_its_own_old_notice() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     for report in [
         WorkerReport {
@@ -6393,7 +6386,7 @@ fn a_duplicate_capture_says_where_the_item_already_is() {
     let home = dir.path().join("home");
     let now = OffsetDateTime::now_utc();
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
 
     capture_and_commit(&mut controller, &service, "https://example.test/twice", now);
     capture_and_commit(&mut controller, &service, "https://example.test/twice", now);
@@ -6426,7 +6419,7 @@ fn re_adding_a_finished_item_brings_it_back_to_the_inbox() {
     drop(store);
 
     let service = DesktopService::open(&home).unwrap();
-    let mut controller = Controller::open(&home).unwrap();
+    let mut controller = Session::open(&home).unwrap();
     capture_and_commit(
         &mut controller,
         &service,

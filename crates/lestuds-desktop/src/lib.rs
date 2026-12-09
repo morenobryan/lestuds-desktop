@@ -26,7 +26,7 @@ pub use controller::{
     external_open_url, focus_toggle_target, medium_label, ActionTicket, Controller, DetailField,
     DetailState, DetailWrite, ExtractionTicket, FocusChange, KeyAction, KeyModifiers,
     ProgressWrite, Refresh, ReviewState, ReviewTab, ReviewTicket, RunNotice, RunUpdate,
-    SearchActivation, SearchPalettePhase, SearchPaletteState, View, MAX_EXTRACTION_JOBS,
+    SearchActivation, SearchPalettePhase, SearchPaletteState, Session, View, MAX_EXTRACTION_JOBS,
     SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_PALETTE_HINTS, SNOOZE_WINDOW,
 };
 pub use library::LibraryStatus;

@@ -147,7 +147,7 @@ impl AppState {
         }
         let generation = self.controller.begin_action();
         let write = self.controller.begin_close_reader_to(target, now);
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::CloseReader, move || {
@@ -209,7 +209,7 @@ impl AppState {
 
     /// `flush_progress_async`: write one progress value; the confirmation chains the next.
     pub(super) fn save_progress_job(&self, write: ProgressWrite) -> Job {
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let task_write = write.clone();
         Job::new(JobLabel::SaveProgress, move || {
             let result = background::save_progress(&service, Some(task_write));
@@ -346,7 +346,7 @@ impl AppState {
             return Output::default();
         }
         let revision = self.controller.search_revision();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let mut output = Output::default();
         output.jobs.push(Job::new(JobLabel::Search, move || {
             let result =
@@ -401,7 +401,7 @@ impl AppState {
                     return Output::default();
                 }
                 let generation = self.controller.begin_action();
-                let service = self.controller.service_handle();
+                let service = self.service.clone();
                 let moment = self.controller.moment();
                 let mut output = Output::changed();
                 output.jobs.push(Job::new(JobLabel::SearchOpen, move || {
@@ -441,7 +441,7 @@ impl AppState {
                     return Output::default();
                 }
                 let generation = self.controller.begin_action();
-                let service = self.controller.service_handle();
+                let service = self.service.clone();
                 let moment = self.controller.moment();
                 let write = self.controller.close_reader_for_palette(now);
                 let mut output = Output::changed();
@@ -489,7 +489,7 @@ impl AppState {
         }
         let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let closes_reader = self.controller.reader_id() == Some(id);
         let write = self.controller.close_reader_for_palette_item(id, now);
