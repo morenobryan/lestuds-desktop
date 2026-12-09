@@ -237,9 +237,9 @@ pub fn preview_link_live(service: &DesktopService, link: &str) -> Preview {
     preview_link(service, link, &HttpFetcher)
 }
 
-/// Capture `input` as typed (shared by the Mac and iPhone cores); only a bare host such as `example.com/post`, which
+/// Capture `input` as typed; only a bare host such as `example.com/post`, which
 /// the URL parser rejects for lacking a scheme, is retried as an https address.
-pub fn capture_url(
+fn capture_url(
     service: &DesktopService,
     input: &str,
     medium: Medium,
