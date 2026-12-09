@@ -220,7 +220,9 @@ struct SettingsContent: View {
     @State private var showHow = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        // Lazy: nine panels with dozens of rows and text fields are built as they scroll in,
+        // not all when Settings opens.
+        LazyVStack(alignment: .leading, spacing: 28) {
             header
             if let warning = s.warning { Banner(tone: .info, text: warning, settings: true) }
             ForEach(Self.everydayPanels, id: \.self) { panel(panel: $0) }

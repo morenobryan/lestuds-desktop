@@ -70,8 +70,10 @@ final class PerfDriver {
         }
         await step(.toggleSearch)
         say("settings")
-        await step(.navigate(.settings))
-        await step(.navigate(.bench))
+        for _ in 0..<5 {
+            await step(.navigate(.settings))
+            await step(.navigate(.bench))
+        }
         say("done")
     }
 }

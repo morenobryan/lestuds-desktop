@@ -79,9 +79,10 @@ final class AppStore {
         }
     }
 
+    private let decoder = JSONDecoder()
+
     /// Decode pushes in arrival order and apply each; a payload that does not parse is dropped.
     func receive(_ pushes: [String]) {
-        let decoder = JSONDecoder()
         for text in pushes {
             do {
                 let decodeStart = perf?.now

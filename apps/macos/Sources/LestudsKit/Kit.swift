@@ -366,8 +366,15 @@ private struct TooltipModifier: ViewModifier {
                 pending?.cancel()
                 shown = false
             }
-            .anchorPreference(key: TooltipKey.self, value: .bounds) { anchor in
-                shown ? TooltipRequest(text: text, anchor: anchor) : nil
+            // The anchor preference exists only while the tooltip shows: a preference that
+            // every icon control publishes is reduced across the whole tree on every
+            // transition. The background child keeps the control's identity stable.
+            .background {
+                if shown {
+                    Color.clear.anchorPreference(key: TooltipKey.self, value: .bounds) { anchor in
+                        TooltipRequest(text: text, anchor: anchor)
+                    }
+                }
             }
     }
 }

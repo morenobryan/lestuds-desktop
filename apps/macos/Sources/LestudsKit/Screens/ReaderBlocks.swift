@@ -115,6 +115,38 @@ struct BlockStack: View {
     }
 }
 
+/// The article's top-level blocks, built lazily so opening, closing and scrolling cost what is
+/// on screen, not the article's length. Ids are block indices (stable for a document). Each
+/// block reports, only while it straddles the viewport's top edge, how far past that edge it
+/// has scrolled; the reader turns that into progress without touching this view's body.
+struct LazyBlockColumn: View, Equatable {
+    let blocks: [BlockState]
+    let style: ReaderStyle
+    let onTop: @MainActor (Int, Double) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.blocks == rhs.blocks && lhs.style == rhs.style
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 20) {
+            ForEach(blocks.indices, id: \.self) { index in
+                BlockView(block: blocks[index], style: style).equatable()
+                    .id(index)
+                    .onGeometryChange(for: Double?.self) { proxy in
+                        let frame = proxy.frame(in: .scrollView)
+                        guard frame.minY <= 0, frame.maxY > 0 else { return nil }
+                        return frame.height > 0 ? Double(-frame.minY / frame.height) : 0
+                    } action: { within in
+                        if let within { onTop(index, within) }
+                    }
+            }
+        }
+        .scrollTargetLayout()
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct BlockView: View, Equatable {
     let block: BlockState
     let style: ReaderStyle

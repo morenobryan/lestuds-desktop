@@ -181,3 +181,25 @@ constant stay in the app path. `swift_generated` keeps checking `Theme.swift`. S
   under `crates/lestuds-desktop/tests/` import it, so `pub(crate)` narrowing would mean
   moving those tests; not worth it. K removes the generator code instead.
 - 2026-12-09 (I): one extraction path. `WorkerTrigger::run_until_idle` (lestuds-api) wakes the loop and blocks until a pass that began after the request finds the queue empty, returning the accumulated `WorkerReport`; with no loop attached it drains inline via `run_worker_gated`. Desktop Extract/Retry call it; `extract_worker*` and the duplicate gated orchestration are gone, as is `MAX_EXTRACTION_JOBS` (the queue is drained, not capped at 4).
+- 2026-12-09 (M1, `perf/swift-render`): the reader is virtualised after all, which supersedes
+  the earlier "stays an eager `VStack`" ruling. Top-level blocks render in a `LazyVStack` with
+  index ids and `scrollTargetLayout`; the lazy stack's content height is an estimate, so
+  progress and restore are block-anchored instead of height-fraction: `ReaderBlockMap` weights
+  each block by text length (+60 floor; headings x2), progress = weighted fraction above the
+  top visible block's top edge (each block reports, via `onGeometryChange`, only while it
+  straddles the viewport top), restore = `scrollTo(id:anchor:.top)` for the block holding the
+  stored fraction. Position inside a block is not restored (block granularity, 0.2% of a
+  500-block article). Offset 0 reports 0 and the true bottom reports 1 (read off the offset).
+  Rust is unchanged (fraction in, fraction out). `ReaderScroll` keeps the offset-based path for
+  articles without blocks (placeholder, error page) so the old restore/fit tests hold. Scroll
+  bookkeeping moved into a reference `ReaderScrollBox` so a tick no longer invalidates the
+  reader body. Nested blocks (list items, quotes) stay eager.
+- 2026-12-09 (M1): `TooltipKey` is published only while a tooltip shows, from a conditional
+  `.background` child (the control's identity does not change). One `JSONDecoder` per store.
+  Settings content is a `LazyVStack`.
+- 2026-12-09 (M1, malloc): `MallocSpaceEfficient=1` via `LSEnvironment` in the bundle's
+  Info.plist (takes effect when launched through LaunchServices, not a bare exec). Measured in
+  the real app over a driven session: footprint after browsing 77-79 MB -> 34/34/51 MB, idle
+  59 -> 37, latency neutral over three runs each (no 196 ms outlier). `malloc_zone_pressure_relief`
+  (off-main, 2 s after the last push and on resign-active) was tried and gave no footprint gain
+  (81 vs 79 MB without), so it was removed.
