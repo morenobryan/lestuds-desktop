@@ -51,7 +51,7 @@ pub use sections::ArchivedSection;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
@@ -96,6 +96,10 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         sql: include_str!("migrations/0006_podcast_kind.sql"),
         rebuild: true,
+    },
+    Migration {
+        sql: include_str!("migrations/0007_items_state_index.sql"),
+        rebuild: false,
     },
 ];
 
@@ -275,6 +279,10 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
     conn.pragma_update(None, "busy_timeout", 5000_i64)?;
     conn.pragma_update(None, "foreign_keys", true)?;
+    // Under WAL, NORMAL never corrupts the database; only the last commits can be lost on
+    // power failure. Temp b-trees and indices stay in memory.
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(())
 }
 
@@ -359,11 +367,23 @@ fn user_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
 }
 
 fn lock_reader(store: &Store) -> MutexGuard<'_, Connection> {
-    let idx = store.next_reader.fetch_add(1, Ordering::Relaxed) % store.readers.len();
-    // `idx` is a modulo of the length, so `get` never returns `None`; the writer
-    // fallback keeps this total without indexing, unwrap, expect or panic.
-    let conn = store.readers.get(idx).unwrap_or(&store.writer);
-    lock(conn)
+    let count = store.readers.len();
+    let start = store.next_reader.fetch_add(1, Ordering::Relaxed) % count;
+    // Prefer an idle reader, scanning from the round-robin index; block on the start
+    // index only when every reader is busy. `get` never returns `None` for a modulo of
+    // the length; the writer fallback keeps this total without indexing, unwrap, expect
+    // or panic.
+    for offset in 0..count {
+        let idx = (start + offset) % count;
+        if let Some(conn) = store.readers.get(idx) {
+            match conn.try_lock() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+    }
+    lock(store.readers.get(start).unwrap_or(&store.writer))
 }
 
 fn lock(mutex: &Mutex<Connection>) -> MutexGuard<'_, Connection> {

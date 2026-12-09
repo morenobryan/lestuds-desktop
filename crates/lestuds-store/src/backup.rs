@@ -21,7 +21,7 @@ use rusqlite::{Connection, OpenFlags};
 use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 use crate::error::StoreError;
-use crate::{lock, user_version, Store};
+use crate::{lock_reader, user_version, Store};
 
 /// Number of newest backups kept by default.
 pub const DEFAULT_BACKUP_RETENTION: usize = 14;
@@ -389,14 +389,25 @@ impl Store {
         temporary: &Path,
         now: OffsetDateTime,
     ) -> Result<BackupInfo, StoreError> {
+        // `VACUUM INTO` reads one WAL snapshot, so it runs on a pooled reader and never
+        // holds the writer mutex; writers carry on while the copy is made. The schema
+        // version is read on the same connection around the copy; a migration landing in
+        // between (another process) fails the backup instead of mislabelling it.
         let expected_version = {
-            let conn = lock(&self.writer);
-            let version = user_version(&conn)?;
+            let conn = lock_reader(self);
+            let before = user_version(&conn)?;
             let target = temporary.to_str().ok_or_else(|| {
                 StoreError::InvalidBackupPath("backup path is not valid UTF-8".to_string())
             })?;
             conn.execute("VACUUM INTO ?1", [target])?;
-            version
+            let after = user_version(&conn)?;
+            drop(conn);
+            if before != after {
+                return Err(StoreError::BackupVerification(format!(
+                    "schema version changed from {before} to {after} during the backup"
+                )));
+            }
+            before
         };
 
         verify_backup_version(temporary, expected_version)?;

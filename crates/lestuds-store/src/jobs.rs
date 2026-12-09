@@ -149,6 +149,41 @@ impl Store {
         Ok(changed != 0)
     }
 
+    /// Re-arm every inbox item whose extraction failed or is pending with no live job.
+    ///
+    /// Same rule as [`Store::rearm_extraction`] applied to all inbox items in one
+    /// transaction: one `UPDATE ... RETURNING` flips the qualifying items to `pending`
+    /// and a fresh extract job is queued for each. Returns how many were re-armed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store error if the transaction or a job insert fails.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn rearm_failed_extractions(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids = {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE items SET extraction_status = 'pending', \
+                     updated_at = MAX(updated_at, ?1) \
+                 WHERE state = 'inbox' AND extraction_status IN ('failed', 'pending') \
+                 AND NOT EXISTS (SELECT 1 FROM jobs WHERE item_id = items.id \
+                                 AND kind = 'extract' AND run_after != ?2) \
+                 RETURNING id",
+            )?;
+            let rows = stmt.query_map(params![ts_to_text(now), DEAD_RUN_AFTER], |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for id in &ids {
+            let item_id = ItemId::from_str(id).map_err(|e| StoreError::Sqlite(id_error(e)))?;
+            enqueue_job_on(&tx, JobKind::Extract, item_id, now)?;
+        }
+        tx.commit()?;
+        Ok(ids.len())
+    }
+
     /// Retry one inbox item's extraction now.
     ///
     /// A delayed retry is pulled forward to `now`; a failed or dead extraction is
@@ -200,6 +235,22 @@ impl Store {
     pub fn claim_job(&self, now: OffsetDateTime) -> Result<Option<Job>, StoreError> {
         let now_text = ts_to_text(now);
         let lease_text = ts_to_text(now + LEASE);
+
+        // Peek on a reader first: an empty queue (the common case for a polling worker)
+        // must not take the writer mutex or the database write lock. The authoritative
+        // re-check below runs inside the IMMEDIATE transaction, so this stays race-safe.
+        let due = self.with_reader(|conn| {
+            conn.prepare_cached(
+                "SELECT 1 FROM jobs \
+                 WHERE run_after <= ?1 AND run_after != ?2 \
+                   AND (lease_until IS NULL OR lease_until <= ?1) \
+                 LIMIT 1",
+            )?
+            .exists(params![now_text, DEAD_RUN_AFTER])
+        })?;
+        if !due {
+            return Ok(None);
+        }
 
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
