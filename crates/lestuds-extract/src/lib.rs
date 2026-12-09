@@ -16,6 +16,7 @@
 mod fetch;
 mod html;
 mod pdf;
+mod readable;
 mod worker;
 
 pub use fetch::{FetchError, Fetched, Fetcher, HttpFetcher, Limits};
