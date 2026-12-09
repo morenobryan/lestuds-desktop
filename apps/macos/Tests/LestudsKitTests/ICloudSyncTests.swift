@@ -160,6 +160,22 @@ private struct ForbiddenBackend: SyncBackend {
     }
 }
 
+/// Run SQL on a home's database with the system sqlite3 (a second connection: the triggers
+/// capture the change as they do for any writer) and return its output.
+@discardableResult
+private func sqlite(_ home: String, _ sql: String) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    process.arguments = [home + "/lestuds.db", sql]
+    let out = Pipe()
+    process.standardOutput = out
+    process.standardError = out
+    try process.run()
+    process.waitUntilExit()
+    return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 /// The real Rust store through the real C ABI, from Swift.
 @Suite struct MacSyncStoreTests {
     private func tempHome() throws -> String {
@@ -217,6 +233,59 @@ private struct ForbiddenBackend: SyncBackend {
         #expect(try await store.pendingIDs().isEmpty)
     }
 
+    /// Two real stores, two handlers and a relay in place of iCloud: the Swift half of sync
+    /// (mapper, handler, contract) against the Rust half, end to end.
+    @Test func twoRealStoresConvergeThroughTheHandlersAndARelay() async throws {
+        let homeA = try tempHome()
+        let homeB = try tempHome()
+        let storeA = try #require(await MacSyncStore.open(home: homeA))
+        let storeB = try #require(await MacSyncStore.open(home: homeB))
+        try await storeA.enable()
+        try await storeB.enable()
+        let assets = AssetStaging(directory: FileManager.default.temporaryDirectory.appending(path: "lestuds-assets-\(UUID().uuidString)"))
+        let handlerA = SyncEventHandler(store: storeA, assets: assets, retryDelay: .zero)
+        let handlerB = SyncEventHandler(store: storeB, assets: assets, retryDelay: .zero)
+        let controlA = NoopControl()
+        let controlB = NoopControl()
+        let section = "0b1f6f0e-6d56-4c1b-8d0a-222222222222"
+
+        /// One send from `from`, relayed as a fetch to `to`. Returns what travelled.
+        func relay(from: SyncEventHandler, fromControl: NoopControl, to: SyncEventHandler, toControl: NoopControl) async throws -> OutgoingBatch {
+            await from.reconcile(control: fromControl)
+            let batch = try #require(await from.nextBatch(control: fromControl) { _ in true })
+            await from.handle(.sentRecordZoneChanges(SentRecords(saved: batch.saves, deleted: batch.deletes)), control: fromControl)
+            await to.handle(.fetchedRecordZoneChanges(modifications: batch.saves, deletions: batch.deletes), control: toControl)
+            return batch
+        }
+
+        // A creates a lane.
+        try sqlite(homeA, "INSERT INTO sections (id, name, name_key, kind, position) VALUES ('\(section)', 'Rust', 'rust', 'evergreen', 0)")
+        let created = try await relay(from: handlerA, fromControl: controlA, to: handlerB, toControl: controlB)
+        #expect(created.saves.map(\.recordID.recordName) == ["section.\(section)"])
+        #expect(try sqlite(homeB, "SELECT name FROM sections WHERE id = '\(section)'") == "Rust")
+        // Sent was acknowledged and the apply did not echo back.
+        #expect(try await storeA.pendingIDs().isEmpty)
+        #expect(try await storeB.pendingIDs().isEmpty)
+
+        // B renames it. The send carries A's change tag, because the ack stored it.
+        try await Task.sleep(for: .milliseconds(5))
+        try sqlite(homeB, "UPDATE sections SET name = 'Rust lang', name_key = 'rust lang' WHERE id = '\(section)'")
+        let renamed = try await relay(from: handlerB, fromControl: controlB, to: handlerA, toControl: controlA)
+        #expect(renamed.saves.count == 1)
+        #expect(try sqlite(homeA, "SELECT name FROM sections WHERE id = '\(section)'") == "Rust lang")
+        #expect(try await storeA.pendingIDs().isEmpty)
+
+        // A deletes it. The delete travels as a CloudKit deletion with no payload.
+        try await Task.sleep(for: .milliseconds(5))
+        try sqlite(homeA, "DELETE FROM sections WHERE id = '\(section)'")
+        let deleted = try await relay(from: handlerA, fromControl: controlA, to: handlerB, toControl: controlB)
+        #expect(deleted.deletes.map(\.recordName) == ["section.\(section)"])
+        #expect(try sqlite(homeB, "SELECT count(*) FROM sections WHERE id = '\(section)'") == "0")
+        #expect(try await storeA.pendingIDs().isEmpty)
+        #expect(try await storeB.pendingIDs().isEmpty)
+        assets.purge()
+    }
+
     @Test func fetchedCloudKitRecordsReachTheRealStoreThroughTheHandler() async throws {
         let store = try #require(await MacSyncStore.open(home: tempHome()))
         try await store.enable()
@@ -254,9 +323,11 @@ private struct ForbiddenBackend: SyncBackend {
 }
 
 private final class NoopControl: SyncEngineControl, @unchecked Sendable {
-    var pendingChanges: [PendingChange] { [] }
-    func add(_ changes: [PendingChange]) {}
-    func remove(_ changes: [PendingChange]) {}
+    private let lock = NSLock()
+    private var pending: [PendingChange] = []
+    var pendingChanges: [PendingChange] { lock.withLock { pending } }
+    func add(_ changes: [PendingChange]) { lock.withLock { for c in changes where !pending.contains(c) { pending.append(c) } } }
+    func remove(_ changes: [PendingChange]) { lock.withLock { pending.removeAll { changes.contains($0) } } }
     func ensureZone(_ zoneID: CKRecordZone.ID) {}
     func fetchChanges() async throws {}
     func sendChanges() async throws {}
