@@ -500,3 +500,22 @@ fn full_text_maintenance_never_scans_the_index() {
         assert!(!plan.contains("SCAN item_fts_map"), "{sql}\n{plan}");
     }
 }
+
+#[test]
+fn every_connection_has_a_small_page_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache: i64 = open(&dir)
+        .query_row("PRAGMA cache_size", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        cache,
+        -super::CACHE_KIB,
+        "a negative size is KiB, not pages"
+    );
+}
+
+#[test]
+fn the_store_keeps_a_writer_and_two_readers() {
+    let store = super::Store::open_in_memory().unwrap();
+    assert_eq!(store.readers.len(), 2);
+}

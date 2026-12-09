@@ -56,7 +56,10 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 /// Number of read-only connections in the pool, dispatched round-robin.
-const READER_COUNT: usize = 4;
+const READER_COUNT: usize = 2;
+
+/// Page cache per connection, in KiB (a negative `cache_size` is a size, not a page count).
+const CACHE_KIB: i64 = 128;
 
 /// URI of the shared-cache in-memory database used by [`Store::open_in_memory`].
 const IN_MEMORY_URI: &str = "file:lestuds_in_memory?mode=memory&cache=shared";
@@ -109,7 +112,7 @@ const MIGRATIONS: &[Migration] = &[
 
 /// A handle to the lestuds SQLite database.
 ///
-/// A single writer connection serialises every mutation, while a pool of four
+/// A single writer connection serialises every mutation, while a pool of two
 /// reader connections serves reads round-robin so a long write never blocks
 /// readers (and vice versa, under WAL).
 pub struct Store {
@@ -287,6 +290,10 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
     // power failure. Temp b-trees and indices stay in memory.
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    // The default is 2 MB of page cache per connection; with a writer and the readers that
+    // is the largest part of the core's idle footprint. The OS file cache keeps the pages
+    // warm, so 128 KB per connection costs no measurable latency (see the performance plan).
+    conn.pragma_update(None, "cache_size", -CACHE_KIB)?;
     Ok(())
 }
 
