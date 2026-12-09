@@ -88,10 +88,13 @@ fn open_wires_the_controller_like_the_gpui_shell() {
         !labels.contains(&JobLabel::CalendarPrefill),
         "calendar awareness is off by default: {labels:?}"
     );
-    assert!(harness
-        .timers
-        .iter()
-        .any(|timer| timer.tick == Tick::ChangePoll && timer.after == Duration::from_millis(100)));
+    assert!(
+        harness
+            .timers
+            .iter()
+            .all(|timer| timer.tick != Tick::ChangePoll),
+        "nothing polls the change inboxes any more"
+    );
     assert!(harness
         .timers
         .iter()
@@ -145,7 +148,7 @@ fn post_capture(port: u16, token: &str, body: &str) -> u16 {
 }
 
 #[test]
-fn change_poll_refreshes_only_when_due_and_rearms() {
+fn change_poll_refreshes_only_when_due_and_never_rearms() {
     let free = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
     let port = free.local_addr().expect("addr").port();
     drop(free);
@@ -162,8 +165,7 @@ fn change_poll_refreshes_only_when_due_and_rearms() {
         .handle(Event::Tick(Tick::ChangePoll), harness.now);
     assert!(!quiet.changed, "nothing pending means nothing changed");
     assert!(quiet.jobs.is_empty());
-    assert_eq!(quiet.timers.len(), 1);
-    assert_eq!(quiet.timers[0].tick, Tick::ChangePoll);
+    assert!(quiet.timers.is_empty(), "the poll never re-arms itself");
 
     let (url, server, handle) = support::start_article_server();
     let token = Token::load_or_create(&harness.home).expect("token");
@@ -181,13 +183,7 @@ fn change_poll_refreshes_only_when_due_and_rearms() {
                 let output = harness
                     .state
                     .handle(Event::Tick(Tick::ChangePoll), harness.now);
-                assert!(
-                    output
-                        .timers
-                        .iter()
-                        .any(|timer| timer.tick == Tick::ChangePoll),
-                    "the poll always re-arms"
-                );
+                assert!(output.timers.is_empty(), "the poll never re-arms itself");
                 if output.jobs.iter().any(|job| job.label == JobLabel::Refresh) {
                     assert!(output.changed);
                     refreshed = true;
@@ -552,4 +548,54 @@ fn startup_settles_into_a_loaded_settings_card_and_a_finished_backup() {
     harness.settle();
     assert!(harness.state.settings_ui().state.is_some());
     assert!(!harness.state.backup_ui().running);
+}
+
+#[test]
+fn startup_rearms_failed_extractions_in_a_job_not_on_the_core_thread() {
+    use lestuds_store::JobKind;
+    let mut id = None;
+    let mut harness = harness_with(|home| {
+        let mut store = Store::open(&home.join("lestuds.db")).unwrap();
+        store.migrate().unwrap();
+        let item = Item::new(
+            ItemId::new(),
+            NewItem {
+                url: Some("https://example.test/dead".to_owned()),
+                title: "dead".to_owned(),
+                medium: Medium::Article,
+                section_id: None,
+                est_minutes: None,
+            },
+            fixed_now(),
+        )
+        .unwrap();
+        store.insert_item(&item).unwrap();
+        let job = store
+            .enqueue_job(JobKind::Extract, item.id, fixed_now())
+            .unwrap();
+        store.fail_job(job, "boom", fixed_now(), 1).unwrap();
+        id = Some(item.id);
+    });
+    let id = id.unwrap();
+    assert_eq!(
+        harness
+            .state
+            .controller()
+            .inbox_extraction(id)
+            .unwrap()
+            .status,
+        lestuds_core::ExtractionStatus::Failed,
+        "opening must not re-arm on the core thread"
+    );
+    assert!(harness.labels().contains(&JobLabel::Refresh));
+    harness.settle();
+    assert_eq!(
+        harness
+            .state
+            .controller()
+            .inbox_extraction(id)
+            .unwrap()
+            .status,
+        lestuds_core::ExtractionStatus::Pending
+    );
 }

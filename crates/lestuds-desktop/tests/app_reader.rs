@@ -705,3 +705,32 @@ fn paste_in_the_palette_routes_to_the_search_query() {
     });
     assert_eq!(h.state.controller().search_palette().query, "zebra");
 }
+
+#[test]
+fn a_search_keystroke_echo_is_not_a_change_but_derived_state_is() {
+    let (mut h, _) = reader_harness();
+    h.send(Command::ToggleSearch);
+    let first = h.state.handle(
+        Event::Command(cmd(
+            &json!({"type": "setText", "field": {"type": "search"}, "text": "a"}),
+        )),
+        h.now,
+    );
+    assert!(first.changed, "the searching flag turned on");
+    let second = h.state.handle(
+        Event::Command(cmd(
+            &json!({"type": "setText", "field": {"type": "search"}, "text": "ab"}),
+        )),
+        h.now,
+    );
+    assert!(!second.changed, "a pure echo must not push");
+    assert_eq!(second.timers.len(), 1, "the debounce is still armed");
+    // Clearing the field turns the searching flag off again: a derived change.
+    let cleared = h.state.handle(
+        Event::Command(cmd(
+            &json!({"type": "setText", "field": {"type": "search"}, "text": ""}),
+        )),
+        h.now,
+    );
+    assert!(cleared.changed);
+}

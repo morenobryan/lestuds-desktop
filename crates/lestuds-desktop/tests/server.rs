@@ -315,3 +315,37 @@ fn a_free_port_starts_a_running_server() {
     assert!(hosted.status_message().is_none());
     assert!(hosted.addr().is_some());
 }
+
+#[test]
+fn change_inbox_wakes_the_core_without_a_poll_and_drops_promptly() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let (events, receiver) = broadcast::channel(8);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&wakes);
+    let inbox = ChangeInbox::spawn_with_wake(
+        receiver,
+        Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    )
+    .expect("change inbox");
+
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "idle means no wakeups");
+
+    events
+        .send(ChangeEvent::new(ChangeKind::Captured))
+        .expect("send");
+    assert!(wait_until(
+        || wakes.load(Ordering::SeqCst) == 1,
+        Duration::from_secs(2)
+    ));
+    assert!(inbox.take_pending());
+
+    // The sender is still alive, yet dropping the inbox must not wait for an event.
+    let started = std::time::Instant::now();
+    drop(inbox);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    drop(events);
+}

@@ -32,7 +32,7 @@ pub use controller::{
 pub use library::LibraryStatus;
 pub use reader_document::{Block, Inline, ReaderDocument};
 pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, VerdictRow};
-pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState};
+pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState, StatusWatcher, Wake};
 pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, DetailSnapshot, ExtractionView,
     ProgressRecorder, ReaderSnapshot, SearchRow, SEARCH_LIMIT,

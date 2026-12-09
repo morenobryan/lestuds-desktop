@@ -12,7 +12,6 @@ use super::view::duration_label;
 use super::{AppState, Done, Job, JobLabel, Output};
 use crate::background;
 use crate::controller::{estimate_input_text, ESTIMATE_HELP};
-use crate::service::DesktopService;
 
 /// The estimate sheet's state.
 #[derive(Debug, Default)]
@@ -171,12 +170,11 @@ impl AppState {
         }
         let text = notice(minutes);
         let ticket = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Estimate, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::set_estimate(&service, id, minutes, &moment, now));
+            let result = background::set_estimate(&service, id, minutes, &moment, now);
             Done::new(JobLabel::Estimate, move |state, now| {
                 let mut output = Output::changed();
                 match result {

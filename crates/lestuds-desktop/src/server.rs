@@ -6,8 +6,8 @@
 //! becomes [`ServerState::Unavailable`] and the shell shows the message.
 //!
 //! [`ChangeInbox`] is the GPUI-free bridge from the API's broadcast bus to the
-//! shell's timer. A std thread forwards events into one debounced flag, and the
-//! app's timer drains it and schedules a refresh only when something changed.
+//! core. A thread blocks on the bus, sets one debounced flag and wakes the core,
+//! which drains it and schedules a refresh. Nothing polls while the app is idle.
 
 use std::{
     io,
@@ -33,12 +33,8 @@ use tokio::sync::{broadcast, watch, Notify};
 
 use crate::settings::SettingsService;
 
-/// How often the forwarding thread polls the broadcast or watch receiver.
-const FORWARD_POLL: Duration = Duration::from_millis(25);
-
-/// How many forwarding ticks pass before the prompt snapshot is refreshed even
-/// without a watch notification, so expired requests leave the modal promptly.
-const PAIRING_REFRESH_TICKS: u32 = 4;
+/// How often the core is woken while a pairing prompt (and its countdown) is showing.
+const PAIRING_COUNTDOWN: Duration = Duration::from_secs(1);
 
 /// The change-event bus capacity shared by the app host.
 const EVENT_CAPACITY: usize = 64;
@@ -289,7 +285,25 @@ impl HostedApi {
     ///
     /// Returns the thread-spawn error when forwarding cannot start.
     pub fn change_inbox(&self) -> io::Result<ChangeInbox> {
-        ChangeInbox::spawn(self.events.subscribe())
+        self.change_inbox_with_wake(no_wake())
+    }
+
+    /// Like [`HostedApi::change_inbox`], calling `wake` for each event.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when forwarding cannot start.
+    pub fn change_inbox_with_wake(&self, wake: Wake) -> io::Result<ChangeInbox> {
+        ChangeInbox::spawn_with_wake(self.events.subscribe(), wake)
+    }
+
+    /// Watch the worker's pass status, calling `wake` whenever it changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when the watcher cannot start.
+    pub fn status_watcher(&self, wake: Wake) -> io::Result<StatusWatcher> {
+        StatusWatcher::spawn(self.worker_status.subscribe(), wake)
     }
 
     /// Subscribe a [`PairingInbox`] forwarding thread to pending pairing prompts.
@@ -301,9 +315,19 @@ impl HostedApi {
     /// Returns the thread-spawn error when forwarding cannot start.
     #[must_use]
     pub fn pairing_inbox(&self) -> Option<io::Result<PairingInbox>> {
+        self.pairing_inbox_with_wake(no_wake())
+    }
+
+    /// Like [`HostedApi::pairing_inbox`], calling `wake` when the core should look.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when forwarding cannot start.
+    #[must_use]
+    pub fn pairing_inbox_with_wake(&self, wake: Wake) -> Option<io::Result<PairingInbox>> {
         self.pairing
             .as_ref()
-            .map(|pairing| PairingInbox::spawn(pairing.clone()))
+            .map(|pairing| PairingInbox::spawn_with_wake(pairing.clone(), wake))
     }
 
     /// Stop the worker and the API server.
@@ -342,49 +366,107 @@ fn unavailable_for_start_error(error: StartError) -> String {
     }
 }
 
-/// A debounced queue of change events for the app's timer.
+/// Called by a forwarding thread, from that thread, when there is something for the
+/// core to look at. It must not block.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// A wake that does nothing, for callers that drain the inbox themselves.
+#[must_use]
+pub fn no_wake() -> Wake {
+    Arc::new(|| {})
+}
+
+/// A thread that waits on async sources (never a sleep loop) until told to stop.
 ///
-/// A std thread polls the broadcast receiver and sets one flag. The shell's
-/// timer calls [`ChangeInbox::take_pending`]; many events inside one interval
-/// therefore produce at most one refresh, and silence produces none.
-pub struct ChangeInbox {
-    pending: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+/// Dropping it wakes the wait and joins, so teardown never waits for an event.
+struct Forwarder {
+    stop: Arc<Notify>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+impl Forwarder {
+    fn spawn<F>(name: &str, body: impl FnOnce(Arc<Notify>) -> F) -> io::Result<Self>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()?;
+        let stop = Arc::new(Notify::new());
+        let future = body(Arc::clone(&stop));
+        let thread = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || runtime.block_on(future))?;
+        Ok(Self {
+            stop,
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+}
+
+impl Drop for Forwarder {
+    fn drop(&mut self) {
+        // A permit is stored if the thread is not waiting yet, so this cannot be missed.
+        self.stop.notify_one();
+        let thread = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A debounced flag of change events for the app core.
+///
+/// A thread blocks on the broadcast receiver and sets one flag, then wakes the core.
+/// [`ChangeInbox::take_pending`] drains it; many events before the core runs
+/// therefore produce at most one refresh, and silence produces no wakeups at all.
+pub struct ChangeInbox {
+    pending: Arc<AtomicBool>,
+    _forwarder: Forwarder,
+}
+
 impl ChangeInbox {
-    /// Start forwarding `receiver` into a debounced queue.
+    /// Start forwarding `receiver` into a debounced flag, without waking anyone.
     ///
     /// # Errors
     ///
     /// Returns the thread-spawn error when the forwarding thread cannot start.
-    pub fn spawn(mut receiver: broadcast::Receiver<ChangeEvent>) -> io::Result<Self> {
-        let pending = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread_pending = Arc::clone(&pending);
-        let thread_stop = Arc::clone(&stop);
-        let thread = thread::Builder::new()
-            .name("lestuds-changes".to_owned())
-            .spawn(move || {
-                while !thread_stop.load(Ordering::Acquire) {
-                    match receiver.try_recv() {
-                        Ok(_) => thread_pending.store(true, Ordering::Release),
-                        Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                            thread_pending.store(true, Ordering::Release);
-                        }
-                        Err(broadcast::error::TryRecvError::Empty) => {
-                            thread::sleep(FORWARD_POLL);
-                        }
-                        Err(broadcast::error::TryRecvError::Closed) => break,
-                    }
-                }
-            })?;
+    pub fn spawn(receiver: broadcast::Receiver<ChangeEvent>) -> io::Result<Self> {
+        Self::spawn_with_wake(receiver, no_wake())
+    }
 
+    /// Start forwarding `receiver` into a debounced flag and call `wake` for each event.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when the forwarding thread cannot start.
+    pub fn spawn_with_wake(
+        mut receiver: broadcast::Receiver<ChangeEvent>,
+        wake: Wake,
+    ) -> io::Result<Self> {
+        let pending = Arc::new(AtomicBool::new(false));
+        let thread_pending = Arc::clone(&pending);
+        let forwarder = Forwarder::spawn("lestuds-changes", move |stop| async move {
+            loop {
+                tokio::select! {
+                    () = stop.notified() => break,
+                    event = receiver.recv() => match event {
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                            thread_pending.store(true, Ordering::Release);
+                            wake();
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                }
+            }
+        })?;
         Ok(Self {
             pending,
-            stop,
-            thread: Mutex::new(Some(thread)),
+            _forwarder: forwarder,
         })
     }
 
@@ -400,78 +482,67 @@ impl ChangeInbox {
     }
 }
 
-impl Drop for ChangeInbox {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        let thread = self
-            .thread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(thread) = thread {
-            let _ = thread.join();
-        }
-    }
-}
-
-/// A debounced queue of pending pairing prompts for the app's timer.
+/// A debounced snapshot of pending pairing prompts for the app core.
 ///
-/// The manager's watch generation wakes the forwarding thread immediately; a periodic
-/// refresh also lets expired requests disappear without any user action. The shell's
-/// timer drains the snapshot and presents one prompt at a time.
+/// The manager's watch generation wakes the thread when a prompt appears or changes.
+/// While a prompt is showing the thread also wakes the core once a second, so the
+/// countdown advances and an expired request leaves the modal; with none showing it
+/// sleeps until the next change.
 pub struct PairingInbox {
     pending: Arc<AtomicBool>,
     latest: Arc<Mutex<Vec<PairPrompt>>>,
-    stop: Arc<AtomicBool>,
-    thread: Mutex<Option<JoinHandle<()>>>,
+    _forwarder: Forwarder,
 }
 
 impl PairingInbox {
-    /// Start forwarding `manager`'s pending prompts into a debounced queue.
+    /// Start forwarding `manager`'s pending prompts, without waking anyone.
     ///
     /// # Errors
     ///
     /// Returns the thread-spawn error when the forwarding thread cannot start.
     pub fn spawn(manager: PairingManager) -> io::Result<Self> {
+        Self::spawn_with_wake(manager, no_wake())
+    }
+
+    /// Start forwarding `manager`'s pending prompts and call `wake` when the core should look.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when the forwarding thread cannot start.
+    pub fn spawn_with_wake(manager: PairingManager, wake: Wake) -> io::Result<Self> {
         let pending = Arc::new(AtomicBool::new(false));
         let latest = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
         let thread_pending = Arc::clone(&pending);
         let thread_latest = Arc::clone(&latest);
-        let thread_stop = Arc::clone(&stop);
         let mut updates = manager.subscribe();
-        let thread = thread::Builder::new()
-            .name("lestuds-pairing".to_owned())
-            .spawn(move || {
-                let mut ticks: u32 = 0;
-                let mut last: Vec<PairPrompt> = Vec::new();
-                while !thread_stop.load(Ordering::Acquire) {
-                    let notified = updates.has_changed().unwrap_or(false);
-                    if notified {
-                        let _ = updates.borrow_and_update();
-                    }
-                    ticks = ticks.wrapping_add(1);
-                    if notified || ticks.is_multiple_of(PAIRING_REFRESH_TICKS) {
-                        let current = manager.pending();
-                        if current != last {
-                            {
-                                let mut latest =
-                                    thread_latest.lock().unwrap_or_else(PoisonError::into_inner);
-                                latest.clone_from(&current);
-                            }
-                            thread_pending.store(true, Ordering::Release);
-                            last = current;
-                        }
-                    }
-                    thread::sleep(FORWARD_POLL);
+        let forwarder = Forwarder::spawn("lestuds-pairing", move |stop| async move {
+            let mut last: Vec<PairPrompt> = Vec::new();
+            loop {
+                let _ = updates.borrow_and_update();
+                let current = manager.pending();
+                if current != last {
+                    thread_latest
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone_from(&current);
+                    thread_pending.store(true, Ordering::Release);
+                    wake();
+                } else if !current.is_empty() {
+                    wake();
                 }
-            })?;
-
+                let countdown = !current.is_empty();
+                last = current;
+                tokio::select! {
+                    () = stop.notified() => break,
+                    changed = updates.changed() => if changed.is_err() { break },
+                    () = tokio::time::sleep(PAIRING_COUNTDOWN), if countdown => {}
+                }
+            }
+        })?;
         Ok(Self {
             pending,
             latest,
-            stop,
-            thread: Mutex::new(Some(thread)),
+            _forwarder: forwarder,
         })
     }
 
@@ -485,17 +556,32 @@ impl PairingInbox {
     }
 }
 
-impl Drop for PairingInbox {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        let thread = self
-            .thread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(thread) = thread {
-            let _ = thread.join();
-        }
+/// Wakes the core when the extraction worker's status message changes.
+pub struct StatusWatcher {
+    _forwarder: Forwarder,
+}
+
+impl StatusWatcher {
+    /// Start watching `status`, calling `wake` on each change.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thread-spawn error when the thread cannot start.
+    pub fn spawn(mut status: watch::Receiver<Option<String>>, wake: Wake) -> io::Result<Self> {
+        let forwarder = Forwarder::spawn("lestuds-status", move |stop| async move {
+            loop {
+                tokio::select! {
+                    () = stop.notified() => break,
+                    changed = status.changed() => match changed {
+                        Ok(()) => wake(),
+                        Err(_) => break,
+                    },
+                }
+            }
+        })?;
+        Ok(Self {
+            _forwarder: forwarder,
+        })
     }
 }
 

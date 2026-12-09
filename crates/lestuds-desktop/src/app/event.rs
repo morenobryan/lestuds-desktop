@@ -20,7 +20,8 @@ pub enum Event {
 /// A timer the reducer asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tick {
-    /// Drain the change and pairing inboxes.
+    /// Drain the change and pairing inboxes and re-read the API status. Sent by the
+    /// forwarding threads when something arrives, never by a timer.
     ChangePoll,
     /// Look for a newly due daily backup.
     BackupProbe,

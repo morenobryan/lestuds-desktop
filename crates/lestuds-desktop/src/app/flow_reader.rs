@@ -20,9 +20,29 @@ use super::view_state::Effect;
 use super::{AppState, Done, Job, JobLabel, Output, Timer};
 use crate::background;
 use crate::controller::{KeyAction, ProgressWrite, SearchActivation, View};
-use crate::service::DesktopService;
 use crate::settings::SettingsAction;
 use crate::{SCROLL_DEBOUNCE, SEARCH_DEBOUNCE, SEARCH_LIMIT};
+
+type PaletteSignature = (
+    usize,
+    Option<lestuds_core::ItemId>,
+    bool,
+    Option<String>,
+    Option<String>,
+    bool,
+);
+
+/// What the palette shows besides its query field, to tell a derived change from an echo.
+fn palette_signature(palette: &crate::controller::SearchPaletteState) -> PaletteSignature {
+    (
+        palette.rows.len(),
+        palette.selected,
+        palette.searching,
+        palette.error.clone(),
+        palette.notice.clone(),
+        palette.completed,
+    )
+}
 
 type ReaderPrefs = (ReaderFontSize, ReaderLineWidth);
 
@@ -127,14 +147,14 @@ impl AppState {
         }
         let generation = self.controller.begin_action();
         let write = self.controller.begin_close_reader_to(target, now);
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::CloseReader, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
+            let result = {
                 background::close_reader(&service, write, &moment, now)
                     .map(|refresh| (refresh, generation))
-            });
+            };
             Done::new(JobLabel::CloseReader, move |state, _| {
                 match result {
                     Ok((refresh, generation)) => {
@@ -189,11 +209,10 @@ impl AppState {
 
     /// `flush_progress_async`: write one progress value; the confirmation chains the next.
     pub(super) fn save_progress_job(&self, write: ProgressWrite) -> Job {
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let task_write = write.clone();
         Job::new(JobLabel::SaveProgress, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::save_progress(&service, Some(task_write)));
+            let result = background::save_progress(&service, Some(task_write));
             Done::new(JobLabel::SaveProgress, move |state, now| {
                 let mut output = Output::changed();
                 match result {
@@ -282,9 +301,13 @@ impl AppState {
             return Output::default();
         }
         self.text.record_sent(FieldId::Search, text);
+        // The field's own text is already on screen (the front end owns it while
+        // focused, R9), so the keystroke is not a change by itself. Only what it
+        // derives is: dropped rows, the searching flag, a cleared error or notice.
+        let before = palette_signature(self.controller.search_palette());
         self.controller.set_search_query(text);
         let mut output = self.schedule_search();
-        output.changed = true;
+        output.changed = before != palette_signature(self.controller.search_palette());
         output
     }
 
@@ -323,12 +346,11 @@ impl AppState {
             return Output::default();
         }
         let revision = self.controller.search_revision();
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let mut output = Output::default();
         output.jobs.push(Job::new(JobLabel::Search, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
-                background::search(&service, &query, SEARCH_LIMIT).map(|rows| (revision, rows))
-            });
+            let result =
+                { background::search(&service, &query, SEARCH_LIMIT).map(|rows| (revision, rows)) };
             Done::new(JobLabel::Search, move |state, _| {
                 match result {
                     Ok((revision, rows)) => {
@@ -379,12 +401,11 @@ impl AppState {
                     return Output::default();
                 }
                 let generation = self.controller.begin_action();
-                let home = self.controller.home().to_path_buf();
+                let service = self.controller.service_handle();
                 let moment = self.controller.moment();
                 let mut output = Output::changed();
                 output.jobs.push(Job::new(JobLabel::SearchOpen, move || {
-                    let result = DesktopService::open(&home)
-                        .and_then(|service| background::bring_back(&service, id, &moment, now));
+                    let result = background::bring_back(&service, id, &moment, now);
                     Done::new(JobLabel::SearchOpen, move |state, _| {
                         match result {
                             Ok(refresh) => {
@@ -420,13 +441,12 @@ impl AppState {
                     return Output::default();
                 }
                 let generation = self.controller.begin_action();
-                let home = self.controller.home().to_path_buf();
+                let service = self.controller.service_handle();
                 let moment = self.controller.moment();
                 let write = self.controller.close_reader_for_palette(now);
                 let mut output = Output::changed();
                 output.jobs.push(Job::new(JobLabel::SearchOpen, move || {
-                    let result = DesktopService::open(&home).and_then(|service| {
-                        background::save_progress(&service, write)?;
+                    let result = background::save_progress(&service, write).and_then(|()| {
                         background::open(&service, id, &moment, now)
                             .map(|(snapshot, refresh)| (snapshot, refresh, generation))
                     });
@@ -469,16 +489,16 @@ impl AppState {
         }
         let generation = self.controller.begin_action();
         let old_index = self.controller.bench_position(id);
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let closes_reader = self.controller.reader_id() == Some(id);
         let write = self.controller.close_reader_for_palette_item(id, now);
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Complete, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
+            let result = {
                 background::complete(&service, id, write, &moment, now)
                     .map(|refresh| (refresh, generation))
-            });
+            };
             Done::new(JobLabel::Complete, move |state, _| {
                 match result {
                     Ok((refresh, generation)) => {

@@ -16,7 +16,6 @@ use super::view::DeleteControl;
 use super::{AppState, Done, Job, JobLabel, Output};
 use crate::background;
 use crate::controller::View;
-use crate::service::DesktopService;
 
 /// The button before it is armed.
 const DELETE_LABEL: &str = "Delete…";
@@ -172,12 +171,11 @@ impl AppState {
             }
             DeleteScope::Inbox => {}
         }
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Delete, move || {
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::delete_undoable(&service, id, &moment, now));
+            let result = background::delete_undoable(&service, id, &moment, now);
             Done::new(JobLabel::Delete, move |state, now| {
                 let mut output = Output::changed();
                 match result {

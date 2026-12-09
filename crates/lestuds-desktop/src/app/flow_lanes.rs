@@ -11,7 +11,7 @@ use time::{Duration, OffsetDateTime};
 use super::command::{Command, FieldId};
 use super::{AppState, Done, Job, JobLabel, Output};
 use crate::background::{self, LaneOutcome, LaneWrite};
-use crate::service::{DesktopError, DesktopService};
+use crate::service::DesktopError;
 use crate::settings::SectionCommandsState;
 
 /// The Remove button before it is armed.
@@ -281,13 +281,12 @@ impl AppState {
     /// `name` is what the confirmation and the duplicate error quote.
     fn lane_job(&mut self, write: LaneWrite, name: String, now: OffsetDateTime) -> Output {
         let ticket = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Lane, move || {
             let target = write.clone();
-            let result = DesktopService::open(&home)
-                .and_then(|service| background::lane_write(&service, write, &moment, now));
+            let result = background::lane_write(&service, write, &moment, now);
             Done::new(JobLabel::Lane, move |state, now| {
                 let mut output = Output::changed();
                 match result {
