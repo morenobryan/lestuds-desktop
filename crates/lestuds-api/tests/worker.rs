@@ -583,12 +583,13 @@ fn run_until_idle_without_a_loop_drains_inline_and_announces_it() {
 fn run_until_idle_falls_back_when_the_loop_has_stopped() {
     let fixture = Fixture::new();
     let article = ArticleServer::start(Duration::from_millis(0));
-    let id = fixture.capture(&format!("{}/article", article.url));
     let trigger = fixture.trigger();
     let worker =
         ExtractionWorker::start(Arc::clone(&fixture.store), WORKER_INTERVAL, trigger.clone())
             .expect("start worker");
     worker.shutdown();
+    // Captured after the loop stopped, so only the fallback can extract it.
+    let id = fixture.capture(&format!("{}/article", article.url));
 
     let report = trigger
         .run_until_idle(&fixture.store)
