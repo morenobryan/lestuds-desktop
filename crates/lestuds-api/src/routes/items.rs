@@ -19,7 +19,10 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::{
     captures::{CaptureRecord, DefaultLaneChange},
     config_store::update_config,
-    dto::{CaptureRequest, ContentResponse, ForceQuery, ItemPage, SearchHitDto, SearchPage},
+    dto::{
+        content_response, CaptureRequest, ContentResponse, ForceQuery, ItemPage, SearchHit,
+        SearchPage,
+    },
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
     extract::{ApiJson, ApiQuery},
@@ -126,7 +129,7 @@ fn search_page(
         if filter_section.is_some_and(|expected| item.section_id != Some(expected)) {
             continue;
         }
-        items.push(SearchHitDto {
+        items.push(SearchHit {
             item,
             snippet: lestuds_store::bracket_snippet(&hit.snippet),
             score: hit.score,
@@ -284,7 +287,7 @@ pub async fn content(
                 .ok_or_else(|| ApiError::not_found("not_found", "content not found"))
         })
         .await??;
-    Ok(Json(ContentResponse::from(content)))
+    Ok(Json(content_response(content)))
 }
 
 /// Resolve an explicit section id, or apply the auto-file default.

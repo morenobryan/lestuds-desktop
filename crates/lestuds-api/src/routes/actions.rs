@@ -11,9 +11,10 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use lestuds_core::{Clock, Item, ItemId, Section, SectionId, SystemClock, UuidGen};
+use lestuds_core::{Clock, Item, ItemId, SectionId, SystemClock, UuidGen};
 use lestuds_store::{MetadataPatch, Store};
-use serde::{Deserialize, Serialize};
+use lestuds_wire::{TriageRequest, TriageResponse};
+use serde::Deserialize;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
@@ -64,35 +65,6 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
-}
-
-/// `POST /api/v1/items/{id}/triage` body. Exactly one section selector is required.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TriageRequest {
-    /// Existing non-archived section by id.
-    #[serde(default)]
-    section_id: Option<String>,
-    /// Section by name, created at the end when it does not exist yet.
-    #[serde(default)]
-    section_name: Option<String>,
-    /// Optional estimate applied while triaging.
-    #[serde(default)]
-    est_minutes: Option<u32>,
-}
-
-/// `POST /api/v1/items/{id}/triage` response: the item plus the stored section.
-///
-/// The section is flattened beside the item fields so existing clients that read
-/// the item shape keep working, while the CLI can print the server-resolved lane
-/// name (which may differ from the requested spelling).
-#[derive(Debug, Serialize)]
-pub struct TriageResponse {
-    /// The updated item.
-    #[serde(flatten)]
-    item: Item,
-    /// The existing or newly created section, with its canonical name.
-    section: Section,
 }
 
 /// `POST /api/v1/items/{id}/snooze` body.

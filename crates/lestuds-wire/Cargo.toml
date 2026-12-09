@@ -1,0 +1,24 @@
+[package]
+name = "lestuds-wire"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["client"]
+# The blocking `ureq` client; the API server turns this off to stay free of it.
+client = ["dep:ureq"]
+
+[dependencies]
+lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+time = { version = "0.3", features = ["serde", "parsing", "formatting"] }
+ureq = { version = "3", default-features = false, optional = true }
+
+[dev-dependencies]
+tiny_http = "0.12"
+
+[lints]
+workspace = true

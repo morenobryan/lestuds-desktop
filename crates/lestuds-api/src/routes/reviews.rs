@@ -8,7 +8,7 @@ use lestuds_store::{ReviewFilter, Store, Suggestion, Verdict};
 use serde::Deserialize;
 
 use crate::{
-    dto::{ReviewQueueDto, ReviewSuggestionDto, ReviewVerdictDto, SuggestionDto, VerdictDto},
+    dto::{suggestion_dto, verdict_dto, ReviewQueueDto, ReviewSuggestionDto, ReviewVerdictDto},
     error::ApiError,
     extract::ApiQuery,
     state::AppState,
@@ -73,7 +73,7 @@ fn review_suggestion(
         None => None,
     };
     Ok(ReviewSuggestionDto {
-        suggestion: SuggestionDto::from(suggestion),
+        suggestion: suggestion_dto(suggestion),
         section_name,
         existing_item_title,
     })
@@ -98,7 +98,7 @@ fn review_verdict(store: &Store, verdict: Verdict) -> Result<ReviewVerdictDto, A
         None => (None, None),
     };
     Ok(ReviewVerdictDto {
-        verdict: VerdictDto::from(verdict),
+        verdict: verdict_dto(verdict),
         section_name,
         item_title,
     })

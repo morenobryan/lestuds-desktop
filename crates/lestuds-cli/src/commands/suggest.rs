@@ -7,10 +7,10 @@
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use lestuds_store::{RunKind, RunStatus};
+use lestuds_store::RunKind;
 
 use crate::{
-    api_client::{ApiClient, ApiClientError, CliTransport, Run},
+    api_client::{ApiClient, ApiClientError, CliTransport, Run, RunStatus},
     commands::resolve_section,
     paths,
 };
