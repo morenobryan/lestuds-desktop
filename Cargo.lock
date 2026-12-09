@@ -1364,6 +1364,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lestuds-themegen"
+version = "0.1.0"
+dependencies = [
+ "lestuds-desktop",
+]
+
+[[package]]
 name = "lestuds-wire"
 version = "0.1.0"
 dependencies = [

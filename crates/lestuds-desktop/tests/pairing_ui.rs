@@ -1,4 +1,4 @@
-//! GPUI-free tests for the pairing approval prompt's state transitions.
+//! UI-free tests for the pairing approval prompt's state transitions.
 
 #![allow(
     clippy::unwrap_used,

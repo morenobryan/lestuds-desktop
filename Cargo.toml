@@ -9,6 +9,7 @@ members = [
     "crates/lestuds-ffi",
     "crates/lestuds-mcp",
     "crates/lestuds-store",
+    "crates/lestuds-themegen",
     "crates/lestuds-wire",
 ]
 

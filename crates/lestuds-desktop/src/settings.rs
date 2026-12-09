@@ -1,4 +1,4 @@
-//! GPUI-free connection and capture settings.
+//! UI-free connection and capture settings.
 //!
 //! [`SettingsState`] is the snapshot the native view renders. It deliberately holds
 //! only the last four characters of the bearer token, so the full secret never
@@ -117,7 +117,7 @@ pub enum PortNote {
     Unavailable,
 }
 
-/// The interactive settings state, independent of GPUI.
+/// The interactive settings state, independent of any UI.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsUi {
     /// The newest redacted snapshot, if loaded.
@@ -192,7 +192,7 @@ impl SettingsUi {
         }
     }
 
-    /// Apply one key to the port editor without touching GPUI.
+    /// Apply one key to the port editor without touching a UI.
     pub fn port_key(&mut self, key: &str) -> PortKeyAction {
         if !self.port_editing {
             return PortKeyAction::None;
@@ -614,7 +614,7 @@ impl SectionCommandRow {
     }
 }
 
-/// The GPUI-free editor for per-section refresh and audit commands.
+/// The UI-free editor for per-section refresh and audit commands.
 ///
 /// The fields hold space-separated argv text. Parsing splits on whitespace only,
 /// because the commands run directly without a shell: quotes and backslashes are
@@ -841,7 +841,7 @@ fn map_command_error(error: ConfigError) -> SettingsError {
 
 /// The I/O surface behind the settings view.
 ///
-/// Cloneable so a GPUI task can move it to the background executor. All methods
+/// Cloneable so a UI task can move it to the background executor. All methods
 /// finish their disk work before returning; the render thread only applies the
 /// resulting [`SettingsState`].
 #[derive(Clone)]

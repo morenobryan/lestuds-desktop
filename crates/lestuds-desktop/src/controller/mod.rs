@@ -1,4 +1,4 @@
-//! GPUI-free session state and actions for the desktop study loop.
+//! UI-free session state and actions for the desktop study loop.
 //!
 //! The controller owns the moment, the current bench and inbox snapshots,
 //! selection, the reader session and its debounced progress buffer. Views render

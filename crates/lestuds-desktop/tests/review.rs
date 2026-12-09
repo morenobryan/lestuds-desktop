@@ -1,4 +1,4 @@
-//! Acceptance for the GPUI-free freshness review surface.
+//! Acceptance for the UI-free freshness review surface.
 //!
 //! The tests seed a temporary store directly (the same rules the API uses), then
 //! drive the controller and the native background flow the review view calls.

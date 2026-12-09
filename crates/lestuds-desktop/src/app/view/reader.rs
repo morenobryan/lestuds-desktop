@@ -9,7 +9,7 @@ use super::{Hint, Segment};
 use crate::app::flow_delete::DeleteScope;
 use crate::app::AppState;
 use crate::reader_document::Block;
-use crate::theme::layout::READER_LINE_HEIGHT_FACTOR;
+use crate::theme::READER_LINE_HEIGHT_FACTOR;
 use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 
 /// Where to put the scroll position back, and when to do it.

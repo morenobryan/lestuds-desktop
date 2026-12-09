@@ -1,4 +1,4 @@
-//! App hosting fallback and change-inbox forwarding, without GPUI.
+//! App hosting fallback and change-inbox forwarding, without a UI.
 
 #![allow(
     clippy::unwrap_used,

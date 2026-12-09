@@ -1,4 +1,4 @@
-//! GPUI-free backup state and daily-check behaviour.
+//! UI-free backup state and daily-check behaviour.
 
 #![allow(
     clippy::unwrap_used,

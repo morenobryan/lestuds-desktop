@@ -1,11 +1,11 @@
-//! The GPUI-free application core.
+//! The UI-free application core behind the `SwiftUI` front end (reached through `lestuds-ffi`).
 //!
 //! [`AppState`] is a deterministic reducer: [`AppState::handle`] takes one
 //! [`Event`] and returns an [`Output`] of jobs for the worker pool, timers to arm,
 //! one-shot effects and whether the visible state changed. It does no blocking work
 //! itself; [`runtime::AppCore`] runs the jobs and timers on threads and pushes the
-//! resulting [`ViewState`] to the front end. The behaviour is the GPUI shell's,
-//! so the controller's tickets and generations still decide which results win.
+//! resulting [`ViewState`] to the front end. The behaviour is that of the retired GPUI shell
+//! (kept as provenance), so the controller's tickets and generations still decide which results win.
 
 pub mod command;
 pub mod event;
@@ -151,7 +151,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Open the controller and host the API exactly as the GPUI shell did.
+    /// Open the controller and host the API exactly as the original shell did.
     ///
     /// A bind conflict is a banner, not a failure. Returns the startup work:
     /// the settings load, the daily backup, the calendar prefill and the poll timers.

@@ -1,4 +1,4 @@
-//! Settings state, config mutation and token rotation, without GPUI.
+//! Settings state, config mutation and token rotation, without a UI.
 
 #![allow(
     clippy::assert_is_empty,
