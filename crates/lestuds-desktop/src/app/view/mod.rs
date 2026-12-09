@@ -30,11 +30,11 @@ pub use detail::{
 pub use estimate::{EstimateMenu, EstimatePreset, EstimateSheetView};
 pub use inbox::cut_at_grapheme;
 pub use inbox::{length_label, status_line as extraction_status_line, url_line};
-pub use library::site_line;
 pub use inbox::{
     BatchBar, InboxColumns, InboxRow, InboxRowActions, InboxView, LanePicker, PickerLane,
     TriageLane,
 };
+pub use library::site_line;
 pub use library::{LibraryColumns, LibraryRow, LibraryView};
 pub use pairing::PairingView;
 pub use palette::{PaletteRow, PaletteView, Phase};
@@ -132,6 +132,7 @@ impl Segment {
 }
 
 /// The plain lifecycle word used on bench rows.
+#[must_use]
 pub const fn status_word(state: ItemState) -> &'static str {
     match state {
         ItemState::Inbox => "inbox",
@@ -143,6 +144,7 @@ pub const fn status_word(state: ItemState) -> &'static str {
 }
 
 /// The capitalised lifecycle word used on the detail rail.
+#[must_use]
 pub const fn state_label(state: ItemState) -> &'static str {
     match state {
         ItemState::Inbox => "Inbox",
@@ -163,6 +165,7 @@ pub(crate) fn back_label(list: crate::controller::View) -> String {
     }
 }
 
+#[must_use]
 pub fn duration_label(minutes: u32) -> String {
     if minutes < 120 {
         return format!("{minutes} min");

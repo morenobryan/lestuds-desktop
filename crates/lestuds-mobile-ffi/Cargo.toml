@@ -1,0 +1,39 @@
+[package]
+name = "lestuds-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The C ABI the iPhone app links (R1): the only crate besides lestuds-ffi that carries its
+# own lints, because `extern "C"` and `#[no_mangle]` need `unsafe_code`. It does no logic;
+# everything lives in lestuds-mobile. Built as a staticlib per iOS target and wrapped into
+# an XCFramework by scripts/build-ios-ffi.sh.
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+lestuds-mobile = { path = "../lestuds-mobile", version = "0.1.0" }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

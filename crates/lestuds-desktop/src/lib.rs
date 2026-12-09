@@ -34,7 +34,7 @@ pub use review::{ReviewDecision, ReviewService, ReviewSnapshot, SuggestionRow, V
 pub use server::{ChangeInbox, HostedApi, PairingInbox, ServerState, StatusWatcher, Wake};
 pub use service::{
     BenchRow, BenchSnapshot, DesktopError, DesktopService, DetailSnapshot, ExtractionView,
-    ProgressRecorder, ReaderSnapshot, SearchRow, SEARCH_LIMIT,
+    NewEntry, ProgressRecorder, ReaderSnapshot, SearchRow, SEARCH_LIMIT,
 };
 pub use settings::{
     command_key_route, command_kind_label, offline_settings_warning, parse_command_argv, port_note,

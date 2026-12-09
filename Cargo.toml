@@ -8,6 +8,8 @@ members = [
     "crates/lestuds-extract",
     "crates/lestuds-ffi",
     "crates/lestuds-mcp",
+    "crates/lestuds-mobile",
+    "crates/lestuds-mobile-ffi",
     "crates/lestuds-store",
     "crates/lestuds-themegen",
     "crates/lestuds-wire",
