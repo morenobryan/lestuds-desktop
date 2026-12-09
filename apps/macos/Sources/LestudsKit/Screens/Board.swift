@@ -49,7 +49,10 @@ struct LaneSwatch: View {
 extension NSImage {
     /// A lane swatch as an image, for native menu items (which cannot host a SwiftUI shape).
     /// Not a template, so the menu keeps its colour.
+    @MainActor
     static func laneSwatch(hex: UInt32, size: CGFloat = 10) -> NSImage {
+        let key = SwatchKey(hex: hex, size: size)
+        if let cached = swatchCache[key] { return cached }
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             NSColor(
                 srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -59,8 +62,16 @@ extension NSImage {
             return true
         }
         image.isTemplate = false
+        swatchCache[key] = image
         return image
     }
+
+    private struct SwatchKey: Hashable {
+        let hex: UInt32
+        let size: CGFloat
+    }
+
+    @MainActor private static var swatchCache: [SwatchKey: NSImage] = [:]
 }
 
 /// One hairline across the board.

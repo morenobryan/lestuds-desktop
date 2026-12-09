@@ -236,7 +236,7 @@ struct ReviewView: View {
 
     private var board: some View {
         let cards = reviewCards(review)
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             BoardRule()
             columnHeads
             BoardRule()
