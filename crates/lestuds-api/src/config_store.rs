@@ -6,8 +6,8 @@
 //! document atomically, and only then publish it to the shared lock. Two writers
 //! therefore cannot race and overwrite each other's fields.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
+use std::{io, path::Path};
 
 use lestuds_store::config::{Config, ConfigError, Token};
 use tokio::sync::{Mutex, RwLock};
@@ -83,9 +83,25 @@ pub async fn update_config(
     if next == current {
         return Ok(false);
     }
-    next.save(home)?;
+    // Disk IO runs on a blocking thread while the lock stays held, so writes
+    // remain serialized without stalling the runtime.
+    save_off_thread(&next, home).await?;
     *config.write().await = next;
     Ok(true)
+}
+
+/// Save `config` to `home` on a blocking thread.
+///
+/// # Errors
+///
+/// Propagates [`Config::save`] failures; a panicked or cancelled save is
+/// reported as [`ConfigError::Io`].
+pub async fn save_off_thread(config: &Config, home: &Path) -> Result<(), ConfigError> {
+    let config = config.clone();
+    let home = home.to_path_buf();
+    tokio::task::spawn_blocking(move || config.save(&home))
+        .await
+        .map_err(|error| ConfigError::Io(io::Error::other(error)))?
 }
 
 /// Persist a new loopback port. The caller validates the range.
@@ -156,7 +172,10 @@ pub async fn rotate_token(
     lock: &Mutex<()>,
 ) -> Result<Token, ConfigError> {
     let _guard = lock.lock().await;
-    let rotated = Token::rotate(home)?;
+    let home = home.to_path_buf();
+    let rotated = tokio::task::spawn_blocking(move || Token::rotate(&home))
+        .await
+        .map_err(|error| ConfigError::Io(io::Error::other(error)))??;
     *token.write().await = rotated.clone();
     Ok(rotated)
 }

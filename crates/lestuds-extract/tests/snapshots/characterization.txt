@@ -1,0 +1,268 @@
+=== fixture article (base https://example.com/post) ===
+Extracted {
+    title: "The Shape of the Moment",
+    byline: Some(
+        "Jane Author",
+    ),
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>This is the first paragraph of the article. It describes the shape of a fleeting moment — a curve caught between breaths.</p><p>This is the second paragraph. It carries the argument forward with care and patience.</p><pre><code>fn main() {\n    println!(\"hello\");\n}</code></pre><img alt=\"A diagram\" src=\"https://example.com/img/diagram.png\"><p>Read more at <a href=\"https://example.com/other\">the other page</a>.</p>",
+    text: "This is the first paragraph of the article. It describes the shape of a fleeting moment — a curve caught between breaths. This is the second paragraph. It carries the argument forward with care and patience. fn main() { println!(\"hello\"); } Read more at the other page.",
+    word_count: 47,
+    est_minutes: 1,
+}
+=== fixture empty (base https://example.com/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "",
+    text: "",
+    word_count: 0,
+    est_minutes: 1,
+}
+=== tracking pixels (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><img alt=\"kept\" src=\"https://example.com/one-wide.png\"><img alt=\"kept\" src=\"https://example.com/one-high.png\"><img alt=\"real\" src=\"https://example.com/real.png\" title=\"t\"><p>after  inline  done</p><a href=\"https://example.com/l\"></a><a href=\"https://example.com/m\">link text</a>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. after inline done link text",
+    word_count: 125,
+    est_minutes: 1,
+}
+=== bad scheme tracking (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph.",
+    word_count: 120,
+    est_minutes: 1,
+}
+=== attribute oddities (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><img alt=\"say &quot;hi&quot; &amp; &lt;b&gt;\" src=\"https://example.com/a?x=1&amp;y=2%22z\"><img alt=\"dup\" src=\"https://example.com/dup.png\">",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph.",
+    word_count: 120,
+    est_minutes: 1,
+}
+=== pre and entities (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><pre>line one &lt;tag&gt; &amp; more\n  indented\n</pre><pre>single leading newline</pre><pre>no newline</pre><p>nbsp&nbsp;here © — café 😀 &lt;&gt;&amp;</p><code>a &amp;&amp; b</code>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. line one <tag> & more indented single leading newline no newline nbsp here © — café 😀 <>& a && b",
+    word_count: 141,
+    est_minutes: 1,
+}
+=== links (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><a href=\"https://example.com/up\">up</a><a href=\"https://cdn.example.org/x\">scheme-rel</a><a href=\"https://example.com/blog/post#frag\">frag</a><a href=\"https://example.com/blog/post?q=1\">query</a><a>mail</a><a>js</a><a href=\"https://upper.example/Path\">upper</a><a href=\"https://example.com/sp%20ace/%C3%A9\">space</a>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. upscheme-relfragquerymailjsupperspace",
+    word_count: 121,
+    est_minutes: 1,
+}
+=== structure (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><ol><li>a</li></ol><blockquote><p>quote</p></blockquote><hr><p>br<br>break</p><h2>Heading</h2><h6>Six</h6><p>unclosed <em>em <strong>strong</strong></em></p>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. a quote br break Heading Six unclosed em strong",
+    word_count: 129,
+    est_minutes: 1,
+}
+=== noscript and picture (base https://example.com/blog/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p><img alt=\"pic\" src=\"https://example.com/pic.png\"><img src=\"https://example.com/fig.png\">cap",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. cap",
+    word_count: 121,
+    est_minutes: 1,
+}
+=== base mentions tracking (base https://tracking.example.com/tracking/post) ===
+Extracted {
+    title: "Case",
+    byline: Some(
+        "A. Writer",
+    ),
+    description: Some(
+        "A short summary",
+    ),
+    site: Some(
+        "tracking.example.com",
+    ),
+    html: "<p>The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. </p>",
+    text: "The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph. The quick brown fox jumps over the lazy dog while reading a long enough paragraph.",
+    word_count: 120,
+    est_minutes: 1,
+}
+=== short article retries without class hints (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>Short real article text that readability may discard.</p>",
+    text: "Short real article text that readability may discard.",
+    word_count: 8,
+    est_minutes: 1,
+}
+=== no article falls back to body (base https://example.com/blog/post) ===
+Extracted {
+    title: "Fallback Title",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "just a div  with text",
+    text: "just a div with text",
+    word_count: 5,
+    est_minutes: 1,
+}
+=== uppercase whole document tags (base https://example.com/blog/post) ===
+Extracted {
+    title: "Upper",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>Upper case body text only.</p>",
+    text: "Upper case body text only.",
+    word_count: 5,
+    est_minutes: 1,
+}
+=== plain fragment no document (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>Only a fragment, no html or body tags at all.</p>",
+    text: "Only a fragment, no html or body tags at all.",
+    word_count: 10,
+    est_minutes: 1,
+}
+=== invalid utf8 (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>Text � broken � sequence here and more.</p>",
+    text: "Text � broken � sequence here and more.",
+    word_count: 8,
+    est_minutes: 1,
+}
+=== whitespace only (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "",
+    text: "",
+    word_count: 0,
+    est_minutes: 1,
+}
+=== empty bytes (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "",
+    text: "",
+    word_count: 0,
+    est_minutes: 1,
+}
+=== article tag mentions html in text (base https://example.com/blog/post) ===
+Extracted {
+    title: "",
+    byline: None,
+    description: None,
+    site: Some(
+        "example.com",
+    ),
+    html: "<p>Talking about the &lt;html&gt; and &lt;body&gt; tags and &lt;head&gt; in prose, which is not a document.</p>",
+    text: "Talking about the <html> and <body> tags and <head> in prose, which is not a document.",
+    word_count: 16,
+    est_minutes: 1,
+}

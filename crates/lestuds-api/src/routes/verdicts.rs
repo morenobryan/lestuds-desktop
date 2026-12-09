@@ -28,7 +28,6 @@ pub struct VerdictQuery {
 }
 
 /// `GET /api/v1/verdicts` — verdicts newest first, optionally filtered.
-#[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<VerdictQuery>,
@@ -36,33 +35,41 @@ pub async fn list(
     let status = query.status.as_deref().map(parse_status).transpose()?;
     let section = query.section.as_deref().map(parse_section_id).transpose()?;
     let verdicts = state
-        .store
-        .list_verdicts(status, section)
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .list_verdicts(status, section)
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     Ok(Json(verdicts.into_iter().map(VerdictDto::from).collect()))
 }
 
 /// `POST /api/v1/audits` — record an audit batch against a running audit run.
-#[allow(clippy::unused_async)]
 pub async fn submit(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<SubmitAuditRequest>,
 ) -> Result<(StatusCode, Json<VerdictBatchResponse>), ApiError> {
     let run_id = crate::routes::parse_run_id(&request.run_id)?;
     let run = state
-        .store
-        .get_run(run_id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "run not found"))?;
+        .blocking(move |store| {
+            store
+                .get_run(run_id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "run not found"))
+        })
+        .await??;
     let verdicts = request
         .verdicts
         .into_iter()
         .map(build_verdict)
         .collect::<Result<Vec<_>, _>>()?;
     let recorded = state
-        .store
-        .insert_verdicts(run_id, &verdicts, SystemClock.now())
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .insert_verdicts(run_id, &verdicts, SystemClock.now())
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     // Target the review event with the run's section, never a request value:
     // the payload has no section and the store has already checked every item
     // belongs to this run's section.
@@ -81,7 +88,6 @@ pub async fn submit(
 ///
 /// The body is optional: an absent body means `confirm = false`. Delete verdicts
 /// still require `{"confirm": true}`; the store enforces that rule.
-#[allow(clippy::unused_async)]
 pub async fn accept(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -89,24 +95,25 @@ pub async fn accept(
 ) -> Result<Json<AcceptedVerdict>, ApiError> {
     let id = parse_verdict_id(&id)?;
     let confirm = body.is_some_and(|ApiJson(request)| request.confirm);
-    let verdict = state
-        .store
-        .get_verdict(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
-    // Best effort: a missing item or section must not turn an otherwise valid
-    // decision into a 500 just because the refresh event cannot be targeted.
-    let section = state
-        .store
-        .get_item(verdict.item_id)
-        .ok()
-        .flatten()
-        .and_then(|item| item.section_id);
-
-    let replacement = state
-        .store
-        .accept_verdict(id, confirm, SystemClock.now())
-        .map_err(ApiError::from_store)?;
+    let (verdict, section, replacement) = state
+        .blocking(move |store| {
+            let verdict = store
+                .get_verdict(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
+            // Best effort: a missing item or section must not turn an otherwise valid
+            // decision into a 500 just because the refresh event cannot be targeted.
+            let section = store
+                .get_item(verdict.item_id)
+                .ok()
+                .flatten()
+                .and_then(|item| item.section_id);
+            let replacement = store
+                .accept_verdict(id, confirm, SystemClock.now())
+                .map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((verdict, section, replacement))
+        })
+        .await??;
 
     let mut event = ChangeEvent::new(ChangeKind::ReviewDecided).for_item(verdict.item_id);
     if let Some(section) = section {
@@ -119,28 +126,26 @@ pub async fn accept(
 }
 
 /// `POST /api/v1/verdicts/{id}/dismiss` — acknowledge without applying the action.
-#[allow(clippy::unused_async)]
 pub async fn dismiss(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_verdict_id(&id)?;
-    let verdict = state
-        .store
-        .get_verdict(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
-    let section = state
-        .store
-        .get_item(verdict.item_id)
-        .ok()
-        .flatten()
-        .and_then(|item| item.section_id);
-
-    state
-        .store
-        .dismiss_verdict(id)
-        .map_err(ApiError::from_store)?;
+    let (verdict, section) = state
+        .blocking(move |store| {
+            let verdict = store
+                .get_verdict(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "verdict not found"))?;
+            let section = store
+                .get_item(verdict.item_id)
+                .ok()
+                .flatten()
+                .and_then(|item| item.section_id);
+            store.dismiss_verdict(id).map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((verdict, section))
+        })
+        .await??;
 
     let mut event = ChangeEvent::new(ChangeKind::ReviewDecided).for_item(verdict.item_id);
     if let Some(section) = section {

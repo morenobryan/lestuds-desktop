@@ -12,7 +12,7 @@ use axum::{
     Json,
 };
 use lestuds_core::{Clock, Item, ItemId, Section, SectionId, SystemClock, UuidGen};
-use lestuds_store::MetadataPatch;
+use lestuds_store::{MetadataPatch, Store};
 use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -112,16 +112,12 @@ pub struct ProgressRequest {
 }
 
 /// `PATCH /api/v1/items/{id}` — partial metadata update.
-#[allow(clippy::unused_async)]
 pub async fn patch(
     State(state): State<AppState>,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<UpdateRequest>,
 ) -> Result<Json<Item>, ApiError> {
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
+    let id = resolve(&state, id).await?;
 
     let title = match request.title {
         None => None,
@@ -161,13 +157,17 @@ pub async fn patch(
     };
     // An empty patch is a read: no IMMEDIATE transaction and no change event.
     if patch.is_empty() {
-        return Ok(Json(load_item(&state, id)?));
+        let item = state.blocking(move |store| load_item(store, id)).await??;
+        return Ok(Json(item));
     }
 
     let item = state
-        .store
-        .update_metadata(id, &patch, SystemClock.now())
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .update_metadata(id, &patch, SystemClock.now())
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::MetadataUpdated).for_item(item.id));
@@ -175,7 +175,6 @@ pub async fn patch(
 }
 
 /// `POST /api/v1/items/{id}/triage` — file an inbox item at a lane's tail.
-#[allow(clippy::unused_async)]
 pub async fn triage(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -196,31 +195,36 @@ pub async fn triage(
                 ApiError::bad_request("invalid_section", "section id must be a UUID")
             })?;
             state
-                .store
-                .get_section(section_id)
-                .map_err(ApiError::from_store)?
-                .ok_or_else(|| ApiError::not_found("not_found", "section not found"))?
+                .blocking(move |store| {
+                    store
+                        .get_section(section_id)
+                        .map_err(ApiError::from_store)?
+                        .ok_or_else(|| ApiError::not_found("not_found", "section not found"))
+                })
+                .await??
                 .name
         }
         (None, Some(name)) => name.to_string(),
     };
 
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
-    let ids = UuidGen;
-    let (item_id, section) = state
-        .store
-        .triage_item(
-            &id.to_string(),
-            &section_name,
-            request.est_minutes,
-            &ids,
-            SystemClock.now(),
-        )
-        .map_err(ApiError::from_store)?;
-    let item = load_item(&state, item_id)?;
+    let est_minutes = request.est_minutes;
+    let (item, item_id, section) = state
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            let ids = UuidGen;
+            let (item_id, section) = store
+                .triage_item(
+                    &id.to_string(),
+                    &section_name,
+                    est_minutes,
+                    &ids,
+                    SystemClock.now(),
+                )
+                .map_err(ApiError::from_store)?;
+            let item = load_item(store, item_id)?;
+            Ok::<_, ApiError>((item, item_id, section))
+        })
+        .await??;
     // Best effort: the triage already succeeded, so a config write failure must
     // not turn it into an error. The shared lock preserves concurrent settings.
     let _ = update_config(&state.home, &state.config, &state.config_lock, |config| {
@@ -237,20 +241,19 @@ pub async fn triage(
 }
 
 /// `POST /api/v1/items/{id}/complete` — mark a queued or reading item done.
-#[allow(clippy::unused_async)]
 pub async fn complete(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Item>, ApiError> {
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
-    state
-        .store
-        .complete_item(id, SystemClock.now())
-        .map_err(ApiError::from_store)?;
-    let item = load_item(&state, id)?;
+    let (id, item) = state
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            store
+                .complete_item(id, SystemClock.now())
+                .map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((id, load_item(store, id)?))
+        })
+        .await??;
 
     let _ = state
         .events
@@ -259,7 +262,6 @@ pub async fn complete(
 }
 
 /// `POST /api/v1/items/{id}/snooze` — apply the core snooze rule.
-#[allow(clippy::unused_async)]
 pub async fn snooze(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -267,15 +269,15 @@ pub async fn snooze(
 ) -> Result<Json<Item>, ApiError> {
     let until = OffsetDateTime::parse(&request.until, &Rfc3339)
         .map_err(|_| ApiError::bad_request("invalid_until", "until must be RFC 3339"))?;
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
-    state
-        .store
-        .snooze_item(id, until, SystemClock.now())
-        .map_err(ApiError::from_store)?;
-    let item = load_item(&state, id)?;
+    let (id, item) = state
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            store
+                .snooze_item(id, until, SystemClock.now())
+                .map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((id, load_item(store, id)?))
+        })
+        .await??;
 
     let _ = state
         .events
@@ -284,7 +286,6 @@ pub async fn snooze(
 }
 
 /// `POST /api/v1/items/{id}/progress` — persist reading progress.
-#[allow(clippy::unused_async)]
 pub async fn progress(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -298,15 +299,16 @@ pub async fn progress(
             "reading progress must be a finite fraction between 0 and 1",
         ));
     }
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
-    state
-        .store
-        .set_progress(id, request.fraction, SystemClock.now())
-        .map_err(ApiError::from_store)?;
-    let item = load_item(&state, id)?;
+    let fraction = request.fraction;
+    let (id, item) = state
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            store
+                .set_progress(id, fraction, SystemClock.now())
+                .map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((id, load_item(store, id)?))
+        })
+        .await??;
 
     let _ = state
         .events
@@ -314,10 +316,16 @@ pub async fn progress(
     Ok(Json(item))
 }
 
-/// Read back the item a successful action just wrote.
-fn load_item(state: &AppState, id: ItemId) -> Result<Item, ApiError> {
+/// Resolve a path id (full UUID or unambiguous prefix) off the runtime thread.
+async fn resolve(state: &AppState, raw: String) -> Result<ItemId, ApiError> {
     state
-        .store
+        .blocking(move |store| store.resolve_item_id(&raw).map_err(ApiError::from_store))
+        .await?
+}
+
+/// Read back the item a successful action just wrote.
+fn load_item(store: &Store, id: ItemId) -> Result<Item, ApiError> {
+    store
         .get_item(id)
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::internal("internal", "updated item disappeared"))

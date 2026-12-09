@@ -30,7 +30,6 @@ pub struct SuggestionQuery {
 }
 
 /// `GET /api/v1/suggestions` — suggestions newest first, optionally filtered.
-#[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<SuggestionQuery>,
@@ -38,9 +37,12 @@ pub async fn list(
     let status = query.status.as_deref().map(parse_status).transpose()?;
     let run = query.run.as_deref().map(parse_run_id).transpose()?;
     let suggestions = state
-        .store
-        .list_suggestions(status, run)
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .list_suggestions(status, run)
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     Ok(Json(
         suggestions.into_iter().map(SuggestionDto::from).collect(),
     ))
@@ -55,7 +57,6 @@ pub async fn list(
 /// If the final lifecycle update fails after the proposals were committed, the
 /// error's `details` report `proposals_committed`: the proposals are stored and
 /// remain pending in review; only the ad-hoc run could not be marked finished.
-#[allow(clippy::unused_async)]
 pub async fn submit(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<SubmitSuggestionsRequest>,
@@ -65,10 +66,13 @@ pub async fn submit(
         Some(raw) => {
             let id = parse_run_id(raw)?;
             let run = state
-                .store
-                .get_run(id)
-                .map_err(ApiError::from_store)?
-                .ok_or_else(|| ApiError::not_found("not_found", "run not found"))?;
+                .blocking(move |store| {
+                    store
+                        .get_run(id)
+                        .map_err(ApiError::from_store)?
+                        .ok_or_else(|| ApiError::not_found("not_found", "run not found"))
+                })
+                .await??;
             Some(run)
         }
         None => None,
@@ -93,22 +97,24 @@ pub async fn submit(
         .map(|input| build_suggestion(section, input))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let recorded = if let Some(run) = explicit_run {
-        state
-            .store
-            .insert_suggestions(run.id, &items, now)
-            .map_err(ApiError::from_store)?
-    } else {
-        // Validate before opening the ad-hoc run so a bad batch leaves no
-        // phantom failed run behind. Ad-hoc clients are trusted local tooling,
-        // but the store's per-section pending cap still bounds how much review
-        // load they can create.
-        state
-            .store
-            .validate_suggestions(section, &items)
-            .map_err(ApiError::from_store)?;
-        insert_ad_hoc(&state, section, &items, now)?
-    };
+    let recorded = state
+        .blocking(move |store| {
+            if let Some(run) = explicit_run {
+                store
+                    .insert_suggestions(run.id, &items, now)
+                    .map_err(ApiError::from_store)
+            } else {
+                // Validate before opening the ad-hoc run so a bad batch leaves no
+                // phantom failed run behind. Ad-hoc clients are trusted local tooling,
+                // but the store's per-section pending cap still bounds how much review
+                // load they can create.
+                store
+                    .validate_suggestions(section, &items)
+                    .map_err(ApiError::from_store)?;
+                insert_ad_hoc(store, section, &items, now)
+            }
+        })
+        .await??;
 
     let _ = state
         .events
@@ -131,23 +137,22 @@ pub async fn submit(
 /// the proposals are already committed and stay pending in review; the error
 /// returned from [`finish_ad_hoc_run`] makes that distinction explicit.
 fn insert_ad_hoc(
-    state: &AppState,
+    store: &Store,
     section: lestuds_core::SectionId,
     items: &[NewSuggestion],
     now: time::OffsetDateTime,
 ) -> Result<Vec<lestuds_store::Suggestion>, ApiError> {
-    let run = state
-        .store
+    let run = store
         .create_run(RunKind::Refresh, section, now)
         .map_err(ApiError::from_store)?;
-    match state.store.insert_suggestions(run.id, items, now) {
+    match store.insert_suggestions(run.id, items, now) {
         Ok(recorded) => {
             let count = u32::try_from(recorded.len()).unwrap_or(u32::MAX);
-            finish_ad_hoc_run(&state.store, run.id, count)?;
+            finish_ad_hoc_run(store, run.id, count)?;
             Ok(recorded)
         }
         Err(error) => {
-            let _ = state.store.finish_run(
+            let _ = store.finish_run(
                 run.id,
                 RunStatus::Failed,
                 Some(&error.to_string()),
@@ -181,43 +186,49 @@ fn finish_ad_hoc_run(store: &Store, run_id: RunId, count: u32) -> Result<(), Api
 }
 
 /// `POST /api/v1/suggestions/{id}/accept` — insert a queued item at the end of its estimate group.
-#[allow(clippy::unused_async)]
 pub async fn accept(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<AcceptedSuggestion>, ApiError> {
     let id = parse_suggestion_id(&id)?;
-    let item_id = state
-        .store
-        .accept_suggestion(id, SystemClock.now())
-        .map_err(ApiError::from_store)?;
+    let (item_id, section) = state
+        .blocking(move |store| {
+            let item_id = store
+                .accept_suggestion(id, SystemClock.now())
+                .map_err(ApiError::from_store)?;
+            let section = store
+                .get_item(item_id)
+                .ok()
+                .flatten()
+                .and_then(|item| item.section_id);
+            Ok::<_, ApiError>((item_id, section))
+        })
+        .await??;
 
     let mut event = ChangeEvent::new(ChangeKind::ReviewDecided).for_item(item_id);
-    if let Ok(Some(item)) = state.store.get_item(item_id) {
-        if let Some(section) = item.section_id {
-            event = event.for_section(section);
-        }
+    if let Some(section) = section {
+        event = event.for_section(section);
     }
     let _ = state.events.send(event);
     Ok(Json(AcceptedSuggestion { item_id }))
 }
 
 /// `POST /api/v1/suggestions/{id}/reject` — decline a pending proposal.
-#[allow(clippy::unused_async)]
 pub async fn reject(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_suggestion_id(&id)?;
     let suggestion = state
-        .store
-        .get_suggestion(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "suggestion not found"))?;
-    state
-        .store
-        .reject_suggestion(id)
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            let suggestion = store
+                .get_suggestion(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "suggestion not found"))?;
+            store.reject_suggestion(id).map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>(suggestion)
+        })
+        .await??;
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::ReviewDecided).for_section(suggestion.section_id));

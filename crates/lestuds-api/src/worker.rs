@@ -125,9 +125,10 @@ pub fn run_worker_gated(
 
 /// Run the extraction loop until `shutdown` becomes true.
 ///
-/// The returned task processes one job per pass, broadcasts an
-/// [`ChangeKind::Extracted`] event when a pass did work, and then waits for the
-/// trigger, the interval or shutdown.
+/// The returned task processes one job per pass and broadcasts an
+/// [`ChangeKind::Extracted`] event when a pass did work. After a pass that did
+/// work it loops again immediately (shutdown is checked first); it waits for the
+/// trigger, the interval or shutdown only when a pass found the queue empty.
 #[must_use]
 pub fn run_worker_loop(
     store: Arc<Store>,
@@ -147,10 +148,12 @@ pub fn run_worker_loop(
                 tokio::task::spawn_blocking(move || run_worker_gated(&pass_store, 1, &pass_gate))
                     .await;
 
+            let mut drained_a_job = false;
             match pass {
                 Ok(Ok(report)) => {
                     publish_pass_status(&trigger.status, None);
                     if report.processed > 0 {
+                        drained_a_job = true;
                         let _ = trigger.events.send(ChangeEvent::new(ChangeKind::Extracted));
                     }
                 }
@@ -172,6 +175,12 @@ pub fn run_worker_loop(
 
             if *shutdown.borrow() {
                 break;
+            }
+
+            // A pass that did work may have left more due jobs: go again at once
+            // and only wait on the trigger or interval once the queue is empty.
+            if drained_a_job {
+                continue;
             }
 
             tokio::select! {
