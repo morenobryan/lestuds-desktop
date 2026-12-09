@@ -695,8 +695,8 @@ fn searchable_body(body: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn replace_search_on(
-    tx: &Transaction<'_>,
+pub fn replace_search_on(
+    tx: &rusqlite::Connection,
     item: &str,
     title: &str,
     body: &str,
