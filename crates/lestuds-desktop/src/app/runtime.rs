@@ -32,8 +32,6 @@ use super::{AppDeps, AppState, Output, Timer};
 
 /// Worker threads blocking work runs on.
 pub const WORKERS: usize = 4;
-/// How often the change and pairing inboxes are drained.
-pub const CHANGE_POLL: Duration = Duration::from_millis(100);
 /// How often a newly due daily backup is looked for.
 pub const BACKUP_PROBE: Duration = Duration::from_secs(60);
 /// How often one running section command is polled.
@@ -297,6 +295,14 @@ fn report_shutdown_error(error: &crate::DesktopError) {
     }
 }
 
+/// The forwarding threads wake the core through its own queue; no timer polls.
+fn core_wake(core_sender: &mpsc::Sender<CoreMsg>) -> crate::server::Wake {
+    let sender = core_sender.clone();
+    Arc::new(move || {
+        let _ = sender.send(CoreMsg::Event(Event::Tick(Tick::ChangePoll)));
+    })
+}
+
 fn core_main(
     deps_factory: impl FnOnce() -> Result<AppDeps, String>,
     sink: &Shared,
@@ -309,10 +315,11 @@ fn core_main(
         Ok(deps) => deps,
         Err(message) => return push_fatal(sink, message),
     };
-    let (mut state, startup) = match AppState::open(deps, OffsetDateTime::now_utc()) {
-        Ok(opened) => opened,
-        Err(error) => return push_fatal(sink, error.to_string()),
-    };
+    let (mut state, startup) =
+        match AppState::open_with_wake(deps, OffsetDateTime::now_utc(), core_wake(core_sender)) {
+            Ok(opened) => opened,
+            Err(error) => return push_fatal(sink, error.to_string()),
+        };
     let (jobs, job_inbox) = mpsc::channel::<Job>();
     let (timers, timer_inbox) = mpsc::channel::<TimerRequest>();
     let job_inbox = Arc::new(Mutex::new(job_inbox));

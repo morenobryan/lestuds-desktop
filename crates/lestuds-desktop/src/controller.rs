@@ -869,7 +869,6 @@ impl Controller {
     pub fn open(home: &Path) -> Result<Self, DesktopError> {
         let service = DesktopService::open(home)?;
         let now = OffsetDateTime::now_utc();
-        service.rearm_failed_extractions(now)?;
         // Reader typography is presentation state, not store state. Load it at
         // startup so a restart keeps the configured values; an unreadable config
         // falls back to the documented defaults rather than failing the app.
@@ -967,6 +966,13 @@ impl Controller {
     #[must_use]
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// A cheap clone of the session's service for a worker job: it shares the
+    /// already-open store instead of reopening and migrating the database.
+    #[must_use]
+    pub fn service_handle(&self) -> DesktopService {
+        self.service.clone()
     }
 
     /// The shared store handle, for hosting the API over the same database.

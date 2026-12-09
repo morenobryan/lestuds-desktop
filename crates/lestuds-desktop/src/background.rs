@@ -84,14 +84,12 @@ pub fn collect(
     now: OffsetDateTime,
 ) -> Result<Refresh, DesktopError> {
     let inbox = service.inbox()?;
-    let mut inbox_extraction = std::collections::HashMap::new();
-    for item in &inbox {
-        inbox_extraction.insert(item.id, service.extraction_view(item.id)?);
-    }
+    let inbox_extraction = service.extraction_views(&inbox)?;
+    let live = service.load_live()?;
     Ok(Refresh {
-        bench: service.bench(moment, now)?,
+        bench: service.bench_from(&live, moment, now)?,
         inbox,
-        library: service.library()?,
+        library: DesktopService::library_from(&live),
         sections: service.sections()?,
         lane_counts: service.lane_counts()?,
         inbox_extraction,

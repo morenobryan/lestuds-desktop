@@ -372,9 +372,9 @@ impl AppState {
             self.add.medium = guess_medium(&link);
         }
         self.add.sync_length();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         Some(Job::new(JobLabel::AddPreview, move || {
-            let preview = DesktopService::open(&home)
+            let preview = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .map(|service| background::preview_link_live(&service, &link));
             Done::new(JobLabel::AddPreview, move |state, _| {
                 state.apply_preview(ticket, preview.ok())
@@ -440,12 +440,12 @@ impl AppState {
         self.add.saving = true;
         self.add.error = None;
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let id = entry.id;
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Capture, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::create_entry(&service, entry, &moment, now));
             Done::new(JobLabel::Capture, move |state, now| match result {
                 Ok((outcome, refresh)) => {

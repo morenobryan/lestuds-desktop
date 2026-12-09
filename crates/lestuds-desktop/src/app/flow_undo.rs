@@ -169,12 +169,12 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let action = entry.action;
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Undo, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::undo(&service, &action, &moment, now))
                 .map(|(refresh, restored)| (refresh, action.undone_notice(restored)));
             Done::new(JobLabel::Undo, move |state, _| {

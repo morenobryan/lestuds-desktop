@@ -220,21 +220,22 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_extraction();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let gate = self.controller.extraction_gate();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Extract, move || {
-            let result = DesktopService::open(&home).map(|service| {
-                background::retry_extraction_and_refresh_gated(
-                    &service,
-                    id,
-                    &moment,
-                    now,
-                    MAX_EXTRACTION_JOBS,
-                    &gate,
-                )
-            });
+            let result =
+                Ok::<DesktopService, crate::service::DesktopError>(service_handle).map(|service| {
+                    background::retry_extraction_and_refresh_gated(
+                        &service,
+                        id,
+                        &moment,
+                        now,
+                        MAX_EXTRACTION_JOBS,
+                        &gate,
+                    )
+                });
             Done::new(JobLabel::Extract, move |state, _| {
                 match result {
                     Ok((report, refresh)) => {
@@ -270,19 +271,20 @@ impl AppState {
 
     pub(super) fn extract_job(&mut self, now: OffsetDateTime) -> Job {
         let generation = self.controller.begin_extraction();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let gate = self.controller.extraction_gate();
         Job::new(JobLabel::Extract, move || {
-            let result = DesktopService::open(&home).map(|service| {
-                background::extract_and_refresh_gated(
-                    &service,
-                    &moment,
-                    now,
-                    MAX_EXTRACTION_JOBS,
-                    &gate,
-                )
-            });
+            let result =
+                Ok::<DesktopService, crate::service::DesktopError>(service_handle).map(|service| {
+                    background::extract_and_refresh_gated(
+                        &service,
+                        &moment,
+                        now,
+                        MAX_EXTRACTION_JOBS,
+                        &gate,
+                    )
+                });
             Done::new(JobLabel::Extract, move |state, _| {
                 match result {
                     Ok((report, refresh)) => {
@@ -317,16 +319,17 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let settings = self.hosted.settings().cloned();
         let mut output = Output::changed();
         output
             .jobs
             .push(Job::with_runtime(JobLabel::Triage, move |runtime| {
-                let result = DesktopService::open(&home).and_then(|service| {
-                    background::triage_undoable(&service, id, &section, estimate, &moment, now)
-                });
+                let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
+                    .and_then(|service| {
+                        background::triage_undoable(&service, id, &section, estimate, &moment, now)
+                    });
                 let result = result.map(|(section, refresh, undo)| {
                     if let Some(settings) = settings {
                         // Remembering the default is best effort, as in the shell.
@@ -427,24 +430,25 @@ impl AppState {
         });
         let generation = self.controller.begin_action();
         self.controller.note_palette_triage_ticket(generation);
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let settings = self.hosted.settings().cloned();
         let mut output = Output::changed();
         output
             .jobs
             .push(Job::with_runtime(JobLabel::TriageMany, move |runtime| {
-                let result = DesktopService::open(&home).and_then(|service| {
-                    runtime.block_on(background::triage_many_filed(
-                        &service,
-                        &ids,
-                        &name,
-                        None,
-                        settings.as_ref(),
-                        &moment,
-                        now,
-                    ))
-                });
+                let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
+                    .and_then(|service| {
+                        runtime.block_on(background::triage_many_filed(
+                            &service,
+                            &ids,
+                            &name,
+                            None,
+                            settings.as_ref(),
+                            &moment,
+                            now,
+                        ))
+                    });
                 Done::new(JobLabel::TriageMany, move |state, now| {
                     let mut output = Output::changed();
                     match result {
@@ -502,11 +506,11 @@ impl AppState {
 
     fn spawn_focus(&mut self, next: Option<SectionId>, now: OffsetDateTime) -> Output {
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::SetFocus, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::set_focus(&service, next, &moment, now));
             Done::new(JobLabel::SetFocus, move |state, now| match result {
                 Ok(refresh) => {
@@ -546,11 +550,11 @@ impl AppState {
             return Output::changed();
         }
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Move, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::move_item(&service, id, direction, &moment, now));
             Done::new(JobLabel::Move, move |state, _| {
                 match result {
@@ -598,11 +602,11 @@ impl AppState {
             }
         };
         let ticket = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Retag, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::retag_item(&service, id, change, &moment, now));
             Done::new(JobLabel::Retag, move |state, now| {
                 let mut output = Output::changed();
@@ -655,11 +659,11 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Open, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::open(&service, id, &moment, now));
             Done::new(JobLabel::Open, move |state, _| {
                 match result {
@@ -690,11 +694,11 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::OpenDetail, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::detail(&service, id, &moment, now));
             Done::new(JobLabel::OpenDetail, move |state, _| {
                 match result {
@@ -735,13 +739,14 @@ impl AppState {
         } else {
             None
         };
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Complete, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
-                background::complete_undoable(&service, id, write, &moment, now)
-            });
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
+                .and_then(|service| {
+                    background::complete_undoable(&service, id, write, &moment, now)
+                });
             Done::new(JobLabel::Complete, move |state, _| {
                 match result {
                     Ok((refresh, undo)) => {
@@ -787,13 +792,14 @@ impl AppState {
         } else {
             None
         };
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Snooze, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
-                background::snooze_undoable(&service, id, until, write, &moment, now)
-            });
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
+                .and_then(|service| {
+                    background::snooze_undoable(&service, id, until, write, &moment, now)
+                });
             Done::new(JobLabel::Snooze, move |state, _| {
                 match result {
                     Ok((refresh, undo)) => {

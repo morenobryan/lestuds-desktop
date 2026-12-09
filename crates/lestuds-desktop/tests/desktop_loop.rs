@@ -1675,7 +1675,7 @@ fn stale_action_snapshot_is_discarded_only_after_a_moment_change() {
 }
 
 #[test]
-fn failed_extraction_can_be_rearmed_on_extract_and_startup() {
+fn failed_extraction_can_be_rearmed_on_extract() {
     use lestuds_store::{JobKind, DEAD_RUN_AFTER};
     let dir = tempdir().unwrap();
     let home = dir.path().join("home");
@@ -1709,7 +1709,7 @@ fn failed_extraction_can_be_rearmed_on_extract_and_startup() {
     let claimed = store.claim_job(now).unwrap().expect("fresh job");
     assert_eq!(claimed.item_id, Some(inbox.id));
 
-    // Controller startup also re-arms a dead job before its first snapshot.
+    // Controller::open no longer re-arms on the core thread; the app's startup job does.
     store.fail_job(claimed.id, "boom again", now, 1).unwrap();
     let controller = Controller::open(&home).unwrap();
     assert_eq!(
@@ -1717,7 +1717,7 @@ fn failed_extraction_can_be_rearmed_on_extract_and_startup() {
             .inbox_extraction(inbox.id)
             .expect("inbox status")
             .status,
-        lestuds_core::ExtractionStatus::Pending
+        lestuds_core::ExtractionStatus::Failed
     );
 }
 

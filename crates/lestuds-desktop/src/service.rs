@@ -9,7 +9,7 @@ use lestuds_core::{
 };
 use lestuds_store::{
     config::{Config, ConfigError},
-    paths, ArchivedSection, ExtractionWrite, FiledItem, InsertOutcome, ItemFilter, MetadataPatch,
+    paths, ArchivedSection, ExtractionWrite, FiledItem, InsertOutcome, MetadataPatch,
     MoveDirection, MoveOutcome, NewCapture, Run, RunId, Store, StoreError, SuggestionId, VerdictId,
 };
 use thiserror::Error;
@@ -187,10 +187,20 @@ pub struct SearchRow {
 /// The desktop interface to the shared SQLite store.
 ///
 /// These methods are synchronous and should be called off the UI thread.
+#[derive(Clone)]
 pub struct DesktopService {
     home: std::path::PathBuf,
     store: Arc<Store>,
     reviews: ReviewService,
+}
+
+/// Queued, reading and done items plus the sections, loaded once per refresh.
+#[derive(Debug, Clone)]
+pub struct LiveItems {
+    queued: Vec<Item>,
+    reading: Vec<Item>,
+    done: Vec<Item>,
+    sections: Vec<Section>,
 }
 
 /// What the Add sheet saves.
@@ -361,6 +371,60 @@ impl DesktopService {
         Ok(items)
     }
 
+    /// Read the queued, reading and done items and the sections once, for
+    /// [`Self::bench_from`] and [`Self::library_from`] to share.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the items or sections cannot be read.
+    pub fn load_live(&self) -> Result<LiveItems, DesktopError> {
+        Ok(LiveItems {
+            queued: self.items_in_state(ItemState::Queued)?,
+            reading: self.items_in_state(ItemState::Reading)?,
+            done: self.items_in_state(ItemState::Done)?,
+            sections: self.store.list_sections()?,
+        })
+    }
+
+    /// The Library list from an already loaded [`LiveItems`]; same rows and order as
+    /// [`Self::library`].
+    #[must_use]
+    pub fn library_from(live: &LiveItems) -> Vec<Item> {
+        live.queued
+            .iter()
+            .chain(&live.reading)
+            .chain(&live.done)
+            .cloned()
+            .collect()
+    }
+
+    /// Extraction views for `items`, read with one bulk query. An item the store no
+    /// longer knows falls back to its own status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the states cannot be read.
+    pub fn extraction_views(
+        &self,
+        items: &[Item],
+    ) -> Result<HashMap<ItemId, ExtractionView>, DesktopError> {
+        let ids: Vec<ItemId> = items.iter().map(|item| item.id).collect();
+        let states = self.store.extraction_states(&ids)?;
+        Ok(items
+            .iter()
+            .map(|item| {
+                let view = states.get(&item.id).map_or(
+                    ExtractionView {
+                        status: item.extraction_status,
+                        retrying: false,
+                    },
+                    |&(status, retrying)| ExtractionView { status, retrying },
+                );
+                (item.id, view)
+            })
+            .collect())
+    }
+
     /// List every section in display order.
     ///
     /// # Errors
@@ -395,13 +459,7 @@ impl DesktopService {
     ///
     /// Returns an error if the inbox or a write cannot be read or updated.
     pub fn rearm_failed_extractions(&self, now: OffsetDateTime) -> Result<usize, DesktopError> {
-        let mut rearmed = 0;
-        for item in self.inbox()? {
-            if self.store.rearm_extraction(item.id, now)? {
-                rearmed += 1;
-            }
-        }
-        Ok(rearmed)
+        Ok(self.store.rearm_failed_extractions(now)?)
     }
 
     /// The shared store handle, for the API host and callers that run the worker.
@@ -582,16 +640,35 @@ impl DesktopService {
         moment: &Moment,
         now: OffsetDateTime,
     ) -> Result<BenchSnapshot, DesktopError> {
-        let mut items = self.items_in_state(ItemState::Queued)?;
-        items.extend(self.items_in_state(ItemState::Reading)?);
-        let sections = self.store.list_sections()?;
+        let live = self.load_live()?;
+        self.bench_from(&live, moment, now)
+    }
+
+    /// [`Self::bench`] over items already loaded by [`Self::load_live`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the extraction states cannot be read.
+    pub fn bench_from(
+        &self,
+        live: &LiveItems,
+        moment: &Moment,
+        now: OffsetDateTime,
+    ) -> Result<BenchSnapshot, DesktopError> {
+        let items: Vec<Item> = live.queued.iter().chain(&live.reading).cloned().collect();
+        let sections = &live.sections;
 
         let by_id: HashMap<ItemId, &Item> = items.iter().map(|item| (item.id, item)).collect();
         let section_names: HashMap<SectionId, &str> = sections
             .iter()
             .map(|section| (section.id, section.name.as_str()))
             .collect();
-        let bench = compose(&items, &sections, moment, now, &PlacePolicy::default());
+        let bench = compose(&items, sections, moment, now, &PlacePolicy::default());
+        let board_items: Vec<Item> = bench
+            .board()
+            .filter_map(|entry| by_id.get(&entry.item_id).map(|item| (*item).clone()))
+            .collect();
+        let extractions = self.extraction_views(&board_items)?;
 
         let rows: HashMap<ItemId, BenchRow> = bench
             .board()
@@ -601,13 +678,13 @@ impl DesktopService {
                     .section_id
                     .and_then(|id| section_names.get(&id))
                     .map(|name| (*name).to_owned());
-                let extraction = self.store.extraction_state(item.id).map_or_else(
-                    |_| ExtractionView {
+                let extraction = extractions
+                    .get(&item.id)
+                    .copied()
+                    .unwrap_or(ExtractionView {
                         status: item.extraction_status,
                         retrying: false,
-                    },
-                    |(status, retrying)| ExtractionView { status, retrying },
-                );
+                    });
                 Some((
                     entry.item_id,
                     BenchRow {
@@ -631,7 +708,7 @@ impl DesktopService {
             .filter(|place| *place != moment.place)
             .map(|place| {
                 let other = Moment { place, ..*moment };
-                let excluded = compose(&items, &sections, &other, now, &PlacePolicy::default())
+                let excluded = compose(&items, sections, &other, now, &PlacePolicy::default())
                     .excluded_by_place;
                 (place, excluded)
             })
@@ -1224,19 +1301,7 @@ impl DesktopService {
 
     /// Read every item in `state`, walking the store's keyset pages.
     fn items_in_state(&self, state: ItemState) -> Result<Vec<Item>, DesktopError> {
-        let mut filter = ItemFilter {
-            state: Some(state),
-            ..ItemFilter::default()
-        };
-        let mut items = Vec::new();
-        loop {
-            let page = self.store.list_items(&filter)?;
-            items.extend(page.items);
-            let Some(next) = page.next else {
-                return Ok(items);
-            };
-            filter.cursor = Some(next);
-        }
+        Ok(self.store.list_all_in_state(state)?)
     }
 }
 

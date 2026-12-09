@@ -171,11 +171,11 @@ impl AppState {
         }
         let text = notice(minutes);
         let ticket = self.controller.begin_action();
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Estimate, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::set_estimate(&service, id, minutes, &moment, now));
             Done::new(JobLabel::Estimate, move |state, now| {
                 let mut output = Output::changed();

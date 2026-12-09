@@ -42,8 +42,8 @@ use crate::backup::{BackupClock, BackupService, BackupState, SystemBackupClock};
 use crate::calendar::{CalendarProvider, HelperCalendar};
 use crate::controller::{Controller, View};
 use crate::pairing_ui::PairingUi;
-use crate::server::{ChangeInbox, HostedApi, PairingInbox};
-use crate::service::{DesktopError, DesktopService};
+use crate::server::{no_wake, ChangeInbox, HostedApi, PairingInbox, StatusWatcher, Wake};
+use crate::service::DesktopError;
 use crate::settings::{
     SectionCommandsState, SettingsAction, SettingsError, SettingsState, SettingsUi,
 };
@@ -119,6 +119,7 @@ pub struct AppState {
     hosted: HostedApi,
     change_inbox: Option<ChangeInbox>,
     pairing_inbox: Option<PairingInbox>,
+    _status_watcher: Option<StatusWatcher>,
     pairing_ui: PairingUi,
     /// The clock the pairing countdown renders from, advanced on every event.
     pairing_now: OffsetDateTime,
@@ -155,6 +156,20 @@ impl AppState {
     ///
     /// Returns the store's error when the database cannot be opened or migrated.
     pub fn open(deps: AppDeps, now: OffsetDateTime) -> Result<(Self, Output), DesktopError> {
+        Self::open_with_wake(deps, now, no_wake())
+    }
+
+    /// Like [`AppState::open`], with the hosted API's change, pairing and status
+    /// threads calling `wake` to have the core run [`Tick::ChangePoll`]'s work.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error when the database cannot be opened or migrated.
+    pub fn open_with_wake(
+        deps: AppDeps,
+        now: OffsetDateTime,
+        wake: Wake,
+    ) -> Result<(Self, Output), DesktopError> {
         let AppDeps {
             home,
             calendar,
@@ -167,14 +182,14 @@ impl AppState {
         controller.set_extraction_gate(hosted.extraction_gate());
         controller.set_settings(hosted.settings().cloned());
         controller.set_run_trigger(hosted.run_trigger());
-        let change_inbox = match hosted.change_inbox() {
+        let change_inbox = match hosted.change_inbox_with_wake(Arc::clone(&wake)) {
             Ok(inbox) => Some(inbox),
             Err(error) => {
                 hosted.report_change_inbox_error(&error);
                 None
             }
         };
-        let pairing_inbox = match hosted.pairing_inbox() {
+        let pairing_inbox = match hosted.pairing_inbox_with_wake(Arc::clone(&wake)) {
             Some(Ok(inbox)) => Some(inbox),
             Some(Err(error)) => {
                 hosted.report_pairing_inbox_error(&error);
@@ -182,12 +197,14 @@ impl AppState {
             }
             None => None,
         };
+        let status_watch = hosted.status_watcher(wake).ok();
         let api_unavailable = hosted.status_message();
         let mut state = Self {
             controller,
             hosted,
             change_inbox,
             pairing_inbox,
+            _status_watcher: status_watch,
             pairing_ui: PairingUi::default(),
             pairing_now: now,
             api_unavailable,
@@ -213,10 +230,8 @@ impl AppState {
             estimate: flow_estimate::EstimateSheet::default(),
         };
         let mut output = Output::changed();
-        output.timers.push(Timer {
-            after: runtime::CHANGE_POLL,
-            tick: Tick::ChangePoll,
-        });
+        // Heal failed extractions off the core thread, then read the result.
+        output.jobs.push(state.refresh_job_inner(now, true));
         output.jobs.extend(state.refresh_settings_job());
         output.jobs.extend(state.daily_backup_job());
         output.timers.push(Timer {
@@ -360,7 +375,8 @@ impl AppState {
         }
     }
 
-    /// Drain forwarded API events and refresh when needed (`start_change_poll`'s body).
+    /// Drain forwarded API events and refresh when needed. Run when a forwarding
+    /// thread wakes the core; nothing re-arms it.
     fn change_poll(&mut self, now: OffsetDateTime) -> Output {
         let due = match self.change_inbox.as_ref() {
             Some(inbox) => self.controller.consume_change_refresh(inbox),
@@ -385,10 +401,6 @@ impl AppState {
         if due {
             output.jobs.push(self.refresh_job(now));
         }
-        output.timers.push(Timer {
-            after: runtime::CHANGE_POLL,
-            tick: Tick::ChangePoll,
-        });
         output
     }
 
@@ -422,16 +434,28 @@ impl AppState {
 
     /// Read the bench, inbox and sections for the current moment.
     fn refresh_job(&mut self, now: OffsetDateTime) -> Job {
-        let home = self.controller.home().to_path_buf();
+        self.refresh_job_inner(now, false)
+    }
+
+    /// The refresh, optionally re-arming failed extractions first (startup). A start-up
+    /// pass that re-armed nothing reads nothing: the first frame already holds the data.
+    fn refresh_job_inner(&mut self, now: OffsetDateTime, rearm: bool) -> Job {
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let generation = self.controller.begin_refresh();
         Job::new(JobLabel::Refresh, move || {
-            let result = DesktopService::open(&home).and_then(|service| {
-                background::collect(&service, &moment, now).map(|refresh| (generation, refresh))
-            });
+            let service = service_handle;
+            let result = (|| {
+                if rearm && service.rearm_failed_extractions(now)? == 0 {
+                    return Ok(None);
+                }
+                background::collect(&service, &moment, now)
+                    .map(|refresh| Some((generation, refresh)))
+            })();
             Done::new(JobLabel::Refresh, move |state, _| {
                 match result {
-                    Ok((generation, refresh)) => {
+                    Ok(None) => return Output::default(),
+                    Ok(Some((generation, refresh))) => {
                         if state
                             .controller
                             .apply_refresh_generation(generation, refresh)

@@ -172,11 +172,11 @@ impl AppState {
             }
             DeleteScope::Inbox => {}
         }
-        let home = self.controller.home().to_path_buf();
+        let service_handle = self.controller.service_handle();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Delete, move || {
-            let result = DesktopService::open(&home)
+            let result = Ok::<DesktopService, crate::service::DesktopError>(service_handle)
                 .and_then(|service| background::delete_undoable(&service, id, &moment, now));
             Done::new(JobLabel::Delete, move |state, now| {
                 let mut output = Output::changed();
