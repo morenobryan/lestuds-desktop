@@ -13,11 +13,13 @@ test:
 deny:
     cargo deny check
 
-# SwiftUI app: build the Rust staticlib, then build and test the package.
+# SwiftUI app: build the Rust staticlib, then build and test the packages. The shared package
+# (LestudsSync) needs no staticlib and no iCloud account.
 swift:
     cargo build -p lestuds-ffi
     rm -f apps/macos/.build/debug/Lestuds
     cd apps/macos && swift build && swift test
+    cd apps/shared && swift test
     cargo test -p lestuds-desktop --test swift_generated
     cargo test -p lestuds-themegen
 
