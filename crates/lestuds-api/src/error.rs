@@ -7,21 +7,7 @@ use axum::{
 };
 use lestuds_core::ItemError;
 use lestuds_store::StoreError;
-use serde::Serialize;
-
-/// The JSON error envelope: `{"error":{"code","message","details"?}}`.
-#[derive(Debug, Serialize)]
-struct ErrorEnvelope {
-    error: ErrorPayload,
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorPayload {
-    code: String,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    details: Option<serde_json::Value>,
-}
+use lestuds_wire::{ErrorEnvelope, ErrorPayload};
 
 /// An API error with a stable code, HTTP status, message and optional details.
 #[derive(Debug, Clone)]

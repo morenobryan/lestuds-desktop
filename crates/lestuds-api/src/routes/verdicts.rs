@@ -11,7 +11,8 @@ use serde::Deserialize;
 
 use crate::{
     dto::{
-        AcceptVerdictRequest, AcceptedVerdict, SubmitAuditRequest, VerdictBatchResponse, VerdictDto,
+        verdict_dto, AcceptVerdictRequest, AcceptedVerdict, SubmitAuditRequest,
+        VerdictBatchResponse, VerdictDto,
     },
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
@@ -41,7 +42,7 @@ pub async fn list(
                 .map_err(ApiError::from_store)
         })
         .await??;
-    Ok(Json(verdicts.into_iter().map(VerdictDto::from).collect()))
+    Ok(Json(verdicts.into_iter().map(verdict_dto).collect()))
 }
 
 /// `POST /api/v1/audits` — record an audit batch against a running audit run.
@@ -79,7 +80,7 @@ pub async fn submit(
     Ok((
         StatusCode::CREATED,
         Json(VerdictBatchResponse {
-            items: recorded.into_iter().map(VerdictDto::from).collect(),
+            items: recorded.into_iter().map(verdict_dto).collect(),
         }),
     ))
 }

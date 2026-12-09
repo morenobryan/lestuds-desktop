@@ -1229,6 +1229,7 @@ dependencies = [
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
+ "lestuds-wire",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1251,6 +1252,7 @@ dependencies = [
  "lestuds-core",
  "lestuds-extract",
  "lestuds-store",
+ "lestuds-wire",
  "predicates",
  "rusqlite",
  "serde",
@@ -1334,6 +1336,7 @@ dependencies = [
  "lestuds-api",
  "lestuds-core",
  "lestuds-store",
+ "lestuds-wire",
  "serde",
  "serde_json",
  "tempfile",
@@ -1358,6 +1361,19 @@ dependencies = [
  "thiserror 1.0.69",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "lestuds-wire"
+version = "0.1.0"
+dependencies = [
+ "lestuds-core",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "time",
+ "tiny_http",
+ "ureq",
 ]
 
 [[package]]

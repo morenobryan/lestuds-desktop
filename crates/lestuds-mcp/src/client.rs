@@ -1,14 +1,15 @@
 //! A minimal blocking JSON client for the loopback API.
 //!
 //! The MCP server runs on a thread per stdio session and only needs small,
-//! synchronous request/response calls, so this deliberately mirrors the CLI's
-//! `ureq` usage instead of depending on the CLI crate. The bearer token lives in
+//! synchronous request/response calls, so it uses the shared `lestuds-wire` client
+//! rather than depending on the CLI crate. The bearer token lives in
 //! [`lestuds_store::config::Token`], whose `Debug` output is redacted, and it is
 //! only ever placed in the `Authorization` header.
 
 use std::time::Duration;
 
 use lestuds_store::config::Token;
+use lestuds_wire::{Client, WireError};
 use serde_json::{json, Value};
 
 /// Global timeout for one API request.
@@ -74,28 +75,43 @@ impl ApiError {
     }
 }
 
+impl From<WireError> for ApiError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Unreachable { base } => Self::Unreachable { base },
+            WireError::Api {
+                status,
+                code,
+                message,
+                details,
+            } => Self::Api {
+                status,
+                code,
+                message,
+                details,
+            },
+            WireError::Decode(error) => Self::Decode(error),
+            WireError::Encode(error) => Self::Encode(error),
+        }
+    }
+}
+
 /// A blocking client for the configured loopback API.
 #[derive(Debug)]
 pub struct ApiClient {
-    base: String,
-    token: Token,
-    agent: ureq::Agent,
+    wire: Client,
 }
 
 impl ApiClient {
     /// Build a client for `base` (`http://127.0.0.1:<port>`) and the shared token.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "the client takes ownership of the credential handle"
+    )]
     pub fn new(base: impl Into<String>, token: Token) -> Self {
-        let base = base.into();
         Self {
-            base: base.trim_end_matches('/').to_string(),
-            token,
-            agent: ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .proxy(None)
-                .timeout_global(Some(REQUEST_TIMEOUT))
-                .build()
-                .into(),
+            wire: Client::new(base, token.expose(), REQUEST_TIMEOUT),
         }
     }
 
@@ -114,11 +130,7 @@ impl ApiClient {
     ///
     /// Returns [`ApiError`] for transport, HTTP or decode failures.
     pub fn get_query(&self, path: &str, query: &[(&str, String)]) -> Result<Value, ApiError> {
-        let mut request = self.agent.get(format!("{}{path}", self.base));
-        for (key, value) in query {
-            request = request.query(*key, value.as_str());
-        }
-        self.execute(self.authenticated(request).call())
+        parse(&self.wire.get_text(path, query, None)?)
     }
 
     /// `POST path` with a JSON body.
@@ -127,11 +139,7 @@ impl ApiClient {
     ///
     /// Returns [`ApiError`] for encoding, transport, HTTP or decode failures.
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, ApiError> {
-        let body = serde_json::to_string(body).map_err(ApiError::Encode)?;
-        let request = self
-            .authenticated(self.agent.post(format!("{}{path}", self.base)))
-            .header("Content-Type", "application/json");
-        self.execute(request.send(body))
+        parse(&self.wire.post_text(path, body)?)
     }
 
     /// `POST path` with an empty JSON object.
@@ -142,61 +150,12 @@ impl ApiClient {
     pub fn post_empty(&self, path: &str) -> Result<Value, ApiError> {
         self.post(path, &json!({}))
     }
-
-    fn authenticated<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-        request.header("Authorization", format!("Bearer {}", self.token.expose()))
-    }
-
-    fn execute(
-        &self,
-        result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<Value, ApiError> {
-        let mut response = result.map_err(|_| ApiError::Unreachable {
-            base: self.base.clone(),
-        })?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|_| ApiError::Unreachable {
-                base: self.base.clone(),
-            })?;
-        if !(200..300).contains(&status) {
-            return Err(api_error(status, &body));
-        }
-        if body.trim().is_empty() {
-            return Ok(json!({"ok": true}));
-        }
-        serde_json::from_str(&body).map_err(ApiError::Decode)
-    }
 }
 
-fn api_error(status: u16, body: &str) -> ApiError {
-    #[derive(serde::Deserialize)]
-    struct Envelope {
-        error: Payload,
+/// Parse a 2xx body; an empty body means `{"ok": true}`.
+fn parse(body: &str) -> Result<Value, ApiError> {
+    if body.trim().is_empty() {
+        return Ok(json!({"ok": true}));
     }
-
-    #[derive(serde::Deserialize)]
-    struct Payload {
-        code: String,
-        message: String,
-        #[serde(default)]
-        details: Option<Value>,
-    }
-
-    if let Ok(Envelope { error }) = serde_json::from_str::<Envelope>(body) {
-        return ApiError::Api {
-            status,
-            code: error.code,
-            message: error.message,
-            details: error.details,
-        };
-    }
-    ApiError::Api {
-        status,
-        code: format!("http_{status}"),
-        message: format!("HTTP {status}"),
-        details: None,
-    }
+    serde_json::from_str(body).map_err(ApiError::Decode)
 }

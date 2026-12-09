@@ -14,7 +14,10 @@ use lestuds_store::{NewSuggestion, RunId, RunKind, RunStatus, Store, SuggestionS
 use serde::Deserialize;
 
 use crate::{
-    dto::{AcceptedSuggestion, SubmitSuggestionsRequest, SuggestionBatchResponse, SuggestionDto},
+    dto::{
+        suggestion_dto, AcceptedSuggestion, SubmitSuggestionsRequest, SuggestionBatchResponse,
+        SuggestionDto,
+    },
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
     extract::{ApiJson, ApiQuery},
@@ -43,9 +46,7 @@ pub async fn list(
                 .map_err(ApiError::from_store)
         })
         .await??;
-    Ok(Json(
-        suggestions.into_iter().map(SuggestionDto::from).collect(),
-    ))
+    Ok(Json(suggestions.into_iter().map(suggestion_dto).collect()))
 }
 
 /// `POST /api/v1/suggestions` — record a refresh batch.
@@ -123,7 +124,7 @@ pub async fn submit(
     Ok((
         StatusCode::CREATED,
         Json(SuggestionBatchResponse {
-            items: recorded.into_iter().map(SuggestionDto::from).collect(),
+            items: recorded.into_iter().map(suggestion_dto).collect(),
         }),
     ))
 }

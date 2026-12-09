@@ -6,18 +6,23 @@
 //! `404`/`500` squatter) is a hard error. A health-200 API that rejects the token is
 //! likewise a token-mismatch error and never falls back (the design's R7 ruling).
 //!
+//! Transport, request/response DTOs and the error envelope come from `lestuds-wire`.
 //! The bearer token is held by [`lestuds_store::config::Token`], whose `Debug`
 //! output is redacted, and it is only ever placed in the `Authorization` header.
 
 use std::{path::Path, time::Duration};
 
 use anyhow::Context as _;
-use lestuds_core::{ExtractionStatus, Item, ItemState, Medium, Section, SectionId};
+use lestuds_core::{ExtractionStatus, Item, ItemState, Section, SectionId};
 use lestuds_store::{
     config::{self, Token},
-    RunKind, RunStatus,
+    RunKind,
 };
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use lestuds_wire::{
+    client::decode, Client, ErrorEnvelope, ItemPage, SearchPage, TriageRequest, TriageResponse,
+    WireError,
+};
+pub use lestuds_wire::{CaptureRequest, RunDto as Run, RunStatus, SearchHit};
 
 /// Deadline for the unauthenticated health probe.
 const HEALTH_TIMEOUT: Duration = Duration::from_millis(250);
@@ -86,19 +91,29 @@ pub enum ApiClientError {
     },
 }
 
-/// A capture payload sent to `POST /api/v1/items`.
-#[derive(Debug, Serialize)]
-pub struct CaptureRequest {
-    /// The source URL for an article, paper or video.
-    pub url: Option<String>,
-    /// Display title; the server falls back to the canonical URL.
-    pub title: Option<String>,
-    /// The medium; the server defaults to article.
-    pub medium: Option<Medium>,
-    /// Estimated consumption minutes.
-    pub est_minutes: Option<u32>,
-    /// Section to file into, created when needed.
-    pub section_name: Option<String>,
+impl From<WireError> for ApiClientError {
+    fn from(error: WireError) -> Self {
+        match error {
+            WireError::Unreachable { base } => Self::Unreachable { base },
+            // A rejected token must never fall back to the local database.
+            WireError::Api {
+                status: 401 | 403, ..
+            } => Self::Unauthorized,
+            WireError::Api {
+                status,
+                code,
+                message,
+                details,
+            } => Self::Api {
+                status,
+                code,
+                message,
+                details,
+            },
+            WireError::Decode(error) => Self::Decode(error),
+            WireError::Encode(error) => Self::Encode(error),
+        }
+    }
 }
 
 /// The result of a capture request.
@@ -121,15 +136,6 @@ pub struct ItemQuery {
     pub limit: u32,
 }
 
-/// One bm25 hit from `GET /api/v1/items?q=…`.
-#[derive(Debug, Deserialize)]
-pub struct SearchHit {
-    /// The matching item.
-    pub item: Item,
-    /// A body fragment surrounding the match.
-    pub snippet: String,
-}
-
 /// The result of a triage request: the item plus the stored section.
 #[derive(Debug)]
 pub struct TriageOutcome {
@@ -139,75 +145,22 @@ pub struct TriageOutcome {
     pub section: Section,
 }
 
-#[derive(Debug, Deserialize)]
-struct TriageResponse {
-    #[serde(flatten)]
-    item: Item,
-    section: Section,
-}
-
-#[derive(Debug, Deserialize)]
-struct ItemPage {
-    items: Vec<Item>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SearchPage {
-    items: Vec<SearchHit>,
-}
-
-/// A freshness run as returned by the API.
-///
-/// Only the fields the CLI needs are decoded; the API's timestamps are ignored.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Run {
-    /// Unique run identifier.
-    pub id: String,
-    /// `running`, `finished` or `failed`.
-    pub status: RunStatus,
-    /// Suggestions or verdicts the command recorded.
-    #[serde(default)]
-    pub proposal_count: u32,
-    /// The bounded command-output tail, when the command wrote anything.
-    #[serde(default)]
-    pub log_excerpt: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ErrorEnvelope {
-    error: ErrorPayload,
-}
-
-#[derive(Debug, Deserialize)]
-struct ErrorPayload {
-    code: String,
-    message: String,
-    #[serde(default)]
-    details: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize)]
-struct TriageRequest<'a> {
-    section_name: &'a str,
-    est_minutes: Option<u32>,
-}
-
 /// A blocking client for the local API.
 #[derive(Debug)]
 pub struct ApiClient {
-    base: String,
-    token: Token,
-    agent: ureq::Agent,
+    wire: Client,
 }
 
 impl ApiClient {
     /// Build a client for the configured loopback port.
     #[must_use]
-    pub fn new(port: u16, token: Token) -> Self {
+    pub fn new(port: u16, token: &Token) -> Self {
         Self {
-            base: format!("http://127.0.0.1:{port}"),
-            token,
-            agent: agent(REQUEST_TIMEOUT),
+            wire: Client::new(
+                format!("http://127.0.0.1:{port}"),
+                token.expose(),
+                REQUEST_TIMEOUT,
+            ),
         }
     }
 
@@ -220,16 +173,7 @@ impl ApiClient {
     /// [`ApiClientError::Api`] for any other non-200 health response. Only the
     /// unreachable case is allowed to select the direct database.
     pub fn health(&self) -> Result<(), ApiClientError> {
-        let mut response = agent(HEALTH_TIMEOUT)
-            .get(format!("{}/api/v1/health", self.base))
-            .call()
-            .map_err(|_| ApiClientError::Unreachable {
-                base: self.base.clone(),
-            })?;
-        let status = response.status().as_u16();
-        // A received status is never a transport failure: a messy body from a
-        // squatter must still be reported as a server error, not a direct fallback.
-        let body = response.body_mut().read_to_string().unwrap_or_default();
+        let (status, body) = self.wire.probe("/api/v1/health", HEALTH_TIMEOUT)?;
         if status == 200 {
             return Ok(());
         }
@@ -246,7 +190,7 @@ impl ApiClient {
             code,
             message: format!(
                 "the local API at {} returned HTTP {status} on /api/v1/health{suffix}",
-                self.base
+                self.wire.base()
             ),
             details: None,
         })
@@ -258,22 +202,25 @@ impl ApiClient {
     ///
     /// Returns the typed API or transport error for the request.
     pub fn capture(&self, request: &CaptureRequest) -> Result<CaptureOutcome, ApiClientError> {
-        let (status, body) = self.post_json("/api/v1/items", request)?;
-        if status == 409 {
-            let error = api_error(status, &body);
-            if let ApiClientError::Api { details, .. } = &error {
-                if let Some(existing) = details
-                    .as_ref()
-                    .and_then(|value| value.get("existing_item_id"))
-                    .and_then(serde_json::Value::as_str)
+        match self.wire.post_json::<Item>("/api/v1/items", request) {
+            Ok(item) => Ok(CaptureOutcome::Created(Box::new(item))),
+            Err(error) => {
+                if let WireError::Api {
+                    status: 409,
+                    details: Some(details),
+                    ..
+                } = &error
                 {
-                    return Ok(CaptureOutcome::Duplicate(existing.to_string()));
+                    if let Some(existing) = details
+                        .get("existing_item_id")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        return Ok(CaptureOutcome::Duplicate(existing.to_string()));
+                    }
                 }
+                Err(error.into())
             }
-            return Err(error);
         }
-        let item: Item = decode(status, &body)?;
-        Ok(CaptureOutcome::Created(Box::new(item)))
     }
 
     /// Re-capture an existing URL with `?force=true`, returning the existing item.
@@ -284,8 +231,7 @@ impl ApiClient {
     ///
     /// Returns the typed API or transport error for the request.
     pub fn capture_forced(&self, request: &CaptureRequest) -> Result<Item, ApiClientError> {
-        let (status, body) = self.post_json("/api/v1/items?force=true", request)?;
-        decode(status, &body)
+        Ok(self.wire.post_json("/api/v1/items?force=true", request)?)
     }
 
     /// Read one item by full UUID or unambiguous prefix.
@@ -302,15 +248,9 @@ impl ApiClient {
     }
 
     fn item_with_timeout(&self, id: &str, timeout: Duration) -> Result<Item, ApiClientError> {
-        let request = self
-            .agent
-            .get(format!("{}/api/v1/items/{id}", self.base))
-            .config()
-            .timeout_global(Some(timeout))
-            .build();
-        let request = self.authenticated(request);
-        let (status, body) = self.execute(request.call())?;
-        decode(status, &body)
+        Ok(self
+            .wire
+            .get_json(&format!("/api/v1/items/{id}"), &[], Some(timeout))?)
     }
 
     /// List items with the given state, section and limit filters.
@@ -319,17 +259,14 @@ impl ApiClient {
     ///
     /// Returns the typed API or transport error for the request.
     pub fn items(&self, query: ItemQuery) -> Result<Vec<Item>, ApiClientError> {
-        let mut request = self
-            .authenticated(self.agent.get(format!("{}/api/v1/items", self.base)))
-            .query("limit", query.limit.to_string());
+        let mut params = vec![("limit", query.limit.to_string())];
         if let Some(state) = query.state {
-            request = request.query("state", state_name(state));
+            params.push(("state", state_name(state).to_string()));
         }
         if let Some(section) = query.section {
-            request = request.query("section", section.to_string());
+            params.push(("section", section.to_string()));
         }
-        let (status, body) = self.execute(request.call())?;
-        let page: ItemPage = decode(status, &body)?;
+        let page: ItemPage = self.wire.get_json("/api/v1/items", &params, None)?;
         Ok(page.items)
     }
 
@@ -343,12 +280,8 @@ impl ApiClient {
         if query.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let request = self
-            .authenticated(self.agent.get(format!("{}/api/v1/items", self.base)))
-            .query("q", query)
-            .query("limit", limit.to_string());
-        let (status, body) = self.execute(request.call())?;
-        let page: SearchPage = decode(status, &body)?;
+        let params = [("q", query.to_string()), ("limit", limit.to_string())];
+        let page: SearchPage = self.wire.get_json("/api/v1/items", &params, None)?;
         Ok(page.items)
     }
 
@@ -358,8 +291,7 @@ impl ApiClient {
     ///
     /// Returns the typed API or transport error for the request.
     pub fn sections(&self) -> Result<Vec<Section>, ApiClientError> {
-        let (status, body) = self.get("/api/v1/sections")?;
-        decode(status, &body)
+        Ok(self.wire.get_json("/api/v1/sections", &[], None)?)
     }
 
     /// Trigger the configured refresh or audit command for a section.
@@ -373,12 +305,9 @@ impl ApiClient {
             RunKind::Refresh => "refresh",
             RunKind::Audit => "audit",
         };
-        let request = self.authenticated(self.agent.post(format!(
-            "{}/api/v1/sections/{section_id}/{action}",
-            self.base
-        )));
-        let (status, body) = self.execute(request.send_empty())?;
-        decode(status, &body)
+        Ok(self
+            .wire
+            .post_empty_json(&format!("/api/v1/sections/{section_id}/{action}"))?)
     }
 
     /// Read one run by id.
@@ -395,14 +324,9 @@ impl ApiClient {
     }
 
     fn run_with_timeout(&self, id: &str, timeout: Duration) -> Result<Run, ApiClientError> {
-        let request = self
-            .agent
-            .get(format!("{}/api/v1/runs/{id}", self.base))
-            .config()
-            .timeout_global(Some(timeout))
-            .build();
-        let (status, body) = self.execute(self.authenticated(request).call())?;
-        decode(status, &body)
+        Ok(self
+            .wire
+            .get_json(&format!("/api/v1/runs/{id}"), &[], Some(timeout))?)
     }
 
     /// Poll a triggered run every [`RUN_POLL_INTERVAL`] until it settles or
@@ -454,11 +378,14 @@ impl ApiClient {
         est_minutes: Option<u32>,
     ) -> Result<TriageOutcome, ApiClientError> {
         let request = TriageRequest {
-            section_name: section,
+            section_name: Some(section.to_string()),
             est_minutes,
+            ..TriageRequest::default()
         };
-        let (status, body) = self.post_json(&format!("/api/v1/items/{id}/triage"), &request)?;
-        let response: TriageResponse = decode(status, &body)?;
+        let body = self
+            .wire
+            .post_text(&format!("/api/v1/items/{id}/triage"), &request)?;
+        let response: TriageResponse = decode(&body)?;
         Ok(TriageOutcome {
             item: response.item,
             section: response.section,
@@ -494,72 +421,6 @@ impl ApiClient {
             }
         }
     }
-
-    fn get(&self, path: &str) -> Result<(u16, String), ApiClientError> {
-        let request = self.authenticated(self.agent.get(format!("{}{path}", self.base)));
-        self.execute(request.call())
-    }
-
-    fn post_json(
-        &self,
-        path: &str,
-        body: &impl Serialize,
-    ) -> Result<(u16, String), ApiClientError> {
-        let body = serde_json::to_string(body).map_err(ApiClientError::Encode)?;
-        let request = self
-            .authenticated(self.agent.post(format!("{}{path}", self.base)))
-            .header("Content-Type", "application/json");
-        self.execute(request.send(body))
-    }
-
-    fn authenticated<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-        request.header("Authorization", format!("Bearer {}", self.token.expose()))
-    }
-
-    fn execute(
-        &self,
-        result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<(u16, String), ApiClientError> {
-        let mut response = result.map_err(|_| ApiClientError::Unreachable {
-            base: self.base.clone(),
-        })?;
-        let status = response.status().as_u16();
-        let body =
-            response
-                .body_mut()
-                .read_to_string()
-                .map_err(|_| ApiClientError::Unreachable {
-                    base: self.base.clone(),
-                })?;
-        Ok((status, body))
-    }
-}
-
-fn decode<T: DeserializeOwned>(status: u16, body: &str) -> Result<T, ApiClientError> {
-    if !(200..300).contains(&status) {
-        return Err(api_error(status, body));
-    }
-    serde_json::from_str(body).map_err(ApiClientError::Decode)
-}
-
-fn api_error(status: u16, body: &str) -> ApiClientError {
-    if status == 401 || status == 403 {
-        return ApiClientError::Unauthorized;
-    }
-    if let Ok(envelope) = serde_json::from_str::<ErrorEnvelope>(body) {
-        return ApiClientError::Api {
-            status,
-            code: envelope.error.code,
-            message: envelope.error.message,
-            details: envelope.error.details,
-        };
-    }
-    ApiClientError::Api {
-        status,
-        code: format!("http_{status}"),
-        message: format!("HTTP {status}"),
-        details: None,
-    }
 }
 
 /// The CLI transport chosen once per command invocation.
@@ -581,7 +442,7 @@ impl CliTransport {
     /// command's first request, never by falling back here.
     pub fn select(home: &Path) -> anyhow::Result<Self> {
         let (config, token) = config::init(home).context("initialize config and token")?;
-        let client = ApiClient::new(config.port, token);
+        let client = ApiClient::new(config.port, &token);
         match client.health() {
             Ok(()) => Ok(Self::Http(client)),
             // Only a transport failure selects direct SQLite. Any HTTP response
@@ -590,15 +451,6 @@ impl CliTransport {
             Err(error) => Err(error.into()),
         }
     }
-}
-
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_global(Some(timeout))
-        .build()
-        .into()
 }
 
 /// The `snake_case` wire name of a lifecycle state.
@@ -623,6 +475,7 @@ mod tests {
 
     use std::{sync::Arc, thread};
 
+    use lestuds_core::SectionId;
     use tiny_http::{Response, Server};
 
     use super::*;
@@ -631,25 +484,20 @@ mod tests {
     fn waiting_for_a_run_stops_at_the_deadline() {
         let server = Arc::new(Server::http("127.0.0.1:0").expect("run server"));
         let port = server.server_addr().to_ip().expect("IP listener").port();
-        let running = r#"{"id":"run-1","status":"running","proposal_count":0}"#;
+        let running = serde_json::to_string(&running_run("run-1")).expect("encode run");
         let worker = {
             let server = Arc::clone(&server);
             thread::spawn(move || {
                 while let Ok(request) = server.recv() {
-                    let _ = request.respond(Response::from_string(running));
+                    let _ = request.respond(Response::from_string(running.clone()));
                 }
             })
         };
 
         let home = tempfile::tempdir().expect("tempdir");
         let token = Token::load_or_create(home.path()).expect("token");
-        let client = ApiClient::new(port, token);
-        let run = Run {
-            id: "run-1".to_string(),
-            status: RunStatus::Running,
-            proposal_count: 0,
-            log_excerpt: None,
-        };
+        let client = ApiClient::new(port, &token);
+        let run = running_run("run-1");
 
         let started = std::time::Instant::now();
         let error = client
@@ -672,5 +520,18 @@ mod tests {
 
         server.unblock();
         worker.join().expect("join run server");
+    }
+
+    fn running_run(id: &str) -> Run {
+        Run {
+            id: id.to_string(),
+            kind: lestuds_wire::RunKind::Refresh,
+            section_id: SectionId::new(),
+            status: RunStatus::Running,
+            started_at: time::OffsetDateTime::UNIX_EPOCH,
+            finished_at: None,
+            log_excerpt: None,
+            proposal_count: 0,
+        }
     }
 }

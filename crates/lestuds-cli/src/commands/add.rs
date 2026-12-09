@@ -87,6 +87,7 @@ fn run_http(client: &ApiClient, args: &AddArgs) -> anyhow::Result<ExitCode> {
         medium: args.medium.map(medium_of),
         est_minutes: args.est,
         section_name: args.section.clone(),
+        ..CaptureRequest::default()
     };
     match client.capture(&request).context("capture the URL")? {
         CaptureOutcome::Duplicate(existing) => {

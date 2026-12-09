@@ -15,7 +15,7 @@ use lestuds_store::{RunKind, RunStatus};
 use serde::Deserialize;
 
 use crate::{
-    dto::{CreateRunRequest, FinishRunRequest, RunDto},
+    dto::{run_dto, CreateRunRequest, FinishRunRequest, RunDto},
     error::ApiError,
     events::{ChangeEvent, ChangeKind},
     extract::{ApiJson, ApiQuery},
@@ -94,7 +94,7 @@ async fn triggered(
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(section));
-    Ok((StatusCode::ACCEPTED, Json(RunDto::from(run))))
+    Ok((StatusCode::ACCEPTED, Json(run_dto(run))))
 }
 
 /// `GET /api/v1/runs/{id}` — one run.
@@ -111,7 +111,7 @@ pub async fn get(
                 .ok_or_else(|| ApiError::not_found("not_found", "run not found"))
         })
         .await??;
-    Ok(Json(RunDto::from(run)))
+    Ok(Json(run_dto(run)))
 }
 
 /// `POST /api/v1/runs/{id}/finish` — record the terminal status of a running run.
@@ -144,7 +144,7 @@ pub async fn finish(
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(run.section_id));
-    Ok(Json(RunDto::from(run)))
+    Ok(Json(run_dto(run)))
 }
 
 /// Read and convert runs with an already-validated filter.
@@ -158,7 +158,7 @@ async fn list_runs(
             store
                 .list_runs(kind, section)
                 .map_err(ApiError::from_store)
-                .map(|runs| runs.into_iter().map(RunDto::from).collect())
+                .map(|runs| runs.into_iter().map(run_dto).collect())
         })
         .await?
 }
