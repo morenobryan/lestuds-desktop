@@ -55,7 +55,7 @@ struct SettingsView: View {
 }
 
 /// A ruled section: a caps head under a hairline, then its rows.
-private struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     var body: some View {
@@ -77,7 +77,7 @@ private struct SettingsSection<Content: View>: View {
 
 /// A ruled setting: the label (and its muted description) on the left, the control on the
 /// right, a hairline beneath.
-private struct SettingRow<Control: View>: View {
+struct SettingRow<Control: View>: View {
     let label: String
     var detail: String?
     /// A lane's line colour index, drawn before the label.
@@ -109,7 +109,7 @@ private struct SettingRow<Control: View>: View {
 }
 
 /// A muted paragraph under a section head, ruled like a row.
-private struct SettingNote: View {
+struct SettingNote: View {
     let text: String
     var ink: UInt32?
     @Environment(\.palette) private var p
@@ -124,7 +124,7 @@ private struct SettingNote: View {
 }
 
 /// A native switch tinted with the text colour, never the accent.
-private struct SettingSwitch: View {
+struct SettingSwitch: View {
     let on: Bool
     let label: String
     let id: String
@@ -238,12 +238,12 @@ struct SettingsContent: View {
 
     /// A panel of the Settings scroll.
     enum Panel: Hashable, Sendable {
-        case reader, capture, calendar, lanes, backup
+        case reader, capture, calendar, lanes, backup, icloud
         case connection, token, origins, commands
     }
 
     /// The panels people reach for every day, in reading order.
-    nonisolated static let everydayPanels: [Panel] = [.reader, .capture, .calendar, .lanes, .backup]
+    nonisolated static let everydayPanels: [Panel] = [.reader, .capture, .calendar, .lanes, .backup, .icloud]
     /// The panels behind the Advanced heading.
     nonisolated static let advancedPanels: [Panel] = [.connection, .token, .origins, .commands]
 
@@ -254,6 +254,7 @@ struct SettingsContent: View {
         case .calendar: calendar
         case .lanes: lanes
         case .backup: backup
+        case .icloud: icloud
         case .connection: connection
         case .token: token
         case .origins: origins
@@ -430,6 +431,11 @@ struct SettingsContent: View {
             }
             .padding(.vertical, 12)
         }
+    }
+
+    /// Swift-owned platform chrome (M10 ruling R11): see `ICloudSyncCopy`.
+    @ViewBuilder private var icloud: some View {
+        if let sync = store.sync { ICloudSyncSection(host: sync, model: sync.model) }
     }
 
     private var commands: some View {

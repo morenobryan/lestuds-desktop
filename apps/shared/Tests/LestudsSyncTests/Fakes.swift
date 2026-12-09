@@ -191,12 +191,12 @@ enum Fixtures {
     static func item(_ id: String = uuidA, at: Int64 = 1_765_300_000_000, systemFields: String? = nil) -> SyncRecord {
         SyncRecord(
             kind: .item, id: id, modifiedAt: at,
-            payload: json(#"{"title":"A long read","medium":"article","state":"ready","url":"https://example.com/a","added_at":"2026-12-01T10:00:00Z"}"#),
+            payload: json(#"{"title":"A long read","medium":"article","state":"inbox","priority":1.0,"extraction_status":"ok","url":"https://example.com/a","added_at":"2026-12-01T10:00:00Z"}"#),
             systemFields: systemFields)
     }
 
     static func section(_ id: String = uuidB, at: Int64 = 1_765_300_000_100) -> SyncRecord {
-        SyncRecord(kind: .section, id: id, modifiedAt: at, payload: json(#"{"name":"Rust","kind":"lane","position":0,"is_focus":true,"colour":2}"#))
+        SyncRecord(kind: .section, id: id, modifiedAt: at, payload: json(#"{"name":"Rust","kind":"evergreen","position":0,"is_focus":true,"colour":2}"#))
     }
 
     static func progress(_ id: String = uuidA, at: Int64 = 1_765_300_000_200) -> SyncRecord {

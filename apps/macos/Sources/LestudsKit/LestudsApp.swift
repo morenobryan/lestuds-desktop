@@ -21,6 +21,8 @@ public enum LestudsApp {
         // holds nothing until `store` is set, and every push is delivered on the main actor.
         let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
         let store = AppStore(bridge: core ?? NullBridge())
+        // Sync is a no-op unless the Info.plist names a CloudKit container (R5).
+        store.sync = MacSyncHost()
         relay.store = store
         if PerfDriver.isEnabled { PerfDriver(store).start() }
         let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)
