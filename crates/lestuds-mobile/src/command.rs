@@ -297,7 +297,6 @@ impl MobileCore {
             InsertOutcome::Duplicate(existing) => Done {
                 id: Some(existing.to_string()),
                 duplicate: Some(true),
-                changed: Some(true),
                 message: Some("Already in your library".to_owned()),
                 ..Done::default()
             },
