@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, Refresh};
 use crate::background;
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use lestuds_core::{ItemId, ItemState};
 use lestuds_store::{MoveDirection, MoveOutcome, StoreError};
 use time::OffsetDateTime;
@@ -63,6 +63,7 @@ impl Controller {
     /// rejection is a notice, not an error banner.
     pub fn move_selected(
         &mut self,
+        service: &DesktopService,
         direction: MoveDirection,
         now: OffsetDateTime,
     ) -> Result<MoveOutcome, DesktopError> {
@@ -76,7 +77,7 @@ impl Controller {
             )));
         }
         let ticket = self.begin_action();
-        match background::move_item(&self.service, id, direction, &self.moment, now) {
+        match background::move_item(service, id, direction, &self.moment, now) {
             Ok((outcome, refresh)) => {
                 self.apply_move_commit(ticket, refresh, id, outcome, Some(id));
                 Ok(outcome)

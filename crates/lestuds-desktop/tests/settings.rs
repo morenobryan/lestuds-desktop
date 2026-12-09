@@ -24,7 +24,7 @@ use lestuds_desktop::settings::{
     SectionCommandsState, SettingsAction, SettingsError, SettingsService, SettingsState,
     SettingsUi,
 };
-use lestuds_desktop::{Controller, HostedApi};
+use lestuds_desktop::{HostedApi, Session};
 use lestuds_store::config::{init, CommandSpec, Config, ReaderFontSize, ReaderLineWidth, Token};
 use lestuds_store::{paths, RunKind, Store};
 use time::OffsetDateTime;
@@ -200,7 +200,7 @@ fn settings_pairing_and_capture_writers_preserve_every_field() {
         .lock()
         .expect("serialize config hook tests");
     let home = tempfile::tempdir().expect("tempdir");
-    let controller = Controller::open(home.path()).expect("controller");
+    let controller = Session::open(home.path()).expect("controller");
     let mut config = Config::load(home.path()).expect("config");
     config.port = 0;
     config.save(home.path()).expect("save port");
@@ -467,7 +467,7 @@ fn a_failed_rotation_keeps_disk_and_live_tokens_equal() {
 #[test]
 fn desktop_triage_remembers_the_last_section_in_config() {
     let home = tempfile::tempdir().expect("tempdir");
-    let mut controller = Controller::open(home.path()).expect("controller");
+    let mut controller = Session::open(home.path()).expect("controller");
     let (config, token) = init(home.path()).expect("init");
     let config = Arc::new(RwLock::new(config));
     let token = Arc::new(RwLock::new(token));
@@ -1241,7 +1241,7 @@ fn a_new_controller_loads_persisted_reader_settings() {
     block_on(settings.set_reader_font_size(ReaderFontSize::Small)).expect("persist font size");
     block_on(settings.set_reader_line_width(ReaderLineWidth::Wide)).expect("persist width");
 
-    let controller = Controller::open(home.path()).expect("controller");
+    let controller = Session::open(home.path()).expect("controller");
     assert_eq!(controller.reader_font_size(), ReaderFontSize::Small);
     assert_eq!(controller.reader_line_width(), ReaderLineWidth::Wide);
 }

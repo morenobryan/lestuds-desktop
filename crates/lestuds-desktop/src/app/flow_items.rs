@@ -219,7 +219,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_extraction();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let gate = self.controller.extraction_gate();
         let mut output = Output::changed();
@@ -269,7 +269,7 @@ impl AppState {
 
     pub(super) fn extract_job(&mut self, now: OffsetDateTime) -> Job {
         let generation = self.controller.begin_extraction();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let gate = self.controller.extraction_gate();
         Job::new(JobLabel::Extract, move || {
@@ -316,7 +316,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let settings = self.hosted.settings().cloned();
         let mut output = Output::changed();
@@ -425,7 +425,7 @@ impl AppState {
         });
         let generation = self.controller.begin_action();
         self.controller.note_palette_triage_ticket(generation);
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let settings = self.hosted.settings().cloned();
         let mut output = Output::changed();
@@ -500,7 +500,7 @@ impl AppState {
 
     fn spawn_focus(&mut self, next: Option<SectionId>, now: OffsetDateTime) -> Output {
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::SetFocus, move || {
@@ -543,7 +543,7 @@ impl AppState {
             return Output::changed();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Move, move || {
@@ -594,7 +594,7 @@ impl AppState {
             }
         };
         let ticket = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Retag, move || {
@@ -650,7 +650,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Open, move || {
@@ -684,7 +684,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::OpenDetail, move || {
@@ -728,7 +728,7 @@ impl AppState {
         } else {
             None
         };
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Complete, move || {
@@ -778,7 +778,7 @@ impl AppState {
         } else {
             None
         };
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Snooze, move || {

@@ -16,10 +16,10 @@ use crate::settings::SettingsService;
 use lestuds_api::{ExtractionGate, RunTrigger};
 use lestuds_core::{Bench, Item, ItemId, Moment, Place, Section, SectionId};
 use lestuds_store::config::{Config, ReaderFontSize, ReaderLineWidth};
-use lestuds_store::{RunId, Store};
+use lestuds_store::RunId;
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
@@ -39,6 +39,7 @@ mod reader;
 mod refresh;
 mod review;
 mod search;
+mod session;
 
 use capture::{EXTRACTION_FAILED, EXTRACTION_RETRYING};
 pub use capture::{FILED_REFRESHING, MAX_EXTRACTION_JOBS};
@@ -58,6 +59,7 @@ pub use search::{
     medium_label, SearchActivation, SearchPalettePhase, SearchPaletteState, SEARCH_DEBOUNCE,
     SEARCH_PALETTE_HINTS,
 };
+pub use session::Session;
 
 /// Session state over the desktop service.
 ///
@@ -68,8 +70,6 @@ pub use search::{
 // URL editing and pass state; grouping them into enums would obscure the actions.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Controller {
-    home: PathBuf,
-    service: DesktopService,
     extraction_gate: ExtractionGate,
     settings: Option<SettingsService>,
     moment: Moment,
@@ -181,21 +181,22 @@ pub(super) fn empty_bench() -> BenchSnapshot {
 }
 
 impl Controller {
-    /// Open the shared database and load an initial session snapshot.
+    /// Build a session over an open service and load its initial snapshot.
+    ///
+    /// The controller keeps no handle to the service: the host owns it and passes
+    /// it to every action and job that touches the store. `home` only locates the
+    /// presentation config.
     ///
     /// # Errors
     ///
-    /// Returns an error if the database cannot be opened, migrated or read.
-    pub fn open(home: &Path) -> Result<Self, DesktopError> {
-        let service = DesktopService::open(home)?;
+    /// Returns an error if the initial snapshot cannot be read.
+    pub fn open(home: &Path, service: &DesktopService) -> Result<Self, DesktopError> {
         let now = OffsetDateTime::now_utc();
         // Reader typography is presentation state, not store state. Load it at
         // startup so a restart keeps the configured values; an unreadable config
         // falls back to the documented defaults rather than failing the app.
         let config = Config::load(home).unwrap_or_default();
         let mut controller = Self {
-            home: home.to_path_buf(),
-            service,
             extraction_gate: ExtractionGate::default(),
             settings: None,
             moment: Moment {
@@ -265,7 +266,7 @@ impl Controller {
             palette_triage_ticket: None,
             calendar: CalendarState::new(config.calendar_awareness),
         };
-        controller.refresh(now)?;
+        controller.refresh(service, now)?;
         Ok(controller)
     }
 
@@ -280,25 +281,6 @@ impl Controller {
         now: OffsetDateTime,
     ) -> Result<Refresh, DesktopError> {
         background::collect(service, moment, now)
-    }
-
-    /// The home directory this session uses.
-    #[must_use]
-    pub fn home(&self) -> &Path {
-        &self.home
-    }
-
-    /// A cheap clone of the session's service for a worker job: it shares the
-    /// already-open store instead of reopening and migrating the database.
-    #[must_use]
-    pub fn service_handle(&self) -> DesktopService {
-        self.service.clone()
-    }
-
-    /// The shared store handle, for hosting the API over the same database.
-    #[must_use]
-    pub fn store(&self) -> Arc<Store> {
-        Arc::clone(self.service.store())
     }
 
     /// The process-wide extraction gate shared with the server loop.

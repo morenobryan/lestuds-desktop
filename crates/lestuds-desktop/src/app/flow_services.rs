@@ -200,7 +200,7 @@ impl AppState {
         let Some(ticket) = ticket else {
             return output;
         };
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         output
             .jobs
@@ -274,7 +274,7 @@ impl AppState {
             output.jobs.push(self.refresh_job(now));
             return output;
         }
-        let store = self.controller.store();
+        let store = Arc::clone(self.service.store());
         output.jobs.push(Job::new(JobLabel::RunPoll, move || {
             let run = store.get_run(run_id);
             Done::new(JobLabel::RunPoll, move |state, now| {
@@ -763,7 +763,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(label, move || {

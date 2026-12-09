@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, Refresh, FILED_REFRESHING};
 use crate::background;
-use crate::service::{DesktopError, ExtractionView};
+use crate::service::{DesktopError, DesktopService, ExtractionView};
 use lestuds_core::{ItemId, SectionId};
 use time::OffsetDateTime;
 
@@ -43,6 +43,7 @@ impl Controller {
     /// Returns a triage or refresh error.
     pub fn triage(
         &mut self,
+        service: &DesktopService,
         id: ItemId,
         section: &str,
         estimate: Option<u32>,
@@ -51,7 +52,7 @@ impl Controller {
         if !self.begin_item_action(id) {
             return Ok(());
         }
-        let result = background::triage(&self.service, id, section, estimate, &self.moment, now);
+        let result = background::triage(service, id, section, estimate, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok((section, refresh)) => {
@@ -196,6 +197,7 @@ impl Controller {
     /// when any item is no longer in the inbox, or a refresh error.
     pub fn triage_batch(
         &mut self,
+        service: &DesktopService,
         section: SectionId,
         now: OffsetDateTime,
     ) -> Result<usize, DesktopError> {
@@ -221,7 +223,7 @@ impl Controller {
         let request_picker_generation = self.lane_picker_generation;
         let old_index = requested_selection.and_then(|id| self.inbox_index(id));
         match background::triage_many_blocking(
-            &self.service,
+            service,
             &ids,
             &name,
             None,

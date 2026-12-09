@@ -165,7 +165,11 @@ fn item(
 
 fn refreshed(harness: &mut Harness) {
     let now = harness.now;
-    harness.state.controller.refresh(now).expect("refresh");
+    harness
+        .state
+        .controller
+        .refresh(&harness.state.service, now)
+        .expect("refresh");
 }
 
 /// A hint line as `(key, action)` pairs, to compare against what the screen should show.
@@ -215,7 +219,9 @@ fn bench_view_matches_the_gpui_labels() {
     refreshed(&mut harness);
     let controller = &mut harness.state.controller;
     controller.set_minutes_manual(Some(15));
-    controller.set_focus(study_id, now).expect("focus");
+    controller
+        .set_focus(&harness.state.service, study_id, now)
+        .expect("focus");
     refreshed(&mut harness);
 
     let view = harness.state.view_state();
@@ -387,7 +393,7 @@ fn bench_view_other_forms() {
     harness
         .state
         .controller
-        .set_focus(Some(lane_id), now)
+        .set_focus(&harness.state.service, Some(lane_id), now)
         .expect("focus");
     refreshed(&mut harness);
     let id = harness.state.controller.bench().bench.entries[0].item_id;
@@ -500,7 +506,7 @@ fn focus_harness(items: &[(&str, bool, u32)]) -> Harness {
     harness
         .state
         .controller
-        .set_focus(study_id, now)
+        .set_focus(&harness.state.service, study_id, now)
         .expect("focus");
     refreshed(&mut harness);
     harness
@@ -845,7 +851,9 @@ fn open_article(harness: &mut Harness) -> ItemId {
     let now = harness.now;
     let controller = &mut harness.state.controller;
     controller.select_bench(id);
-    controller.open_selected(now).expect("open");
+    controller
+        .open_selected(&harness.state.service, now)
+        .expect("open");
     id
 }
 
@@ -1071,7 +1079,9 @@ fn reader_view_with_content_has_blocks() {
     let now = harness.now;
     let controller = &mut harness.state.controller;
     controller.select_bench(id);
-    controller.open_selected(now).expect("open");
+    controller
+        .open_selected(&harness.state.service, now)
+        .expect("open");
     let reader = harness.state.view_state().reader.expect("reader");
     assert!(!reader.blocks.as_deref().is_some_and(<[_]>::is_empty));
     assert_eq!(reader.empty_message, None);
@@ -1132,7 +1142,7 @@ fn open_detail(harness: &mut Harness, id: ItemId) {
     harness
         .state
         .controller
-        .open_detail(id, now)
+        .open_detail(&harness.state.service, id, now)
         .expect("detail");
 }
 
@@ -1373,7 +1383,7 @@ fn detail_view_per_medium() {
     harness
         .state
         .controller
-        .detail_mark_consumed(time::OffsetDateTime::UNIX_EPOCH)
+        .detail_mark_consumed(&harness.state.service, time::OffsetDateTime::UNIX_EPOCH)
         .expect("no-op");
     assert_eq!(
         harness.state.controller.notice(),
@@ -1847,7 +1857,7 @@ fn palette_view_phases() {
 
     let controller = &mut harness.state.controller;
     controller.set_search_query("rust");
-    controller.search(NOW).ok();
+    controller.search(&harness.state.service, NOW).ok();
     let controller = &mut harness.state.controller;
     let revision = controller.search_revision();
     controller.apply_search_results(revision, Vec::new());
@@ -2244,9 +2254,17 @@ fn scenario() -> Scenario {
     // Reader.
     let id = article.as_ref().unwrap().id;
     harness.state.controller.select_bench(id);
-    harness.state.controller.open_selected(now).unwrap();
+    harness
+        .state
+        .controller
+        .open_selected(&harness.state.service, now)
+        .unwrap();
     snap(&mut frames, "reader", &mut harness);
-    harness.state.controller.close_reader(now).unwrap();
+    harness
+        .state
+        .controller
+        .close_reader(&harness.state.service, now)
+        .unwrap();
     // Back on the Bench the opened item is in progress: the state word joins the
     // boarding row's sub-line.
     let bench = harness.state.view_state().bench.expect("bench");
@@ -2266,7 +2284,7 @@ fn scenario() -> Scenario {
     harness
         .state
         .controller
-        .open_detail(video.as_ref().unwrap().id, now)
+        .open_detail(&harness.state.service, video.as_ref().unwrap().id, now)
         .unwrap();
     harness
         .state
@@ -2472,9 +2490,17 @@ fn lanes_library() -> Vec<(&'static str, Value)> {
         .state
         .controller
         .select_bench(systems_article.as_ref().unwrap().id);
-    harness.state.controller.open_selected(now).unwrap();
+    harness
+        .state
+        .controller
+        .open_selected(&harness.state.service, now)
+        .unwrap();
     snap("lanes-reader", &mut harness);
-    harness.state.controller.close_reader(now).unwrap();
+    harness
+        .state
+        .controller
+        .close_reader(&harness.state.service, now)
+        .unwrap();
     harness.state.controller.set_view(View::Bench);
     harness.state.controller.open_search();
     harness.state.controller.set_search_query("note");

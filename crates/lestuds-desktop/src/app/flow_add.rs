@@ -372,7 +372,7 @@ impl AppState {
             self.add.medium = guess_medium(&link);
         }
         self.add.sync_length();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         Some(Job::new(JobLabel::AddPreview, move || {
             let preview = Ok::<_, crate::service::DesktopError>(background::preview_link_live(
                 &service, &link,
@@ -441,7 +441,7 @@ impl AppState {
         self.add.saving = true;
         self.add.error = None;
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let id = entry.id;
         let mut output = Output::changed();

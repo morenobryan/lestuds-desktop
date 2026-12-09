@@ -3,7 +3,7 @@
 use super::{normalized_key, ActionTicket, Controller, KeyAction, Refresh, View};
 use crate::background;
 use crate::review::{ReviewDecision, ReviewSnapshot, SuggestionRow, VerdictRow};
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use lestuds_api::{RunTrigger, RunTriggerError};
 use lestuds_core::{Section, SectionId};
 use lestuds_store::{Run, RunId, RunKind, RunStatus, VerdictAction};
@@ -495,11 +495,15 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the store error that rejected the decision.
-    pub fn accept_review_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn accept_review_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(ticket) = self.prepare_review_accept() else {
             return Ok(());
         };
-        let result = background::review_decision(&self.service, ticket.decision, &self.moment, now);
+        let result = background::review_decision(service, ticket.decision, &self.moment, now);
         self.apply_review_decision_result(ticket, result)
     }
 
@@ -508,11 +512,15 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the store error that rejected the decision.
-    pub fn reject_review_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn reject_review_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(ticket) = self.prepare_review_reject() else {
             return Ok(());
         };
-        let result = background::review_decision(&self.service, ticket.decision, &self.moment, now);
+        let result = background::review_decision(service, ticket.decision, &self.moment, now);
         self.apply_review_decision_result(ticket, result)
     }
 
@@ -521,11 +529,15 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the store error that rejected the confirmed delete.
-    pub fn confirm_delete_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn confirm_delete_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(ticket) = self.prepare_review_delete() else {
             return Ok(());
         };
-        let result = background::review_decision(&self.service, ticket.decision, &self.moment, now);
+        let result = background::review_decision(service, ticket.decision, &self.moment, now);
         self.apply_review_decision_result(ticket, result)
     }
 
@@ -742,11 +754,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns an error if the run row cannot be read.
-    pub fn refresh_run_notice(&mut self) -> Result<(), DesktopError> {
+    pub fn refresh_run_notice(&mut self, service: &DesktopService) -> Result<(), DesktopError> {
         let Some(id) = self.active_run else {
             return Ok(());
         };
-        match self.service.run(id) {
+        match service.run(id) {
             Ok(Some(run)) => {
                 self.apply_run_update(&run);
                 Ok(())

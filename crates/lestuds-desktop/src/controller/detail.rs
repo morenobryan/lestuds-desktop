@@ -2,7 +2,7 @@
 
 use super::{normalized_key, ActionTicket, Controller, KeyAction, Refresh, View};
 use crate::background;
-use crate::service::{DesktopError, DetailSnapshot};
+use crate::service::{DesktopError, DesktopService, DetailSnapshot};
 use lestuds_core::{parse_duration_minutes, Item, ItemId, Medium};
 use time::OffsetDateTime;
 
@@ -312,12 +312,17 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the same errors as [`DesktopService::detail`] or a refresh error.
-    pub fn open_detail(&mut self, id: ItemId, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn open_detail(
+        &mut self,
+        service: &DesktopService,
+        id: ItemId,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         if !self.begin_item_action(id) {
             return Ok(());
         }
         let ticket = self.begin_action();
-        let result = background::detail(&self.service, id, &self.moment, now);
+        let result = background::detail(service, id, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok((snapshot, refresh)) => {
@@ -528,7 +533,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the same errors as the store write or the refresh read.
-    pub fn detail_save_active(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn detail_save_active(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(write) = self.prepare_detail_write() else {
             return Ok(());
         };
@@ -539,27 +548,23 @@ impl Controller {
         let ticket = self.begin_action();
         let result = match write {
             DetailWrite::PositionHint { id, hint } => background::detail_set_position_hint(
-                &self.service,
+                service,
                 id,
                 Some(hint.as_str()),
                 &self.moment,
                 now,
             ),
             DetailWrite::Pages { id, page, total } => {
-                background::detail_set_pages(&self.service, id, page, total, &self.moment, now)
+                background::detail_set_pages(service, id, page, total, &self.moment, now)
             }
             DetailWrite::Progress { id, percent } => {
-                background::detail_set_progress(&self.service, id, percent, &self.moment, now)
+                background::detail_set_progress(service, id, percent, &self.moment, now)
             }
-            DetailWrite::Notes { id, notes } => background::detail_set_notes(
-                &self.service,
-                id,
-                Some(notes.as_str()),
-                &self.moment,
-                now,
-            ),
+            DetailWrite::Notes { id, notes } => {
+                background::detail_set_notes(service, id, Some(notes.as_str()), &self.moment, now)
+            }
             DetailWrite::Estimate { id, minutes } => {
-                background::detail_set_estimate(&self.service, id, minutes, &self.moment, now)
+                background::detail_set_estimate(service, id, minutes, &self.moment, now)
             }
         };
         self.finish_item_action(id);
@@ -681,7 +686,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a state, progress or refresh error.
-    pub fn detail_mark_consumed(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn detail_mark_consumed(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(detail) = self.detail.as_ref() else {
             return Ok(());
         };
@@ -699,7 +708,7 @@ impl Controller {
             return Ok(());
         }
         let ticket = self.begin_action();
-        let result = background::detail_mark_consumed(&self.service, id, &self.moment, now);
+        let result = background::detail_mark_consumed(service, id, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok((snapshot, refresh)) => {

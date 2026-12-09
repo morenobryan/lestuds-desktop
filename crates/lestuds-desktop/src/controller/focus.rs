@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, Refresh};
 use crate::background;
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use lestuds_core::{Place, Section, SectionId};
 use time::OffsetDateTime;
 
@@ -154,12 +154,14 @@ impl Controller {
     /// previous focus untouched because the store rolls the clear back.
     pub fn set_focus(
         &mut self,
+        service: &DesktopService,
         section: Option<SectionId>,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
         self.focus_queued = None;
         self.focus_pending = Some(FocusChange::from_value(section));
-        self.dispatch_focus(section, now).map(|_promoted| ())
+        self.dispatch_focus(service, section, now)
+            .map(|_promoted| ())
     }
 
     /// Focus the selected bench row's lane, or clear the focus when it is set.
@@ -167,11 +169,15 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a focus or refresh error.
-    pub fn toggle_focus(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn toggle_focus(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(target) = self.require_focus_target() else {
             return Ok(());
         };
-        self.toggle_section_focus(target, now)
+        self.toggle_section_focus(service, target, now)
     }
 
     /// Toggle focus for one explicit lane, used by the Settings star.
@@ -185,6 +191,7 @@ impl Controller {
     /// Returns a focus or refresh error.
     pub fn toggle_section_focus(
         &mut self,
+        service: &DesktopService,
         section: SectionId,
         now: OffsetDateTime,
     ) -> Result<(), DesktopError> {
@@ -192,7 +199,7 @@ impl Controller {
             return Ok(());
         };
         loop {
-            let Some(promoted) = self.dispatch_focus(next.value(), now)? else {
+            let Some(promoted) = self.dispatch_focus(service, next.value(), now)? else {
                 break;
             };
             next = promoted;
@@ -202,11 +209,12 @@ impl Controller {
 
     pub(super) fn dispatch_focus(
         &mut self,
+        service: &DesktopService,
         next: Option<SectionId>,
         now: OffsetDateTime,
     ) -> Result<Option<FocusChange>, DesktopError> {
         let ticket = self.begin_action();
-        match background::set_focus(&self.service, next, &self.moment, now) {
+        match background::set_focus(service, next, &self.moment, now) {
             Ok(refresh) => Ok(self.apply_focus_commit(ticket, refresh, next)),
             Err(error) => {
                 if self.focus_pending == Some(FocusChange::from_value(next)) {

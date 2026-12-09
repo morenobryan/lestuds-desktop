@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, Refresh, View};
 use crate::background;
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use lestuds_core::ItemId;
 use time::{Duration, OffsetDateTime};
 
@@ -14,7 +14,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a progress, completion or refresh error.
-    pub fn complete_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn complete_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         match self.view {
             View::Reader => {
                 let Some(id) = self.reader_id() else {
@@ -25,7 +29,7 @@ impl Controller {
                 }
                 let old_index = self.bench_index(id);
                 let write = self.begin_close_reader(now);
-                let result = background::complete(&self.service, id, write, &self.moment, now);
+                let result = background::complete(service, id, write, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
@@ -46,7 +50,7 @@ impl Controller {
                     return Ok(());
                 }
                 let old_index = self.bench_index(id);
-                let result = background::complete(&self.service, id, None, &self.moment, now);
+                let result = background::complete(service, id, None, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
@@ -67,7 +71,7 @@ impl Controller {
                     return Ok(());
                 }
                 let old_index = self.bench_index(id);
-                let result = background::complete(&self.service, id, None, &self.moment, now);
+                let result = background::complete(service, id, None, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
@@ -199,7 +203,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a progress, snooze or refresh error.
-    pub fn snooze_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn snooze_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let until = now + SNOOZE_WINDOW;
         match self.view {
             View::Reader => {
@@ -211,7 +219,7 @@ impl Controller {
                 }
                 let old_index = self.bench_index(id);
                 let write = self.begin_close_reader(now);
-                let result = background::snooze(&self.service, id, until, write, &self.moment, now);
+                let result = background::snooze(service, id, until, write, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {
@@ -232,7 +240,7 @@ impl Controller {
                     return Ok(());
                 }
                 let old_index = self.bench_index(id);
-                let result = background::snooze(&self.service, id, until, None, &self.moment, now);
+                let result = background::snooze(service, id, until, None, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok(refresh) => {

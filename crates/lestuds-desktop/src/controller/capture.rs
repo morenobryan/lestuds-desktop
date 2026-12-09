@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, ExtractionTicket, Refresh, View};
 use crate::background;
-use crate::service::DesktopError;
+use crate::service::{DesktopError, DesktopService};
 use lestuds_core::{ItemId, Medium};
 use lestuds_extract::WorkerReport;
 use lestuds_store::InsertOutcome;
@@ -96,11 +96,12 @@ impl Controller {
     /// Returns the same errors as [`DesktopService::capture`] or a refresh error.
     pub fn capture(
         &mut self,
+        service: &DesktopService,
         url: &str,
         now: OffsetDateTime,
     ) -> Result<InsertOutcome, DesktopError> {
         let ticket = self.begin_action();
-        let result = background::capture(&self.service, url, Medium::Article, &self.moment, now);
+        let result = background::capture(service, url, Medium::Article, &self.moment, now);
         match result {
             Ok((outcome, refresh)) => {
                 self.apply_capture_commit(ticket, outcome, refresh);
@@ -407,10 +408,14 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a worker, storage or refresh error.
-    pub fn extract_pending(&mut self, now: OffsetDateTime) -> Result<WorkerReport, DesktopError> {
+    pub fn extract_pending(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<WorkerReport, DesktopError> {
         let ticket = self.begin_extraction();
         let (report, refresh) = background::extract_and_refresh_gated(
-            &self.service,
+            service,
             &self.moment,
             now,
             MAX_EXTRACTION_JOBS,

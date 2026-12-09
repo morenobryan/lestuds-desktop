@@ -169,7 +169,7 @@ impl AppState {
             return Output::default();
         }
         let generation = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let action = entry.action;
         let mut output = Output::changed();

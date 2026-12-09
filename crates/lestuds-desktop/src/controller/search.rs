@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, View};
 use crate::background;
-use crate::service::{DesktopError, SearchRow, SEARCH_LIMIT};
+use crate::service::{DesktopError, DesktopService, SearchRow, SEARCH_LIMIT};
 use lestuds_core::{ItemId, ItemState, Medium, SectionId};
 use std::collections::HashSet;
 use time::{Duration, OffsetDateTime};
@@ -249,7 +249,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the search or read error.
-    pub fn search(&mut self, _now: OffsetDateTime) -> Result<usize, DesktopError> {
+    pub fn search(
+        &mut self,
+        service: &DesktopService,
+        _now: OffsetDateTime,
+    ) -> Result<usize, DesktopError> {
         if !self.palette.open || self.palette.query.trim().is_empty() {
             self.palette.rows.clear();
             self.palette.selected = None;
@@ -257,7 +261,7 @@ impl Controller {
             return Ok(0);
         }
         let revision = self.search_revision;
-        match background::search(&self.service, &self.palette.query, SEARCH_LIMIT) {
+        match background::search(service, &self.palette.query, SEARCH_LIMIT) {
             Ok(rows) => {
                 let count = rows.len();
                 self.apply_search_results(revision, rows);
@@ -366,18 +370,22 @@ impl Controller {
     ///
     /// Returns the same errors as [`DesktopService::open_article`],
     /// [`Controller::open_detail`], or a refresh error.
-    pub fn activate_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn activate_search_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let activation = self.prepare_search_activation();
         if activation.is_some() {
             let write = self.close_reader_for_palette(now);
-            self.save_palette_close_write(write);
+            self.save_palette_close_write(service, write);
         }
         match activation {
             None => Ok(()),
-            Some(SearchActivation::Detail(id)) => self.open_detail(id, now),
+            Some(SearchActivation::Detail(id)) => self.open_detail(service, id, now),
             Some(SearchActivation::BringBack(id)) => {
                 let ticket = self.begin_action();
-                let result = background::bring_back(&self.service, id, &self.moment, now);
+                let result = background::bring_back(service, id, &self.moment, now);
                 match result {
                     Ok(refresh) => {
                         self.apply_bring_back_commit(ticket, id, refresh);
@@ -393,7 +401,7 @@ impl Controller {
                 if !self.begin_item_action(id) {
                     return Ok(());
                 }
-                let result = background::open(&self.service, id, &self.moment, now);
+                let result = background::open(service, id, &self.moment, now);
                 self.finish_item_action(id);
                 match result {
                     Ok((snapshot, refresh)) => {
@@ -680,7 +688,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the completion or refresh error; the palette stays open.
-    pub fn complete_search_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn complete_search_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         if !self.palette.open {
             return Ok(());
         }
@@ -693,7 +705,7 @@ impl Controller {
         }
         let old_index = self.bench_index(id);
         let write = self.close_reader_for_palette_item(id, now);
-        let result = background::complete(&self.service, id, write, &self.moment, now);
+        let result = background::complete(service, id, write, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok(refresh) => {

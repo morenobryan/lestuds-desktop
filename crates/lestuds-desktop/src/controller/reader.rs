@@ -2,7 +2,7 @@
 
 use super::{ActionTicket, Controller, Refresh, View};
 use crate::background;
-use crate::service::{DesktopError, ProgressBuffer, ReaderSnapshot};
+use crate::service::{DesktopError, DesktopService, ProgressBuffer, ReaderSnapshot};
 use lestuds_core::{ItemId, Medium};
 use lestuds_store::config::{ReaderFontSize, ReaderLineWidth};
 use std::sync::atomic::AtomicU64;
@@ -145,7 +145,11 @@ impl Controller {
     /// Returns [`DesktopError::NoSelection`] without a bench selection, the same
     /// errors as [`DesktopService::open_article`] or
     /// [`Controller::open_detail`], or a refresh error.
-    pub fn open_selected(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn open_selected(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(id) = self.bench_selection else {
             return Err(DesktopError::NoSelection);
         };
@@ -153,12 +157,12 @@ impl Controller {
             return Err(DesktopError::NoSelection);
         };
         if medium != Medium::Article {
-            return self.open_detail(id, now);
+            return self.open_detail(service, id, now);
         }
         if !self.begin_item_action(id) {
             return Ok(());
         }
-        let result = background::open(&self.service, id, &self.moment, now);
+        let result = background::open(service, id, &self.moment, now);
         self.finish_item_action(id);
         match result {
             Ok((snapshot, refresh)) => {
@@ -271,7 +275,11 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the same errors as [`DesktopService::save_progress`].
-    pub fn tick(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn tick(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(reader) = self.reader.as_mut() else {
             return Ok(());
         };
@@ -283,7 +291,7 @@ impl Controller {
         }
         reader.last_recorded_at = None;
         let id = reader.snapshot.item.id;
-        match reader.progress.flush(&self.service, id, now) {
+        match reader.progress.flush(service, id, now) {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.report_error(&error);
@@ -359,12 +367,16 @@ impl Controller {
     /// # Errors
     ///
     /// Returns a progress-write or refresh error.
-    pub fn close_reader(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn close_reader(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         if self.reader.is_none() {
             return Ok(());
         }
         let write = self.begin_close_reader(now);
-        let result = background::close_reader(&self.service, write, &self.moment, now);
+        let result = background::close_reader(service, write, &self.moment, now);
         match result {
             Ok(refresh) => {
                 self.apply_refresh(refresh);
@@ -405,14 +417,16 @@ impl Controller {
     /// # Errors
     ///
     /// Returns the same errors as [`DesktopService::save_progress`].
-    pub fn flush_reader_on_close(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn flush_reader_on_close(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let Some(mut reader) = self.reader.take() else {
             return Ok(());
         };
         reader.progress.close();
-        let result = reader
-            .progress
-            .flush(&self.service, reader.snapshot.item.id, now);
+        let result = reader.progress.flush(service, reader.snapshot.item.id, now);
         self.view = View::Bench;
         self.drop_detail();
         result
@@ -495,8 +509,12 @@ impl Controller {
     }
 
     /// Persist a palette-close write on the synchronous controller path.
-    pub(super) fn save_palette_close_write(&mut self, write: Option<ProgressWrite>) {
-        if let Err(error) = background::save_progress(&self.service, write) {
+    pub(super) fn save_palette_close_write(
+        &mut self,
+        service: &DesktopService,
+        write: Option<ProgressWrite>,
+    ) {
+        if let Err(error) = background::save_progress(service, write) {
             self.report_error(&error);
         }
     }

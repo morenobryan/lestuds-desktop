@@ -281,7 +281,7 @@ impl AppState {
     /// `name` is what the confirmation and the duplicate error quote.
     fn lane_job(&mut self, write: LaneWrite, name: String, now: OffsetDateTime) -> Output {
         let ticket = self.controller.begin_action();
-        let service = self.controller.service_handle();
+        let service = self.service.clone();
         let moment = self.controller.moment();
         let mut output = Output::changed();
         output.jobs.push(Job::new(JobLabel::Lane, move || {

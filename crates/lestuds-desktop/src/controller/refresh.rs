@@ -3,7 +3,7 @@
 use super::Controller;
 use crate::review::ReviewSnapshot;
 use crate::server::ChangeInbox;
-use crate::service::{BenchSnapshot, DesktopError, ExtractionView};
+use crate::service::{BenchSnapshot, DesktopError, DesktopService, ExtractionView};
 use lestuds_core::{Item, ItemId, Section, SectionId};
 use time::OffsetDateTime;
 
@@ -170,9 +170,13 @@ impl Controller {
     /// # Errors
     ///
     /// Returns an error if a snapshot cannot be read.
-    pub fn refresh(&mut self, now: OffsetDateTime) -> Result<(), DesktopError> {
+    pub fn refresh(
+        &mut self,
+        service: &DesktopService,
+        now: OffsetDateTime,
+    ) -> Result<(), DesktopError> {
         let generation = self.begin_refresh();
-        match Self::collect(&self.service, &self.moment, now) {
+        match Self::collect(service, &self.moment, now) {
             Ok(refresh) => {
                 self.apply_refresh_generation(generation, refresh);
                 Ok(())
