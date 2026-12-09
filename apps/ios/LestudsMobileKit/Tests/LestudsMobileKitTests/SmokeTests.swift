@@ -1,6 +1,6 @@
 import Testing
 @testable import LestudsMobileKit
 
-@Test func rootViewBuilds() {
+@MainActor @Test func rootViewBuilds() {
     _ = RootView()
 }
