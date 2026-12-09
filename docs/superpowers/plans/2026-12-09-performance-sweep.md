@@ -96,6 +96,55 @@ relaunch the stable app.
 - FTS maintenance by `rowid` / external-content FTS (body stored three times).
 - Theme codegen (`theme.rs`, `theme_swift.rs`, `titlebar.rs`) behind a feature/xtask.
 
+## Follow-ups (Bryan: "go ahead with the follow ups then", 2026-12-09)
+
+Wave 1 (parallel, disjoint crates): F, G, H, J. Wave 2: I and K (both touch
+lestuds-desktop after F lands).
+
+### F — `refactor/controller-split` (lestuds-desktop)
+
+Split `controller.rs` into `controller/` submodules along its real seams (refresh and
+tickets, inbox, bench, library, reader, detail, review, search palette, calendar bridge,
+keys), as sibling `impl Controller` blocks with the types moving beside their screen.
+`Controller` stops owning `DesktopService`: `AppState` holds the shared service handle and
+passes it to jobs, so the controller is pure state. No behaviour change; public paths that
+tests import keep working through re-exports.
+
+### G — `refactor/wire-crate` (new lestuds-wire; api, cli, mcp)
+
+A `lestuds-wire` crate holds the HTTP request/response DTOs, the error envelope and a thin
+`ureq` client (bearer, timeouts, error mapping). `lestuds-api` serializes the same types;
+the CLI and MCP drop their copies. Wire JSON stays byte-compatible (existing API tests and
+the extension contract tests are the guard).
+
+### H — `refactor/extract-readability` (lestuds-extract)
+
+Replace `readability` 0.3 (the only user of the old html5ever 0.26 stack) with an extractor
+on the existing scraper/html5ever 0.40 tree, either a maintained crate that shares that
+stack or a small in-house scorer. Extraction quality on the fixtures must be equal or
+better; the characterization golden is re-blessed with every diff explained in the PR.
+`cargo tree -d` must no longer show html5ever 0.26.
+
+### J — `perf/fts-rowid` (lestuds-store)
+
+FTS rows keyed by integer rowid (the item's rowid) so delete/update/snapshot are point
+lookups instead of index scans. Migration rebuilds `item_fts` from current data. Drop the
+third copy of body text if snippets still work (contentless-delete or external content);
+otherwise keep content and record why.
+
+### I — `refactor/one-extraction-path` (lestuds-desktop, lestuds-api; after F)
+
+The desktop's manual Extract/Retry trigger the hosted API's `ExtractionWorker` (same gate)
+and wait for its result instead of running their own `run_worker` pass, so there is one
+extraction loop.
+
+### K — `refactor/theme-codegen` (lestuds-desktop; after F)
+
+`theme.rs`/`theme_swift.rs`/`titlebar.rs` generator code moves out of the shipped library
+(feature-gated or an xtask-style crate); only `lane_colour` and the reader line-height
+constant stay in the app path. `swift_generated` keeps checking `Theme.swift`. Stale
+"GPUI" comments go.
+
 ## SDD ledger
 
 - 2026-12-09: Scope is the four batches Bryan approved (store, desktop refresh+push,
@@ -128,3 +177,6 @@ relaunch the stable app.
     body per key.
   - `freshness_e2e::timed_out_command_fails_with_a_redacted_tail_and_allows_a_retry` is a
     pre-existing timing flake under heavy load (2 s fixture deadline) on main as well.
+- 2026-12-09 (follow-ups): `lestuds-desktop`'s `pub` surface stays: the integration tests
+  under `crates/lestuds-desktop/tests/` import it, so `pub(crate)` narrowing would mean
+  moving those tests; not worth it. K removes the generator code instead.
