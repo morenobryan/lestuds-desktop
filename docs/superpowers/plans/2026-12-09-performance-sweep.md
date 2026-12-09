@@ -105,3 +105,26 @@ relaunch the stable app.
   scroll restore. Equatable blocks give most of the win.
 - 2026-12-09: `synchronous = NORMAL` accepted: WAL makes it corruption-safe; the local
   read-later data can lose at most the last commits on power loss.
+- 2026-12-09 (implementation rulings, PRs #56–#60):
+  - C: the palette list stays an eager `VStack` (bounded by the search limit, and its height
+    is measured from content); Inbox, Library and Review boards are lazy.
+  - A: `rearm_failed_extractions` is one `UPDATE … RETURNING` plus job inserts in a single
+    IMMEDIATE transaction. Backup checks `user_version` before and after `VACUUM INTO` on the
+    reader (VACUUM cannot run inside an explicit transaction). `prepare_cached` needs
+    rusqlite's `cache` feature.
+  - B: tracking pixels whose `src` mentions "tracking" still need the raw-`src` pre-pass
+    (ammonia rewrites or strips `src` before any filter sees it), so it runs only when the
+    fragment contains "tracking"; 1×1 pixels are dropped in the single post-clean parse.
+    The sanitizer is built per call with `RewriteWithBase` (no thread-local base). A
+    characterization golden pins extraction output byte for byte.
+  - D: forwarding threads (changes, pairing, worker status) block on their sources and wake
+    the core; the 100 ms `ChangePoll` timer and 25 ms sleep loops are gone (measured: 0 idle
+    wakeups). The pairing countdown is a 1 s sleep inside the pairing thread while a prompt
+    shows. Add-sheet, estimate, lane and settings text fields keep pushing per keystroke:
+    they drive validation and enabled state.
+  - E: the push envelope opens `{"kind":"state","coalesce":<bool>,…}`; `coalesce` is false
+    for frames with effects or a reader body. `ReaderView` carries `documentKey` and
+    `blocks` only when the document changed (`Delivery` in `app/runtime.rs`); Swift keeps the
+    body per key.
+  - `freshness_e2e::timed_out_command_fails_with_a_redacted_tail_and_allows_a_retry` is a
+    pre-existing timing flake under heavy load (2 s fixture deadline) on main as well.
