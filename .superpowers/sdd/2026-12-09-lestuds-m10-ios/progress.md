@@ -10,8 +10,8 @@
 
 | Task | Status | Commit | Notes |
 |---|---|---|---|
-| 1 store sync | pending | | |
-| 2 mobile core and FFI | pending | | |
+| 1 store sync | in progress (worktree lestuds-ios-t1) | | |
+| 2 mobile core and FFI | done, merged | 2e15505 (merge 89ac3fa) | Contract in docs/superpowers/specs/2026-12-09-lestuds-m10-mobile-contract.md. Sync stub in lestuds-desktop/src/sync.rs. `cargo deny` fails on main too (yanked serde 1.0.229, foldhash Zlib licence): pre-existing. |
 | 3 LestudsSync and Mac | pending | | |
-| 4 iPhone app | pending | | |
+| 4 iPhone app | in progress (worktree lestuds-ios-t4) | | |
 | 5 integration and review | pending | | |
