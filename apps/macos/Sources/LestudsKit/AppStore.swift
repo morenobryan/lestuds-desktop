@@ -1,6 +1,7 @@
 // The main-actor store: the latest `ViewState`, command sending, one-shot effects.
 import AppKit
 import Foundation
+import LestudsSync
 import Observation
 import os
 
@@ -27,7 +28,7 @@ final class AppStore {
     private static let log = Logger(subsystem: "dev.lestuds.Lestuds", category: "bridge")
 
     /// The Mac's iCloud sync host (nil in tests). It starts after the first push.
-    @ObservationIgnored var sync: MacSyncHost?
+    @ObservationIgnored var sync: SyncHost?
     @ObservationIgnored private var firstPushSeen = false
 
     /// Opt-in latency log (LESTUDS_PERF_LOG=1); nil, and free, otherwise.
@@ -116,7 +117,7 @@ final class AppStore {
             if !firstPushSeen {
                 // The core has migrated the database: a second handle can open now.
                 firstPushSeen = true
-                sync?.coreDidPush()
+                sync?.storeIsReady()
             }
         case .fatal(let message):
             fatal = message

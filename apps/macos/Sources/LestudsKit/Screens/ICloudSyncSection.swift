@@ -7,7 +7,7 @@ import LestudsSync
 import SwiftUI
 
 struct ICloudSyncSection: View {
-    let host: MacSyncHost
+    let host: SyncHost
     let model: SyncStatusModel
     @Environment(\.palette) private var p
 
@@ -25,7 +25,7 @@ struct ICloudSyncSection: View {
             SettingRow(label: Copy.toggleLabel) {
                 text(Copy.notSetUp, weight: 600, colour: p.muted)
             }
-            SettingNote(text: Copy.notSetUpNote)
+            SettingNote(text: Copy.notSetUpNote(on: .mac))
         }
     }
 
@@ -40,7 +40,7 @@ struct ICloudSyncSection: View {
                     .disabled(!host.isReady)
             }
             if on {
-                SettingRow(label: Copy.accountLabel) { text(Copy.account(model.account), colour: p.text) }
+                SettingRow(label: Copy.accountLabel) { text(Copy.account(model.account, on: .mac), colour: p.text) }
                 SettingRow(label: Copy.lastSyncedLabel) { text(Copy.lastSynced(model.lastSynced), colour: p.text) }
                 HStack {
                     let ready = Copy.canSyncNow(phase: model.phase, ready: host.isReady)

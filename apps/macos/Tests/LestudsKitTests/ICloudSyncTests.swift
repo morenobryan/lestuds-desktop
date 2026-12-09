@@ -42,45 +42,11 @@ private struct ForbiddenBackend: SyncBackend {
     }
 }
 
-@Suite struct ICloudSyncCopyTests {
-    @Test func statusLineFollowsThePhase() {
-        typealias Copy = ICloudSyncCopy
-        #expect(Copy.status(phase: .off, pending: 3) == "Off")
-        #expect(Copy.status(phase: .syncing, pending: 0) == "Syncing…")
-        #expect(Copy.status(phase: .idle, pending: 0) == "Up to date")
-        #expect(Copy.status(phase: .idle, pending: 1) == "1 change waiting")
-        #expect(Copy.status(phase: .idle, pending: 7) == "7 changes waiting")
-        #expect(Copy.status(phase: .error("iCloud storage is full."), pending: 2) == "iCloud storage is full.")
-    }
-
-    @Test func accountAndLastSyncedAreReadable() {
-        typealias Copy = ICloudSyncCopy
-        let now = Date(timeIntervalSince1970: 1_765_400_000)
-        let en = Locale(identifier: "en_US")
-        #expect(Copy.lastSynced(nil, now: now, locale: en) == "Never")
-        #expect(Copy.lastSynced(now.addingTimeInterval(-10), now: now, locale: en) == "Just now")
-        #expect(Copy.lastSynced(now.addingTimeInterval(-300), now: now, locale: en) == "5 minutes ago")
-        #expect(Copy.account(.available) == "Signed in")
-        #expect(Copy.account(.noAccount).hasPrefix("Not signed in"))
-        #expect(Set([AccountStatus.available, .noAccount, .restricted, .couldNotDetermine, .unknown].map(Copy.account)).count == 5)
-    }
-
-    @Test func syncNowOnlyWhenOnReadyAndIdle() {
-        typealias Copy = ICloudSyncCopy
-        #expect(!Copy.canSyncNow(phase: .off, ready: true))
-        #expect(!Copy.canSyncNow(phase: .syncing, ready: true))
-        #expect(!Copy.canSyncNow(phase: .idle, ready: false))
-        #expect(Copy.canSyncNow(phase: .idle, ready: true))
-        #expect(Copy.canSyncNow(phase: .error("x"), ready: true))
-        #expect(Copy.isOn(.idle) && Copy.isOn(.error("x")) && !Copy.isOn(.off))
-    }
-}
-
 @MainActor @Suite struct ICloudSectionLayoutTests {
     @Test func theSectionLaysOutInEveryBuildState() throws {
         _ = Fonts.register()
         for container in [nil, "iCloud.dev.lestuds"] {
-            let host = MacSyncHost(configuration: SyncConfiguration(containerIdentifier: container), openStore: { nil })
+            let host = SyncHost(configuration: SyncConfiguration(containerIdentifier: container), openStore: { nil })
             let view = ICloudSyncSection(host: host, model: host.model).environment(\.palette, .light)
             let hosting = NSHostingView(rootView: view)
             hosting.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
@@ -90,61 +56,10 @@ private struct ForbiddenBackend: SyncBackend {
     }
 }
 
-@MainActor @Suite struct MacSyncHostTests {
-    @Test func aBuildWithoutAContainerNeverOpensTheStoreOrTouchesCloudKit() async throws {
-        let opened = Counter()
-        let touched = Counter()
-        let host = MacSyncHost(
-            configuration: SyncConfiguration(infoDictionary: ["LestudsCloudContainer": "$(LESTUDS_CLOUD_CONTAINER)"]),
-            backend: ForbiddenBackend(touched: touched), interval: .milliseconds(10),
-            openStore: { opened.bump(); return IdleStore() })
-        host.coreDidPush()
-        host.setActive(true)
-        host.setEnabled(true)
-        host.syncNow()
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(opened.value == 0)
-        #expect(touched.value == 0)
-        #expect(!host.isReady)
-        #expect(!host.model.isConfigured)
-        #expect(host.model.phase == .off)
-    }
-
-    @Test func aConfiguredBuildOpensTheStoreOnceAfterTheFirstPush() async throws {
-        let opened = Counter()
-        let host = MacSyncHost(
-            configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"),
-            backend: ForbiddenBackend(touched: Counter()), interval: .milliseconds(10),
-            openStore: { opened.bump(); return IdleStore() })
-        #expect(host.model.isConfigured)
-        host.coreDidPush()
-        host.coreDidPush()
-        for _ in 0..<100 where !host.isReady { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(host.isReady)
-        #expect(opened.value == 1)
-        host.coreDidPush()
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(opened.value == 1)
-    }
-
-    @Test func aStoreThatWillNotOpenShowsAnErrorAndCanTryAgain() async throws {
-        let attempts = Counter()
-        let host = MacSyncHost(
-            configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"),
-            backend: ForbiddenBackend(touched: Counter()), interval: .milliseconds(10),
-            openStore: { attempts.bump(); return nil })
-        host.coreDidPush()
-        for _ in 0..<100 where host.model.phase == .off { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(host.model.phase == .error(ICloudSyncCopy.storeUnavailable))
-        #expect(!host.isReady)
-        host.coreDidPush()
-        for _ in 0..<100 where attempts.value < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(attempts.value == 2)
-    }
-
+@MainActor @Suite struct MacSyncWiringTests {
     @Test func theFirstPushFromTheCoreStartsSyncExactlyOnce() async throws {
         let opened = Counter()
-        let host = MacSyncHost(
+        let host = SyncHost(
             configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"),
             backend: ForbiddenBackend(touched: Counter()),
             openStore: { opened.bump(); return IdleStore() })

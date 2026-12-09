@@ -1,5 +1,6 @@
 import Foundation
 import LestudsCommon
+import LestudsSync
 import Observation
 import SwiftUI
 import UIKit
@@ -82,16 +83,26 @@ public final class AppModel {
     public private(set) var snoozeTick = 0
     public private(set) var reorderTick = 0
 
-    public let sync = SyncStatus()
+    /// iCloud sync: the host the Settings section drives. It does nothing in a build that
+    /// names no CloudKit container (R5).
+    public let sync: SyncHost
 
     private var core: MobileCore?
+    private let coreSlot: CoreSlot
     private var toastTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var widgetTask: Task<Void, Never>?
     private let home: URL
 
-    public init(home: URL = AppGroup.root) {
+    public init(
+        home: URL = AppGroup.root, syncConfiguration: SyncConfiguration = SyncConfiguration(bundle: .main),
+        syncBackend: (any SyncBackend)? = nil
+    ) {
         self.home = home
+        let slot = CoreSlot()
+        coreSlot = slot
+        sync = SyncHost(
+            configuration: syncConfiguration, backend: syncBackend, openStore: { await slot.syncStore() })
     }
 
     // MARK: Lifecycle
@@ -104,7 +115,9 @@ public final class AppModel {
                 Task { @MainActor in self?.coreChanged() }
             }
             core = opened
+            await coreSlot.set(opened)
             openError = nil
+            sync.storeIsReady()
         } catch {
             openError = error.localizedDescription
             return
@@ -131,6 +144,8 @@ public final class AppModel {
 
     /// The app is ending: release the database.
     public func shutDown() async {
+        sync.setActive(false)
+        await coreSlot.set(nil)
         await core?.close()
         core = nil
     }
@@ -206,6 +221,7 @@ public final class AppModel {
     /// Something changed in the core outside a command of ours (extraction finished).
     func coreChanged() {
         revision += 1
+        sync.localChangesMayExist()
         scheduleRefresh()
         refreshWidget()
     }
@@ -213,6 +229,7 @@ public final class AppModel {
     /// A command of ours changed data.
     func changed() {
         revision += 1
+        sync.localChangesMayExist()
         scheduleRefresh()
         refreshWidget()
     }
@@ -248,6 +265,12 @@ public final class AppModel {
     private func loadSettings() async {
         if let value = try? await query(.settings).asSettings { settings = value }
     }
+
+    /// The sync store over this model's core (tests).
+    func syncStoreForTesting() async -> (any SyncStore)? { await coreSlot.syncStore() }
+
+    /// A write that skipped `perform` (the reader's debounced progress save): tell sync soon.
+    public func localDataChanged() { sync.localChangesMayExist() }
 
     // MARK: Moment
 
@@ -352,5 +375,19 @@ public final class AppModel {
         popToRoot()
         selectedTab = .now
         nowPath = [item.actions.openReader ? .reader(id) : .item(id)]
+    }
+}
+
+/// Holds the open core for the sync store, which runs off the main actor: the store is an
+/// `EnvelopeSyncStore` that sends `{"type":"sync","request":…}` through the core's own call, so
+/// sync and the screens share one handle and one serial executor.
+private actor CoreSlot {
+    private var core: MobileCore?
+
+    func set(_ core: MobileCore?) { self.core = core }
+
+    func syncStore() -> (any SyncStore)? {
+        guard let core else { return nil }
+        return EnvelopeSyncStore(wrapsRequest: true) { json in await core.sendRaw(json) }
     }
 }

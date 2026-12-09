@@ -1,6 +1,7 @@
 // The entry point `main.swift` calls: wire the core, the store and the window together.
 import AppKit
 import CLestuds
+import LestudsSync
 
 public enum LestudsApp {
     /// Register the bundled fonts; the number registered (9 expected).
@@ -22,7 +23,7 @@ public enum LestudsApp {
         let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
         let store = AppStore(bridge: core ?? NullBridge())
         // Sync is a no-op unless the Info.plist names a CloudKit container (R5).
-        store.sync = MacSyncHost()
+        store.sync = SyncHost { await MacSyncStore.open() }
         relay.store = store
         if PerfDriver.isEnabled { PerfDriver(store).start() }
         let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)

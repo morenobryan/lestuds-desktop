@@ -11,6 +11,9 @@ let package = Package(
         .library(name: "LestudsCommon", targets: ["LestudsCommon"]),
         .library(name: "LestudsMobileKit", targets: ["LestudsMobileKit"]),
     ],
+    dependencies: [
+        .package(path: "../../shared"),
+    ],
     targets: [
         .binaryTarget(
             name: "LestudsMobileFFI",
@@ -23,12 +26,18 @@ let package = Package(
         ),
         .target(
             name: "LestudsMobileKit",
-            dependencies: ["LestudsCommon", "LestudsMobileFFI"],
+            dependencies: [
+                "LestudsCommon", "LestudsMobileFFI",
+                .product(name: "LestudsSync", package: "shared"),
+            ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(
             name: "LestudsMobileKitTests",
-            dependencies: ["LestudsMobileKit", "LestudsCommon"],
+            dependencies: [
+                "LestudsMobileKit", "LestudsCommon",
+                .product(name: "LestudsSync", package: "shared"),
+            ],
             resources: [.copy("Fixtures")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),

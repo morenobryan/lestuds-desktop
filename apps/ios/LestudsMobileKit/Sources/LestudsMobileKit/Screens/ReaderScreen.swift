@@ -134,6 +134,7 @@ struct ReaderScreen: View {
             await model.perform(.saveProgress(id, fraction: fraction), announce: false)
         } else {
             _ = await model.query(.saveProgress(id, fraction: fraction))
+            model.localDataChanged()
         }
     }
 

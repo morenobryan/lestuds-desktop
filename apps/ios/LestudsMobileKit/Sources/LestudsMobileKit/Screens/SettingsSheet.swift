@@ -1,5 +1,6 @@
 // Settings: reader text, appearance, iCloud sync status and About.
 import LestudsCommon
+import LestudsSync
 import SwiftUI
 
 /// The appearance override stored in `AppStorage`.
@@ -33,7 +34,7 @@ struct SettingsSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                SyncSection(status: model.sync)
+                SyncSection(host: model.sync)
                 Section("About") {
                     LabeledContent("Version", value: Self.version)
                     LabeledContent("Library", value: "On this iPhone")
@@ -84,28 +85,61 @@ struct SettingsSheet: View {
     }
 }
 
+/// The iCloud section. Every word comes from `ICloudSyncCopy`, shared with the Mac.
 private struct SyncSection: View {
-    let status: SyncStatus
+    let host: SyncHost
     @Environment(\.palette) private var p
+    private typealias Copy = ICloudSyncCopy
+
+    private var model: SyncStatusModel { host.model }
 
     var body: some View {
+        if model.isConfigured { configured } else { unconfigured }
+    }
+
+    private var unconfigured: some View {
         Section {
+            LabeledContent(Copy.toggleLabel) { Text(Copy.notSetUp).foregroundStyle(Color(hex: p.muted)) }
+        } header: {
+            Text(Copy.title)
+        } footer: {
+            Text(Copy.notSetUpNote(on: .iPhone))
+        }
+        .accessibilityIdentifier("settings-icloud")
+    }
+
+    private var configured: some View {
+        let on = Copy.isOn(model.phase)
+        return Section {
+            Toggle(
+                Copy.toggleLabel,
+                isOn: Binding(get: { on }, set: { host.setEnabled($0) })
+            )
+            .disabled(!host.isReady)
+            .accessibilityIdentifier("toggle-icloud")
             LabeledContent("Status") {
                 HStack(spacing: 6) {
-                    Circle().fill(Color(hex: status.isAvailable ? p.success : p.disabled)).frame(width: 8, height: 8)
-                    Text(status.summary)
+                    Circle().fill(Color(hex: dot(on))).frame(width: 8, height: 8)
+                    Text(host.isReady ? Copy.status(phase: model.phase, pending: model.pendingCount) : Copy.preparing)
                 }
             }
-            if let last = status.lastSync {
-                LabeledContent("Last sync") { Text(last, format: .relative(presentation: .named)) }
-            }
-            if let syncNow = status.syncNow {
-                Button("Sync now") { Task { await syncNow() } }.disabled(status.isSyncing)
+            if on {
+                LabeledContent(Copy.accountLabel) { Text(Copy.account(model.account, on: .iPhone)).multilineTextAlignment(.trailing) }
+                LabeledContent(Copy.lastSyncedLabel) { Text(Copy.lastSynced(model.lastSynced)) }
+                Button(Copy.syncNow) { host.syncNow() }
+                    .disabled(!Copy.canSyncNow(phase: model.phase, ready: host.isReady))
+                    .accessibilityIdentifier("icloud-sync-now")
             }
         } header: {
-            Text("iCloud Sync")
+            Text(Copy.title)
         } footer: {
-            if let detail = status.detail { Text(detail) }
+            Text(Copy.help)
         }
+        .accessibilityIdentifier("settings-icloud")
+    }
+
+    private func dot(_ on: Bool) -> UInt32 {
+        if case .error = model.phase { return p.danger }
+        return on ? p.success : p.disabled
     }
 }

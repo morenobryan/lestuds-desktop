@@ -78,6 +78,7 @@ private struct ThemedRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.sceneBecameActive() } }
         }
+        .onChange(of: scenePhase, initial: true) { _, phase in model.sync.setActive(phase == .active) }
         .onOpenURL { url in Task { await model.handle(deepLink: url) } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
             Task { await model.shutDown() }

@@ -4,6 +4,8 @@ import SwiftUI
 
 @main
 struct LestudsApp: App {
+    @UIApplicationDelegateAdaptor(LestudsAppDelegate.self) private var delegate
+
     init() {
         Fonts.register()
     }
