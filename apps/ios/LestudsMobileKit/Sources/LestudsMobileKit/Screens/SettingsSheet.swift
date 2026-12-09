@@ -142,6 +142,7 @@ private struct SyncSection: View {
                 Copy.toggleLabel,
                 isOn: Binding(get: { on }, set: { host.setEnabled($0) })
             )
+            .tint(Color(hex: p.success))
             .disabled(!host.isReady)
             .accessibilityIdentifier("toggle-icloud")
             LabeledContent("Status") {

@@ -3,14 +3,48 @@
 SwiftUI front end over the Rust mobile core (`crates/lestuds-mobile`, spec in
 `docs/superpowers/specs/2026-12-09-lestuds-m10-*.md`).
 
+## Build and run
+
+Needs Xcode 26 and the two Rust targets: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
+
 ```
 just ios          # Rust library -> XCFramework, then the Xcode build for the simulator
-just ios-test     # package tests on the iPhone 17 simulator
+just ios-test     # package tests on an available iPhone simulator (iPhone 17 when present)
 scripts/ios-run.sh                  # build, install fresh on the booted simulator
 scripts/ios-shots.sh light|dark     # screenshots of every screen into target/ios-shots/
 scripts/ios-widget-shots.sh         # the widget's drawing, every family, into target/ios-shots/
 swift scripts/make-ios-icon.swift   # redraw the app icon
 ```
+
+`ios-shots.sh` reinstalls the app and reseeds the demo home on every pass (the seed fetches a few
+real articles, so it needs the network and waits `SEED_WAIT` seconds, 15 by default). Run
+`just ios` first. CI runs the same build and the package tests in the `ios` job of
+`.github/workflows/ci.yml`; `scripts/ios-sim-destination.sh` picks the simulator there.
+
+## iCloud sync
+
+A build with no CloudKit container never calls CloudKit (ruling R5): Settings says "Not set up in
+this build" and the library stays on the phone. To turn sync on, with a paid developer account:
+
+1. In the developer portal, create the App IDs (`dev.lestuds.ios`, `.share`, `.widget`), the iCloud
+   container `iCloud.dev.lestuds` and the App Group `group.dev.lestuds.Lestuds`. Give the app's
+   App ID the iCloud (CloudKit) and Push Notifications capabilities.
+2. Set `DEVELOPMENT_TEAM` and `LESTUDS_CLOUD_CONTAINER = iCloud.dev.lestuds` in
+   `Config/Signing.xcconfig`. The container reaches the app's Info.plist (`LestudsCloudContainer`)
+   and its entitlements.
+3. Build and run on a device signed with that team (automatic signing is on). Open Settings and
+   switch on "Sync with iCloud". The first run in the development environment creates the
+   `Lestuds` zone and record types; deploy the schema to production from the CloudKit console
+   before shipping.
+4. The Mac needs the same container and a signed bundle (see the design spec). Both devices must
+   use the same iCloud account.
+
+The app registers for remote notifications only in a configured build (`LestudsAppDelegate`), the
+sync engine polls for local writes every 10 seconds while the app is active, and the Settings
+section (status, account, last synced, Sync now) is the shared `LestudsSync` host and copy.
+
+`-LestudsSyncDemo` (DEBUG builds) shows that section as a signed build would, backed by an inert
+engine, so the screens can be checked without an account.
 
 ## Layout
 

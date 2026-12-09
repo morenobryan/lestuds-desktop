@@ -49,7 +49,7 @@ shot detail -LestudsOpen detail
 shot add -LestudsPresent add
 shot add-manual -LestudsPresent add -LestudsAddMode manual
 shot settings -LestudsPresent settings
-shot settings-sync -LestudsPresent settings -LestudsSyncDemo
+SHOT_WAIT=8 shot settings-sync -LestudsPresent settings -LestudsSyncDemo
 shot new-lane -LestudsPresent newLane
 shot lane-settings -LestudsPresent laneSettings
 # Last, because it changes the library: marks the top row done.

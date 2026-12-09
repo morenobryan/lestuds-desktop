@@ -10,6 +10,11 @@
 - R13 (task 3): R5 is enforced twice. No container key means no backend object exists at all. On the Mac a container key is not enough: `CloudKitBackend` reads its own code signature and refuses (`notEntitled`, shown as "This build is not signed for iCloud") before `CKContainer(identifier:)` could crash.
 - R14 (task 3): if the store cannot apply fetched records after retries, the engine has already moved its change token. The handler stops saving engine state, clears the saved state and asks the coordinator to restart the engine without state, so the next fetch is a full one (the merge is idempotent). Otherwise those records would be lost silently.
 
+- R15 (task 5): `SyncHost` (was `MacSyncHost`) and `ICloudSyncCopy` live in `LestudsSync`, so both apps share one host and one set of words. Three lines name the device (`ICloudSyncCopy.Device`). The Mac keeps only `MacSyncStore`.
+- R16 (task 5): the core owns "can the reader open this": `canRead` is `medium == article && state in (queued, reading)` on bench rows, list rows and search results, the same rule as the detail's `openReader`. It no longer needs `extraction == ok` (the reader shows its own empty state), so a row whose text is still being fetched opens the reader, as the bench already did.
+- R17 (task 5): the widget's time budget is `widget_minutes` in `config.json` (default 15), set by `setDefaultMinutes` (1 to 1440). It is a device setting and does not sync.
+- R18 (task 5): `perform` and `coreChanged` tell sync (`localChangesMayExist`) after every write, and the reader's debounced progress save does too. The 10 second poll catches anything else.
+
 ## Progress
 
 | Task | Status | Commit | Notes |
@@ -17,5 +22,5 @@
 | 1 store sync | done, merged | c080c3f, shim wired b7b65c5 | Deviations (attempts column, sync_aliases, deferred expiry, focus re-queue, deferred progress/content) are listed in the sync section of the contract doc. |
 | 2 mobile core and FFI | done, merged | 2e15505 (merge 89ac3fa) | Contract in docs/superpowers/specs/2026-12-09-lestuds-m10-mobile-contract.md. Sync stub in lestuds-desktop/src/sync.rs. `cargo deny` fails on main too (yanked serde 1.0.229, foldhash Zlib licence): pre-existing. |
 | 3 LestudsSync and Mac | done, merged | 89d7eb2 | `apps/shared` package (79 tests, no iCloud needed), Mac integration (MacSyncStore, MacSyncHost, Settings section), bundle.sh key, just swift and CI. Untestable tonight: a real CKSyncEngine against iCloud. |
-| 4 iPhone app | in progress (worktree lestuds-ios-t4) | | |
-| 5 integration and review | pending | | |
+| 4 iPhone app | done, merged | a0a6069 (merge 2817e7c) | Hand-written project (R9). Inbox rows and the dark screenshots were fixed in task 5. |
+| 5 integration and review | done, awaiting Bryan's review | see `git log` on m10-ios-app | iCloud wired into the iPhone app (SyncHost and ICloudSyncCopy moved into LestudsSync, shared with the Mac), contract gaps closed (`url`, `canRead`, `setDefaultMinutes`), inbox row, screenshot script, CI `ios` job, README. Final Opus review still to run. |

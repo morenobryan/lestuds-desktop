@@ -37,6 +37,7 @@ private struct ThemedRoot: View {
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 ToastView(toast: toast) { Task { await model.undo(toast) } }
+                    .lestudsTheme()
                     .padding(.bottom, 74)
                     .zIndex(1)
             }
@@ -103,7 +104,7 @@ private struct ThemedRoot: View {
 
     @ViewBuilder private var sheetToast: some View {
         if let toast = model.toast, model.presenting != nil {
-            ToastView(toast: toast) { Task { await model.undo(toast) } }.padding(.bottom, 24)
+            ToastView(toast: toast) { Task { await model.undo(toast) } }.lestudsTheme().padding(.bottom, 24)
         }
     }
 }

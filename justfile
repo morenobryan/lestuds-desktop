@@ -31,10 +31,12 @@ ios-ffi:
 ios: ios-ffi
     xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd CODE_SIGNING_ALLOWED=NO build
 
-# The iPhone package's tests on the iPhone 17 simulator: decoding against fixtures from the real
-# core, the live core, the capture and widget files, the widget's drawing.
+# The iPhone package's tests on an available iPhone simulator (iPhone 17 when there is one):
+# decoding against fixtures from the real core, the live core, sync wiring, the capture and
+# widget files, the widget's drawing. Slow (it builds the Rust library for iOS), so it is not
+# part of `check`; CI runs it in the ios job.
 ios-test: ios-ffi
-    cd apps/ios/LestudsMobileKit && xcodebuild -scheme LestudsMobileKit-Package -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath ../../../target/ios-dd-pkg test
+    cd apps/ios/LestudsMobileKit && xcodebuild -scheme LestudsMobileKit-Package -destination "$(../../../scripts/ios-sim-destination.sh)" -derivedDataPath ../../../target/ios-dd-pkg test
 
 # Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
 app:
