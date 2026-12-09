@@ -1,5 +1,7 @@
 //! The Reader screen.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use super::inbox::delete_action;
@@ -41,7 +43,10 @@ pub struct ReaderView {
     /// The title.
     pub title: String,
     /// The document.
-    pub blocks: Vec<Block>,
+    pub blocks: Option<Arc<[Block]>>,
+    /// Names the document `blocks` belongs to. The runtime sets it and omits `blocks` while
+    /// the front end already holds that document; the front end keeps the last blocks per key.
+    pub document_key: String,
     /// Shown when there are no blocks.
     pub empty_message: Option<String>,
     /// Reading progress, `0.0..=1.0`.
@@ -158,7 +163,7 @@ impl AppState {
         let meta_line = format!("{side_meta} · {progress_label}");
         let font = controller.reader_font_size();
         let width = controller.reader_line_width();
-        let blocks = snapshot.document.blocks.clone();
+        let blocks = Arc::clone(&snapshot.document.blocks);
         let end_line = (!blocks.is_empty()).then(|| "End of article".to_owned());
         let empty_message = blocks.is_empty().then(|| {
             if snapshot.has_content {
@@ -186,7 +191,8 @@ impl AppState {
                 .and_then(|id| controller.lane_colour_of_id(id)),
             progress_label,
             title: snapshot.item.title.clone(),
-            blocks,
+            blocks: Some(blocks),
+            document_key: snapshot.item.id.to_string(),
             empty_message,
             progress,
             font_points: font.points(),

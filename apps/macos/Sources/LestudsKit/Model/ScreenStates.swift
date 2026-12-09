@@ -415,6 +415,34 @@ struct RestoreState: Codable, Hashable, Sendable {
     let fraction: Double
 }
 
+/// The article body of a reader push. Rust sends it once per opened document and then
+/// `null`; `omitted` marks that case so the store can fill the body back in.
+struct BlockList: Codable, Hashable, Sendable, ExpressibleByArrayLiteral {
+    var items: [BlockState]
+    var omitted: Bool
+
+    init(items: [BlockState] = [], omitted: Bool = false) {
+        self.items = items
+        self.omitted = omitted
+    }
+
+    init(arrayLiteral elements: BlockState...) { self.init(items: elements) }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() {
+            self.init(items: [], omitted: true)
+        } else {
+            self.init(items: try c.decode([BlockState].self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if omitted { try c.encodeNil() } else { try c.encode(items) }
+    }
+}
+
 struct ReaderState: Codable, Hashable, Sendable {
     let id: ItemId
     let metaLine: String
@@ -424,7 +452,10 @@ struct ReaderState: Codable, Hashable, Sendable {
     var laneColour: Int? = nil
     let progressLabel: String
     let title: String
-    let blocks: [BlockState]
+    /// `omitted` when this push left the body out; see `documentKey`.
+    var blocks: BlockList
+    /// Names the document `blocks` belongs to; the store reuses the last body with this key.
+    let documentKey: String
     let emptyMessage: String?
     let progress: Double
     let fontPoints: Double

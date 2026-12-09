@@ -117,6 +117,7 @@ The port fails, even if the app "works", if any of these happen:
   - focus targets, such as which field is being edited
 
   It derives `Serialize`. Pushes are coalesced, so at most one push is pending at a time.
+  The reader body is the exception to "the whole frame every time": `reader.blocks` is sent once per opened document, under a `reader.documentKey`, and is `null` in later frames with the same key; Swift keeps the last body and fills it in. The runtime (`Delivery`) tracks the delivered document, so a fresh open, or a changed document, resends it. The push envelope opens with `"coalesce"`: true only for a frame with no effects and no body, and Swift coalesces only those.
 - **`Command`** derives `Deserialize`:
   - `Key { key, modifiers }`, routed through the controller's `KeyAction` exactly as `Shell::on_key_down` does
   - pointer intents that mirror the GPUI click handlers (`SelectBench`, `Open`, `Complete`, `Snooze`, `Move`, `SetMinutes`, `SetPlace`, `SetLane`, `ToggleFocus`, `Navigate`, the Settings actions, the Review decisions, the pairing allow or deny, and so on)

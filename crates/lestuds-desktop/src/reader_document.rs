@@ -5,6 +5,8 @@
 //! represented by placeholders whose sources are never fetched. Plain text is
 //! retained as data, so markup in the source can never execute in the reader.
 
+use std::sync::Arc;
+
 use scraper::{ElementRef, Html, Node, Selector};
 use serde::ser::Serializer;
 use serde::Serialize;
@@ -13,7 +15,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ReaderDocument {
     /// The document's top-level blocks.
-    pub blocks: Vec<Block>,
+    pub blocks: Arc<[Block]>,
 }
 
 impl ReaderDocument {
@@ -28,12 +30,14 @@ impl ReaderDocument {
         if !blocks.iter().any(Block::has_visible_content) {
             blocks = fallback_blocks(fallback_text);
         }
-        Self { blocks }
+        Self {
+            blocks: blocks.into(),
+        }
     }
 
     /// Whether the document has no blocks at all.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
     }
 }

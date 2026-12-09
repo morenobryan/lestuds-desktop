@@ -104,6 +104,44 @@ private func makeStore(
         #expect(!drops[0].contains("not json"))
     }
 
+    /// The reader fixture as a push with its body left out, under `key`.
+    private func bodylessReader(key: String) throws -> String {
+        var json = try #require(
+            JSONSerialization.jsonObject(with: Data(fixtureText("reader").utf8)) as? [String: Any])
+        var state = try #require(json["state"] as? [String: Any])
+        var reader = try #require(state["reader"] as? [String: Any])
+        reader["blocks"] = NSNull()
+        reader["documentKey"] = key
+        state["reader"] = reader
+        json["state"] = state
+        return String(decoding: try JSONSerialization.data(withJSONObject: json), as: UTF8.self)
+    }
+
+    @Test func aReaderPushWithoutBlocksReusesTheStoredBody() throws {
+        let store = makeStore()
+        store.receive([try fixtureText("reader")])
+        let body = try #require(store.state?.reader?.blocks)
+        #expect(!body.omitted && !body.items.isEmpty)
+        store.receive([try bodylessReader(key: "00000000-0000-4000-8000-000000000001")])
+        #expect(store.state?.reader?.blocks == body)
+        #expect(store.droppedPushes == 0)
+    }
+
+    @Test func aBodylessPushForAnotherKeyIsReportedAndLeavesNoStaleBody() throws {
+        let store = makeStore()
+        var drops: [String] = []
+        store.onDrop = { drops.append($0) }
+        store.receive([try fixtureText("reader"), try bodylessReader(key: "another-document")])
+        #expect(store.state?.reader?.blocks.items.isEmpty == true)
+        #expect(drops == ["reader body missing for its document key"])
+    }
+
+    @Test func closingTheReaderForgetsTheBody() throws {
+        let store = makeStore()
+        store.receive([try fixtureText("reader"), try fixtureText("bench"), try bodylessReader(key: "00000000-0000-4000-8000-000000000001")])
+        #expect(store.state?.reader?.blocks.items.isEmpty == true)
+    }
+
     @Test func aDroppedPushNeverRunsItsEffects() throws {
         let closed = Box(0)
         let store = makeStore(closed: closed)
@@ -155,9 +193,10 @@ private func makeStore(
 }
 
 @Suite struct PushBufferTests {
-    private let plain = #"{"kind":"state","state":{"n":1},"effects":[]}"#
-    private let plain2 = #"{"kind":"state","state":{"n":2},"effects":[]}"#
-    private let withEffect = #"{"kind":"state","state":{"n":3},"effects":[{"type":"closed"}]}"#
+    private let plain = #"{"kind":"state","coalesce":true,"state":{"n":1},"effects":[]}"#
+    private let plain2 = #"{"kind":"state","coalesce":true,"state":{"n":2},"effects":[]}"#
+    private let withEffect = #"{"kind":"state","coalesce":false,"state":{"n":3},"effects":[{"type":"closed"}]}"#
+    private let withBody = #"{"kind":"state","coalesce":false,"state":{"n":4},"effects":[]}"#
 
     @Test func plainStatesCoalesceToTheLatestAndScheduleOneHop() {
         let buffer = PushBuffer()
@@ -174,6 +213,22 @@ private func makeStore(
         _ = buffer.push(withEffect)
         _ = buffer.push(plain2)
         #expect(buffer.drain() == [plain, withEffect, plain2])
+    }
+
+    @Test func aPushCarryingTheReaderBodyIsNeverCoalescedAway() {
+        let buffer = PushBuffer()
+        _ = buffer.push(plain)
+        _ = buffer.push(withBody)
+        _ = buffer.push(plain2)
+        #expect(buffer.drain() == [plain, withBody, plain2])
+    }
+
+    @Test func aStatePushWithoutTheFlagIsKept() {
+        let buffer = PushBuffer()
+        let old = #"{"kind":"state","state":{"n":1},"effects":[]}"#
+        _ = buffer.push(old)
+        _ = buffer.push(plain)
+        #expect(buffer.drain() == [old, plain])
     }
 
     @Test func fatalIsKept() {

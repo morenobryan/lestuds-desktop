@@ -203,7 +203,7 @@ private struct ReaderContent: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 20) {
-                if reader.blocks.isEmpty, let message = reader.emptyMessage {
+                if reader.blocks.items.isEmpty, let message = reader.emptyMessage {
                     VStack(spacing: 0) {
                         BoardRule()
                         Text(message).ty(Ty.body)
@@ -213,7 +213,7 @@ private struct ReaderContent: View {
                         BoardRule()
                     }
                 } else {
-                    BlockStack(blocks: reader.blocks, style: style)
+                    BlockStack(blocks: reader.blocks.items, style: style)
                 }
                 if let end = reader.endLine { endOfArticle(end) }
             }

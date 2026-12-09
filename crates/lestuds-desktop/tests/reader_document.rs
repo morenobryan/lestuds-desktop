@@ -310,5 +310,5 @@ fn readable_html_wins_over_the_fallback() {
 #[test]
 fn empty_html_and_empty_fallback_produce_an_empty_document() {
     let doc = ReaderDocument::from_stored_html("  \n ", "  \n\n ");
-    assert_eq!(doc.blocks, Vec::new());
+    assert!(doc.blocks.is_empty());
 }

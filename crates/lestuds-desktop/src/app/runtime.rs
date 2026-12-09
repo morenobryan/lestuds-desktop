@@ -4,7 +4,8 @@
 //! sends each [`Done`] back; a timer thread delivers [`Tick`]s. The core thread
 //! blocks on its inbox, drains whatever else is queued, and builds one
 //! [`ViewState`] for the whole batch, so a burst of commands costs one push.
-//! A push whose JSON equals the last one, with no effects, is not delivered.
+//! A frame equal to the last one, with no effects, is not delivered. The reader's blocks
+//! are encoded once per opened document (see [`Delivery`]).
 //!
 //! Nothing on the caller's thread waits on SQLite or on running jobs: `stop`
 //! waits at most [`STOP_GRACE`] for the core's final flush and then returns,
@@ -29,6 +30,7 @@ use super::event::{Done, Event, Tick};
 use super::job::Job;
 use super::view_state::{Effect, Push, ViewState};
 use super::{AppDeps, AppState, Output, Timer};
+use crate::reader_document::Block;
 
 /// Worker threads blocking work runs on.
 pub const WORKERS: usize = 4;
@@ -245,35 +247,102 @@ fn take_batch(first: CoreMsg, inbox: &mpsc::Receiver<CoreMsg>) -> Vec<CoreMsg> {
     batch
 }
 
-/// Push `view` with `effects`, unless it repeats the last frame and carries none.
+/// What the runtime remembers about frames already delivered.
 ///
-/// A frame that cannot be encoded is not delivered, but its effects are kept in
-/// `carried` for the next one.
+/// It decides which frames carry the reader's blocks: the article body crosses once per
+/// opened document and the front end reuses it for later frames with the same
+/// `documentKey`. It also drops a frame that repeats the last one.
+#[derive(Debug, Default)]
+pub struct Delivery {
+    /// The last delivered frame, with its reader blocks removed.
+    last: Option<ViewState>,
+    /// The document the front end holds: item id, blocks, and the key it was sent under.
+    document: Option<(String, Arc<[Block]>, String)>,
+    revision: u64,
+    /// Effects of a frame that could not be encoded, for the next one.
+    carried: Vec<Effect>,
+}
+
+impl Delivery {
+    /// Nothing delivered yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Effects kept from a frame that could not be encoded; they ride the next frame.
+    pub fn take_carried(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.carried)
+    }
+
+    /// Encode `view` with `effects`, or `None` when it repeats the last frame and carries
+    /// no effects. A frame that cannot be encoded is not delivered; its effects are kept.
+    pub fn frame(
+        &mut self,
+        mut view: ViewState,
+        effects: Vec<Effect>,
+        encode: EncodeFn,
+    ) -> Option<String> {
+        let mut fresh = None;
+        if let Some(reader) = view.reader.as_mut() {
+            let held = self.document.as_ref().filter(|(id, blocks, _)| {
+                *id == reader.id
+                    && reader
+                        .blocks
+                        .as_ref()
+                        .is_some_and(|b| Arc::ptr_eq(b, blocks))
+            });
+            if let Some((_, _, key)) = held {
+                reader.document_key.clone_from(key);
+                reader.blocks = None;
+            } else if let Some(blocks) = reader.blocks.clone() {
+                let key = format!("{}:{}", reader.id, self.revision + 1);
+                reader.document_key.clone_from(&key);
+                fresh = Some((reader.id.clone(), blocks, key));
+            }
+        } else {
+            self.document = None;
+        }
+        let has_effects = !effects.is_empty();
+        if !has_effects && fresh.is_none() && self.last.as_ref() == Some(&view) {
+            return None;
+        }
+        let push = Push::State {
+            coalesce: !has_effects && fresh.is_none(),
+            state: view,
+            effects,
+        };
+        if let Ok(json) = encode(&push) {
+            if fresh.is_some() {
+                self.revision += 1;
+                self.document = fresh;
+            }
+            if let Push::State { mut state, .. } = push {
+                if let Some(reader) = state.reader.as_mut() {
+                    reader.blocks = None;
+                }
+                self.last = Some(state);
+            }
+            Some(json)
+        } else {
+            if let Push::State { effects, .. } = push {
+                self.carried = effects;
+            }
+            None
+        }
+    }
+}
+
+/// Push `view` with `effects` unless [`Delivery::frame`] finds nothing new to say.
 fn deliver(
     sink: &Shared,
-    last: &mut Option<String>,
-    carried: &mut Vec<Effect>,
+    delivery: &mut Delivery,
     view: ViewState,
     effects: Vec<Effect>,
     encode: EncodeFn,
 ) {
-    let has_effects = !effects.is_empty();
-    let push = Push::State {
-        state: view,
-        effects,
-    };
-    match encode(&push) {
-        Ok(json) => {
-            if has_effects || last.as_deref() != Some(json.as_str()) {
-                push_to(sink, json.clone());
-                *last = Some(json);
-            }
-        }
-        Err(_) => {
-            if let Push::State { effects, .. } = push {
-                *carried = effects;
-            }
-        }
+    if let Some(json) = delivery.frame(view, effects, encode) {
+        push_to(sink, json);
     }
 }
 
@@ -348,13 +417,12 @@ fn core_main(
         return;
     }
 
-    let mut last: Option<String> = None;
-    let mut carried: Vec<Effect> = Vec::new();
+    let mut delivery = Delivery::new();
     let mut pending = Some(startup);
     let mut stopping = false;
     while !stopping {
         let mut changed = false;
-        let mut effects = std::mem::take(&mut carried);
+        let mut effects = delivery.take_carried();
         let mut route = |output: Output| {
             changed |= output.changed;
             effects.extend(output.effects);
@@ -396,7 +464,7 @@ fn core_main(
             }
         }
         if stopping {
-            carried = effects;
+            delivery.carried = effects;
             continue;
         }
         if !changed && effects.is_empty() {
@@ -405,7 +473,7 @@ fn core_main(
         let Some(view) = guarded(sink, || state.view_state()) else {
             break;
         };
-        deliver(sink, &mut last, &mut carried, view, effects, encode);
+        deliver(sink, &mut delivery, view, effects, encode);
     }
     if let Err(error) = shutdown_state(&mut state) {
         report_shutdown_error(&error);
@@ -671,29 +739,27 @@ mod tests {
         let (_dir, view) = open_view();
         let (sink, pushes) = collecting_sink();
         let sink: Shared = Arc::new(Mutex::new(sink));
-        let mut last = None;
-        let mut carried = Vec::new();
+        let mut delivery = Delivery::new();
         let copy = Effect::CopyText {
             text: "token".to_owned(),
         };
         deliver(
             &sink,
-            &mut last,
-            &mut carried,
+            &mut delivery,
             view.clone(),
             vec![copy.clone()],
             failing_encode,
         );
         assert!(pushes.try_recv().is_err(), "nothing was delivered");
-        assert_eq!(carried, vec![copy]);
+        assert_eq!(delivery.carried, vec![copy]);
 
-        let effects = std::mem::take(&mut carried);
-        deliver(&sink, &mut last, &mut carried, view, effects, |push| {
+        let effects = delivery.take_carried();
+        deliver(&sink, &mut delivery, view, effects, |push| {
             serde_json::to_string(push)
         });
         let push = json(&pushes.try_recv().unwrap());
         assert_eq!(push["effects"][0]["type"], "copyText");
-        assert_eq!(carried, Vec::<Effect>::new());
+        assert_eq!(delivery.carried, Vec::<Effect>::new());
     }
 
     #[test]

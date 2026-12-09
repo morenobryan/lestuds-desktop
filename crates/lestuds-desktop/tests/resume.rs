@@ -183,7 +183,7 @@ fn article_without_stored_content_opens_with_an_empty_document() {
     let snapshot = fixture.service.open_article(fixture.item.id, NOW).unwrap();
 
     assert!(!snapshot.has_content);
-    assert_eq!(snapshot.document.blocks, Vec::new());
+    assert!(snapshot.document.blocks.is_empty());
     assert_eq!(snapshot.item.state, ItemState::Reading);
 }
 

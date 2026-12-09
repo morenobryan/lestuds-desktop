@@ -9,8 +9,9 @@ protocol CoreBridge: Sendable {
 
 /// Pushes that arrived off the main thread, waiting for the main actor.
 ///
-/// Consecutive plain state pushes collapse to the latest. A push carrying effects, or a
-/// fatal, is never dropped: effects are one-shot and cannot be recovered from a later state.
+/// Consecutive coalescable state pushes collapse to the latest. A push carrying effects or
+/// the reader body, or a fatal, is never dropped: effects are one-shot and the body is sent
+/// once, so neither can be recovered from a later state.
 final class PushBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var queue: [String] = []
@@ -39,9 +40,12 @@ final class PushBuffer: @unchecked Sendable {
         return drained
     }
 
-    /// A state push with no effects: `effects` is the envelope's last field.
+    /// The envelope opens `{"kind":"state","coalesce":true,` when a later state may replace
+    /// this one: no effects, and no reader body that only this push carries (Rust decides).
+    static let coalescablePrefix = #"{"kind":"state","coalesce":true,"#
+
     private static func isPlainState(_ json: String) -> Bool {
-        json.hasSuffix(#""effects":[]}"#)
+        json.hasPrefix(coalescablePrefix)
     }
 }
 
