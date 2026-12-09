@@ -125,7 +125,7 @@ struct LibraryView: View {
     // MARK: Board
 
     private var board: some View {
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             BoardRule()
             columnHeads
             BoardRule()

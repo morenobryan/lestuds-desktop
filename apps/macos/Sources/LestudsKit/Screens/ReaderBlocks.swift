@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// Sizes the sheet needs, from ViewState.
-struct ReaderStyle {
+struct ReaderStyle: Hashable {
     let points: Double
     let line: Double
     let imagePrefix: String
@@ -14,6 +14,30 @@ struct ReaderStyle {
 }
 
 enum ReaderInline {
+    private struct Key: Hashable {
+        let inlines: [InlineState]
+        let style: ReaderStyle
+        let accent: UInt32
+        let bold: Bool
+    }
+
+    @MainActor private static var memo: [Key: AttributedString] = [:]
+    private static let memoLimit = 512
+
+    /// Memoised `attributed`: a block re-rendered with the same content, style and link colour
+    /// reuses its string. Main thread only (it is called from view bodies).
+    @MainActor
+    static func cachedAttributed(
+        _ inlines: [InlineState], style: ReaderStyle, palette p: Palette, bold: Bool = false
+    ) -> AttributedString {
+        let key = Key(inlines: inlines, style: style, accent: p.accent, bold: bold)
+        if let hit = memo[key] { return hit }
+        let built = attributed(inlines, style: style, palette: p, bold: bold)
+        if memo.count >= memoLimit { memo.removeAll(keepingCapacity: true) }
+        memo[key] = built
+        return built
+    }
+
     /// `bold` is the block's own weight (headings); each run sets its font, so it must start there.
     static func attributed(
         _ inlines: [InlineState], style: ReaderStyle, palette p: Palette, bold: Bool = false
@@ -84,29 +108,34 @@ struct BlockStack: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block, style: style)
+                BlockView(block: block, style: style).equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-struct BlockView: View {
+struct BlockView: View, Equatable {
     let block: BlockState
     let style: ReaderStyle
     @Environment(\.palette) private var p
 
+    /// Environment changes (the palette) still re-render; only equal block + style skip the body.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.block == rhs.block && lhs.style == rhs.style
+    }
+
     var body: some View {
         switch block {
         case .paragraph(let inlines):
-            Text(ReaderInline.attributed(inlines, style: style, palette: p))
+            Text(ReaderInline.cachedAttributed(inlines, style: style, palette: p))
                 .ty(style.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .heading(let level, let children):
             let size: CGFloat = level <= 1 ? 20 : 18
             let heading = ReaderStyle(
                 points: size, line: style.line, imagePrefix: style.imagePrefix, imageSuffix: style.imageSuffix)
-            Text(ReaderInline.attributed(children, style: heading, palette: p, bold: true))
+            Text(ReaderInline.cachedAttributed(children, style: heading, palette: p, bold: true))
                 .ty(heading.body.with(weight: 600))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .list(let ordered, let items):

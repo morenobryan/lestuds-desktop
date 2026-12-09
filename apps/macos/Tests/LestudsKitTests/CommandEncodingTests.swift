@@ -68,3 +68,11 @@ import Testing
             Command.readerScrolled(0.5).json == #"{"fraction":0.5,"type":"readerScrolled"}"#)
     }
 }
+
+@Suite struct SharedEncoderTests {
+    @Test func repeatedEncodingIsStable() {
+        let command = Command.key(KeyInput(key: "a/b", modifiers: Modifiers(), isRepeat: false))
+        #expect(command.json == command.json)
+        #expect(command.json.contains("\"a/b\""))
+    }
+}
