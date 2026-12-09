@@ -1,0 +1,36 @@
+{
+  "inboxCount": 2,
+  "lanes": [
+    {
+      "colour": null,
+      "colourSlot": 0,
+      "countLabel": "3 items",
+      "counts": {
+        "done": 0,
+        "live": 3,
+        "queued": 3,
+        "reading": 0
+      },
+      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "isFocus": true,
+      "name": "Rust",
+      "position": 0
+    },
+    {
+      "colour": 3,
+      "colourSlot": 3,
+      "countLabel": "1 item",
+      "counts": {
+        "done": 1,
+        "live": 1,
+        "queued": 1,
+        "reading": 0
+      },
+      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "isFocus": false,
+      "name": "Design",
+      "position": 1
+    }
+  ],
+  "type": "lanes"
+}

@@ -1,6 +1,7 @@
 // swift-tools-version: 6.2
 // The iPhone app's code. `LestudsCommon` has no Rust dependency, so the share
 // extension and the widget can link it. `LestudsMobileKit` is the app itself.
+// Build the Rust library first: `just ios-ffi` (scripts/build-ios-ffi.sh).
 import PackageDescription
 
 let package = Package(
@@ -11,18 +12,24 @@ let package = Package(
         .library(name: "LestudsMobileKit", targets: ["LestudsMobileKit"]),
     ],
     targets: [
+        .binaryTarget(
+            name: "LestudsMobileFFI",
+            path: "../../../target/ios/LestudsMobileFFI.xcframework"
+        ),
         .target(
             name: "LestudsCommon",
+            resources: [.copy("Resources/Fonts"), .copy("Resources/Icons")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .target(
             name: "LestudsMobileKit",
-            dependencies: ["LestudsCommon"],
+            dependencies: ["LestudsCommon", "LestudsMobileFFI"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(
             name: "LestudsMobileKitTests",
-            dependencies: ["LestudsMobileKit"],
+            dependencies: ["LestudsMobileKit", "LestudsCommon"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ],

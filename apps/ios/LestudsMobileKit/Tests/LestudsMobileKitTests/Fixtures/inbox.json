@@ -1,0 +1,114 @@
+{
+  "count": 2,
+  "countLine": "2 to file",
+  "emptyMessage": null,
+  "estimatePresets": [
+    {
+      "label": "15 min",
+      "minutes": 15
+    },
+    {
+      "label": "30 min",
+      "minutes": 30
+    },
+    {
+      "label": "45 min",
+      "minutes": 45
+    },
+    {
+      "label": "60 min",
+      "minutes": 60
+    },
+    {
+      "label": "2 h",
+      "minutes": 120
+    }
+  ],
+  "items": [
+    {
+      "estMinutes": null,
+      "extraction": {
+        "retrying": false,
+        "status": "pending"
+      },
+      "extractionLine": "Extracting",
+      "hasLink": true,
+      "id": "d7efc424-be2b-4835-8a19-fa9dc0025ee2",
+      "kind": "Article",
+      "lane": null,
+      "laneColour": null,
+      "laneId": null,
+      "length": "—",
+      "medium": "article",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "siteLine": null,
+      "snoozedUntil": null,
+      "state": "inbox",
+      "stateLabel": "Inbox",
+      "title": "https://example.invalid/captured",
+      "url": "https://example.invalid/captured",
+      "urlLine": "https://example.invalid/captured"
+    },
+    {
+      "estMinutes": null,
+      "extraction": {
+        "retrying": false,
+        "status": "pending"
+      },
+      "extractionLine": null,
+      "hasLink": false,
+      "id": "fdc08847-3a6d-4e9e-89a2-b4e6a84e4ac7",
+      "kind": "Project",
+      "lane": null,
+      "laneColour": null,
+      "laneId": null,
+      "length": "—",
+      "medium": "project",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "siteLine": null,
+      "snoozedUntil": null,
+      "state": "inbox",
+      "stateLabel": "Inbox",
+      "title": "Loose idea",
+      "url": null,
+      "urlLine": "Manual · no link"
+    }
+  ],
+  "lanes": [
+    {
+      "colour": null,
+      "colourSlot": 0,
+      "countLabel": "3 items",
+      "counts": {
+        "done": 0,
+        "live": 3,
+        "queued": 3,
+        "reading": 0
+      },
+      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "isFocus": true,
+      "name": "Rust",
+      "position": 0
+    },
+    {
+      "colour": 3,
+      "colourSlot": 3,
+      "countLabel": "1 item",
+      "counts": {
+        "done": 1,
+        "live": 1,
+        "queued": 1,
+        "reading": 0
+      },
+      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "isFocus": false,
+      "name": "Design",
+      "position": 1
+    }
+  ],
+  "type": "inbox"
+}

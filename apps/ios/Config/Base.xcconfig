@@ -12,3 +12,6 @@ CODE_SIGN_STYLE = Automatic
 ENABLE_USER_SCRIPT_SANDBOXING = YES
 LESTUDS_BUNDLE_PREFIX = dev.lestuds.ios
 LESTUDS_APP_GROUP = group.dev.lestuds.Lestuds
+
+// The Rust library ships an Apple-silicon simulator slice only (scripts/build-ios-ffi.sh).
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64

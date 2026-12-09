@@ -1,0 +1,98 @@
+{
+  "items": [
+    {
+      "estMinutes": 12,
+      "extraction": {
+        "retrying": false,
+        "status": "ok"
+      },
+      "extractionLine": null,
+      "hasLink": true,
+      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "kind": "Article",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "12 min",
+      "medium": "article",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "siteLine": "example.invalid",
+      "snoozedUntil": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "title": "Ownership, from first principles",
+      "url": "https://example.invalid/ownership",
+      "urlLine": "https://example.invalid/ownership"
+    },
+    {
+      "estMinutes": 25,
+      "extraction": {
+        "retrying": false,
+        "status": "manual"
+      },
+      "extractionLine": "Manual",
+      "hasLink": true,
+      "id": "74fa2ffa-d695-40b1-a83d-fb34b2182376",
+      "kind": "Video",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "25 min",
+      "medium": "video",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "siteLine": null,
+      "snoozedUntil": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "title": "A talk on lifetimes",
+      "url": "https://example.invalid/a-talk-on-lifetimes",
+      "urlLine": "https://example.invalid/a-talk-on-lifetimes"
+    },
+    {
+      "estMinutes": 600,
+      "extraction": {
+        "retrying": false,
+        "status": "manual"
+      },
+      "extractionLine": null,
+      "hasLink": false,
+      "id": "1d909513-91bd-4e56-b880-e825883fbc3e",
+      "kind": "Book",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "10 h",
+      "medium": "book",
+      "positionHint": "p. 120 / 560",
+      "progress": 0.21428571428571427,
+      "progressLabel": "21%",
+      "siteLine": null,
+      "snoozedUntil": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "title": "The Rust Programming Language",
+      "url": null,
+      "urlLine": "Manual · no link"
+    }
+  ],
+  "lane": {
+    "colour": null,
+    "colourSlot": 0,
+    "countLabel": "3 items",
+    "counts": {
+      "done": 0,
+      "live": 3,
+      "queued": 3,
+      "reading": 0
+    },
+    "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+    "isFocus": true,
+    "name": "Rust",
+    "position": 0
+  },
+  "type": "laneItems"
+}

@@ -1,0 +1,144 @@
+{
+  "counts": {
+    "excludedByPlace": 1,
+    "snoozed": 0
+  },
+  "emptyMessage": null,
+  "footer": "1 not suited to phone",
+  "footerAction": {
+    "label": "Show on Desk",
+    "place": "desk"
+  },
+  "inboxCount": 2,
+  "lanes": [
+    {
+      "chosen": false,
+      "colourSlot": 0,
+      "count": 2,
+      "id": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "isFocus": true,
+      "name": "Rust"
+    },
+    {
+      "chosen": false,
+      "colourSlot": 3,
+      "count": 0,
+      "id": "beae9367-b9bc-4391-937c-5f4965deb1ef",
+      "isFocus": false,
+      "name": "Design"
+    }
+  ],
+  "later": [
+    {
+      "almostDone": false,
+      "boarding": false,
+      "canRead": false,
+      "estMinutes": 600,
+      "extraction": {
+        "retrying": false,
+        "status": "manual"
+      },
+      "extractionWord": null,
+      "fit": null,
+      "hasLink": false,
+      "id": "1d909513-91bd-4e56-b880-e825883fbc3e",
+      "inFocus": true,
+      "kind": "Book",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "10 h",
+      "medium": "book",
+      "positionHint": "p. 120 / 560",
+      "progress": 0.21428571428571427,
+      "progressLabel": "21%",
+      "state": "queued",
+      "stateLabel": "Queued",
+      "status": "later",
+      "statusLabel": "Later",
+      "sub": null,
+      "title": "The Rust Programming Language"
+    }
+  ],
+  "laterLabel": "LONGER THAN 30 MIN",
+  "minutesOptions": [
+    {
+      "active": false,
+      "label": "5",
+      "minutes": 5
+    },
+    {
+      "active": false,
+      "label": "15",
+      "minutes": 15
+    },
+    {
+      "active": true,
+      "label": "30",
+      "minutes": 30
+    },
+    {
+      "active": false,
+      "label": "60+",
+      "minutes": null
+    }
+  ],
+  "moment": {
+    "lane": null,
+    "minutes": 30,
+    "place": "phone"
+  },
+  "placeOptions": [
+    {
+      "active": false,
+      "label": "Desk",
+      "place": "desk"
+    },
+    {
+      "active": true,
+      "label": "Phone",
+      "place": "phone"
+    },
+    {
+      "active": false,
+      "label": "Bed",
+      "place": "bed"
+    }
+  ],
+  "rows": [
+    {
+      "almostDone": false,
+      "boarding": true,
+      "canRead": true,
+      "estMinutes": 12,
+      "extraction": {
+        "retrying": false,
+        "status": "ok"
+      },
+      "extractionWord": null,
+      "fit": "18 min to spare",
+      "hasLink": true,
+      "id": "13e252fb-e568-43ec-963d-a696d057e576",
+      "inFocus": true,
+      "kind": "Article",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "92ce3e8d-6197-4d48-af76-534c688abd15",
+      "length": "12 min",
+      "medium": "article",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "status": "now",
+      "statusLabel": "Now",
+      "sub": "18 min to spare",
+      "title": "Ownership, from first principles"
+    }
+  ],
+  "sentence": "30 minutes on the phone",
+  "sentenceLead": "30 minutes on the ",
+  "sentencePlace": "phone",
+  "type": "bench"
+}

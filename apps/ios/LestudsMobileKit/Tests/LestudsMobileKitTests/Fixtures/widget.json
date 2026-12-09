@@ -1,0 +1,28 @@
+{
+  "path": "/var/folders/6l/3ptzvx9j7vl3gpn8vb6w41b80000gn/T/lestuds-fixtures-2d58c20a-38bc-48fc-ac70-673b4eaa20e0/widget.json",
+  "snapshot": {
+    "emptyMessage": "Nothing fits right now.",
+    "inboxCount": 2,
+    "minutes": 30,
+    "place": "phone",
+    "rows": [
+      {
+        "deepLink": "lestuds://item/13e252fb-e568-43ec-963d-a696d057e576",
+        "estMinutes": 12,
+        "id": "13e252fb-e568-43ec-963d-a696d057e576",
+        "kind": "Article",
+        "lane": "Rust",
+        "laneColour": 0,
+        "length": "12 min",
+        "medium": "article",
+        "progressLabel": null,
+        "statusLabel": "Now",
+        "title": "Ownership, from first principles"
+      }
+    ],
+    "sentence": "30 minutes on the phone",
+    "updatedAt": "2026-12-09T22:15:29.327493Z",
+    "version": 1
+  },
+  "type": "widget"
+}
