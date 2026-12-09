@@ -4,7 +4,7 @@
 //! the review screen needs without changing the stored records.
 
 use axum::{extract::State, Json};
-use lestuds_store::{ReviewFilter, Suggestion, Verdict};
+use lestuds_store::{ReviewFilter, Store, Suggestion, Verdict};
 use serde::Deserialize;
 
 use crate::{
@@ -21,7 +21,6 @@ pub struct ReviewQuery {
 }
 
 /// `GET /api/v1/reviews` — pending suggestions and verdicts, oldest first.
-#[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<ReviewQuery>,
@@ -36,40 +35,38 @@ pub async fn list(
             ));
         }
     };
-    let queue = state
-        .store
-        .review_queue(filter)
-        .map_err(ApiError::from_store)?;
-
-    let suggestions = queue
-        .suggestions
-        .into_iter()
-        .map(|suggestion| review_suggestion(&state, suggestion))
-        .collect::<Result<Vec<_>, _>>()?;
-    let verdicts = queue
-        .verdicts
-        .into_iter()
-        .map(|verdict| review_verdict(&state, verdict))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(ReviewQueueDto {
-        suggestions,
-        verdicts,
-    }))
+    state
+        .blocking(move |store| {
+            let queue = store.review_queue(filter).map_err(ApiError::from_store)?;
+            let suggestions = queue
+                .suggestions
+                .into_iter()
+                .map(|suggestion| review_suggestion(store, suggestion))
+                .collect::<Result<Vec<_>, _>>()?;
+            let verdicts = queue
+                .verdicts
+                .into_iter()
+                .map(|verdict| review_verdict(store, verdict))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Json(ReviewQueueDto {
+                suggestions,
+                verdicts,
+            }))
+        })
+        .await?
 }
 
 /// Add the section name and duplicate target title to a suggestion entry.
 fn review_suggestion(
-    state: &AppState,
+    store: &Store,
     suggestion: Suggestion,
 ) -> Result<ReviewSuggestionDto, ApiError> {
-    let section_name = state
-        .store
+    let section_name = store
         .get_section(suggestion.section_id)
         .map_err(ApiError::from_store)?
         .map(|section| section.name);
     let existing_item_title = match suggestion.existing_item_id {
-        Some(id) => state
-            .store
+        Some(id) => store
             .get_item(id)
             .map_err(ApiError::from_store)?
             .map(|item| item.title),
@@ -83,16 +80,14 @@ fn review_suggestion(
 }
 
 /// Add the judged item's title and section name to a verdict entry.
-fn review_verdict(state: &AppState, verdict: Verdict) -> Result<ReviewVerdictDto, ApiError> {
-    let item = state
-        .store
+fn review_verdict(store: &Store, verdict: Verdict) -> Result<ReviewVerdictDto, ApiError> {
+    let item = store
         .get_item(verdict.item_id)
         .map_err(ApiError::from_store)?;
     let (section_name, item_title) = match item {
         Some(item) => {
             let section_name = match item.section_id {
-                Some(id) => state
-                    .store
+                Some(id) => store
                     .get_section(id)
                     .map_err(ApiError::from_store)?
                     .map(|section| section.name),

@@ -362,17 +362,18 @@ fn worker_does_not_emit_events_when_there_is_no_work() {
 }
 
 #[test]
-fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
+fn loop_drains_a_backlog_without_waiting_and_a_trigger_wakes_an_idle_loop() {
     let fixture = Fixture::new();
     let article = ArticleServer::start(Duration::from_millis(30));
-    let first = fixture.capture(&format!("{}/one", article.url));
-    let second = fixture.capture(&format!("{}/two", article.url));
-    let ids = [first, second];
+    let ids: Vec<ItemId> = (0..3)
+        .map(|n| fixture.capture(&format!("{}/backlog-{n}", article.url)))
+        .collect();
     let mut events = fixture.events.subscribe();
-    // A long interval makes a Notify wake distinguishable from polling.
+    // A long interval makes both a backlog drain and a Notify wake distinguishable
+    // from polling.
     let worker = ExtractionWorker::start(
         Arc::clone(&fixture.store),
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         fixture.trigger(),
     )
     .expect("start worker");
@@ -380,46 +381,41 @@ fn loop_claims_one_job_per_pass_and_a_trigger_wakes_before_a_long_interval() {
     // Read the event first: it must already describe completed work.
     let event = wait_event(&mut events, Duration::from_secs(5)).expect("first Extracted event");
     assert_eq!(event.kind, ChangeKind::Extracted);
-    assert_eq!(
-        ok_count(&fixture.store, &ids),
-        1,
+    assert!(
+        ok_count(&fixture.store, &ids) >= 1,
         "the item must already be Ok when the event is observed"
     );
-    assert_eq!(article.hits.load(Ordering::SeqCst), 1);
-    let remaining = ids
-        .iter()
-        .find(|id| {
-            extraction_status(&fixture.store, **id) == lestuds_core::ExtractionStatus::Pending
-        })
-        .copied()
-        .expect("one job remains pending");
 
+    // The whole backlog drains with no notify and a 30 s interval.
+    assert!(
+        wait_until(
+            || ok_count(&fixture.store, &ids) == ids.len(),
+            Duration::from_secs(5)
+        ),
+        "a pass that processed a job must loop again immediately"
+    );
+    assert_eq!(article.hits.load(Ordering::SeqCst), 3);
+
+    // Now idle: a later capture is only picked up through the trigger.
+    thread::sleep(Duration::from_millis(300));
+    let late = fixture.capture(&format!("{}/late", article.url));
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        extraction_status(&fixture.store, remaining),
+        extraction_status(&fixture.store, late),
         lestuds_core::ExtractionStatus::Pending,
-        "one loop pass claims at most one job"
+        "an empty queue waits for the trigger or the interval"
     );
-    assert_eq!(article.hits.load(Ordering::SeqCst), 1);
-
     let triggered = Instant::now();
     fixture.notify.notify_one();
-    // The event is the wake/completion signal: a pure 10s poll cannot produce it
-    // within two seconds.
-    let event = wait_event(&mut events, Duration::from_secs(2)).expect("second Extracted event");
-    assert_eq!(event.kind, ChangeKind::Extracted);
     assert!(
-        triggered.elapsed() < Duration::from_secs(2),
-        "the trigger wake must beat the polling interval, elapsed {:?}",
-        triggered.elapsed()
+        wait_until(
+            || extraction_status(&fixture.store, late) == lestuds_core::ExtractionStatus::Ok,
+            Duration::from_secs(2)
+        ),
+        "the trigger wake must beat the polling interval"
     );
-    assert_eq!(
-        extraction_status(&fixture.store, remaining),
-        lestuds_core::ExtractionStatus::Ok,
-        "the item must already be Ok when the second event is observed"
-    );
-    assert_eq!(ok_count(&fixture.store, &ids), 2);
-    assert_eq!(article.hits.load(Ordering::SeqCst), 2);
+    assert!(triggered.elapsed() < Duration::from_secs(2));
+    assert_eq!(article.hits.load(Ordering::SeqCst), 4);
     worker.shutdown();
 }
 

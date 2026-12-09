@@ -20,6 +20,7 @@ use tokio::sync::{broadcast, oneshot, Notify, RwLock};
 use crate::{
     captures::CaptureLedger,
     config_store::{rotate_token, ConfigLock},
+    error::ApiError,
     events::ChangeEvent,
     pairing::PairingManager,
     worker::{ExtractionGate, WorkerTrigger},
@@ -99,6 +100,27 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Run `work` against the store on a blocking thread.
+    ///
+    /// SQLite calls can wait on a busy write lock; running them on the
+    /// current-thread server runtime would stall every connection, so handlers
+    /// route all store access through here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `500` when the blocking task panics or is cancelled; whatever
+    /// `work` returns is passed through untouched.
+    pub async fn blocking<T, F>(&self, work: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Store) -> T + Send + 'static,
+    {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || work(&store))
+            .await
+            .map_err(|_| ApiError::internal("internal", "store task failed"))
+    }
+
     fn from_config(config: &ApiConfig, addr: SocketAddr) -> Self {
         Self {
             home: config.home.clone(),

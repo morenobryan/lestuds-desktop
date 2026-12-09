@@ -53,7 +53,10 @@ pub async fn undo(
         title: record.title.clone(),
         est_minutes: record.est_minutes,
     };
-    match state.store.delete_untouched_capture(id, &guard) {
+    let deleted = state
+        .blocking(move |store| store.delete_untouched_capture(id, &guard))
+        .await?;
+    match deleted {
         Ok(()) => {}
         // A missing item (deleted in the app since) is the same refusal as any
         // other: the route never says whether an id exists.

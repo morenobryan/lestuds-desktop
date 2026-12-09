@@ -470,7 +470,7 @@ impl PairingManager {
         if added_origin {
             updated.paired_origins.push(origin.clone());
         }
-        if let Err(error) = updated.save(&self.home) {
+        if let Err(error) = crate::config_store::save_off_thread(&updated, &self.home).await {
             drop(config_guard);
             self.restore_pending(id);
             self.bump();
@@ -518,7 +518,7 @@ impl PairingManager {
 
         let rollback_error = if added_origin {
             updated.paired_origins.retain(|paired| paired != &origin);
-            Some(updated.save(&self.home))
+            Some(crate::config_store::save_off_thread(&updated, &self.home).await)
         } else {
             None
         };

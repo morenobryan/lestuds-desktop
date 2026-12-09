@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::io::{self, Read};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use ureq::{Agent, ResponseExt};
@@ -93,18 +94,29 @@ impl HttpFetcher {
     }
 }
 
+/// The one agent every fetch shares, so connections and TLS sessions are reused.
+///
+/// The per-fetch deadline is applied to each request, not baked into the agent.
+fn shared_agent() -> &'static Agent {
+    static AGENT: OnceLock<Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        // ureq treats 4xx/5xx as errors by default; we want the status code ourselves.
+        let config = Agent::config_builder().http_status_as_error(false).build();
+        Agent::new_with_config(config)
+    })
+}
+
 impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str, limits: &Limits) -> Result<Fetched, FetchError> {
         reject_non_http(url)?;
 
-        // ureq treats 4xx/5xx as errors by default; we want the status code ourselves.
-        let config = Agent::config_builder()
-            .http_status_as_error(false)
+        let response = shared_agent()
+            .get(url)
+            .config()
             .timeout_global(Some(limits.timeout))
-            .build();
-        let agent = Agent::new_with_config(config);
-
-        let response = agent.get(url).call().map_err(map_ureq_error)?;
+            .build()
+            .call()
+            .map_err(map_ureq_error)?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(FetchError::Status(status));

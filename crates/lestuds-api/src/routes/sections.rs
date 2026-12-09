@@ -12,14 +12,14 @@ use crate::{
 };
 
 /// `GET /api/v1/sections` — every non-archived section in display order.
-#[allow(clippy::unused_async)]
 pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<Section>>, ApiError> {
-    let sections = state.store.list_sections().map_err(ApiError::from_store)?;
+    let sections = state
+        .blocking(|store| store.list_sections().map_err(ApiError::from_store))
+        .await??;
     Ok(Json(sections))
 }
 
 /// `POST /api/v1/sections` — create a section, defaulting to evergreen.
-#[allow(clippy::unused_async)]
 pub async fn create(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<CreateSectionRequest>,
@@ -27,9 +27,12 @@ pub async fn create(
     let kind = request.kind.unwrap_or(SectionKind::Evergreen);
     let ids = UuidGen;
     let section = state
-        .store
-        .insert_section_with_kind(&request.name, kind, &ids)
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .insert_section_with_kind(&request.name, kind, &ids)
+                .map_err(ApiError::from_store)
+        })
+        .await??;
 
     let _ = state
         .events

@@ -37,24 +37,24 @@ pub struct AuditQuery {
 }
 
 /// `GET /api/v1/runs` — runs newest first, optionally filtered by kind and section.
-#[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<RunQuery>,
 ) -> Result<Json<Vec<RunDto>>, ApiError> {
     let kind = query.kind.as_deref().map(parse_kind).transpose()?;
     let section = query.section.as_deref().map(parse_section_id).transpose()?;
-    Ok(Json(list_runs(&state, kind, section)?))
+    Ok(Json(list_runs(&state, kind, section).await?))
 }
 
 /// `GET /api/v1/audits` — the audit-run alias of `GET /runs?kind=audit`.
-#[allow(clippy::unused_async)]
 pub async fn list_audits(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<AuditQuery>,
 ) -> Result<Json<Vec<RunDto>>, ApiError> {
     let section = query.section.as_deref().map(parse_section_id).transpose()?;
-    Ok(Json(list_runs(&state, Some(RunKind::Audit), section)?))
+    Ok(Json(
+        list_runs(&state, Some(RunKind::Audit), section).await?,
+    ))
 }
 
 /// `POST /api/v1/runs` — start the configured command for a section.
@@ -98,22 +98,23 @@ async fn triggered(
 }
 
 /// `GET /api/v1/runs/{id}` — one run.
-#[allow(clippy::unused_async)]
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<RunDto>, ApiError> {
     let id = parse_run_id(&id)?;
     let run = state
-        .store
-        .get_run(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "run not found"))?;
+        .blocking(move |store| {
+            store
+                .get_run(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "run not found"))
+        })
+        .await??;
     Ok(Json(RunDto::from(run)))
 }
 
 /// `POST /api/v1/runs/{id}/finish` — record the terminal status of a running run.
-#[allow(clippy::unused_async)]
 pub async fn finish(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -126,16 +127,20 @@ pub async fn finish(
         .log_excerpt
         .as_deref()
         .map(|log| crate::commands::redact_secret(log, &token));
+    let proposal_count = request.proposal_count;
     let run = state
-        .store
-        .finish_run(
-            id,
-            status,
-            log_excerpt.as_deref(),
-            request.proposal_count,
-            SystemClock.now(),
-        )
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| {
+            store
+                .finish_run(
+                    id,
+                    status,
+                    log_excerpt.as_deref(),
+                    proposal_count,
+                    SystemClock.now(),
+                )
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     let _ = state
         .events
         .send(ChangeEvent::new(ChangeKind::ReviewProposed).for_section(run.section_id));
@@ -143,16 +148,19 @@ pub async fn finish(
 }
 
 /// Read and convert runs with an already-validated filter.
-fn list_runs(
+async fn list_runs(
     state: &AppState,
     kind: Option<RunKind>,
     section: Option<lestuds_core::SectionId>,
 ) -> Result<Vec<RunDto>, ApiError> {
     state
-        .store
-        .list_runs(kind, section)
-        .map_err(ApiError::from_store)
-        .map(|runs| runs.into_iter().map(RunDto::from).collect())
+        .blocking(move |store| {
+            store
+                .list_runs(kind, section)
+                .map_err(ApiError::from_store)
+                .map(|runs| runs.into_iter().map(RunDto::from).collect())
+        })
+        .await?
 }
 
 /// Parse the `kind` query value or the create body's kind.

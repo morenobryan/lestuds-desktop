@@ -3244,3 +3244,40 @@ fn undo_keeps_the_same_auth_and_origin_checks_as_other_item_routes() {
         Some(PAIRED_ORIGIN)
     );
 }
+
+#[test]
+fn a_store_write_blocked_on_sqlite_does_not_stall_other_requests() {
+    let (home, handle, token) = start_api();
+    // Another connection holds the write lock, so the section insert below waits
+    // on SQLite's busy timeout.
+    let blocker = rusqlite::Connection::open(home.path().join("lestuds.db")).expect("open db");
+    blocker
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("take write lock");
+
+    let url = format!("{}/api/v1/sections", base(&handle));
+    let writer = std::thread::spawn(move || {
+        agent()
+            .post(url)
+            .header("Authorization", bearer(&token))
+            .header("Content-Type", "application/json")
+            .send(serde_json::json!({ "name": "Blocked" }).to_string())
+            .expect("blocked post")
+            .status()
+    });
+    // Let the request reach the handler and block inside SQLite.
+    std::thread::sleep(Duration::from_millis(300));
+
+    let started = std::time::Instant::now();
+    let health = agent().get(health_url(&handle)).call().expect("health");
+    assert_eq!(health.status(), 200);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "health must answer while a write waits on SQLite, took {:?}",
+        started.elapsed()
+    );
+
+    blocker.execute_batch("COMMIT").expect("release lock");
+    assert_eq!(writer.join().expect("writer thread"), 201);
+    handle.shutdown();
+}

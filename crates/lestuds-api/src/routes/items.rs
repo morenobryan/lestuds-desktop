@@ -12,7 +12,7 @@ use lestuds_core::{
     canonicalize, Clock, IdGen, Item, ItemId, ItemState, Medium, NewItem, SectionId, SystemClock,
     UuidGen,
 };
-use lestuds_store::{CaptureReceipt, Cursor, ItemFilter};
+use lestuds_store::{CaptureReceipt, Cursor, ItemFilter, Store};
 use serde::Deserialize;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -44,7 +44,6 @@ pub struct ItemQuery {
 }
 
 /// `GET /api/v1/items` — a keyset page, or bm25 hits when `q` is non-empty.
-#[allow(clippy::unused_async)]
 pub async fn list(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<ItemQuery>,
@@ -64,27 +63,26 @@ pub async fn list(
             })
             .into_response());
         }
-        return Ok(Json(search_page(
-            &state,
-            query_text,
-            filter_state,
-            filter_section,
-            limit,
-        )?)
-        .into_response());
+        let query_text = query_text.to_owned();
+        let page = state
+            .blocking(move |store| {
+                search_page(store, &query_text, filter_state, filter_section, limit)
+            })
+            .await??;
+        return Ok(Json(page).into_response());
     }
 
     let since = query.since.as_deref().map(parse_since).transpose()?;
+    let filter = ItemFilter {
+        state: filter_state,
+        section: filter_section,
+        since,
+        limit,
+        cursor: query.cursor.map(Cursor),
+    };
     let page = state
-        .store
-        .list_items(&ItemFilter {
-            state: filter_state,
-            section: filter_section,
-            since,
-            limit,
-            cursor: query.cursor.map(Cursor),
-        })
-        .map_err(ApiError::from_store)?;
+        .blocking(move |store| store.list_items(&filter).map_err(ApiError::from_store))
+        .await??;
 
     Ok(Json(ItemPage {
         items: page.items,
@@ -99,7 +97,7 @@ pub async fn list(
 /// filter is present the store is asked for the maximum number of hits so filtering
 /// does not silently truncate the result before the requested page size.
 fn search_page(
-    state: &AppState,
+    store: &Store,
     query: &str,
     filter_state: Option<ItemState>,
     filter_section: Option<SectionId>,
@@ -110,8 +108,7 @@ fn search_page(
     // can replace this if search volumes grow.
     let filtered = filter_state.is_some() || filter_section.is_some();
     let fetch_limit = if filtered { MAX_LIMIT } else { limit };
-    let hits = state
-        .store
+    let hits = store
         .search(query, fetch_limit)
         .map_err(ApiError::from_store)?;
 
@@ -120,11 +117,7 @@ fn search_page(
         if items.len() >= usize::try_from(limit).unwrap_or(usize::MAX) {
             break;
         }
-        let Some(item) = state
-            .store
-            .get_item(hit.item_id)
-            .map_err(ApiError::from_store)?
-        else {
+        let Some(item) = store.get_item(hit.item_id).map_err(ApiError::from_store)? else {
             continue;
         };
         if filter_state.is_some_and(|expected| item.state != expected) {
@@ -164,19 +157,30 @@ pub async fn capture(
         // store opens a transaction. The store checks duplicates and only then
         // finds or creates the named section.
         let item = build_item(&request, &ids, None, now)?;
-        let receipt = state
-            .store
-            .capture_receipt_in_named_section(&item, section_name, force.force, &ids, now)
-            .map_err(ApiError::from_store)?;
+        let section_name = section_name.to_owned();
+        let force_flag = force.force;
+        let (item, receipt) = state
+            .blocking(move |store| {
+                let receipt = store
+                    .capture_receipt_in_named_section(&item, &section_name, force_flag, &ids, now)
+                    .map_err(ApiError::from_store)?;
+                Ok::<_, ApiError>((item, receipt))
+            })
+            .await??;
         return finish_capture(&state, &item, receipt, explicit_section, force.force).await;
     }
 
     let section_id = choose_section(&state, &request).await?;
     let item = build_item(&request, &ids, section_id, now)?;
-    let receipt = state
-        .store
-        .capture_receipt(&item, force.force)
-        .map_err(ApiError::from_store)?;
+    let force_flag = force.force;
+    let (item, receipt) = state
+        .blocking(move |store| {
+            let receipt = store
+                .capture_receipt(&item, force_flag)
+                .map_err(ApiError::from_store)?;
+            Ok::<_, ApiError>((item, receipt))
+        })
+        .await??;
     finish_capture(&state, &item, receipt, explicit_section, force.force).await
 }
 
@@ -198,11 +202,15 @@ async fn finish_capture(
                 .section
                 .as_ref()
                 .map_or(item.section_id, |s| Some(s.id));
+            let item_id = item.id;
             let stored = state
-                .store
-                .get_item(item.id)
-                .map_err(ApiError::from_store)?
-                .ok_or_else(|| ApiError::internal("internal", "captured item disappeared"))?;
+                .blocking(move |store| {
+                    store
+                        .get_item(item_id)
+                        .map_err(ApiError::from_store)?
+                        .ok_or_else(|| ApiError::internal("internal", "captured item disappeared"))
+                })
+                .await??;
             let mut record = CaptureRecord::new(
                 SystemClock.now(),
                 section_id,
@@ -224,10 +232,13 @@ async fn finish_capture(
             // A forced duplicate returns the existing item and re-arms extraction;
             // it never creates a section or changes the last-used default.
             let stored = state
-                .store
-                .get_item(existing)
-                .map_err(ApiError::from_store)?
-                .ok_or_else(|| ApiError::not_found("not_found", "item not found"))?;
+                .blocking(move |store| {
+                    store
+                        .get_item(existing)
+                        .map_err(ApiError::from_store)?
+                        .ok_or_else(|| ApiError::not_found("not_found", "item not found"))
+                })
+                .await??;
             let _ = state
                 .events
                 .send(ChangeEvent::new(ChangeKind::Captured).for_item(stored.id));
@@ -243,38 +254,36 @@ async fn finish_capture(
 }
 
 /// `GET /api/v1/items/{id}` — accepts a full UUID or an unambiguous prefix.
-#[allow(clippy::unused_async)]
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Item>, ApiError> {
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
     let item = state
-        .store
-        .get_item(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "item not found"))?;
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            store
+                .get_item(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "item not found"))
+        })
+        .await??;
     Ok(Json(item))
 }
 
 /// `GET /api/v1/items/{id}/content` — stored HTML, text and word count.
-#[allow(clippy::unused_async)]
 pub async fn content(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ContentResponse>, ApiError> {
-    let id = state
-        .store
-        .resolve_item_id(&id)
-        .map_err(ApiError::from_store)?;
     let content = state
-        .store
-        .get_content(id)
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| ApiError::not_found("not_found", "content not found"))?;
+        .blocking(move |store| {
+            let id = store.resolve_item_id(&id).map_err(ApiError::from_store)?;
+            store
+                .get_content(id)
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| ApiError::not_found("not_found", "content not found"))
+        })
+        .await??;
     Ok(Json(ContentResponse::from(content)))
 }
 
@@ -291,12 +300,11 @@ async fn choose_section(
             let id = SectionId::from_str(raw).map_err(|_| {
                 ApiError::bad_request("invalid_section", "section id must be a UUID")
             })?;
-            if state
-                .store
-                .get_section(id)
-                .map_err(ApiError::from_store)?
-                .is_none()
-            {
+            let exists = state
+                .blocking(move |store| store.get_section(id).map_err(ApiError::from_store))
+                .await??
+                .is_some();
+            if !exists {
                 return Err(ApiError::not_found("not_found", "section not found"));
             }
             Ok(Some(id))
@@ -311,9 +319,13 @@ async fn choose_section(
 /// the app and the CLI's direct path apply the same rules.
 async fn auto_file_section(state: &AppState) -> Result<Option<SectionId>, ApiError> {
     let config = state.config.read().await.clone();
-    let destination = config
-        .capture_destination(&state.store)
-        .map_err(ApiError::from_store)?;
+    let destination = state
+        .blocking(move |store| {
+            config
+                .capture_destination(store)
+                .map_err(ApiError::from_store)
+        })
+        .await??;
     if let Some(stale) = destination.stale_default {
         clear_default_section(state, stale).await;
     }

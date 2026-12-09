@@ -167,9 +167,12 @@ async fn prepare_run(
     kind: RunKind,
     section_id: SectionId,
 ) -> Result<(Run, Vec<String>, CommandEnvironment), RunTriggerError> {
-    let section = store
-        .get_section(section_id)?
-        .ok_or(RunTriggerError::SectionNotFound)?;
+    let section = {
+        let store = Arc::clone(store);
+        blocking_store(move || store.get_section(section_id))
+            .await?
+            .ok_or(RunTriggerError::SectionNotFound)?
+    };
 
     let (argv, token) = {
         let _guard = config_lock.lock().await;
@@ -187,7 +190,11 @@ async fn prepare_run(
         (argv, token)
     };
 
-    let run = store.create_run_unless_running(kind, section_id, SystemClock.now())?;
+    let run = {
+        let store = Arc::clone(store);
+        blocking_store(move || store.create_run_unless_running(kind, section_id, SystemClock.now()))
+            .await?
+    };
     let environment = CommandEnvironment {
         api_url: api_url.to_owned(),
         token,
@@ -195,6 +202,17 @@ async fn prepare_run(
         section_kind: section_kind_name(section.kind),
     };
     Ok((run, argv, environment))
+}
+
+/// Run a store call on a blocking thread so a busy SQLite lock cannot stall the
+/// runtime that hosts the API.
+async fn blocking_store<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, RunTriggerError> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result.map_err(RunTriggerError::from),
+        Err(error) => Err(RunTriggerError::Thread(error.to_string())),
+    }
 }
 
 /// A cloneable handle that starts configured section commands off the UI thread.
