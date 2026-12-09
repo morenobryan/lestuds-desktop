@@ -1,6 +1,8 @@
 #if DEBUG
+import CloudKit
 import Foundation
 import LestudsCommon
+import LestudsSync
 
 /// `-LestudsSeedDemo` fills an empty home with demo lanes and items through the core's own
 /// commands, so screenshots show real content. Debug builds only.
@@ -53,6 +55,33 @@ enum DemoSeed {
     }
 }
 
+/// `-LestudsSyncDemo` shows the Settings sync section as a signed build would: a container
+/// name and a backend with no CloudKit behind it, and sync switched on. Debug builds only.
+enum DebugSync {
+    static var requested: Bool { ProcessInfo.processInfo.arguments.contains("-LestudsSyncDemo") }
+
+    private final class InertControl: SyncEngineControl, @unchecked Sendable {
+        var pendingChanges: [PendingChange] { [] }
+        func add(_ changes: [PendingChange]) {}
+        func remove(_ changes: [PendingChange]) {}
+        func ensureZone(_ zoneID: CKRecordZone.ID) {}
+        func fetchChanges() async throws {}
+        func sendChanges() async throws {}
+    }
+
+    private struct InertBackend: SyncBackend {
+        func makeEngine(stateData: Data?, handler: SyncEventHandler) throws -> any SyncEngineControl { InertControl() }
+        func accountStatus() async -> AccountStatus { .available }
+    }
+
+    static func override(
+        _ configuration: SyncConfiguration, _ backend: (any SyncBackend)?
+    ) -> (SyncConfiguration, (any SyncBackend)?) {
+        guard requested else { return (configuration, backend) }
+        return (SyncConfiguration(containerIdentifier: "iCloud.demo"), InertBackend())
+    }
+}
+
 /// Launch arguments that put a screen on screen without taps, for screenshots.
 ///
 /// `-LestudsTab now|lanes|inbox|search`, `-LestudsPresent add|manual|settings|newLane|triage|laneSettings`,
@@ -64,6 +93,7 @@ enum DebugLaunch {
         func value(_ key: String) -> String? {
             args.firstIndex(of: key).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
         }
+        if DebugSync.requested { Task { @MainActor in try? await Task.sleep(for: .milliseconds(300)); model.sync.setEnabled(true) } }
         if let minutes = value("-LestudsMinutes").flatMap(Int.init) { Task { await model.setMinutes(minutes > 0 ? minutes : nil) } }
         if let tab = value("-LestudsTab").flatMap(AppTab.init(rawValue:)) { model.selectedTab = tab }
         if let text = value("-LestudsSearch") {

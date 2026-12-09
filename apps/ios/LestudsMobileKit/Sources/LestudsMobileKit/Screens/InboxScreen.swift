@@ -32,9 +32,11 @@ struct InboxScreen: View {
                             .listRowSeparator(.hidden)
                     }
                     ForEach(inbox.items) { row in
-                        NavigationLink(value: Route.item(row.id)) {
-                            InboxRow(row: row, editing: editMode.isEditing)
-                        }
+                        // Not a NavigationLink: it adds a disclosure chevron beside the File button,
+                        // and the chevron sits outside the separator inset. The row opens the detail
+                        // on tap; in edit mode a tap selects the row instead.
+                        InboxRow(row: row, editing: editMode.isEditing)
+                            .tapToOpen(unless: editMode.isEditing) { model.push(.item(row.id)) }
                         .tag(row.id)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color(hex: p.ground))
@@ -104,6 +106,19 @@ struct InboxScreen: View {
             if sheet == nil, editMode.isEditing, model.inbox.map({ Set($0.items.map(\.id)).isDisjoint(with: selection) }) ?? false {
                 selection = []
             }
+        }
+    }
+}
+
+private extension View {
+    /// Make the whole row tappable, except where a tap means something else (edit mode).
+    @ViewBuilder func tapToOpen(unless disabled: Bool, _ action: @escaping () -> Void) -> some View {
+        if disabled {
+            self
+        } else {
+            contentShape(Rectangle())
+                .onTapGesture(perform: action)
+                .accessibilityAddTraits(.isButton)
         }
     }
 }

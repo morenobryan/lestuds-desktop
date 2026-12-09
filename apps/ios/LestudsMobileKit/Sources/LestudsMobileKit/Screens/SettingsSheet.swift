@@ -26,6 +26,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 if let settings = model.settings { readerSection(settings) }
                 if let settings = model.settings { widgetSection(settings) }
@@ -40,6 +41,15 @@ struct SettingsSheet: View {
                     LabeledContent("Version", value: Self.version)
                     LabeledContent("Library", value: "On this iPhone")
                 }
+                .id("about")
+            }
+            #if DEBUG
+            .task {
+                guard DebugSync.requested else { return }
+                try? await Task.sleep(for: .milliseconds(1200))
+                proxy.scrollTo("about", anchor: .bottom)
+            }
+            #endif
             }
             .scrollContentBackground(.hidden)
             .background(Color(hex: p.ground))

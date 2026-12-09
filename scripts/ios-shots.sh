@@ -14,6 +14,16 @@ mkdir -p "$out"
 xcrun simctl boot "$dev" 2>/dev/null || true
 xcrun simctl bootstatus "$dev" -b >/dev/null
 xcrun simctl ui "$dev" appearance "$mode"
+
+# Every pass starts from a fresh install, so the demo home is seeded the same way each time.
+# Without this the second pass inherits the first one's changes (the toast shot marks the top
+# row done, the reader shot starts an article), and reader/detail find nothing to open.
+app="$root/target/ios-dd/Build/Products/Debug-iphonesimulator/Lestuds.app"
+[[ -d "$app" ]] || { echo "build the app first: just ios" >&2; exit 1; }
+xcrun simctl terminate "$dev" dev.lestuds.ios 2>/dev/null || true
+xcrun simctl uninstall "$dev" dev.lestuds.ios 2>/dev/null || true
+xcrun simctl install "$dev" "$app"
+
 shot() { # name, launch args...
     local name="$1"; shift
     xcrun simctl terminate "$dev" dev.lestuds.ios 2>/dev/null || true
@@ -22,6 +32,11 @@ shot() { # name, launch args...
     xcrun simctl io "$dev" screenshot "$out/$name-$mode.png" >/dev/null 2>&1
     echo "$name-$mode.png"
 }
+
+# Seed the home and give extraction time to fetch the demo articles (needs the network).
+xcrun simctl launch "$dev" dev.lestuds.ios -LestudsSeedDemo >/dev/null
+sleep "${SEED_WAIT:-15}"
+
 shot now
 shot now-open -LestudsMinutes 0
 shot lanes -LestudsTab lanes
@@ -33,7 +48,9 @@ shot reader -LestudsOpen reader
 shot detail -LestudsOpen detail
 shot add -LestudsPresent add
 shot add-manual -LestudsPresent add -LestudsAddMode manual
-shot toast -LestudsAction done
 shot settings -LestudsPresent settings
+shot settings-sync -LestudsPresent settings -LestudsSyncDemo
 shot new-lane -LestudsPresent newLane
 shot lane-settings -LestudsPresent laneSettings
+# Last, because it changes the library: marks the top row done.
+shot toast -LestudsAction done

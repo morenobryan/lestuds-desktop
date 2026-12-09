@@ -101,8 +101,12 @@ public final class AppModel {
         self.home = home
         let slot = CoreSlot()
         coreSlot = slot
-        sync = SyncHost(
-            configuration: syncConfiguration, backend: syncBackend, openStore: { await slot.syncStore() })
+        var configuration = syncConfiguration
+        var backend = syncBackend
+        #if DEBUG
+        (configuration, backend) = DebugSync.override(configuration, backend)
+        #endif
+        sync = SyncHost(configuration: configuration, backend: backend, openStore: { await slot.syncStore() })
     }
 
     // MARK: Lifecycle
