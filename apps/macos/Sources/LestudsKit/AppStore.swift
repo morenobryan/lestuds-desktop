@@ -26,6 +26,9 @@ final class AppStore {
     @ObservationIgnored var onPush: (Push) -> Void = { _ in }
     private static let log = Logger(subsystem: "dev.lestuds.Lestuds", category: "bridge")
 
+    /// Opt-in latency log (LESTUDS_PERF_LOG=1); nil, and free, otherwise.
+    @ObservationIgnored var perf: PerfProbe? = PerfProbe.isEnabled ? PerfProbe() : nil
+
     @ObservationIgnored private let bridge: any CoreBridge
     @ObservationIgnored private let pasteboard: NSPasteboard
     @ObservationIgnored private let openURL: (URL) -> Void
@@ -46,7 +49,9 @@ final class AppStore {
 
     func send(_ command: Command) {
         do {
-            bridge.send(try command.encoded())
+            let json = try command.encoded()
+            perf?.sent(json)
+            bridge.send(json)
         } catch {
             droppedCommands += 1
             report("command dropped: \(Self.reason(error))")
@@ -79,9 +84,14 @@ final class AppStore {
         let decoder = JSONDecoder()
         for text in pushes {
             do {
+                let decodeStart = perf?.now
                 let push = try decoder.decode(Push.self, from: Data(text.utf8))
+                let decodeEnd = perf?.now
                 onPush(push)
                 apply(push)
+                if let perf, let decodeStart, let decodeEnd {
+                    perf.applied(bytes: text.utf8.count, decodeStart: decodeStart, decodeEnd: decodeEnd)
+                }
             } catch {
                 droppedPushes += 1
                 report("push dropped: \(Self.reason(error))")

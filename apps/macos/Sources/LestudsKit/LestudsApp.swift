@@ -22,6 +22,7 @@ public enum LestudsApp {
         let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
         let store = AppStore(bridge: core ?? NullBridge())
         relay.store = store
+        if PerfDriver.isEnabled { PerfDriver(store).start() }
         let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)
         app.delegate = delegate
         app.run()
