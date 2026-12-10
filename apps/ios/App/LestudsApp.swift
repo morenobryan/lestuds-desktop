@@ -12,7 +12,7 @@ struct LestudsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(model: delegate.model)
         }
     }
 }

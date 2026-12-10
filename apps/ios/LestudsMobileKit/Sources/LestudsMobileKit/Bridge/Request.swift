@@ -66,7 +66,7 @@ public struct Request: Sendable, Equatable {
     }
 
     private static let queries: Set<String> = [
-        "bench", "lanes", "laneItems", "inbox", "library", "item", "search", "settings", "widgetSnapshot",
+        "bench", "lanes", "laneItems", "inbox", "library", "item", "search", "settings", "widgetSnapshot", "setActive",
     ]
 }
 
@@ -168,6 +168,8 @@ extension Request {
         Self("setDefaultMinutes", ["minutes": .number(Double(minutes))])
     }
     public static let ingestCaptures = Self("ingestCaptures")
+    /// The app is in the foreground or not. The core starts no extraction job while it is not.
+    public static func setActive(_ active: Bool) -> Self { Self("setActive", ["active": .bool(active)]) }
     public static func widgetSnapshot(minutes: Int?) -> Self {
         Self("widgetSnapshot", ["minutes": .optional(minutes)])
     }

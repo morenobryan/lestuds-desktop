@@ -55,7 +55,7 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).expect("output directory"));
     std::fs::create_dir_all(&out).unwrap();
     let home = std::env::temp_dir().join(format!("lestuds-fixtures-{}", ItemId::new()));
-    let core = MobileCore::open(home.clone(), Box::new(|| {})).unwrap();
+    let core = MobileCore::open(home.clone(), home.join("shared"), Box::new(|| {})).unwrap();
     let dump = Dump { core, out };
 
     let rust = Dump::id(&dump.call(&json!({"type": "createLane", "name": "Rust"})));
@@ -171,7 +171,7 @@ fn main() {
         &dump.call(&json!({"type": "widgetSnapshot", "minutes": 30})),
     );
 
-    let captures = home.join("captures");
+    let captures = home.join("shared").join("captures");
     std::fs::create_dir_all(&captures).unwrap();
     std::fs::write(
         captures.join("a.json"),

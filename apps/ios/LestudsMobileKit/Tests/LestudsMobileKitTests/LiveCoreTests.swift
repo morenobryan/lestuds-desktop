@@ -5,14 +5,19 @@ import Testing
 
 /// The real Rust core, opened on a temporary home, called the way the app calls it.
 @Suite struct LiveCoreTests {
+    /// A temporary root holding the library (`data`) and the App Group stand-in (`shared`).
     private func makeHome() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "lestuds-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    private func open(_ root: URL, onChange: @escaping @Sendable () -> Void = {}) throws -> MobileCore {
+        try MobileCore(home: root.appending(path: "data"), shared: root.appending(path: "shared"), onChange: onChange)
     }
 
     @Test func openCallAndClose() async throws {
         let home = makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let core = try MobileCore(home: home) {}
+        let core = try open(home)
 
         let lane = try await core.send(.createLane("Rust")).asDone.id.map { $0 } ?? ""
         #expect(!lane.isEmpty)
@@ -43,13 +48,13 @@ import Testing
     @Test func shareCapturesAreIngested() async throws {
         let home = makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let core = try MobileCore(home: home) {}
+        let core = try open(home)
         // A file written by the share extension's writer, taken in by the real core.
-        try CaptureFile(url: "https://example.invalid/shared", title: "Shared page").write(in: home)
+        try CaptureFile(url: "https://example.invalid/shared", title: "Shared page").write(in: home.appending(path: "shared"))
         let report = try await core.send(.ingestCaptures).asIngested
         #expect(report.captured == 1)
         #expect(report.rejected.isEmpty)
-        let files = try FileManager.default.contentsOfDirectory(atPath: CaptureFile.directory(in: home).path)
+        let files = try FileManager.default.contentsOfDirectory(atPath: CaptureFile.directory(in: home.appending(path: "shared")).path)
         #expect(files.isEmpty)
         let inbox = try await core.send(.inbox).asInbox
         #expect(inbox.items.map(\.url) == ["https://example.invalid/shared"])
@@ -59,7 +64,7 @@ import Testing
     @Test func widgetSnapshotIsReadableByTheWidgetDecoder() async throws {
         let home = makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let core = try MobileCore(home: home) {}
+        let core = try open(home)
         let lane = try await core.send(.createLane("Essays")).asDone.id ?? ""
         _ = try await core.send(.addEntry(title: "A short one", medium: .podcast, lane: lane, minutes: 5, url: nil, notes: nil)).asDone
         guard case .widget(let path, let snapshot) = await core.send(.widgetSnapshot(minutes: 15)) else {
@@ -67,7 +72,7 @@ import Testing
             return
         }
         #expect(path.hasSuffix("widget.json"))
-        let loaded = try #require(WidgetFile.load(from: home))
+        let loaded = try #require(WidgetFile.load(from: home.appending(path: "shared")))
         #expect(loaded == snapshot)
         #expect(loaded.rows.map(\.title) == ["A short one"])
         #expect(loaded.rows.first?.statusLabel == "Now")
@@ -78,7 +83,7 @@ import Testing
         let home = makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let fired = Counter()
-        let core = try MobileCore(home: home) { fired.bump() }
+        let core = try open(home) { fired.bump() }
         // An unresolvable host fails fast and still counts as a finished job.
         _ = try await core.send(.captureLink("https://nonexistent.invalid/a")).asDone
         for _ in 0..<150 where fired.value == 0 { try await Task.sleep(for: .milliseconds(100)) }
@@ -86,11 +91,42 @@ import Testing
         await core.close()
     }
 
+    @Test func aLibraryLeftInTheSharedFolderMovesToThePrivateHome() async throws {
+        let root = makeHome()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appending(path: "shared")
+        // An earlier build kept the library in the shared folder.
+        let old = try MobileCore(home: shared, shared: shared) {}
+        _ = try await old.send(.createLane("Kept")).asDone
+        await old.close()
+        #expect(FileManager.default.fileExists(atPath: shared.appending(path: "lestuds.db").path))
+
+        let core = try open(root)
+        let lanes = try await core.send(.lanes).asLanes
+        #expect(lanes.lanes.map(\.name) == ["Kept"])
+        await core.close()
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "data/lestuds.db").path))
+        #expect(!FileManager.default.fileExists(atPath: shared.appending(path: "lestuds.db").path))
+    }
+
+    @Test func syncCallsRunWhileAScreenCallIsInFlight() async throws {
+        let home = makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let core = try open(home)
+        // Both paths answer, and the concurrent one needs no turn on the actor.
+        async let screens = core.send(.lanes)
+        let status = await core.sendRawConcurrently(#"{"type":"sync","request":{"call":"status"}}"#)
+        _ = await screens
+        #expect(status.contains(#""result":"status""#))
+        await core.close()
+        #expect(await core.sendRawConcurrently("{}").isEmpty)
+    }
+
     @Test func openingAnUnusableHomeThrowsTheCoresReason() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "lestuds-notadir-\(UUID().uuidString)")
         try Data("x".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        #expect(throws: CoreError.self) { try MobileCore(home: file) {} }
+        #expect(throws: CoreError.self) { try MobileCore(home: file, shared: file.appending(path: "shared")) {} }
     }
 }
 

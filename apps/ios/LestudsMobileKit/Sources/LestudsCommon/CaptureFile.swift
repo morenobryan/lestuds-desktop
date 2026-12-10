@@ -14,14 +14,14 @@ public struct CaptureFile: Codable, Equatable, Sendable {
     }
 
     /// The folder the app ingests from.
-    public static func directory(in home: URL = AppGroup.root) -> URL {
+    public static func directory(in home: URL) -> URL {
         home.appending(path: "captures", directoryHint: .isDirectory)
     }
 
     /// Write the capture under a temporary name, then rename it to `*.json` so a reader never
     /// sees half a file. Returns the final file.
     @discardableResult
-    public func write(in home: URL = AppGroup.root) throws -> URL {
+    public func write(in home: URL) throws -> URL {
         let directory = Self.directory(in: home)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = UUID().uuidString.lowercased()
@@ -32,6 +32,13 @@ public struct CaptureFile: Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: temporary, options: .atomic)
         try FileManager.default.moveItem(at: temporary, to: final)
         return final
+    }
+
+    /// Write into the App Group container; throws `AppGroupUnavailable` in a build without one.
+    @discardableResult
+    public func writeToAppGroup() throws -> URL {
+        guard let root = AppGroup.root else { throw AppGroupUnavailable() }
+        return try write(in: root)
     }
 
     /// The first web address in text a person shared (a URL attachment is the common case; a

@@ -30,11 +30,13 @@ fn c(text: &str) -> CString {
 }
 
 fn open(home: &Path, counter: &AtomicUsize) -> *mut LestudsMobile {
+    let shared = c(home.with_file_name("shared").to_str().unwrap());
     let home = c(home.to_str().unwrap());
-    // SAFETY: `home` outlives the call; the counter outlives the handle.
+    // SAFETY: both paths outlive the call; the counter outlives the handle.
     unsafe {
         lestuds_mobile_open(
             home.as_ptr(),
+            shared.as_ptr(),
             Some(count),
             std::ptr::from_ref(counter).cast_mut().cast(),
         )
@@ -143,11 +145,28 @@ fn failures_are_json_errors_never_null() {
 #[test]
 fn open_failures_return_null_with_a_reason() {
     let counter = AtomicUsize::new(0);
-    // SAFETY: NULL home is allowed by the contract.
-    let handle =
-        unsafe { lestuds_mobile_open(std::ptr::null(), Some(count), std::ptr::null_mut()) };
+    // SAFETY: NULL home and NULL shared are allowed by the contract.
+    let handle = unsafe {
+        lestuds_mobile_open(
+            std::ptr::null(),
+            std::ptr::null(),
+            Some(count),
+            std::ptr::null_mut(),
+        )
+    };
     assert!(handle.is_null());
     assert!(take(lestuds_mobile_last_error()).contains("data directory"));
+    let some = c("/tmp");
+    // SAFETY: a NULL shared directory alone is refused too.
+    let handle = unsafe {
+        lestuds_mobile_open(
+            some.as_ptr(),
+            std::ptr::null(),
+            Some(count),
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(handle.is_null());
 
     // A file where the directory should be cannot be opened.
     let dir = tempfile::tempdir().unwrap();
@@ -168,8 +187,10 @@ fn open_failures_return_null_with_a_reason() {
 fn a_null_callback_is_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let home = c(dir.path().join("home").to_str().unwrap());
-    // SAFETY: `home` outlives the call; no callback or context.
-    let handle = unsafe { lestuds_mobile_open(home.as_ptr(), None, std::ptr::null_mut()) };
+    let shared = c(dir.path().join("shared").to_str().unwrap());
+    // SAFETY: both paths outlive the call; no callback or context.
+    let handle =
+        unsafe { lestuds_mobile_open(home.as_ptr(), shared.as_ptr(), None, std::ptr::null_mut()) };
     assert!(!handle.is_null());
     assert_eq!(call(handle, &json!({"type": "lanes"}))["type"], "lanes");
     close(handle);

@@ -13,12 +13,12 @@ struct UpNextProvider: TimelineProvider {
     func placeholder(in context: Context) -> UpNextEntry { UpNextEntry(date: .now, file: .placeholder) }
 
     func getSnapshot(in context: Context, completion: @escaping (UpNextEntry) -> Void) {
-        completion(UpNextEntry(date: .now, file: context.isPreview ? .placeholder : WidgetFile.load()))
+        completion(UpNextEntry(date: .now, file: context.isPreview ? .placeholder : WidgetFile.loadFromAppGroup()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<UpNextEntry>) -> Void) {
         // The app asks for a reload after every change; the hourly refresh is only a backstop.
-        let entry = UpNextEntry(date: .now, file: WidgetFile.load())
+        let entry = UpNextEntry(date: .now, file: WidgetFile.loadFromAppGroup())
         completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(3600))))
     }
 }

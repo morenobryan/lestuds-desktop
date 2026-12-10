@@ -167,16 +167,23 @@ private struct MomentHeader: View {
         return lead + place
     }
 
+    /// One row of equal chips when they fit, else chips that wrap (large and accessibility text
+    /// sizes would otherwise cut the labels short).
     private var minutesChips: some View {
-        HStack(spacing: 8) {
-            ForEach(bench.minutesOptions, id: \.label) { option in
-                Button { Task { await model.setMinutes(option.minutes) } } label: {
-                    ChipLabel(title: option.label, chosen: option.active, fills: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.minutes.map { "\($0) minutes" } ?? "60 minutes or more")
-                .accessibilityAddTraits(option.active ? .isSelected : [])
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { minutesButtons(fills: true) }
+            FlowLayout(spacing: 8) { minutesButtons(fills: false) }
+        }
+    }
+
+    @ViewBuilder private func minutesButtons(fills: Bool) -> some View {
+        ForEach(bench.minutesOptions, id: \.label) { option in
+            Button { Task { await model.setMinutes(option.minutes) } } label: {
+                ChipLabel(title: option.label, chosen: option.active, fills: fills)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(option.minutes.map { "\($0) minutes" } ?? "60 minutes or more")
+            .accessibilityAddTraits(option.active ? .isSelected : [])
         }
     }
 

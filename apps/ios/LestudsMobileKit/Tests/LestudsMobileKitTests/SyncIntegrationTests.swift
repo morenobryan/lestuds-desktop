@@ -55,7 +55,7 @@ private final class FakeBackend: SyncBackend, @unchecked Sendable {
         let home = home()
         defer { try? FileManager.default.removeItem(at: home) }
         let backend = FakeBackend()
-        let model = AppModel(home: home, syncConfiguration: .unconfigured, syncBackend: backend)
+        let model = AppModel(home: home, shared: home.appending(path: "shared"), syncConfiguration: .unconfigured, syncBackend: backend)
         #expect(!model.sync.isConfigured)
         #expect(!model.sync.model.isConfigured)
         await model.start()
@@ -84,7 +84,7 @@ private final class FakeBackend: SyncBackend, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: home) }
         let backend = FakeBackend()
         let model = AppModel(
-            home: home, syncConfiguration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"), syncBackend: backend)
+            home: home, shared: home.appending(path: "shared"), syncConfiguration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"), syncBackend: backend)
         await model.start()
         try await wait("the sync store") { model.sync.isReady }
         model.sync.setEnabled(true)
@@ -103,7 +103,7 @@ private final class FakeBackend: SyncBackend, @unchecked Sendable {
     @Test func aSyncApplyReloadsTheScreens() async throws {
         let home = home()
         defer { try? FileManager.default.removeItem(at: home) }
-        let model = AppModel(home: home, syncConfiguration: .unconfigured)
+        let model = AppModel(home: home, shared: home.appending(path: "shared"), syncConfiguration: .unconfigured)
         await model.start()
         #expect(model.lanes.isEmpty)
         let section = "0b1f6f0e-6d56-4c1b-8d0a-222222222222"

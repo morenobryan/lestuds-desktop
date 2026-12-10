@@ -5,10 +5,13 @@ import Testing
 
 /// The model against the real core on a temporary home: what the screens depend on.
 @MainActor @Suite struct AppModelTests {
+    /// A model over a temporary root: the library in `data`, the shared folder in `shared`.
     private func makeModel() -> (AppModel, URL) {
-        let home = FileManager.default.temporaryDirectory.appending(path: "lestuds-model-\(UUID().uuidString)", directoryHint: .isDirectory)
-        return (AppModel(home: home), home)
+        let root = FileManager.default.temporaryDirectory.appending(path: "lestuds-model-\(UUID().uuidString)", directoryHint: .isDirectory)
+        return (AppModel(home: root.appending(path: "data"), shared: root.appending(path: "shared")), root)
     }
+
+    private func shared(_ root: URL) -> URL { root.appending(path: "shared") }
 
     /// A lane with one 10-minute podcast.
     private func seed(_ model: AppModel) async throws -> (lane: String, item: String) {
@@ -39,8 +42,8 @@ import Testing
         await model.perform(.setDefaultMinutes(30), announce: false)
         await model.reloadSettings()
         #expect(model.settings?.defaultMinutes == 30)
-        for _ in 0..<50 where WidgetFile.load(from: home)?.minutes != 30 { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(WidgetFile.load(from: home)?.minutes == 30)
+        for _ in 0..<50 where WidgetFile.load(from: shared(home))?.minutes != 30 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(WidgetFile.load(from: shared(home))?.minutes == 30)
         await model.shutDown()
     }
 
@@ -52,8 +55,8 @@ import Testing
         await model.refreshAll()
         #expect(model.lanes.map(\.name) == ["Rust"])
         #expect(model.bench?.rows.map(\.id) == [item])
-        for _ in 0..<50 where WidgetFile.load(from: home)?.rows.isEmpty != false { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(WidgetFile.load(from: home)?.rows.map(\.id) == [item])
+        for _ in 0..<50 where WidgetFile.load(from: shared(home))?.rows.isEmpty != false { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(WidgetFile.load(from: shared(home))?.rows.map(\.id) == [item])
         await model.shutDown()
     }
 
@@ -122,7 +125,7 @@ import Testing
         let (model, home) = makeModel()
         defer { try? FileManager.default.removeItem(at: home) }
         await model.start()
-        try CaptureFile(url: "https://example.invalid/shared").write(in: home)
+        try CaptureFile(url: "https://example.invalid/shared").write(in: shared(home))
         await model.sceneBecameActive()
         #expect(model.inbox?.items.map(\.url) == ["https://example.invalid/shared"])
         #expect(model.inboxCount == 1)
@@ -144,6 +147,81 @@ import Testing
         await model.handle(deepLink: try #require(URL(string: "https://example.com/item/\(item)")))
         #expect(model.nowPath.isEmpty)
         await model.shutDown()
+    }
+
+    @Test func aDeepLinkBeforeTheCoreIsOpenWaitsForIt() async throws {
+        let (model, home) = makeModel()
+        defer { try? FileManager.default.removeItem(at: home) }
+        // Make an item in a library of its own, then open a model on that library.
+        let first = AppModel(home: home.appending(path: "data"), shared: shared(home))
+        await first.start()
+        let (_, item) = try await seed(first)
+        await first.shutDown()
+
+        let link = try #require(URL(string: "lestuds://item/\(item)"))
+        await model.handle(deepLink: link)
+        #expect(model.nowPath.isEmpty)
+        await model.start()
+        #expect(model.nowPath == [.item(item)])
+        await model.shutDown()
+    }
+
+    @Test func aDeepLinkClearsWhatWasOnScreen() async throws {
+        let (model, home) = makeModel()
+        defer { try? FileManager.default.removeItem(at: home) }
+        await model.start()
+        let (_, item) = try await seed(model)
+        model.safariURL = URL(string: "https://example.invalid")
+        model.snoozeTarget = item
+        model.presenting = .settings
+        await model.handle(deepLink: try #require(URL(string: "lestuds://item/\(item)")))
+        #expect(model.safariURL == nil)
+        #expect(model.snoozeTarget == nil)
+        #expect(model.presenting == nil)
+        await model.shutDown()
+    }
+
+    @Test func aFailedOpenIsTriedAgainOnTheNextActivation() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "lestuds-retry-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // A file where the data folder should be: the open fails.
+        let blocked = root.appending(path: "data")
+        try Data("x".utf8).write(to: blocked)
+        let model = AppModel(home: blocked, shared: root.appending(path: "shared"))
+        await model.start()
+        #expect(model.openError != nil)
+        #expect(!model.isReady)
+        try FileManager.default.removeItem(at: blocked)
+        await model.sceneBecameActive()
+        #expect(model.openError == nil)
+        #expect(model.isReady)
+        await model.shutDown()
+    }
+
+    @Test func anErrorInASheetIsNotLeftForTheRootAlert() async throws {
+        let (model, home) = makeModel()
+        defer { try? FileManager.default.removeItem(at: home) }
+        await model.start()
+        model.presenting = .add(prefill: nil)
+        let done = await model.perform(.captureLink("not a web address"), announce: false)
+        #expect(done == nil)
+        // The sheet shows it inline, and the root alert stays quiet while a sheet is up.
+        #expect(model.errorMessage != nil)
+        #expect(model.presenting != nil)
+        // Closing the sheet drops it, so the alert does not appear afterwards.
+        model.presenting = nil
+        #expect(model.errorMessage == nil)
+        await model.shutDown()
+    }
+
+    @Test func aFailedCommandDoesNotPopTheScreen() async throws {
+        let (model, home) = makeModel()
+        defer { try? FileManager.default.removeItem(at: home) }
+        await model.start()
+        let done = await model.complete("not-a-uuid")
+        #expect(!done)
+        #expect(model.doneTick == 0)
     }
 
     @Test func rowsOpenTheirDestination() async throws {

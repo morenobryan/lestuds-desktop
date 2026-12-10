@@ -155,7 +155,7 @@ struct DetailScreen: View {
 
             Section("Actions") {
                 if actions.complete {
-                    Button { Task { await model.complete(id); model.pop() } } label: { Label("Mark done", systemImage: "checkmark.circle") }
+                    Button { Task { if await model.complete(id) { model.pop() } } } label: { Label("Mark done", systemImage: "checkmark.circle") }
                 }
                 if actions.markConsumed {
                     Button { Task { await model.perform(.markConsumed(id)) } } label: {
@@ -180,7 +180,7 @@ struct DetailScreen: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .confirmationDialog("Delete this item?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { await model.perform(.delete(id)); model.pop() } }
+            Button("Delete", role: .destructive) { Task { if await model.perform(.delete(id)) != nil { model.pop() } } }
         } message: { Text(item.row.title) }
         .alert("Custom estimate", isPresented: $customEstimate) {
             TextField("Minutes or 1h30", text: $customText)

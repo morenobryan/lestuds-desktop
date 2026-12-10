@@ -20,14 +20,18 @@ typedef struct LestudsMobile LestudsMobile;
  * lestuds_mobile_close. Several changes can coalesce into one call. */
 typedef void (*lestuds_mobile_change_fn)(void *context);
 
-/* Open the core on `home`, the App Group container's root, creating the
- * directory, opening and migrating the database and starting the extraction
- * worker. `callback` may be NULL. Returns NULL when `home` is NULL or the
- * database cannot be opened; lestuds_mobile_last_error then says why.
+/* Open the core on `home`, the app's private data directory (database and
+ * config), and `shared`, the App Group container's root (the share extension's
+ * captures and the widget snapshot only). Creates both directories, moves a
+ * library an earlier build left in `shared` into `home` once, opens and migrates
+ * the database and starts the extraction worker. `callback` may be NULL.
+ * Returns NULL when `home` or `shared` is NULL or the database cannot be opened;
+ * lestuds_mobile_last_error then says why.
  *
  * `context` must stay valid, and `callback` callable from any thread, until
  * lestuds_mobile_close returns for the returned handle. */
 LestudsMobile *lestuds_mobile_open(const char *home,
+                                   const char *shared,
                                    lestuds_mobile_change_fn callback,
                                    void *context);
 

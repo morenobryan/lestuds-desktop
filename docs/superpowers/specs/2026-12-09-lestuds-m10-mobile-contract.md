@@ -5,7 +5,7 @@
 ## C ABI (`crates/lestuds-mobile-ffi/include/lestuds_mobile.h`, module `LestudsMobileFFI`)
 
 ```c
-LestudsMobile *lestuds_mobile_open(const char *home, void (*cb)(void *ctx), void *ctx);
+LestudsMobile *lestuds_mobile_open(const char *home, const char *shared, void (*cb)(void *ctx), void *ctx);
 char *lestuds_mobile_last_error(void);   // why the last open on this thread returned NULL; caller frees
 char *lestuds_mobile_call(LestudsMobile *, const char *json);   // never NULL; caller frees
 void  lestuds_mobile_close(LestudsMobile *);
@@ -13,7 +13,7 @@ void  lestuds_mobile_string_free(char *);
 ```
 
 - **Calls block.** Make them from a background actor. `call` is safe on several threads at once. `close` must not overlap any other call.
-- **`open`** returns NULL when `home` is NULL or the database can't be opened. The callback may be NULL.
+- **`open`** takes two directories: `home`, the app's private Application Support folder, which holds the database and `config.json`, and `shared`, the App Group container, which holds only `captures/` and `widget.json`. It returns NULL when either is NULL or the database can't be opened. The callback may be NULL. If `shared` holds a `lestuds.db` (with `-wal`, `-shm` and `config.json`) from an earlier build and `home` has none, `open` moves them into `home` first (R6: only the app opens SQLite, and a lock inside the App Group container gets the app killed when iOS suspends it, 0xdead10cc).
 - **`close`** waits up to 3 seconds for an extraction in flight. No callback runs after it returns.
 - **The change callback** runs on a worker thread after each extraction job, and after a sync call that applies or resets. Several changes may arrive as one call. Keep it quick, and never call `close` from inside it. Calling `call` from inside it is safe.
 - **Every failure** comes back as `{"type":"error","message":"…"}`, and no state changes.
@@ -81,8 +81,9 @@ Build the library with `just ios-ffi` (`scripts/build-ios-ffi.sh`). It writes `t
 ### Other
 
 - `{"type":"setReaderSettings","fontSize":"s|m|l","lineWidth":"narrow|medium|wide"}`
-- `{"type":"ingestCaptures"}`
+- `{"type":"ingestCaptures"}`: takes in `<shared>/captures/*.json`.
 - `{"type":"widgetSnapshot","minutes":15}`: `minutes` defaults to the saved widget time (15 until `setDefaultMinutes` changes it).
+- `{"type":"setActive","active":bool}`: the app is in the foreground (`true`) or not. While it is not, the extraction worker starts no new job, so no write is in flight when iOS suspends the app. `true` runs due jobs at once. Answers `ok`.
 - `{"type":"setDefaultMinutes","minutes":n}`: the widget's time budget, 1 to 1440, saved in `config.json` as `widget_minutes`. The choices the app offers are in `settings.defaultMinutesOptions`.
 - `{"type":"sync","request":{…}}`: passed to the store's sync API. The response is `{"type":"sync","response":…}`.
 
@@ -169,10 +170,11 @@ Inline types:
 - **`widget`:** `{path, snapshot}`.
 - **`error`:** `{message}`, a plain sentence ready to show the user.
 
-## Files in the App Group container (`home`)
+## Files
 
 ```
-<home>/lestuds.db   <home>/config.json   <home>/captures/*.json   <home>/widget.json
+<home>/lestuds.db   <home>/config.json        app-private (Application Support)
+<shared>/captures/*.json   <shared>/widget.json   App Group container, shared with the extensions
 ```
 
 **Capture file.** The share extension writes it under a temporary name, then renames it to `*.json`.

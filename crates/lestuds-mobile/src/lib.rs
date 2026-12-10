@@ -12,22 +12,29 @@
 //! Every call is blocking: Swift calls from a background actor, never the main thread.
 //! Every failure is a [`Response::Error`]; nothing panics across the boundary.
 //!
-//! # Data home
+//! # Data home and shared directory
 //!
-//! The `home` passed to [`MobileCore::open`] is the App Group container's root:
+//! [`MobileCore::open`] takes two directories. The data home is the app's private Application
+//! Support folder: only the app opens SQLite, and a database lock inside the App Group
+//! container gets the app killed when iOS suspends it (0xdead10cc). The shared directory is the
+//! App Group container, which holds only what the extensions read or write.
 //!
 //! ```text
-//! <home>/lestuds.db       SQLite (plus -wal and -shm)
-//! <home>/config.json      reader settings and local preferences
-//! <home>/captures/*.json  share extension drop box (format in `captures.rs`)
-//! <home>/widget.json      the widget snapshot (format in `captures.rs`)
+//! <data_home>/lestuds.db       SQLite (plus -wal and -shm)
+//! <data_home>/config.json      reader settings and local preferences
+//! <shared>/captures/*.json     share extension drop box (format in `captures.rs`)
+//! <shared>/widget.json         the widget snapshot (format in `captures.rs`)
 //! ```
+//!
+//! A library an earlier build left in the shared directory moves to the data home on the first
+//! open (see `migrate.rs`).
 
 mod captures;
 mod command;
 mod dto;
 mod error;
 mod labels;
+mod migrate;
 mod notify;
 mod protocol;
 mod query;
@@ -62,6 +69,7 @@ use worker::Worker;
 /// The open core. It is `Send + Sync`; concurrent calls are fine.
 pub struct MobileCore {
     pub(crate) home: PathBuf,
+    pub(crate) shared: PathBuf,
     pub(crate) service: DesktopService,
     pub(crate) undo: Mutex<UndoLog>,
     notifier: Arc<Notifier>,
@@ -69,8 +77,9 @@ pub struct MobileCore {
 }
 
 impl MobileCore {
-    /// Open (and migrate) the database in `home`, creating the directory first, and start
-    /// the extraction worker. `on_change` runs on the worker's thread, or on the caller's
+    /// Open (and migrate) the database in `data_home`, creating both directories first, and
+    /// start the extraction worker. `shared` is where the share extension's captures and the
+    /// widget snapshot live; a library found there moves to `data_home` once. `on_change` runs on the worker's thread, or on the caller's
     /// when a sync call applies records; it must be quick and must not call
     /// [`MobileCore::close`].
     ///
@@ -78,13 +87,20 @@ impl MobileCore {
     ///
     /// Returns an error when the directory cannot be created or the database cannot be
     /// opened or migrated.
-    pub fn open(home: PathBuf, on_change: ChangeCallback) -> Result<Self, MobileError> {
-        std::fs::create_dir_all(&home)?;
-        let service = DesktopService::open(&home)?;
+    pub fn open(
+        data_home: PathBuf,
+        shared: PathBuf,
+        on_change: ChangeCallback,
+    ) -> Result<Self, MobileError> {
+        std::fs::create_dir_all(&data_home)?;
+        std::fs::create_dir_all(&shared)?;
+        migrate::from_shared(&shared, &data_home);
+        let service = DesktopService::open(&data_home)?;
         let notifier = Arc::new(Notifier::new(on_change));
         let worker = Worker::start(Arc::clone(service.store()), Arc::clone(&notifier));
         Ok(Self {
-            home,
+            home: data_home,
+            shared,
             service,
             undo: Mutex::new(UndoLog::default()),
             notifier,
@@ -92,10 +108,16 @@ impl MobileCore {
         })
     }
 
-    /// The data home.
+    /// The private data home (database and config).
     #[must_use]
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// The shared directory (captures and the widget snapshot).
+    #[must_use]
+    pub fn shared(&self) -> &Path {
+        &self.shared
     }
 
     /// Run one request. Never panics: a panic inside becomes a [`Response::Error`].
@@ -132,6 +154,18 @@ impl MobileCore {
             .as_ref()
         {
             worker.wake();
+        }
+    }
+
+    /// The app went to the background (`false`) or came back (`true`).
+    pub(crate) fn set_active(&self, active: bool) {
+        if let Some(worker) = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            worker.set_active(active);
         }
     }
 

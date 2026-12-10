@@ -347,12 +347,20 @@ pub enum Request {
     },
 
     // ---- files shared with the extensions ----
-    /// Take in `<home>/captures/*.json` (the share extension's files) and delete them.
+    /// Take in `<shared>/captures/*.json` (the share extension's files) and delete them.
     IngestCaptures,
-    /// Write `<home>/widget.json` for the widget.
+    /// Write `<shared>/widget.json` for the widget.
     WidgetSnapshot {
         /// The widget's time budget; defaults to 15.
         minutes: Option<u32>,
+    },
+
+    // ---- lifecycle ----
+    /// Tell the core whether the app is active. While it is not, the extraction worker starts
+    /// no new job, so no write is in flight when iOS suspends the app.
+    SetActive {
+        /// True in the foreground.
+        active: bool,
     },
 
     // ---- sync ----

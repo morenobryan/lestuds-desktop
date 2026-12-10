@@ -221,6 +221,49 @@ struct ToastView: View {
         .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
         .padding(.horizontal, 16)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+        // One element with Undo as an action, so VoiceOver users reach it from the actions
+        // rotor on the toast instead of having to find the small button.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(toast.label)
+        .modifier(UndoAction(enabled: toast.undoToken != nil, undo: undo))
+    }
+}
+
+private struct UndoAction: ViewModifier {
+    let enabled: Bool
+    let undo: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled { content.accessibilityAction(named: "Undo", undo) } else { content }
+    }
+}
+
+/// A failed command's message, inside the sheet it came from. Tap to dismiss.
+struct SheetErrorBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        if let message = model.errorMessage {
+            Button { model.errorMessage = nil } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                    Text(message)
+                        .ty(Ty.label.with(size: 15), relativeTo: .subheadline)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Color(hex: p.danger))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .background(Color(hex: p.danger).opacity(0.12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Dismiss")
+            .onAppear { AccessibilityNotification.Announcement("That didn't work. \(message)").post() }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }
 

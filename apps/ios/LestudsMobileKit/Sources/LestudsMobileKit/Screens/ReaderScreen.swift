@@ -27,6 +27,8 @@ struct ReaderScreen: View {
     @State private var fraction = 0.0
     @State private var savedFraction = 0.0
     @State private var saveTask: Task<Void, Never>?
+    /// A debounced save wrote progress that the bench and widget have not shown yet.
+    @State private var progressUnshown = false
     @State private var showSettings = false
 
     var body: some View {
@@ -51,7 +53,7 @@ struct ReaderScreen: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar { toolbar }
         .task(id: id) { await load() }
-        .onDisappear { Task { await save(final: true) } }
+        .onDisappear { Task { await leave() } }
         .animation(.easeInOut(duration: 0.2), value: barsHidden)
         .statusBarHidden(barsHidden)
     }
@@ -131,10 +133,22 @@ struct ReaderScreen: View {
         guard restored, abs(fraction - savedFraction) > 0.002 else { return }
         savedFraction = fraction
         if final {
-            await model.perform(.saveProgress(id, fraction: fraction), announce: false)
+            if await model.perform(.saveProgress(id, fraction: fraction), announce: false) != nil { progressUnshown = false }
         } else {
+            // Saving while reading must not redraw the bench under the reader: tell sync, and
+            // refresh the bench and widget once, when the reader goes away (`leave`).
             _ = await model.query(.saveProgress(id, fraction: fraction))
+            progressUnshown = true
             model.localDataChanged()
+        }
+    }
+
+    /// The reader went away: save what is left, and show the progress saved on the way.
+    private func leave() async {
+        await save(final: true)
+        if progressUnshown {
+            progressUnshown = false
+            model.changed()
         }
     }
 
@@ -152,8 +166,7 @@ struct ReaderScreen: View {
 
     private func finish() async {
         await save(final: false)
-        await model.complete(id)
-        model.pop()
+        if await model.complete(id) { model.pop() }
     }
 
     // MARK: Toolbar

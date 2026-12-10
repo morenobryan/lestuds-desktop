@@ -1,7 +1,7 @@
 //! The two files the app shares with its extensions through the App Group container.
 //! Neither extension opens SQLite (R6).
 //!
-//! # Share captures: `<home>/captures/<anything>.json`
+//! # Share captures: `<shared>/captures/<anything>.json`
 //!
 //! The share extension writes one JSON file per capture, to a temporary name first and
 //! then renames it to end in `.json` (files that do not end in `.json` are ignored, so a
@@ -18,7 +18,7 @@
 //! deleted and reported under `rejected`. A file the store could not take (a failure,
 //! not a bad file) stays for the next call and is counted under `retained`.
 //!
-//! # Widget snapshot: `<home>/widget.json`
+//! # Widget snapshot: `<shared>/widget.json`
 //!
 //! `widgetSnapshot` writes the top bench rows for the phone, atomically (a temporary
 //! file renamed over the old one). The widget reads only this file:
@@ -86,7 +86,7 @@ enum Outcome {
 
 impl MobileCore {
     pub(crate) fn captures_dir(&self) -> PathBuf {
-        self.home.join("captures")
+        self.shared.join("captures")
     }
 
     pub(crate) fn ingest_captures(&self) -> Result<IngestReport, MobileError> {
@@ -186,7 +186,7 @@ impl MobileCore {
     }
 
     pub(crate) fn widget_path(&self) -> PathBuf {
-        self.home.join("widget.json")
+        self.shared.join("widget.json")
     }
 
     pub(crate) fn write_widget(

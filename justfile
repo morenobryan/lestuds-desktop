@@ -27,9 +27,11 @@ swift:
 ios-ffi:
     scripts/build-ios-ffi.sh
 
-# The iPhone app for the simulator: the Rust library, then the Xcode build (no signing).
+# The iPhone app for the simulator: the Rust library, then the Xcode build (no signing). The empty
+# LESTUDS_CLOUD_CONTAINER keeps CloudKit off: an unsigned build has no iCloud entitlement, and
+# CKContainer would throw if Signing.xcconfig named a container.
 ios: ios-ffi
-    xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd CODE_SIGNING_ALLOWED=NO build
+    xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd CODE_SIGNING_ALLOWED=NO LESTUDS_CLOUD_CONTAINER= build
 
 # The iPhone package's tests on an available iPhone simulator (iPhone 17 when there is one):
 # decoding against fixtures from the real core, the live core, sync wiring, the capture and

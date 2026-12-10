@@ -4,7 +4,8 @@
 //! enqueued (a record that arrives through sync never queues a job on the receiving
 //! device). One job per pass, as the desktop's loop does. After a pass that processed a
 //! job it calls the change callback and goes again at once; with nothing due it sleeps
-//! until woken or [`POLL`] passes.
+//! until woken or [`POLL`] passes. While the host says the app is inactive it starts no new
+//! job, so no write is in flight when iOS suspends the process.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -34,6 +35,15 @@ struct State {
     stop: bool,
     wake: bool,
     finished: bool,
+    activity: Activity,
+}
+
+/// Whether the app is in the foreground. A background worker starts no job.
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Activity {
+    #[default]
+    Foreground,
+    Background,
 }
 
 impl Signal {
@@ -72,6 +82,21 @@ impl Worker {
         self.signal.changed.notify_all();
     }
 
+    /// Tell the worker whether the app is active. An inactive worker finishes the job in
+    /// flight and starts no other; becoming active again runs due jobs at once.
+    pub fn set_active(&self, active: bool) {
+        {
+            let mut state = self.signal.lock();
+            state.activity = if active {
+                Activity::Foreground
+            } else {
+                Activity::Background
+            };
+            state.wake |= active;
+        }
+        self.signal.changed.notify_all();
+    }
+
     /// Ask the thread to end and wait for a job in flight, up to [`STOP_GRACE`]. A job still
     /// running after that finishes on its own; it can no longer reach the callback.
     #[allow(clippy::significant_drop_tightening)]
@@ -101,8 +126,17 @@ impl Worker {
 
 fn run(store: &Store, notifier: &Notifier, signal: &Signal) {
     loop {
-        if signal.lock().stop {
-            return;
+        {
+            let mut state = signal.lock();
+            while state.activity == Activity::Background && !state.stop {
+                state = signal
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            if state.stop {
+                return;
+            }
         }
         let pass = catch_unwind(AssertUnwindSafe(|| {
             run_worker(store, &HttpFetcher, &SystemClock, 1)
