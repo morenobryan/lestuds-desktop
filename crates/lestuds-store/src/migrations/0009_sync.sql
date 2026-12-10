@@ -41,7 +41,9 @@ CREATE TABLE sync_state (
 ) WITHOUT ROWID;
 
 -- Incoming records that cannot be applied yet (an item whose lane has not arrived, progress
--- or content whose item has not arrived). Every apply retries them. `deferred_at` is when the
+-- or content whose item has not arrived). Every apply retries them. A local write to the
+-- same record (the triggers below) discards its deferred copy: the local edit is newer than
+-- anything that was waiting, and replaying the old copy would overwrite it. `deferred_at` is when the
 -- record first arrived (unix milliseconds); rows older than 30 days are discarded.
 CREATE TABLE sync_deferred (
     kind        TEXT NOT NULL,
@@ -133,6 +135,7 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 0, attempts = 0;
+    DELETE FROM sync_deferred WHERE kind = 'progress' AND id = NEW.id;
 END;
 
 CREATE TRIGGER sync_items_update_item AFTER UPDATE OF
@@ -156,6 +159,7 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 0, attempts = 0;
+    DELETE FROM sync_deferred WHERE kind = 'item' AND id = NEW.id;
 END;
 
 -- Deleting an item queues tombstones for its `item` and `progress` records. Its `content`
@@ -174,6 +178,7 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 1, attempts = 0;
+    DELETE FROM sync_deferred WHERE id = OLD.id AND kind IN ('item', 'progress', 'content');
 END;
 
 -- item_content ----------------------------------------------------------------------------
@@ -186,6 +191,7 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 0, attempts = 0;
+    DELETE FROM sync_deferred WHERE kind = 'content' AND id = NEW.item_id;
 END;
 
 CREATE TRIGGER sync_content_update AFTER UPDATE OF html, text, word_count, extracted_title ON item_content
@@ -199,6 +205,7 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 0, attempts = 0;
+    DELETE FROM sync_deferred WHERE kind = 'content' AND id = NEW.item_id;
 END;
 
 CREATE TRIGGER sync_content_delete AFTER DELETE ON item_content
@@ -209,4 +216,5 @@ BEGIN
     ON CONFLICT (kind, id) DO UPDATE SET
         modified_at = MAX(excluded.modified_at, sync_outbox.modified_at + 1),
         deleted = 1, attempts = 0;
+    DELETE FROM sync_deferred WHERE kind = 'content' AND id = OLD.item_id;
 END;

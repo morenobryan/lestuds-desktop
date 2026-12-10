@@ -13,4 +13,6 @@ mod apply;
 mod converge;
 mod json;
 mod outbox;
+mod regress;
+mod regress_outbox;
 mod support;

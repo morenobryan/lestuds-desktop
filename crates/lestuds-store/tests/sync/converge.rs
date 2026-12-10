@@ -75,7 +75,7 @@ fn random_edit(device: &Device, rng: &mut Lcg, tick: i64) {
     let items = item_ids(device);
     let item = (!items.is_empty()).then(|| items[rng.below(items.len())].clone());
     let lanes = lane_ids(device);
-    match rng.below(22) {
+    match rng.below(24) {
         0..=2 => {
             let url = if rng.chance(4) {
                 None
@@ -205,6 +205,26 @@ fn random_edit(device: &Device, rng: &mut Lcg, tick: i64) {
             if let Some((id, _)) = &item {
                 if rng.chance(2) {
                     let _ = store.bring_back_to_inbox(*id, now);
+                }
+            }
+        }
+        22 => {
+            // Delete an item and capture its link again, so the old item's deletion and the
+            // new item travel together.
+            if let Some((id, _)) = &item {
+                if let Some(url) = store.get_item(*id).unwrap().and_then(|i| i.url) {
+                    let _ = store.delete_item(*id);
+                    inbox_item(store, Some(&url), "recaptured");
+                }
+            }
+        }
+        23 => {
+            // Archive a lane and make a new one with the same name.
+            if !lanes.is_empty() {
+                let lane = lanes[rng.below(lanes.len())];
+                let name = store.get_section(lane).unwrap().map(|s| s.name);
+                if let (Some(name), Ok(_)) = (name, store.archive_section(lane, now)) {
+                    let _ = store.create_section(&name, &UuidGen);
                 }
             }
         }
