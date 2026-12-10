@@ -37,7 +37,7 @@ struct ICloudSyncSection: View {
                     host.isReady ? Copy.status(phase: model.phase, pending: model.pendingCount) : Copy.preparing,
                     weight: 600, colour: isError ? p.danger : (on ? p.text : p.muted))
                 SettingSwitch(on: on, label: Copy.toggleLabel, id: "toggle-icloud") { host.setEnabled(!on) }
-                    .disabled(!host.isReady)
+                    .disabled(!host.isReady || host.isToggling)
             }
             if on {
                 SettingRow(label: Copy.accountLabel) { text(Copy.account(model.account, on: .mac), colour: p.text) }

@@ -111,7 +111,8 @@ import Testing
         #expect(await !coordinator.isRunning)
         #expect(status.updates.contains(.configured(true)))
         #expect(status.updates.contains(.phase(.off)))
-        #expect(status.updates.contains(.account(.available)))
+        // The account is read only while sync is on (S5): that read builds a CKContainer.
+        #expect(!status.updates.contains(.account(.available)))
     }
 
     @Test func startWithSyncOnCreatesTheEngineWithTheSavedStateAndQueuesLocalChanges() async {
@@ -285,6 +286,29 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(counter.polls == settled)
 
+        driver.setActive(true)
+        for _ in 0..<200 where counter.activations < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(counter.activations == 2)
+        driver.setActive(false)
+    }
+
+    /// S4: with an inactive interval the timer keeps going, slowly and without "activate".
+    @MainActor @Test func anInactiveIntervalKeepsPollingSlowlyWithoutActivating() async throws {
+        let counter = Counter()
+        let driver = SyncActivityDriver(
+            interval: .milliseconds(10), inactiveInterval: .milliseconds(80),
+            activate: { counter.activated() }, poll: { counter.polled() })
+        driver.setActive(true)
+        for _ in 0..<200 where counter.polls < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        driver.setActive(false)
+        #expect(driver.isActive)
+        try await Task.sleep(for: .milliseconds(30))
+        let before = counter.polls
+        try await Task.sleep(for: .milliseconds(500))
+        let slow = counter.polls - before
+        #expect(slow >= 2)
+        #expect(slow <= 9)
+        #expect(counter.activations == 1)
         driver.setActive(true)
         for _ in 0..<200 where counter.activations < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(counter.activations == 2)

@@ -119,6 +119,7 @@ final class FakeControl: SyncEngineControl, @unchecked Sendable {
     private(set) var zoneSaves: [CKRecordZone.ID] = []
     private(set) var fetches = 0
     private(set) var sends = 0
+    private(set) var cancels = 0
     var fetchError: (any Error)?
 
     init(pending: [PendingChange] = []) { self.pending = pending }
@@ -139,6 +140,8 @@ final class FakeControl: SyncEngineControl, @unchecked Sendable {
     }
 
     func sendChanges() async throws { lock.withLock { sends += 1 } }
+
+    func cancelOperations() async { lock.withLock { cancels += 1 } }
 }
 
 final class LogCollector: @unchecked Sendable {

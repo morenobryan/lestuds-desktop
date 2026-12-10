@@ -11,6 +11,9 @@ public final class SyncHost {
     public let model: SyncStatusModel
     /// True once the sync store is open and the coordinator exists.
     public private(set) var isReady = false
+    /// The Settings switch was flipped and the change has not finished. Disable the switch
+    /// meanwhile: a second flip would queue behind this one.
+    public private(set) var isToggling = false
 
     @ObservationIgnored private let openStore: @Sendable () async -> (any SyncStore)?
     @ObservationIgnored private let backend: (any SyncBackend)?
@@ -19,16 +22,29 @@ public final class SyncHost {
     @ObservationIgnored private var opening = false
     @ObservationIgnored private var wantsActive = false
     @ObservationIgnored private let interval: Duration
+    @ObservationIgnored private let inactiveInterval: Duration?
+    @ObservationIgnored private let remoteApplied: @MainActor @Sendable () -> Void
 
+    /// - Parameters:
+    ///   - inactiveInterval: keep polling for local changes this often while the app is
+    ///     inactive (the Mac: the local API writes whether or not the app has focus). Nil stops
+    ///     polling when inactive.
+    ///   - remoteApplied: called on the main actor after sync wrote rows to the local library
+    ///     (or reset, or switched off). The Mac refreshes its core here, because it writes
+    ///     through a second store handle the core does not watch. The iPhone's core already
+    ///     reports its own writes and needs nothing.
     public init(
         configuration: SyncConfiguration = SyncConfiguration(bundle: .main), model: SyncStatusModel = SyncStatusModel(),
-        backend: (any SyncBackend)? = nil, interval: Duration = .seconds(10),
+        backend: (any SyncBackend)? = nil, interval: Duration = .seconds(10), inactiveInterval: Duration? = nil,
+        remoteApplied: @escaping @MainActor @Sendable () -> Void = {},
         openStore: @escaping @Sendable () async -> (any SyncStore)?
     ) {
         self.configuration = configuration
         self.model = model
         self.backend = backend
         self.interval = interval
+        self.inactiveInterval = inactiveInterval
+        self.remoteApplied = remoteApplied
         self.openStore = openStore
         model.apply(.configured(configuration.isConfigured))
     }
@@ -53,9 +69,12 @@ public final class SyncHost {
     }
 
     private func attach(_ store: any SyncStore) {
-        let coordinator = SyncCoordinator(configuration: configuration, store: store, status: model.sink, backend: backend)
+        let remoteApplied = remoteApplied
+        let coordinator = SyncCoordinator(
+            configuration: configuration, store: store, status: model.sink, backend: backend,
+            remoteApplied: { Task { @MainActor in remoteApplied() } })
         self.coordinator = coordinator
-        let driver = SyncActivityDriver(coordinator: coordinator, interval: interval)
+        let driver = SyncActivityDriver(coordinator: coordinator, interval: interval, inactiveInterval: inactiveInterval)
         self.driver = driver
         isReady = true
         opening = false
@@ -66,7 +85,8 @@ public final class SyncHost {
         }
     }
 
-    /// The app became active or inactive: sync now and poll every 10 s while active.
+    /// The app became active or inactive: sync now and poll every 10 s while active (and every
+    /// `inactiveInterval` while inactive, when set).
     public func setActive(_ active: Bool) {
         wantsActive = active
         driver?.setActive(active)
@@ -80,8 +100,12 @@ public final class SyncHost {
 
     /// The Settings switch.
     public func setEnabled(_ on: Bool) {
-        guard let coordinator else { return }
-        Task { on ? await coordinator.enable() : await coordinator.disable() }
+        guard let coordinator, !isToggling else { return }
+        isToggling = true
+        Task {
+            if on { await coordinator.enable() } else { await coordinator.disable() }
+            isToggling = false
+        }
     }
 
     public func syncNow() {
