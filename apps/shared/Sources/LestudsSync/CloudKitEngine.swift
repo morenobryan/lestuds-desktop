@@ -155,6 +155,7 @@ final class CKEngineControl: SyncEngineControl {
 
     func fetchChanges() async throws { try await engine.fetchChanges() }
     func sendChanges() async throws { try await engine.sendChanges() }
+    func cancelOperations() async { await engine.cancelOperations() }
 }
 
 extension PendingChange {

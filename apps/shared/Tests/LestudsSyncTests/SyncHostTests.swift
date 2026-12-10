@@ -90,4 +90,40 @@ private final class Counter: @unchecked Sendable {
         for _ in 0..<200 where store.count("pending_ids") == before { try await Task.sleep(for: .milliseconds(10)) }
         #expect(store.count("pending_ids") > before)
     }
+
+    /// S1: the host's hook runs on the main actor when sync applied rows or switched off.
+    @Test func remoteAppliedReachesTheHostOnTheMainActor() async throws {
+        let store = FakeSyncStore()
+        store.modify { $0.status = SyncStoreStatus(enabled: true) }
+        let backend = SpyBackend()
+        let fired = Counter()
+        let host = SyncHost(
+            configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"),
+            backend: backend, interval: .seconds(60),
+            remoteApplied: { MainActor.assertIsolated(); fired.bump() }, openStore: { store })
+        host.storeIsReady()
+        for _ in 0..<200 where backend.makeCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        host.setEnabled(false)
+        for _ in 0..<200 where fired.value == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(fired.value == 1)
+    }
+
+    /// N1: the switch is busy until the change has finished.
+    @Test func theSwitchIsBusyWhileAToggleRuns() async throws {
+        let store = FakeSyncStore()
+        let backend = SpyBackend()
+        let host = SyncHost(
+            configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"),
+            backend: backend, interval: .seconds(60), openStore: { store })
+        host.storeIsReady()
+        for _ in 0..<200 where !host.isReady { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!host.isToggling)
+        host.setEnabled(true)
+        #expect(host.isToggling)
+        host.setEnabled(false)  // ignored while busy
+        for _ in 0..<200 where host.isToggling { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!host.isToggling)
+        #expect(backend.makeCount == 1)
+        #expect(try await store.status().enabled)
+    }
 }

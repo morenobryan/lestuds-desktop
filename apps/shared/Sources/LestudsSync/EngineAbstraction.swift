@@ -90,6 +90,12 @@ public protocol SyncEngineControl: Sendable {
     func ensureZone(_ zoneID: CKRecordZone.ID)
     func fetchChanges() async throws
     func sendChanges() async throws
+    /// Cancel what the engine is doing before it is dropped. Optional: the default does nothing.
+    func cancelOperations() async
+}
+
+extension SyncEngineControl {
+    public func cancelOperations() async {}
 }
 
 /// The records and deletions to send in one request.
