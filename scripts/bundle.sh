@@ -12,9 +12,17 @@
 # (CloudKit) and Push Notifications capabilities, the container created in the developer portal,
 # and a provisioning profile for the app. Sign with that team's identity instead of `-s -`, embed
 # the profile as Contents/embedded.provisionprofile, and sign with entitlements holding
-#   com.apple.application-identifier, com.apple.developer.team-identifier, aps-environment,
+#   com.apple.application-identifier, com.apple.developer.team-identifier,
+#   com.apple.developer.aps-environment (macOS spells it with the com.apple.developer. prefix;
+#   bare `aps-environment` is the iOS key) = development or production,
 #   com.apple.developer.icloud-services = [CloudKit] and
 #   com.apple.developer.icloud-container-identifiers = [<the container>].
+# A Developer ID build (outside the Mac App Store) also needs
+#   com.apple.developer.icloud-container-environment = Production
+# or the app talks to CloudKit's development environment, not production. The app checks the
+# container and CloudKit-service entitlements before it creates a CKContainer; it cannot check
+# the other keys, so a missing one shows up as sync that never receives pushes or reaches the
+# wrong environment.
 # Without those entitlements the app shows "This build is not signed for iCloud" and stays
 # offline (CKContainer(identifier:) would crash the process, so the app checks first).
 #

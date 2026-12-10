@@ -85,17 +85,28 @@ extension AccountStatus {
     }
 }
 
-/// Reads the running app's code-signing entitlements (macOS). iOS has no public API for it; a
-/// build there that names a container is signed by Xcode with the matching entitlement.
+/// Reads the running app's code-signing entitlements (macOS).
+///
+/// iOS has no public API for it (`SecTask` is not in the iOS SDK; `embedded.mobileprovision`
+/// is absent from App Store and TestFlight builds, and the simulator has no profile at all),
+/// so on iOS this trusts the build: a build names a container in its Info.plist
+/// (`LestudsCloudContainer`) only when its build script also signs it with the matching
+/// entitlements. Nothing touches `CKContainer` until the person turns sync on (the account is
+/// read only while sync is on), so a mis-built iOS app fails only then.
 enum Entitlements {
     static func hasContainer(_ identifier: String) -> Bool {
         #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil),
             let value = SecTaskCopyValueForEntitlement(
                 task, "com.apple.developer.icloud-container-identifiers" as CFString, nil),
-            let identifiers = value as? [String]
+            let identifiers = value as? [String],
+            identifiers.contains(identifier) || identifiers.contains("*")
         else { return false }
-        return identifiers.contains(identifier) || identifiers.contains("*")
+        // `CKContainer` also traps without the CloudKit service entitlement.
+        guard let services = SecTaskCopyValueForEntitlement(
+            task, "com.apple.developer.icloud-services" as CFString, nil) as? [String]
+        else { return false }
+        return services.contains("CloudKit") || services.contains("*")
         #else
         return true
         #endif
