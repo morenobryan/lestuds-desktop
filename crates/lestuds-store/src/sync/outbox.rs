@@ -152,8 +152,9 @@ impl Store {
     }
 
     /// Forget what the server knows (system fields, engine state, deferred records, lane
-    /// aliases, queued deletions) and queue every existing row again. Use it after an account
-    /// change or when the server zone was deleted. The enabled flag is kept.
+    /// aliases) and queue every existing row again. Queued deletions stay, so a delete made
+    /// before the reset still reaches the server. Use it after an account change or when the
+    /// server zone was deleted. The enabled flag is kept.
     ///
     /// # Errors
     ///
@@ -163,7 +164,6 @@ impl Store {
         let mut conn = lock(&self.writer);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         clear_bookkeeping_on(&tx)?;
-        tx.execute("DELETE FROM sync_outbox WHERE deleted = 1", [])?;
         enqueue_everything_on(&tx)?;
         tx.commit()?;
         Ok(())
@@ -173,11 +173,26 @@ impl Store {
     /// the server's system fields. A record that failed too often is left out. `None` means
     /// 100 and the most is 500.
     ///
+    /// One bad row does not stop the others. A live record whose row is gone is removed from
+    /// the outbox, and a row that cannot be read is parked like a record the server refused
+    /// (see [`Store::sync_failed`]), so neither sits at the head of the queue.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlite`] if a query fails.
     pub fn sync_pending(&self, limit: Option<u32>) -> Result<Vec<SyncRecord>, StoreError> {
         let limit = limit.unwrap_or(DEFAULT_PENDING).clamp(1, MAX_PENDING);
+        loop {
+            let (records, unsendable) = self.pending_page(limit)?;
+            if unsendable.is_empty() {
+                return Ok(records);
+            }
+            self.settle_unsendable(&unsendable)?;
+        }
+    }
+
+    /// One page of the outbox, and the rows in it that cannot be sent.
+    fn pending_page(&self, limit: u32) -> Result<(Vec<SyncRecord>, Vec<PendingId>), StoreError> {
         self.with_snapshot(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT kind, id, modified_at, deleted FROM sync_outbox \
@@ -187,16 +202,23 @@ impl Store {
                 .query_map(params![MAX_ATTEMPTS, limit], pending_id_from_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut records = Vec::with_capacity(rows.len());
+            let mut unsendable = Vec::new();
             for row in rows {
                 let payload = if row.deleted {
                     None
                 } else {
-                    // A live record whose row is gone cannot be sent; the next local write or
-                    // `reset` repairs it.
-                    let Some(payload) = payload_on(conn, row.kind, &row.id)? else {
-                        continue;
-                    };
-                    Some(payload)
+                    match payload_on(conn, row.kind, &row.id) {
+                        Ok(Some(payload)) => Some(payload),
+                        Ok(None) => {
+                            unsendable.push(row);
+                            continue;
+                        }
+                        Err(e) if is_unreadable_row(&e) => {
+                            unsendable.push(row);
+                            continue;
+                        }
+                        Err(e) => return Err(e),
+                    }
                 };
                 let system_fields = system_fields_on(conn, row.kind, &row.id)?;
                 records.push(SyncRecord {
@@ -208,8 +230,45 @@ impl Store {
                     system_fields,
                 });
             }
-            Ok(records)
+            Ok((records, unsendable))
         })
+    }
+
+    /// Remove outbox rows whose row is gone and park the ones that cannot be read. Each is
+    /// checked again under the writer lock, so an edit that raced in is left alone.
+    #[allow(clippy::significant_drop_tightening)]
+    fn settle_unsendable(&self, rows: &[PendingId]) -> Result<(), StoreError> {
+        let mut conn = lock(&self.writer);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for row in rows {
+            let still_queued = tx
+                .query_row(
+                    "SELECT deleted FROM sync_outbox WHERE kind = ?1 AND id = ?2 AND modified_at = ?3",
+                    params![row.kind.as_str(), row.id, row.modified_at],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                == Some(0);
+            if !still_queued {
+                continue;
+            }
+            let key = params![row.kind.as_str(), row.id];
+            match payload_on(&tx, row.kind, &row.id) {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    tx.execute("DELETE FROM sync_outbox WHERE kind = ?1 AND id = ?2", key)?;
+                }
+                Err(e) if is_unreadable_row(&e) => {
+                    tx.execute(
+                        "UPDATE sync_outbox SET attempts = ?3 WHERE kind = ?1 AND id = ?2",
+                        params![row.kind.as_str(), row.id, MAX_ATTEMPTS],
+                    )?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Every record waiting to be sent, without payloads, oldest change first.
@@ -445,6 +504,20 @@ pub(super) fn set_system_fields_on(
         params![kind.as_str(), id, fields],
     )?;
     Ok(())
+}
+
+/// Whether a read failed because the stored row does not fit the model (an unknown enum text,
+/// a wrong column type), as opposed to the database itself failing.
+pub(super) const fn is_unreadable_row(error: &StoreError) -> bool {
+    matches!(
+        error,
+        StoreError::Sqlite(
+            rusqlite::Error::FromSqlConversionFailure(..)
+                | rusqlite::Error::InvalidColumnType(..)
+                | rusqlite::Error::IntegralValueOutOfRange(..)
+                | rusqlite::Error::Utf8Error(..)
+        ) | StoreError::Invariant(_)
+    )
 }
 
 pub(super) fn to_value<T: Serialize>(payload: &T) -> Result<Value, StoreError> {

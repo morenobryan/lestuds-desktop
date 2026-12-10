@@ -6,7 +6,7 @@
 //! duplicate URL or lane name, a focus flag it cleared, an item it moved) are queued with
 //! [`enqueue_on`] explicitly, because the other device has to learn about them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lestuds_core::{canonicalize, ItemState};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -19,8 +19,8 @@ use super::merge::{
     Remote, Winner,
 };
 use super::outbox::{
-    drop_outbox_on, enqueue_on, outbox_row_on, payload_on, set_system_fields_on, state_set,
-    KEY_LAST_APPLIED,
+    drop_outbox_on, enqueue_on, is_unreadable_row, outbox_row_on, payload_on, set_system_fields_on,
+    state_set, KEY_LAST_APPLIED,
 };
 use super::record::{
     ContentPayload, ItemPayload, ProgressPayload, RecordRef, SectionPayload, SyncKind, SyncRecord,
@@ -112,6 +112,12 @@ struct Apply<'c> {
     report: ApplyReport,
     /// When each currently deferred record first arrived, so a retry keeps its age.
     deferred_since: BTreeMap<(SyncKind, String), i64>,
+    /// Lanes written this call with a placeholder name key, and the key each is entitled to.
+    /// Names are settled once every lane of the batch is in, so a rename or archive in the
+    /// batch frees its old name before another lane of the batch claims it.
+    unsettled: Vec<(String, String)>,
+    /// Items this call deleted. Progress and content for them are dropped, not deferred.
+    removed: BTreeSet<String>,
 }
 
 impl<'c> Apply<'c> {
@@ -121,6 +127,8 @@ impl<'c> Apply<'c> {
             now: ts_to_text(OffsetDateTime::now_utc()),
             report: ApplyReport::default(),
             deferred_since: BTreeMap::new(),
+            unsettled: Vec::new(),
+            removed: BTreeSet::new(),
         }
     }
 
@@ -143,6 +151,18 @@ impl<'c> Apply<'c> {
         for rec in sections {
             self.section(rec)?;
         }
+        self.settle_lane_names()?;
+        // Item deletions go before live items: an item deleted on the other device may have
+        // held a URL that a newer item in this very batch recaptured. Lane deletions stay
+        // last, so the items that name the lane have been filed under its alias by then.
+        let deletions = |kind: SyncKind| {
+            work.values()
+                .filter(move |r| r.kind == kind && r.deleted)
+                .collect::<Vec<_>>()
+        };
+        for rec in deletions(SyncKind::Item) {
+            self.deletion(rec)?;
+        }
         for rec in live(SyncKind::Item) {
             self.item(rec)?;
         }
@@ -152,13 +172,8 @@ impl<'c> Apply<'c> {
         for rec in live(SyncKind::Content) {
             self.content(rec)?;
         }
-        for kind in [
-            SyncKind::Item,
-            SyncKind::Progress,
-            SyncKind::Content,
-            SyncKind::Section,
-        ] {
-            for rec in work.values().filter(|r| r.kind == kind && r.deleted) {
+        for kind in [SyncKind::Progress, SyncKind::Content, SyncKind::Section] {
+            for rec in deletions(kind) {
                 self.deletion(rec)?;
             }
         }
@@ -278,7 +293,13 @@ impl<'c> Apply<'c> {
         let row = outbox_row_on(self.conn, rec.kind, &rec.id)?;
         let tie = matches!(row, Some((at, false)) if !rec.deleted && at == rec.modified_at);
         let local_payload = if tie {
-            payload_on(self.conn, rec.kind, &rec.id)?
+            match payload_on(self.conn, rec.kind, &rec.id) {
+                Ok(payload) => payload,
+                // A local row that cannot be read cannot be compared; the remote copy
+                // replaces it rather than failing the whole batch.
+                Err(e) if is_unreadable_row(&e) => return Ok(Winner::Remote),
+                Err(e) => return Err(e),
+            }
         } else {
             None
         };
@@ -376,32 +397,6 @@ impl<'c> Apply<'c> {
         }
 
         let archived = archived_at.is_some();
-        let mut loser = None;
-        if !archived {
-            let other: Option<String> = self
-                .conn
-                .query_row(
-                    "SELECT id FROM sections WHERE name_key = ?1 AND id != ?2",
-                    params![name_key, rec.id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(other) = other {
-                if duplicate_lane_winner(&other, &rec.id) == Winner::Local {
-                    // The lane already here keeps the name; this one folds into it.
-                    self.fold_lane(&rec.id, &other)?;
-                    self.report.applied += 1;
-                    return Ok(());
-                }
-                // Free the name key for the incoming lane; the loser folds in afterwards.
-                self.conn.execute(
-                    "UPDATE sections SET name_key = '~merged:' || id WHERE id = ?1",
-                    [&other],
-                )?;
-                loser = Some(other);
-            }
-        }
-
         let focus = p.is_focus && !archived;
         let others = self.focus_lanes()?;
         let borrowed: Vec<(&str, bool)> = others.iter().map(|(id, f)| (id.as_str(), *f)).collect();
@@ -411,10 +406,12 @@ impl<'c> Apply<'c> {
             enqueue_on(self.conn, SyncKind::Section, id, false)?;
         }
 
+        // A live lane waits under a placeholder key until `settle_lane_names`.
         let stored_key = if archived {
             format!("{name_key}#archived:{}", rec.id)
         } else {
-            name_key
+            self.unsettled.push((rec.id.clone(), name_key));
+            format!("~unsettled:{}", rec.id)
         };
         self.conn.execute(
             "INSERT INTO sections (id, name, name_key, kind, position, is_focus, colour, archived_at) \
@@ -433,10 +430,52 @@ impl<'c> Apply<'c> {
                 archived_at,
             ],
         )?;
-        if let Some(loser) = loser {
-            self.fold_lane(&loser, &rec.id)?;
-        }
         self.applied(rec)
+    }
+
+    /// Rule 4, once every lane of the batch is written: give each its name. When another lane
+    /// holds it, the smaller id keeps the name and the other folds into it.
+    fn settle_lane_names(&mut self) -> Result<(), StoreError> {
+        let mut unsettled = std::mem::take(&mut self.unsettled);
+        unsettled.sort();
+        for (id, name_key) in unsettled {
+            if !self.section_exists(&id)? {
+                continue;
+            }
+            let other: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM sections WHERE name_key = ?1 AND id != ?2",
+                    params![name_key, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match other {
+                Some(other) if duplicate_lane_winner(&other, &id) == Winner::Local => {
+                    // The lane already here keeps the name; this one folds into it.
+                    self.fold_lane(&id, &other)?;
+                }
+                Some(other) => {
+                    // Free the name key for this lane; the loser folds in afterwards.
+                    self.conn.execute(
+                        "UPDATE sections SET name_key = '~merged:' || id WHERE id = ?1",
+                        [&other],
+                    )?;
+                    self.set_lane_key(&id, &name_key)?;
+                    self.fold_lane(&other, &id)?;
+                }
+                None => self.set_lane_key(&id, &name_key)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn set_lane_key(&self, id: &str, name_key: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE sections SET name_key = ?2 WHERE id = ?1",
+            params![id, name_key],
+        )?;
+        Ok(())
     }
 
     /// The other lanes with their focus flag.
@@ -465,6 +504,15 @@ impl<'c> Apply<'c> {
             .prepare("SELECT id FROM items WHERE section_id = ?1")?
             .query_map([loser], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let was_focus: bool = self
+            .conn
+            .query_row(
+                "SELECT is_focus FROM sections WHERE id = ?1",
+                [loser],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
         if self.section_exists(winner)? {
             self.conn.execute(
                 "UPDATE items SET section_id = ?2 WHERE section_id = ?1",
@@ -483,6 +531,12 @@ impl<'c> Apply<'c> {
             )?;
             self.conn
                 .execute("DELETE FROM sections WHERE id = ?1", [loser])?;
+            if was_focus {
+                // The focus follows the name onto the lane that kept it.
+                self.conn
+                    .execute("UPDATE sections SET is_focus = 1 WHERE id = ?1", [winner])?;
+                enqueue_on(self.conn, SyncKind::Section, winner, false)?;
+            }
         }
         enqueue_on(self.conn, SyncKind::Section, loser, true)?;
         Ok(())
@@ -521,6 +575,8 @@ impl<'c> Apply<'c> {
         }
         if let Some(section) = p.section_id.as_deref() {
             if !self.section_exists(section)? {
+                // The remote copy won; the local one is stale and must not be sent over it.
+                drop_outbox_on(self.conn, rec.kind, &rec.id)?;
                 return self.defer(rec);
             }
         }
@@ -636,8 +692,13 @@ impl<'c> Apply<'c> {
         {
             // The item here keeps the URL. Remove the incoming one from the server.
             self.drop_record(rec, &format!("duplicate url, kept item {existing_id}"))?;
-            for kind in [SyncKind::Item, SyncKind::Progress, SyncKind::Content] {
-                enqueue_on(self.conn, kind, &rec.id, true)?;
+            if self.item_exists(&rec.id)? {
+                // An item already here that now loses its URL goes too, on both devices.
+                self.remove_item(&rec.id, true)?;
+            } else {
+                for kind in [SyncKind::Item, SyncKind::Progress, SyncKind::Content] {
+                    enqueue_on(self.conn, kind, &rec.id, true)?;
+                }
             }
             self.forget_deferred(&rec.id)?;
             return Ok(false);
@@ -686,6 +747,9 @@ impl<'c> Apply<'c> {
     fn needs_item(&self, rec: &SyncRecord) -> Result<bool, StoreError> {
         if self.item_exists(&rec.id)? {
             return Ok(true);
+        }
+        if self.removed.contains(&rec.id) {
+            return Ok(false);
         }
         self.defer(rec)?;
         Ok(false)
@@ -750,6 +814,7 @@ impl<'c> Apply<'c> {
             SyncKind::Item => {
                 self.remove_item(&rec.id, false)?;
                 self.forget_deferred(&rec.id)?;
+                self.removed.insert(rec.id.clone());
             }
             SyncKind::Progress => {
                 // A deleted progress record means "no progress": back to the defaults.
@@ -782,8 +847,11 @@ impl<'c> Apply<'c> {
 
     /// A remote lane deletion (the other device folded the lane into a duplicate, or a newer
     /// client removed it). Items, runs and suggestions that still point at it move to the lane
-    /// it was merged into, or when there is none the items go back to the inbox and the
-    /// runs and suggestions are dropped, then the row goes.
+    /// it was merged into. With no such lane the items go back to the inbox, because an item
+    /// outside the inbox must name a lane, and the runs and suggestions are dropped. An item
+    /// that was done or archived keeps its `finished_at`, as it does when its lane is archived
+    /// locally, so its history is not lost, and a queued or reading one keeps its own times.
+    /// Then the row goes.
     fn delete_remote_lane(&self, id: &str) -> Result<(), StoreError> {
         if !self.section_exists(id)? {
             return Ok(());
@@ -811,7 +879,7 @@ impl<'c> Apply<'c> {
         } else {
             self.conn.execute(
                 "UPDATE items SET state = ?3, section_id = NULL, snoozed_until = NULL, \
-                     finished_at = NULL, updated_at = MAX(updated_at, ?2) \
+                     updated_at = MAX(updated_at, ?2) \
                  WHERE section_id = ?1",
                 params![id, self.now, state_str(ItemState::Inbox)],
             )?;

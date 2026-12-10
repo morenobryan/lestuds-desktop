@@ -270,17 +270,23 @@ fn reset_clears_server_knowledge_and_queues_everything_again() {
     assert!(store.sync_enabled().unwrap(), "the flag survives a reset");
     assert_eq!(store.sync_load_state().unwrap(), None);
     assert_eq!(count(&store, "sync_records"), 0);
-    let kinds = pending_kinds(&store);
-    assert!(
-        kinds.iter().all(|(_, deleted)| !deleted),
-        "old tombstones are dropped"
-    );
+    let ids = pending_ids(&store);
     assert_eq!(
-        kinds.len(),
+        ids.iter().filter(|p| !p.deleted).count(),
         2,
         "item and progress of the one remaining item"
     );
-    assert!(pending_ids(&store).iter().all(|p| p.id == a.to_string()));
+    assert!(ids
+        .iter()
+        .filter(|p| !p.deleted)
+        .all(|p| p.id == a.to_string()));
+    assert_eq!(
+        ids.iter()
+            .filter(|p| p.deleted && p.id == b.to_string())
+            .count(),
+        2,
+        "the queued deletion of the other item survives the reset"
+    );
 }
 
 #[test]
