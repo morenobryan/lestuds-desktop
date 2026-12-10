@@ -21,6 +21,29 @@ real articles, so it needs the network and waits `SEED_WAIT` seconds, 15 by defa
 `just ios` first. CI runs the same build and the package tests in the `ios` job of
 `.github/workflows/ci.yml`; `scripts/ios-sim-destination.sh` picks the simulator there.
 
+## Where the data lives
+
+The library (`lestuds.db`, `config.json`) is in the app's private Application Support folder, never in
+the App Group container: a SQLite lock held in a shared container when iOS suspends the app gets it
+killed (`0xdead10cc`). The container holds only `captures/` (the share extension's drop box) and
+`widget.json`. A library an earlier build left in the container moves to the private folder the first
+time the app opens. A build with no App Group (unsigned) gives the share extension an error and the
+widget a setup message; only the app falls back to a folder of its own, so development builds still run.
+
+## Unsigned builds and the CloudKit container
+
+An unsigned build (`CODE_SIGNING_ALLOWED=NO`) has no entitlements, and `CKContainer` throws without
+one. Every unsigned `xcodebuild` line (`just ios`, `scripts/ios-run.sh`, CI) therefore passes
+`LESTUDS_CLOUD_CONTAINER=`, which keeps CloudKit off whatever `Signing.xcconfig` says. Do the same on
+any command line of yours that builds without signing once you have set a container.
+
+`App.xcconfig` picks the entitlements file from the container: empty gives `App-Local.entitlements`
+(App Group only), a name gives `App.entitlements` (adds iCloud and push). Check with
+`xcodebuild -project Lestuds.xcodeproj -scheme Lestuds -showBuildSettings | grep CODE_SIGN_ENTITLEMENTS`.
+
+Each target has a `PrivacyInfo.xcprivacy` (file timestamps, and for the app UserDefaults and system
+boot time, which the Rust library's `stat` and `mach_absolute_time` use).
+
 ## iCloud sync
 
 A build with no CloudKit container never calls CloudKit (ruling R5): Settings says "Not set up in
@@ -58,7 +81,7 @@ engine, so the screens can be checked without an account.
 ## Debug launch arguments (DEBUG builds only)
 
 `-LestudsSeedDemo` fills an empty home with demo lanes and items (real article links, so extraction
-runs). `-LestudsTab`, `-LestudsPresent`, `-LestudsOpen`, `-LestudsAction`, `-LestudsSearch` and
+runs). `-LestudsAddText <text>` and `-LestudsAddSubmit` fill the Add sheet and tap Add. `-LestudsTab`, `-LestudsPresent`, `-LestudsOpen`, `-LestudsAction`, `-LestudsSearch` and
 `-LestudsMinutes` put a screen on screen for screenshots; see `Model/DebugSupport.swift`.
 
 ## Fixtures

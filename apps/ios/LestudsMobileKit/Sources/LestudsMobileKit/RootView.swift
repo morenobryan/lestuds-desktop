@@ -44,7 +44,7 @@ private struct ThemedRoot: View {
         }
         .sheet(item: $model.presenting) { sheet in
             sheetContent(sheet)
-                .safeAreaInset(edge: .top, spacing: 0) { SheetErrorBanner() }
+                .safeAreaInset(edge: .bottom, spacing: 0) { SheetErrorBanner() }
                 .lestudsTheme()
                 .environment(model)
                 .overlay(alignment: .bottom) { sheetToast }

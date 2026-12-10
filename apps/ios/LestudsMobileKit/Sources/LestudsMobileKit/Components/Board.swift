@@ -262,7 +262,7 @@ struct SheetErrorBanner: View {
             .buttonStyle(.plain)
             .accessibilityHint("Dismiss")
             .onAppear { AccessibilityNotification.Announcement("That didn't work. \(message)").post() }
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

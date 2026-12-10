@@ -77,6 +77,12 @@ struct AddSheet: View {
             if ProcessInfo.processInfo.arguments.contains("manual") { mode = .manual }
             #endif
             if let prefill { link = prefill }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-LestudsAddSubmit") {
+                try? await Task.sleep(for: .milliseconds(600))
+                await add()
+            }
+            #endif
         }
         .presentationDetents([.large])
     }
