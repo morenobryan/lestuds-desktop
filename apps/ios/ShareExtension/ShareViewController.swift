@@ -41,12 +41,13 @@ final class ShareViewController: UIViewController {
             return
         }
         do {
-            try CaptureFile(url: found.url.absoluteString, title: found.title).write()
+            try CaptureFile(url: found.url.absoluteString, title: found.title).writeToAppGroup()
             state.phase = .saved
             try? await Task.sleep(for: .seconds(1.0))
             extensionContext?.completeRequest(returningItems: nil)
         } catch {
             state.phase = .failed
+            state.failure = error is AppGroupUnavailable ? "Lestuds isn't set up on this device" : "Couldn't save the link"
             try? await Task.sleep(for: .seconds(1.6))
             extensionContext?.cancelRequest(withError: error)
         }
@@ -114,6 +115,8 @@ final class ShareViewController: UIViewController {
 final class ShareState {
     enum Phase { case working, saved, failed }
     var phase = Phase.working
+    /// Why a save failed, when the share sheet has something better than "No link to save".
+    var failure: String?
 }
 
 private struct ShareConfirmation: View {
@@ -154,7 +157,7 @@ private struct ShareConfirmation: View {
         switch state.phase {
         case .working: "Saving…"
         case .saved: "Saved to Lestuds"
-        case .failed: "No link to save"
+        case .failed: state.failure ?? "No link to save"
         }
     }
 }

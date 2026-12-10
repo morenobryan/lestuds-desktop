@@ -53,7 +53,11 @@ public final class AppModel {
     public var inboxPath: [Route] = []
     public var searchPath: [Route] = []
     public var safariURL: URL?
-    public var presenting: Sheet?
+    public var presenting: Sheet? {
+        // An error belongs to the screen it happened on: a sheet opening or closing drops it, so
+        // the root alert never fires for a command that failed inside a sheet.
+        didSet { if presenting != oldValue { errorMessage = nil } }
+    }
     public var searchText = ""
     /// The item a Snooze swipe asked about; the root shows the presets for it.
     public var snoozeTarget: String?
@@ -89,16 +93,37 @@ public final class AppModel {
 
     private var core: MobileCore?
     private let coreSlot: CoreSlot
+    private var startTask: Task<Void, Never>?
+    /// Deep links that arrived before the core was open; they open once it is.
+    private var pendingDeepLinks: [URL] = []
+    private var appIsActive = false
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var toastTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var widgetTask: Task<Void, Never>?
     private let home: URL
+    private let shared: URL
+
+    /// The app's private data folder: the database and `config.json`. Only the app opens SQLite,
+    /// and a database lock inside the App Group container gets the app killed on suspension.
+    public static var defaultDataHome: URL {
+        URL.applicationSupportDirectory.appending(path: "Lestuds", directoryHint: .isDirectory)
+    }
+
+    /// The App Group container (captures and the widget snapshot). A build without one, which
+    /// is a development build, uses a folder of its own so the app still runs; the share
+    /// extension and the widget report the missing container instead.
+    public static var defaultShared: URL {
+        AppGroup.root ?? URL.applicationSupportDirectory.appending(path: "lestuds-shared", directoryHint: .isDirectory)
+    }
 
     public init(
-        home: URL = AppGroup.root, syncConfiguration: SyncConfiguration = SyncConfiguration(bundle: .main),
+        home: URL = AppModel.defaultDataHome, shared: URL = AppModel.defaultShared,
+        syncConfiguration: SyncConfiguration = SyncConfiguration(bundle: .main),
         syncBackend: (any SyncBackend)? = nil
     ) {
         self.home = home
+        self.shared = shared
         let slot = CoreSlot()
         coreSlot = slot
         var configuration = syncConfiguration
@@ -111,18 +136,38 @@ public final class AppModel {
 
     // MARK: Lifecycle
 
-    /// Open the core and load the first screens. Safe to call again.
+    /// Open the core and load the first screens. Safe to call again, and from several places at
+    /// once: callers wait for the open already under way. A failed open is tried again on the
+    /// next call (the scene becoming active, or the retry button).
     public func start() async {
         guard core == nil else { return }
-        do {
-            let opened = try MobileCore(home: home) { [weak self] in
-                Task { @MainActor in self?.coreChanged() }
-            }
+        if let startTask {
+            await startTask.value
+            return
+        }
+        let task = Task { await openAndLoad() }
+        startTask = task
+        await task.value
+        startTask = nil
+    }
+
+    private func openAndLoad() async {
+        let (home, shared) = (self.home, self.shared)
+        let onChange: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in self?.coreChanged() }
+        }
+        // SQLite opens and migrates here: keep it off the main thread.
+        let outcome = await Task.detached(priority: .userInitiated) {
+            Result { try MobileCore(home: home, shared: shared, onChange: onChange) }
+        }.value
+        switch outcome {
+        case .success(let opened):
             core = opened
             await coreSlot.set(opened)
             openError = nil
+            _ = await opened.send(.setActive(appIsActive))
             sync.storeIsReady()
-        } catch {
+        case .failure(let error):
             openError = error.localizedDescription
             return
         }
@@ -136,14 +181,53 @@ public final class AppModel {
         #if DEBUG
         DebugLaunch.apply(to: self)
         #endif
+        let queued = pendingDeepLinks
+        pendingDeepLinks = []
+        for url in queued { await handle(deepLink: url) }
     }
 
-    /// The scene became active: take in share captures, then refresh.
+    /// The scene became active: take in share captures, then refresh. With no core yet (the first
+    /// open failed or is still running) this opens it.
     public func sceneBecameActive() async {
-        guard core != nil else { return }
+        guard core != nil else {
+            await start()
+            return
+        }
         await ingestCaptures()
         await refreshAll()
         refreshWidget()
+    }
+
+    /// The scene changed phase. Sync polls and the core's worker run only in the foreground, and
+    /// going to the background asks iOS for time to let work in flight finish before suspension.
+    public func scenePhaseChanged(_ phase: ScenePhase) async {
+        let active = phase == .active
+        appIsActive = active
+        sync.setActive(active)
+        if active {
+            _ = await core?.send(.setActive(true))
+            await sceneBecameActive()
+        } else if phase == .background {
+            await enteredBackground()
+        }
+    }
+
+    /// Hold a background task while the core's queue drains, so a write in flight is not cut off
+    /// by suspension. The worker starts no new job once it has been told the app is inactive.
+    private func enteredBackground() async {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "lestuds.drain") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        backgroundTask = task
+        // The call waits behind every request already queued on the core.
+        _ = await core?.send(.setActive(false))
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 
     /// The app is ending: release the database.
@@ -164,10 +248,11 @@ public final class AppModel {
     /// Run a command. Returns what it did, or nil after showing the core's message. A command
     /// that carries an undo token shows the toast.
     @discardableResult
-    public func perform(_ request: Request, announce: Bool = true) async -> Done? {
+    public func perform(_ request: Request, announce: Bool = true, refresh: Bool = true) async -> Done? {
         switch await query(request) {
         case .ok(let done):
-            changed()
+            errorMessage = nil
+            if refresh { changed() }
             if announce {
                 if let undo = done.undo {
                     showToast(undo.label, undoToken: undo.token)
@@ -184,8 +269,12 @@ public final class AppModel {
         }
     }
 
-    public func complete(_ id: String) async {
-        if await perform(.complete(id)) != nil { doneTick += 1 }
+    /// Mark an item done. True when the core did it.
+    @discardableResult
+    public func complete(_ id: String) async -> Bool {
+        guard await perform(.complete(id)) != nil else { return false }
+        doneTick += 1
+        return true
     }
 
     public func snooze(_ id: String, preset: String) async {
@@ -208,7 +297,8 @@ public final class AppModel {
         AccessibilityNotification.Announcement(undoToken == nil ? label : "\(label). Undo available.").post()
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            // Longer under VoiceOver: finding Undo takes more than five seconds.
+            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 8 : 5))
             guard !Task.isCancelled else { return }
             self?.dismissToast(ifShowing: next.id)
         }
@@ -298,7 +388,7 @@ public final class AppModel {
     private func ingestCaptures() async {
         guard case .ingested(let report) = await query(.ingestCaptures) else { return }
         if report.captured > 0 {
-            revision += 1
+            changed()
             let label = report.captured == 1 ? "Saved 1 link to the inbox" : "Saved \(report.captured) links to the inbox"
             showToast(label, undoToken: nil)
         }
@@ -373,9 +463,15 @@ public final class AppModel {
     /// `lestuds://item/<uuid>`: the reader when the item is readable, else its detail.
     public func handle(deepLink url: URL) async {
         guard url.scheme == "lestuds", url.host() == "item" else { return }
+        guard core != nil else {
+            pendingDeepLinks.append(url)
+            return
+        }
         let id = url.lastPathComponent
         guard let item = try? await query(.item(id)).asItem else { return }
         presenting = nil
+        safariURL = nil
+        snoozeTarget = nil
         popToRoot()
         selectedTab = .now
         nowPath = [item.actions.openReader ? .reader(id) : .item(id)]
@@ -384,7 +480,7 @@ public final class AppModel {
 
 /// Holds the open core for the sync store, which runs off the main actor: the store is an
 /// `EnvelopeSyncStore` that sends `{"type":"sync","request":…}` through the core's own call, so
-/// sync and the screens share one handle and one serial executor.
+/// sync and the screens share one handle but not one executor.
 private actor CoreSlot {
     private var core: MobileCore?
 
@@ -392,6 +488,7 @@ private actor CoreSlot {
 
     func syncStore() -> (any SyncStore)? {
         guard let core else { return nil }
-        return EnvelopeSyncStore(wrapsRequest: true) { json in await core.sendRaw(json) }
+        // Sync takes the core's concurrent path, so a large apply cannot stall the screens.
+        return EnvelopeSyncStore(wrapsRequest: true) { json in await core.sendRawConcurrently(json) }
     }
 }

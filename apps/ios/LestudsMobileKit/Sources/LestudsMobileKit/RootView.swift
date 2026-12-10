@@ -5,11 +5,11 @@ import UIKit
 /// The app: four tabs, each with its own navigation stack, plus the sheets, the undo toast and
 /// the Safari presentation every screen shares.
 public struct RootView: View {
-    @State private var model = AppModel()
-    @Environment(\.scenePhase) private var scenePhase
+    private let model: AppModel
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
 
-    public init() {}
+    /// The model comes from the app delegate, which has already started opening the library.
+    public init(model: AppModel) { self.model = model }
 
     public var body: some View {
         ThemedRoot(model: model)
@@ -44,6 +44,7 @@ private struct ThemedRoot: View {
         }
         .sheet(item: $model.presenting) { sheet in
             sheetContent(sheet)
+                .safeAreaInset(edge: .top, spacing: 0) { SheetErrorBanner() }
                 .lestudsTheme()
                 .environment(model)
                 .overlay(alignment: .bottom) { sheetToast }
@@ -61,8 +62,10 @@ private struct ThemedRoot: View {
                 }
             }
         }
+        // A sheet shows its own error inline (SheetErrorBanner): an alert from here would dismiss
+        // the sheet and the person would lose what they typed.
         .alert("That didn't work", isPresented: Binding(
-            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
+            get: { model.errorMessage != nil && model.presenting == nil }, set: { if !$0 { model.errorMessage = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -76,18 +79,21 @@ private struct ThemedRoot: View {
         .sensoryFeedback(.success, trigger: model.doneTick)
         .sensoryFeedback(.impact(weight: .medium), trigger: model.snoozeTick)
         .task { await model.start() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.sceneBecameActive() } }
-        }
-        .onChange(of: scenePhase, initial: true) { _, phase in model.sync.setActive(phase == .active) }
+        .onChange(of: scenePhase, initial: true) { _, phase in Task { await model.scenePhaseChanged(phase) } }
         .onOpenURL { url in Task { await model.handle(deepLink: url) } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
             Task { await model.shutDown() }
         }
         .overlay {
             if let error = model.openError {
-                ContentUnavailableView("Lestuds can't open its library", systemImage: "exclamationmark.triangle", description: Text(error))
-                    .background(.background)
+                ContentUnavailableView {
+                    Label("Lestuds can't open its library", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try again") { Task { await model.start() } }
+                }
+                .background(.background)
             }
         }
     }

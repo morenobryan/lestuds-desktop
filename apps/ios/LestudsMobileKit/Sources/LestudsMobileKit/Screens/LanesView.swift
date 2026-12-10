@@ -7,6 +7,7 @@ struct LanesView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var p
     @State private var ordered: [LaneInfo] = []
+    @State private var reordering = false
     @State private var removing: LaneInfo?
 
     var body: some View {
@@ -59,7 +60,7 @@ struct LanesView: View {
             .routes()
         }
         .onAppear { ordered = model.lanes }
-        .onChange(of: model.lanes) { _, new in ordered = new }
+        .onChange(of: model.lanes) { _, new in if !reordering { ordered = new } }
         .confirmationDialog(
             "Remove this lane?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing
@@ -88,10 +89,15 @@ struct LanesView: View {
         guard target != from else { return }
         let id = ordered[from].id
         ordered.move(fromOffsets: source, toOffset: destination)
+        reordering = true
         Task {
+            // One request per step, with no refresh in between: a refresh would put the list in
+            // an intermediate order and make the row jump. One refresh at the end shows the truth.
             for _ in 0..<abs(target - from) {
-                if await model.perform(.moveLane(id, up: target < from), announce: false) == nil { break }
+                if await model.perform(.moveLane(id, up: target < from), announce: false, refresh: false) == nil { break }
             }
+            reordering = false
+            model.changed()
             model.reorderTickBump()
         }
     }

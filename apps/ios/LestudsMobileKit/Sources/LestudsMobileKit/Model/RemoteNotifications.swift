@@ -10,16 +10,21 @@ public enum RemoteNotifications {
     }
 }
 
-/// Installed with `@UIApplicationDelegateAdaptor`. The only thing it does is register for
-/// remote notifications when the build has a CloudKit container.
+/// Installed with `@UIApplicationDelegateAdaptor`. It owns the app's model and opens it at
+/// launch, not when a view first appears: a launch for a silent push has no scene, so the sync
+/// engine that hears the Mac's changes has to exist without one. It also registers for remote
+/// notifications when the build has a CloudKit container.
 @MainActor
 public final class LestudsAppDelegate: NSObject, UIApplicationDelegate {
+    public let model = AppModel()
+
     public func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         if RemoteNotifications.shouldRegister(SyncConfiguration(bundle: .main)) {
             application.registerForRemoteNotifications()
         }
+        Task { await model.start() }
         return true
     }
 }
