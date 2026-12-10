@@ -15,6 +15,9 @@
 - R17 (task 5): the widget's time budget is `widget_minutes` in `config.json` (default 15), set by `setDefaultMinutes` (1 to 1440). It is a device setting and does not sync.
 - R18 (task 5): `perform` and `coreChanged` tell sync (`localChangesMayExist`) after every write, and the reader's debounced progress save does too. The 10 second poll catches anything else.
 
+- R19 (lead, review fixes): the iPhone database lives in the app's private Application Support; the App Group holds only `captures/` and `widget.json` (avoids 0xdead10cc). The worker pauses in the background. An older group-container database moves on first open.
+- R20 (lead, review fixes): unsigned builds pass `LESTUDS_CLOUD_CONTAINER=`; `App.xcconfig` picks `App-Local.entitlements` (no iCloud, no push) when no container is set.
+
 ## Progress
 
 | Task | Status | Commit | Notes |
@@ -23,4 +26,5 @@
 | 2 mobile core and FFI | done, merged | 2e15505 (merge 89ac3fa) | Contract in docs/superpowers/specs/2026-12-09-lestuds-m10-mobile-contract.md. Sync stub in lestuds-desktop/src/sync.rs. `cargo deny` fails on main too (yanked serde 1.0.229, foldhash Zlib licence): pre-existing. |
 | 3 LestudsSync and Mac | done, merged | 89d7eb2 | `apps/shared` package (79 tests, no iCloud needed), Mac integration (MacSyncStore, MacSyncHost, Settings section), bundle.sh key, just swift and CI. Untestable tonight: a real CKSyncEngine against iCloud. |
 | 4 iPhone app | done, merged | a0a6069 (merge 2817e7c) | Hand-written project (R9). Inbox rows and the dark screenshots were fixed in task 5. |
-| 5 integration and review | done, awaiting Bryan's review | see `git log` on m10-ios-app | iCloud wired into the iPhone app (SyncHost and ICloudSyncCopy moved into LestudsSync, shared with the Mac), contract gaps closed (`url`, `canRead`, `setDefaultMinutes`), inbox row, screenshot script, CI `ios` job, README. Final Opus review still to run. |
+| 5 integration and review | done, awaiting Bryan's review | see `git log` on m10-ios-app | iCloud wired into the iPhone app (SyncHost and ICloudSyncCopy moved into LestudsSync, shared with the Mac), contract gaps closed (`url`, `canRead`, `setDefaultMinutes`), inbox row, screenshot script, CI `ios` job, README. Final Opus review run (two reviewers, Rust and Swift). |
+| 6 review fixes | store in progress; shared sync and Mac merged; iPhone merged | | Fixes for the Opus review findings (Rust B1, B2, S1 to S5; Swift S1 to S7, A1 to A4, N1 to N7). |

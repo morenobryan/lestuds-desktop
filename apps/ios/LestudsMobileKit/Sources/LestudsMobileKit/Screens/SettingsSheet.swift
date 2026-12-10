@@ -143,7 +143,7 @@ private struct SyncSection: View {
                 isOn: Binding(get: { on }, set: { host.setEnabled($0) })
             )
             .tint(Color(hex: p.success))
-            .disabled(!host.isReady)
+            .disabled(!host.isReady || host.isToggling)
             .accessibilityIdentifier("toggle-icloud")
             LabeledContent("Status") {
                 HStack(spacing: 6) {

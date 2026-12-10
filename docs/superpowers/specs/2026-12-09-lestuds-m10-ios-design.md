@@ -128,7 +128,7 @@ Requests reuse `lestuds_desktop::DesktopService` (the shared service layer: benc
 - **`LestudsMobileKit`** is a SwiftPM package with every screen, the bridge, the theme, fonts and icons. It's testable with `xcodebuild test` on the simulator.
 - **`Lestuds.xcodeproj`** has three targets: the app, `LestudsShare` (share extension) and `LestudsWidget` (WidgetKit). It uses Xcode's synchronized folders, so the project file doesn't list each source file.
 - **The Rust library** is built into `target/ios/LestudsMobileFFI.xcframework` (device and simulator) by `scripts/build-ios-ffi.sh` and linked as a binary target.
-- **The data home** is the App Group container (`group.dev.lestuds.Lestuds`), so the widget and share extension can reach it.
+- **The data home** is the app's private Application Support folder (`Lestuds`): the database and `config.json`. Only `captures/` and `widget.json` live in the App Group container (`group.dev.lestuds.Lestuds`), so no SQLite lock is ever held in a shared container. A database left in the group container by an earlier build moves to the private home on first open. While the app is in the background, the Rust worker starts no new extraction job.
 - **Share extension.** It writes one JSON file per capture into `captures/` in the App Group container and exits. The app takes them in when it becomes active. The extension never opens SQLite: holding a database lock in a shared container while iOS suspends the process gets it killed (`0xdead10cc`).
 - **Widget.** After each change, the app writes `widget.json` (the top bench rows for the phone and the default minutes) into the App Group container and asks WidgetKit to reload. The widget reads only that file. Tapping a row opens `lestuds://item/<uuid>`.
 
@@ -158,7 +158,7 @@ The theme tokens come from the same generator as the Mac (`theme_swift.rs`). The
 - **R3.** Merge rules live in Rust. Swift's CloudKit code only maps records and calls the store.
 - **R4.** The iPhone core is request and response. Swift owns navigation. Rust owns data and labels.
 - **R5.** Sync is off unless the Info.plist names a CloudKit container. No build without one ever calls CloudKit.
-- **R6.** The share extension and the widget never open SQLite. They use files in the App Group container.
+- **R6.** Only the app opens SQLite, and it keeps the database in its private home. The share extension and the widget use files in the App Group container, and neither falls back to its own sandbox when the group is missing.
 - **R7.** The review queue, the local API, MCP, command hooks, backups and calendar stay Mac-only in M10.
 - **R8.** This milestone opens a PR and is not merged without Bryan's review (his instruction on 2026-12-09 overrides the AGENTS.md "merge immediately" rule for this PR only).
 
