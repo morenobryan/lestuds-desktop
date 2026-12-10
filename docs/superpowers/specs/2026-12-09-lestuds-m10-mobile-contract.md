@@ -198,8 +198,8 @@ Both apps reach it in the same way. The iPhone sends `{"type":"sync","request":â
 | Request | Response |
 |---|---|
 | `{"call":"status"}` | `{"result":"status","enabled","pending","failed","deferred","has_state","last_sent_at","last_applied_at"}` |
-| `{"call":"enable"}`, `disable`, `reset` | `{"result":"ok"}` |
-| `{"call":"pending","limit":50}` | `{"result":"pending","records":[SyncRecord]}`. The default limit is 100 and the maximum is 500. |
+| `{"call":"enable"}`, `disable`, `reset` | `{"result":"ok"}`. `reset` keeps queued deletions, so deletes made before it still reach the server. |
+| `{"call":"pending","limit":50}` | `{"result":"pending","records":[SyncRecord]}`. The default limit is 100 and the maximum is 500. A live record whose row is gone is dropped from the outbox, and a row that cannot be read is parked like a refused record (it counts in `failed`), so one bad row never fails the call. |
 | `{"call":"pending_ids"}` | `{"result":"pending_ids","ids":[{kind,id,modified_at,deleted}]}` |
 | `{"call":"sent","acks":[{kind,id,modified_at,system_fields}]}` | `{"result":"ok"}` |
 | `{"call":"apply","records":[SyncRecord]}` | `{"result":"applied","applied","deferred","dropped","local_won":[{kind,id}],"dropped_records":[{kind,id,reason}]}` |
