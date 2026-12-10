@@ -23,7 +23,13 @@ public enum LestudsApp {
         let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
         let store = AppStore(bridge: core ?? NullBridge())
         // Sync is a no-op unless the Info.plist names a CloudKit container (R5).
-        store.sync = SyncHost { await MacSyncStore.open() }
+        // Rows sync writes reach the core only through `remoteApplied`, and local rows written
+        // while the app is inactive (browser captures through the local API) wait for the
+        // slow poll.
+        store.sync = SyncHost(
+            inactiveInterval: .seconds(60),
+            remoteApplied: { [weak store] in store?.remoteChangesApplied() },
+            openStore: { await MacSyncStore.open() })
         relay.store = store
         if PerfDriver.isEnabled { PerfDriver(store).start() }
         let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)
