@@ -213,7 +213,8 @@ const fn place_words(place: Place) -> (&'static str, &'static str) {
 }
 
 /// Plain footer words tied to the current place; zero counts are left out.
-fn footer_line(excluded: usize, snoozed: usize, place: Place) -> String {
+#[must_use]
+pub fn footer_line(excluded: usize, snoozed: usize, place: Place) -> String {
     let mut parts = Vec::new();
     if excluded > 0 {
         parts.push(format!("{excluded} not suited to {}", place_words(place).1));
@@ -252,12 +253,13 @@ fn footer_hints(has_rows: bool) -> Vec<Hint> {
 }
 
 /// Progress at which a reading item counts as finished.
-const FINISHED_PROGRESS: f64 = 0.95;
+pub const FINISHED_PROGRESS: f64 = 0.95;
 
 /// The boarding row's line for an item that is all but read; `x` is the Bench's mark-done key.
 const FINISHED_PROMPT: &str = "Finished? Press x to mark it done";
 
-const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
+#[must_use]
+pub const fn extraction_word(row: &BenchRow) -> Option<&'static str> {
     match (row.extraction.status, row.extraction.retrying) {
         (ExtractionStatus::Pending, true) => Some("retrying"),
         (ExtractionStatus::Pending, false) => Some("extracting"),
@@ -286,7 +288,8 @@ fn sub_line(row: &BenchRow, fit: Option<String>) -> Option<String> {
 }
 
 /// Reading progress as `"40%"`; `None` while it rounds to nothing.
-fn progress_label(progress: f64) -> Option<String> {
+#[must_use]
+pub fn progress_label(progress: f64) -> Option<String> {
     let percent = (progress * 100.0).round();
     (percent > 0.0).then(|| format!("{percent:.0}%"))
 }

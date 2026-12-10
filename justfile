@@ -13,13 +13,32 @@ test:
 deny:
     cargo deny check
 
-# SwiftUI app: build the Rust staticlib, then build and test the package.
+# SwiftUI app: build the Rust staticlib, then build and test the packages. The shared package
+# (LestudsSync) needs no staticlib and no iCloud account.
 swift:
     cargo build -p lestuds-ffi
     rm -f apps/macos/.build/debug/Lestuds
     cd apps/macos && swift build && swift test
+    cd apps/shared && swift test
     cargo test -p lestuds-desktop --test swift_generated
     cargo test -p lestuds-themegen
+
+# The iPhone core as target/ios/LestudsMobileFFI.xcframework (device and simulator).
+ios-ffi:
+    scripts/build-ios-ffi.sh
+
+# The iPhone app for the simulator: the Rust library, then the Xcode build (no signing). The empty
+# LESTUDS_CLOUD_CONTAINER keeps CloudKit off: an unsigned build has no iCloud entitlement, and
+# CKContainer would throw if Signing.xcconfig named a container.
+ios: ios-ffi
+    xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd CODE_SIGNING_ALLOWED=NO LESTUDS_CLOUD_CONTAINER= build
+
+# The iPhone package's tests on an available iPhone simulator (iPhone 17 when there is one):
+# decoding against fixtures from the real core, the live core, sync wiring, the capture and
+# widget files, the widget's drawing. Slow (it builds the Rust library for iOS), so it is not
+# part of `check`; CI runs it in the ios job.
+ios-test: ios-ffi
+    cd apps/ios/LestudsMobileKit && xcodebuild -scheme LestudsMobileKit-Package -destination "$(../../../scripts/ios-sim-destination.sh)" -derivedDataPath ../../../target/ios-dd-pkg test
 
 # Run the app from source. Needs LESTUDS_HOME set to a throwaway home (see AGENTS.md).
 app:

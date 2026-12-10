@@ -1,0 +1,74 @@
+{
+  "actions": {
+    "backToInbox": false,
+    "complete": true,
+    "editCourseProgress": false,
+    "editNotes": true,
+    "editPages": false,
+    "editPosition": false,
+    "markConsumed": false,
+    "markConsumedLabel": "Mark read",
+    "moveToLane": true,
+    "openOriginal": true,
+    "openReader": true,
+    "retryExtraction": false,
+    "snooze": true,
+    "triage": false
+  },
+  "addedAt": "2026-12-09T23:11:53.894297Z",
+  "byline": "Ferris",
+  "canRead": true,
+  "estMinutes": 12,
+  "extraction": {
+    "retrying": false,
+    "status": "ok"
+  },
+  "extractionLine": null,
+  "hasLink": true,
+  "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
+  "kind": "Article",
+  "lane": "Rust",
+  "laneColour": 0,
+  "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
+  "length": "12 min",
+  "medium": "article",
+  "metaLine": "Article · 12 min",
+  "metadata": [
+    {
+      "colour": 0,
+      "label": "Lane",
+      "value": "Rust"
+    },
+    {
+      "colour": null,
+      "label": "Status",
+      "value": "Queued"
+    },
+    {
+      "colour": null,
+      "label": "Estimate",
+      "value": "12 min"
+    },
+    {
+      "colour": null,
+      "label": "Progress",
+      "value": "0%"
+    }
+  ],
+  "notes": null,
+  "page": null,
+  "positionHint": null,
+  "progress": 0.0,
+  "progressCaption": null,
+  "progressLabel": null,
+  "site": "example.invalid",
+  "siteLine": "example.invalid",
+  "snoozedUntil": null,
+  "state": "queued",
+  "stateLabel": "Queued",
+  "title": "Ownership, from first principles",
+  "totalPages": null,
+  "type": "item",
+  "url": "https://example.invalid/ownership",
+  "urlLine": "https://example.invalid/ownership"
+}

@@ -497,7 +497,7 @@ fn next_position(conn: &Connection) -> Result<i32, StoreError> {
 /// Compute the `name_key` for a section name: trimmed and lowercased.
 ///
 /// Returns [`StoreError::InvalidSectionName`] when the trimmed name is empty.
-fn section_name_key(name: &str) -> Result<String, StoreError> {
+pub fn section_name_key(name: &str) -> Result<String, StoreError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(StoreError::InvalidSectionName);
@@ -523,14 +523,14 @@ fn focus_exists(conn: &rusqlite::Connection) -> Result<bool, StoreError> {
     .map_err(StoreError::from)
 }
 
-const fn kind_str(kind: SectionKind) -> &'static str {
+pub const fn kind_str(kind: SectionKind) -> &'static str {
     match kind {
         SectionKind::Evergreen => "evergreen",
         SectionKind::FastMoving => "fast-moving",
     }
 }
 
-fn parse_kind(kind: &str) -> rusqlite::Result<SectionKind> {
+pub fn parse_kind(kind: &str) -> rusqlite::Result<SectionKind> {
     match kind {
         "evergreen" => Ok(SectionKind::Evergreen),
         "fast-moving" => Ok(SectionKind::FastMoving),

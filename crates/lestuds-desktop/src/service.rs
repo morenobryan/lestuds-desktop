@@ -131,6 +131,8 @@ pub struct BenchRow {
     pub extraction: ExtractionView,
     /// Whether the item has a link; without one there is nothing to extract.
     pub has_link: bool,
+    /// The link, when there is one.
+    pub url: Option<String>,
 }
 
 /// The ranked bench plus display rows for its entries.
@@ -701,6 +703,7 @@ impl DesktopService {
                         state: item.state,
                         extraction,
                         has_link: item.url.is_some(),
+                        url: item.url.clone(),
                     },
                 ))
             })

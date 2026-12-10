@@ -1347,6 +1347,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "lestuds-mobile"
+version = "0.1.0"
+dependencies = [
+ "lestuds-core",
+ "lestuds-desktop",
+ "lestuds-extract",
+ "lestuds-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "time",
+]
+
+[[package]]
+name = "lestuds-mobile-ffi"
+version = "0.1.0"
+dependencies = [
+ "lestuds-mobile",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "lestuds-store"
 version = "0.1.0"
 dependencies = [

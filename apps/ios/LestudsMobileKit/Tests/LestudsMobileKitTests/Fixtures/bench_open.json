@@ -1,0 +1,142 @@
+{
+  "counts": {
+    "excludedByPlace": 1,
+    "snoozed": 0
+  },
+  "emptyMessage": null,
+  "footer": "1 not suited to desk",
+  "footerAction": null,
+  "inboxCount": 2,
+  "lanes": [
+    {
+      "chosen": true,
+      "colourSlot": 0,
+      "count": 2,
+      "id": "bbaef29a-975b-43db-9130-b431295674ab",
+      "isFocus": true,
+      "name": "Rust"
+    },
+    {
+      "chosen": false,
+      "colourSlot": 3,
+      "count": 0,
+      "id": "5c295e1e-8b71-4c51-be9a-7b5e88852e23",
+      "isFocus": false,
+      "name": "Design"
+    }
+  ],
+  "later": [],
+  "laterLabel": "LONGER",
+  "minutesOptions": [
+    {
+      "active": false,
+      "label": "5",
+      "minutes": 5
+    },
+    {
+      "active": false,
+      "label": "15",
+      "minutes": 15
+    },
+    {
+      "active": false,
+      "label": "30",
+      "minutes": 30
+    },
+    {
+      "active": true,
+      "label": "60+",
+      "minutes": null
+    }
+  ],
+  "moment": {
+    "lane": "bbaef29a-975b-43db-9130-b431295674ab",
+    "minutes": null,
+    "place": "desk"
+  },
+  "placeOptions": [
+    {
+      "active": true,
+      "label": "Desk",
+      "place": "desk"
+    },
+    {
+      "active": false,
+      "label": "Phone",
+      "place": "phone"
+    },
+    {
+      "active": false,
+      "label": "Bed",
+      "place": "bed"
+    }
+  ],
+  "rows": [
+    {
+      "almostDone": false,
+      "boarding": true,
+      "canRead": true,
+      "estMinutes": 12,
+      "extraction": {
+        "retrying": false,
+        "status": "ok"
+      },
+      "extractionWord": null,
+      "fit": null,
+      "hasLink": true,
+      "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
+      "inFocus": true,
+      "kind": "Article",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
+      "length": "12 min",
+      "medium": "article",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "status": "now",
+      "statusLabel": "Now",
+      "sub": null,
+      "title": "Ownership, from first principles",
+      "url": "https://example.invalid/ownership"
+    },
+    {
+      "almostDone": false,
+      "boarding": false,
+      "canRead": false,
+      "estMinutes": 25,
+      "extraction": {
+        "retrying": false,
+        "status": "manual"
+      },
+      "extractionWord": null,
+      "fit": null,
+      "hasLink": true,
+      "id": "c35106a9-bc34-47c8-81ae-5826631edc87",
+      "inFocus": true,
+      "kind": "Video",
+      "lane": "Rust",
+      "laneColour": 0,
+      "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
+      "length": "25 min",
+      "medium": "video",
+      "positionHint": null,
+      "progress": 0.0,
+      "progressLabel": null,
+      "state": "queued",
+      "stateLabel": "Queued",
+      "status": "fits",
+      "statusLabel": "Fits",
+      "sub": null,
+      "title": "A talk on lifetimes",
+      "url": "https://example.invalid/a-talk-on-lifetimes"
+    }
+  ],
+  "sentence": "60+ minutes at the desk",
+  "sentenceLead": "60+ minutes at the ",
+  "sentencePlace": "desk",
+  "type": "bench"
+}

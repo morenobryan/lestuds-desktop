@@ -1,6 +1,7 @@
 // The entry point `main.swift` calls: wire the core, the store and the window together.
 import AppKit
 import CLestuds
+import LestudsSync
 
 public enum LestudsApp {
     /// Register the bundled fonts; the number registered (9 expected).
@@ -21,6 +22,14 @@ public enum LestudsApp {
         // holds nothing until `store` is set, and every push is delivered on the main actor.
         let core = RustCore(home: nil, channel: channel) { pushes in relay.store?.receive(pushes) }
         let store = AppStore(bridge: core ?? NullBridge())
+        // Sync is a no-op unless the Info.plist names a CloudKit container (R5).
+        // Rows sync writes reach the core only through `remoteApplied`, and local rows written
+        // while the app is inactive (browser captures through the local API) wait for the
+        // slow poll.
+        store.sync = SyncHost(
+            inactiveInterval: .seconds(60),
+            remoteApplied: { [weak store] in store?.remoteChangesApplied() },
+            openStore: { await MacSyncStore.open() })
         relay.store = store
         if PerfDriver.isEnabled { PerfDriver(store).start() }
         let delegate = AppDelegate(store: store, core: core, snapshotPath: snapshot)

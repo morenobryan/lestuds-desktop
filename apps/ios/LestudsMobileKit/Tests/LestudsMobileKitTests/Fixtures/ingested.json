@@ -1,0 +1,19 @@
+{
+  "captured": 1,
+  "duplicates": 0,
+  "items": [
+    {
+      "duplicate": false,
+      "id": "fd8d1f9b-21d7-49e6-8e4c-8489c681ef9d",
+      "url": "https://example.invalid/shared"
+    }
+  ],
+  "rejected": [
+    {
+      "file": "b.json",
+      "message": "not a capture file"
+    }
+  ],
+  "retained": 0,
+  "type": "ingested"
+}

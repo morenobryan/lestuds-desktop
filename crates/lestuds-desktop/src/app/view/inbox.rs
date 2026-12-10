@@ -273,7 +273,8 @@ const FAILED: &str = "Couldn't fetch the page";
 
 /// What extraction is doing, when it is not finished: a finished or unrecorded
 /// extraction has nothing to say.
-const fn status_line(status: Option<(ExtractionStatus, bool)>) -> Option<&'static str> {
+#[must_use]
+pub const fn status_line(status: Option<(ExtractionStatus, bool)>) -> Option<&'static str> {
     match status {
         Some((ExtractionStatus::Pending, true)) => Some(RETRYING),
         Some((ExtractionStatus::Pending, false)) => Some("Extracting"),
@@ -284,12 +285,14 @@ const fn status_line(status: Option<(ExtractionStatus, bool)>) -> Option<&'stati
 }
 
 /// The muted line under a title: the link, or one word for an item added by hand.
-fn url_line(url: Option<&str>) -> String {
+#[must_use]
+pub fn url_line(url: Option<&str>) -> String {
     url.map_or_else(|| "Manual · no link".to_owned(), str::to_owned)
 }
 
 /// The Length cell: the estimate, or an em dash while there is none.
-fn length_label(minutes: Option<u32>) -> String {
+#[must_use]
+pub fn length_label(minutes: Option<u32>) -> String {
     minutes.map_or_else(|| "—".to_owned(), duration_label)
 }
 

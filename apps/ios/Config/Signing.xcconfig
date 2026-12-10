@@ -1,0 +1,6 @@
+// Set your Apple Developer team here once the paid account exists. Empty means
+// unsigned builds only (CI and the simulator with CODE_SIGNING_ALLOWED=NO).
+DEVELOPMENT_TEAM =
+
+// The CloudKit container. Empty turns sync off (ruling R5): the app never calls CloudKit.
+LESTUDS_CLOUD_CONTAINER =

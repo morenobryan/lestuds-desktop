@@ -36,6 +36,13 @@ const CREATE_RETRY_ATTEMPTS: usize = 20;
 /// Delay between attempts to read a token that another process is creating.
 const CREATE_RETRY_DELAY: Duration = Duration::from_millis(5);
 
+/// The widget's default time budget in minutes, as the Mac's default moment.
+pub const DEFAULT_WIDGET_MINUTES: u32 = 15;
+
+const fn default_widget_minutes() -> u32 {
+    DEFAULT_WIDGET_MINUTES
+}
+
 /// Default loopback port for the stable channel's local API.
 pub const DEFAULT_PORT: u16 = 8765;
 
@@ -379,6 +386,9 @@ pub struct Config {
     /// The desktop Bench's one-time explainer has been dismissed.
     #[serde(default)]
     pub bench_guide_seen: bool,
+    /// The time budget the iPhone widget ranks for when the app gives none.
+    #[serde(default = "default_widget_minutes")]
+    pub widget_minutes: u32,
 }
 
 impl Default for Config {
@@ -394,6 +404,7 @@ impl Default for Config {
             reader_line_width: ReaderLineWidth::Medium,
             calendar_awareness: false,
             bench_guide_seen: false,
+            widget_minutes: DEFAULT_WIDGET_MINUTES,
         }
     }
 }

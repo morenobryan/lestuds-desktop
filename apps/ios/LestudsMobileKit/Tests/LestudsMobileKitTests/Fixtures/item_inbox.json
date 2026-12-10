@@ -1,0 +1,74 @@
+{
+  "actions": {
+    "backToInbox": false,
+    "complete": false,
+    "editCourseProgress": false,
+    "editNotes": true,
+    "editPages": false,
+    "editPosition": false,
+    "markConsumed": false,
+    "markConsumedLabel": "Mark read",
+    "moveToLane": false,
+    "openOriginal": false,
+    "openReader": false,
+    "retryExtraction": false,
+    "snooze": false,
+    "triage": true
+  },
+  "addedAt": "2026-12-09T23:11:53.905486Z",
+  "byline": null,
+  "canRead": false,
+  "estMinutes": null,
+  "extraction": {
+    "retrying": false,
+    "status": "pending"
+  },
+  "extractionLine": null,
+  "hasLink": false,
+  "id": "6c2c7c14-e8d5-43df-8067-5c39e51b81c9",
+  "kind": "Project",
+  "lane": null,
+  "laneColour": null,
+  "laneId": null,
+  "length": "—",
+  "medium": "project",
+  "metaLine": "Project",
+  "metadata": [
+    {
+      "colour": null,
+      "label": "Lane",
+      "value": "—"
+    },
+    {
+      "colour": null,
+      "label": "Status",
+      "value": "Inbox"
+    },
+    {
+      "colour": null,
+      "label": "Estimate",
+      "value": "—"
+    },
+    {
+      "colour": null,
+      "label": "Progress",
+      "value": "0%"
+    }
+  ],
+  "notes": null,
+  "page": null,
+  "positionHint": null,
+  "progress": 0.0,
+  "progressCaption": null,
+  "progressLabel": null,
+  "site": null,
+  "siteLine": null,
+  "snoozedUntil": null,
+  "state": "inbox",
+  "stateLabel": "Inbox",
+  "title": "Loose idea",
+  "totalPages": null,
+  "type": "item",
+  "url": null,
+  "urlLine": "Manual · no link"
+}

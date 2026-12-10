@@ -1,0 +1,74 @@
+{
+  "actions": {
+    "backToInbox": false,
+    "complete": true,
+    "editCourseProgress": false,
+    "editNotes": true,
+    "editPages": true,
+    "editPosition": false,
+    "markConsumed": false,
+    "markConsumedLabel": "Mark read",
+    "moveToLane": true,
+    "openOriginal": false,
+    "openReader": false,
+    "retryExtraction": false,
+    "snooze": true,
+    "triage": false
+  },
+  "addedAt": "2026-12-09T23:11:53.902576Z",
+  "byline": null,
+  "canRead": false,
+  "estMinutes": 600,
+  "extraction": {
+    "retrying": false,
+    "status": "manual"
+  },
+  "extractionLine": null,
+  "hasLink": false,
+  "id": "00aa28f8-3e4f-4445-8ea5-1a3dc3f853c7",
+  "kind": "Book",
+  "lane": "Rust",
+  "laneColour": 0,
+  "laneId": "bbaef29a-975b-43db-9130-b431295674ab",
+  "length": "10 h",
+  "medium": "book",
+  "metaLine": "Book · 10 h",
+  "metadata": [
+    {
+      "colour": 0,
+      "label": "Lane",
+      "value": "Rust"
+    },
+    {
+      "colour": null,
+      "label": "Status",
+      "value": "Queued"
+    },
+    {
+      "colour": null,
+      "label": "Estimate",
+      "value": "10 h"
+    },
+    {
+      "colour": null,
+      "label": "Progress",
+      "value": "21%"
+    }
+  ],
+  "notes": null,
+  "page": 120,
+  "positionHint": "p. 120 / 560",
+  "progress": 0.21428571428571427,
+  "progressCaption": "21% read · total 560 pages",
+  "progressLabel": "21%",
+  "site": null,
+  "siteLine": null,
+  "snoozedUntil": null,
+  "state": "queued",
+  "stateLabel": "Queued",
+  "title": "The Rust Programming Language",
+  "totalPages": 560,
+  "type": "item",
+  "url": null,
+  "urlLine": "Manual · no link"
+}

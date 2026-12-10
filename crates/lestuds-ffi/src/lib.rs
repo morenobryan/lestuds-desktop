@@ -1,6 +1,7 @@
 //! The C ABI over the app core: four functions, JSON in and out.
 //!
-//! This is the only crate in the workspace that contains `unsafe` (R1). It does
+//! This is, with `lestuds-mobile-ffi`, one of two crates in the workspace that contain
+//! `unsafe` (R1). It does
 //! no logic beyond (de)serialising strings and managing the app handle's
 //! lifetime; every behaviour lives in `lestuds_desktop::app`.
 
@@ -11,6 +12,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lestuds_desktop::app::AppCore;
+use lestuds_desktop::{sync, DesktopService};
+use lestuds_store::paths;
 
 /// Receives each pushed document; the string is owned by the callee.
 pub type PushFn = extern "C" fn(context: *mut c_void, json: *mut c_char);
@@ -166,6 +169,92 @@ pub unsafe extern "C" fn lestuds_string_free(s: *mut c_char) {
     // SAFETY: non-null, and the caller guarantees it came from `CString::into_raw`
     // here and is freed once.
     drop(unsafe { CString::from_raw(s) });
+}
+
+/// The opaque handle behind `LestudsSync *`: its own store connection on the home, used by
+/// the Mac's sync coordinator so the app core thread is never involved.
+pub struct LestudsSync {
+    service: DesktopService,
+}
+
+/// A JSON error envelope, for failures that have no store to answer.
+fn sync_error(message: &str) -> *mut c_char {
+    let body = serde_json::json!({"type": "error", "message": message}).to_string();
+    CString::new(body).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Open a second store handle for sync on `home` (NULL means the default home).
+///
+/// Returns NULL when the database cannot be opened. The handle is independent of
+/// [`lestuds_app_start`]'s core; both may be open on the same home.
+///
+/// # Safety
+///
+/// `home` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn lestuds_sync_open(home: *const c_char) -> *mut LestudsSync {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller guarantees `home` is null or a valid C string.
+        let home = match unsafe { c_bytes(home) } {
+            Some(bytes) => PathBuf::from(OsStr::from_bytes(bytes)),
+            None => paths::resolve_home().ok()?,
+        };
+        let service = DesktopService::open(&home).ok()?;
+        Some(Box::into_raw(Box::new(LestudsSync { service })))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Run one sync request (UTF-8 JSON) and return the answer (UTF-8 JSON), blocking until done.
+///
+/// Success is `{"type":"sync","response":<the sync API's response>}`; failure, including a
+/// NULL handle or request, is `{"type":"error","message":"…"}`. Free the result with
+/// [`lestuds_string_free`]. Never call it on the main thread.
+///
+/// # Safety
+///
+/// `handle` must be null or a handle from [`lestuds_sync_open`] not yet closed, and not be
+/// closed while this call runs. `request_json` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn lestuds_sync_call(
+    handle: *mut LestudsSync,
+    request_json: *const c_char,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller guarantees `handle` is null or a live handle.
+        let Some(handle) = (unsafe { handle.as_ref() }) else {
+            return sync_error("sync is not open");
+        };
+        // SAFETY: the caller guarantees `request_json` is null or a valid C string.
+        let Some(bytes) = (unsafe { c_bytes(request_json) }) else {
+            return sync_error("no request was given");
+        };
+        let Ok(request) = std::str::from_utf8(bytes) else {
+            return sync_error("the request is not UTF-8");
+        };
+        CString::new(sync::call_json(handle.service.store(), request))
+            .map_or_else(|_| sync_error("the answer held a NUL"), CString::into_raw)
+    }))
+    .unwrap_or_else(|_| sync_error("internal error"))
+}
+
+/// Release a sync handle, consuming it. NULL is a no-op.
+///
+/// # Safety
+///
+/// `handle` must be null or a handle from [`lestuds_sync_open`] that has not been closed; it
+/// must not be used again, and no call may be running on it.
+#[no_mangle]
+pub unsafe extern "C" fn lestuds_sync_close(handle: *mut LestudsSync) {
+    if handle.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: non-null, and the caller guarantees it came from `open` and is consumed once.
+        drop(unsafe { Box::from_raw(handle) });
+    }));
 }
 
 #[cfg(test)]

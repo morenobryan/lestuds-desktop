@@ -2239,7 +2239,7 @@ pub fn parse_medium(s: &str) -> rusqlite::Result<Medium> {
     }
 }
 
-fn parse_state(s: &str) -> rusqlite::Result<ItemState> {
+pub fn parse_state(s: &str) -> rusqlite::Result<ItemState> {
     match s {
         "inbox" => Ok(ItemState::Inbox),
         "queued" => Ok(ItemState::Queued),
@@ -2250,7 +2250,7 @@ fn parse_state(s: &str) -> rusqlite::Result<ItemState> {
     }
 }
 
-fn parse_extraction(s: &str) -> rusqlite::Result<ExtractionStatus> {
+pub fn parse_extraction(s: &str) -> rusqlite::Result<ExtractionStatus> {
     match s {
         "pending" => Ok(ExtractionStatus::Pending),
         "ok" => Ok(ExtractionStatus::Ok),
@@ -2272,7 +2272,7 @@ pub const fn medium_str(medium: Medium) -> &'static str {
     }
 }
 
-const fn state_str(state: ItemState) -> &'static str {
+pub const fn state_str(state: ItemState) -> &'static str {
     match state {
         ItemState::Inbox => "inbox",
         ItemState::Queued => "queued",
@@ -2282,7 +2282,7 @@ const fn state_str(state: ItemState) -> &'static str {
     }
 }
 
-const fn extraction_str(status: ExtractionStatus) -> &'static str {
+pub const fn extraction_str(status: ExtractionStatus) -> &'static str {
     match status {
         ExtractionStatus::Pending => "pending",
         ExtractionStatus::Ok => "ok",

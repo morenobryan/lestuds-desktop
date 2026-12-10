@@ -448,7 +448,7 @@ fn version_seven_database_upgrades_to_eight_with_identical_search() {
 
     apply_migrations(&mut conn, MIGRATIONS).unwrap();
 
-    assert_eq!(version(&conn), 8);
+    assert_eq!(version(&conn), 9);
     // Hits, snippets and scores are unchanged.
     for (query, before) in queries.iter().zip(&before) {
         let after = fts_hits(&conn, true, query);
