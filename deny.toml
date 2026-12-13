@@ -26,3 +26,8 @@ allow = [
     # data licence.
     "CDLA-Permissive-2.0",
 ]
+
+# rusqlite still pulls in this exact version through hashlink and hashbrown.
+[[licenses.exceptions]]
+crate = "foldhash@0.2.0"
+allow = ["Zlib"]

@@ -7,3 +7,5 @@
 ## SDD ledger
 
 Bryan selected sage and bronze with a surface glow. Reload the unpacked extension to preserve pairing. Keep dev distinct without changing its data.
+
+Bryan approved updating the yanked Serde packages to 1.0.230 and restoring the Zlib exception for foldhash 0.2.0 only after the baseline dependency gate failed.
