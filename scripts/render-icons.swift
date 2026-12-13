@@ -1,16 +1,6 @@
-// Renders the Chrome extension toolbar icons (and the popup logo) from the dark
-// app icon SVG, drawn straight onto a transparent canvas and clipped to its
-// squircle. The Quick Look PNG is not used: it is rendered over opaque white,
-// which leaves white corners and a light rim at the squircle edge.
-// Usage: swift scripts/extension-icons.swift <lestuds-dark.svg> <out-dir>
 import AppKit
-import CoreGraphics
 
-let args = CommandLine.arguments
-guard args.count == 3, let source = NSImage(contentsOfFile: args[1])
-else { fatalError("usage: extension-icons.swift <lestuds-dark.svg> <out-dir>") }
-
-// The squircle from lestuds-dark.svg (1024 canvas, 100 px margin), shifted to the crop origin.
+// The legacy macOS icon outline at 824 points.
 func squircle(scale s: CGFloat) -> CGPath {
     let p = CGMutablePath()
     func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - 100) * s, y: (y - 100) * s) }
@@ -34,30 +24,33 @@ func squircle(scale s: CGFloat) -> CGPath {
     return p
 }
 
-for size in [16, 32, 48, 64, 128] {
-    let n = CGFloat(size)
+func render(_ size: Int, margin: CGFloat, layers: [NSImage], destination: String) throws {
     let ctx = CGContext(
         data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.interpolationQuality = .high
-    // Clip a hair inside the squircle so no edge pixel blends with anything outside it.
-    let inset: CGFloat = 0.25
-    ctx.saveGState()
-    ctx.translateBy(x: inset, y: inset)
-    ctx.addPath(squircle(scale: (n - 2 * inset) / 824))
-    ctx.restoreGState()
+    let side = CGFloat(size) - margin * 2
+    ctx.translateBy(x: margin, y: margin)
+    ctx.addPath(squircle(scale: side / 824))
     ctx.clip()
-    // The SVG's 1024 canvas has 100 px of margin per side: draw it so the squircle fills the icon.
-    let scale = n / 824
-    let full = CGRect(x: -100 * scale, y: -100 * scale, width: 1024 * scale, height: 1024 * scale)
-    let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+    ctx.interpolationQuality = .high
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = ns
-    source.draw(in: full, from: .zero, operation: .sourceOver, fraction: 1)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    let square = CGRect(x: 0, y: 0, width: side, height: side)
+    for layer in layers {
+        layer.draw(in: square, from: .zero, operation: .sourceOver, fraction: 1)
+    }
     NSGraphicsContext.restoreGraphicsState()
     let out = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-    try! out.representation(using: .png, properties: [:])!
-        .write(to: URL(fileURLWithPath: "\(args[2])/icon-\(size).png"))
+    try out.representation(using: .png, properties: [:])!
+        .write(to: URL(fileURLWithPath: destination), options: .atomic)
 }
-print("rendered extension icons")
+
+let dir = "crates/lestuds-desktop/assets/icon"
+let lamp = NSImage(contentsOfFile: "\(dir)/Lestuds.icon/Assets/lamp.png")!
+let tape = NSImage(contentsOfFile: "\(dir)/LestudsDev.icon/Assets/tape.svg")!
+try render(1024, margin: 100, layers: [lamp], destination: "\(dir)/lestuds-stable.png")
+try render(1024, margin: 100, layers: [lamp, tape], destination: "\(dir)/lestuds-dev.png")
+for size in [16, 32, 48, 64, 128] {
+    try render(size, margin: 0, layers: [lamp], destination: "extension/icons/icon-\(size).png")
+}
