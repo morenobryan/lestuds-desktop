@@ -142,7 +142,8 @@ struct LazyBlockColumn: View, Equatable {
                     }
             }
         }
-        .scrollTargetLayout()
+        // Not a scrollTargetLayout: SwiftUI would then settle on the first block when the article
+        // opens, scrolling the title above it out of view. Restores find blocks by id without it.
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

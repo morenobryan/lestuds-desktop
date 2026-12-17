@@ -38,3 +38,7 @@ Embeds (video players, interactive frames) are still left out; Open original cov
   and Pragmatic Engineer articles.
 - 2026-12-17: Seen on `main` too, left alone: an article with no progress opens at its first
   paragraph, with the title scrolled just out of view.
+- 2026-12-17: Fixed the above at Bryan's request. The blocks were a `scrollTargetLayout`, so
+  SwiftUI settled on the first one at open and lost the place when the column width changed
+  after scrolling (37% to 55%). Removed; resuming by block id works without it. Checked by eye
+  at 0%, 50% and after a manual scroll: the behaviour is SwiftUI's, so no unit test covers it.
