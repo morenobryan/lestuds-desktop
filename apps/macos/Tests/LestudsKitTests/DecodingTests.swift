@@ -201,6 +201,8 @@ enum FixtureError: Error { case notState(String) }
             .list(ordered: true, items: [[.paragraph([.text("one")])], [.rule]]),
             .blockquote([.codeBlock(language: "rust", text: "fn main() {}")]),
             .image(src: "https://example.test/i.png", alt: "pic"),
+            .image(src: "https://example.test/i.png", alt: "sized", width: 640, height: 480),
+            .table([TableRowState(header: true, cells: [[.text("a")], [.code("b")]])]),
             .rule,
         ]
         let data = try JSONEncoder().encode(blocks)

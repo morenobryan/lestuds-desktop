@@ -195,10 +195,12 @@ struct BlockView: View, Equatable {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Radius.md).fill(Color(hex: p.inset1)))
-        case .image(_, let alt):
-            Text(style.imageLabel(alt)).ty(style.body.with(italic: true))
-                .foregroundStyle(Color(hex: p.muted))
-                .frame(maxWidth: .infinity, alignment: .leading)
+        case .image(let src, let alt, let width, let height):
+            ReaderPicture(
+                url: src.flatMap(ReaderImages.address), alt: alt,
+                declared: ReaderPicture.declaredSize(width: width, height: height), style: style)
+        case .table(let rows):
+            ReaderTable(rows: rows, style: style)
         case .rule:
             Rectangle().fill(Color(hex: p.inset1)).frame(height: 4).frame(maxWidth: .infinity)
         }

@@ -138,6 +138,11 @@ private struct ReaderContent: View {
     private func actions(keyOnly: Bool) -> some View {
         HStack(spacing: 6) {
             // Words, not keys: the keys live in the footer.
+            if let original = reader.originalUrl {
+                QuietChip(label: reader.openOriginalLabel, id: "reader-open-original") {
+                    store.send(.openLink(original))
+                }
+            }
             QuietChip(label: reader.doneLabel, id: "reader-done") { store.send(.completeOpen) }
             QuietChip(
                 label: reader.delete.label, ink: reader.delete.armed ? p.danger : nil, id: "reader-delete"

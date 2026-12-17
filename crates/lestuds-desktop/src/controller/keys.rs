@@ -88,6 +88,8 @@ pub enum KeyAction {
     ReaderWidthWider,
     /// Open the detail item's URL in the system browser or PDF viewer.
     OpenDetailExternal,
+    /// Open the article being read in the system browser.
+    OpenReaderOriginal,
     /// Mark the detail item watched/read.
     MarkDetailConsumed,
     /// Persist the active detail field.
@@ -500,7 +502,11 @@ impl Controller {
                 }
             }
             "o" => {
-                if self.view == View::Detail && self.detail_url().is_some() {
+                if repeat {
+                    KeyAction::None
+                } else if self.view == View::Reader && self.reader_url().is_some() {
+                    KeyAction::OpenReaderOriginal
+                } else if self.view == View::Detail && self.detail_url().is_some() {
                     KeyAction::OpenDetailExternal
                 } else {
                     KeyAction::None

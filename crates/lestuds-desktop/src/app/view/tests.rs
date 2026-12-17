@@ -770,6 +770,7 @@ fn reader_copy_matches_gpui_text() {
     let reader = state.reader.expect("reader");
     assert_eq!(reader.back_label, "← Bench");
     assert_eq!(reader.done_label, "Mark done");
+    assert_eq!(reader.open_original_label, "Open original");
     assert_eq!(
         reader
             .font_options
@@ -906,6 +907,7 @@ fn reader_view_carries_blocks_typography_and_restore() {
         [
             ("x", "mark done"),
             ("s", "snooze"),
+            ("o", "open original"),
             ("⌫", "delete"),
             ("−/+", "text size"),
             ("[/]", "width"),
@@ -1097,6 +1099,7 @@ fn reader_view_with_content_has_blocks() {
 
 #[test]
 fn reader_document_wire_shape() {
+    use crate::reader_document::TableRow;
     use crate::{Block, Inline};
     let blocks = vec![
         Block::Heading {
@@ -1115,6 +1118,14 @@ fn reader_document_wire_shape() {
         Block::Image {
             src: None,
             alt: "pic".to_owned(),
+            width: Some(640),
+            height: None,
+        },
+        Block::Table {
+            rows: vec![TableRow {
+                header: true,
+                cells: vec![vec![Inline::Text("c".to_owned())], Vec::new()],
+            }],
         },
         Block::Paragraph(vec![Inline::Link {
             children: vec![Inline::Emphasis(vec![Inline::Text("l".to_owned())])],
@@ -1130,7 +1141,9 @@ fn reader_document_wire_shape() {
              "items": [[{"type": "paragraph", "children": [{"type": "code", "value": "x"}]}]]},
             {"type": "blockquote", "children": [{"type": "rule"}]},
             {"type": "codeBlock", "language": "rs", "text": "let a;"},
-            {"type": "image", "src": null, "alt": "pic"},
+            {"type": "image", "src": null, "alt": "pic", "width": 640, "height": null},
+            {"type": "table", "rows": [
+                {"header": true, "cells": [[{"type": "text", "value": "c"}], []]}]},
             {"type": "paragraph", "children": [{"type": "link", "href": "https://example.test",
                 "children": [{"type": "emphasis", "children": [{"type": "text", "value": "l"}]}]}]}
         ])

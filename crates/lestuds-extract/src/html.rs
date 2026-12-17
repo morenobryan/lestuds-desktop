@@ -16,7 +16,7 @@ use lestuds_core::reading_minutes;
 use scraper::{ElementRef, Html, Node, Selector};
 use url::Url;
 
-use crate::readable;
+use crate::{images, readable};
 
 /// Errors that can occur while extracting readable content from a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +80,19 @@ const ALLOWED_TAGS: &[&str] = &[
     "img",
     "hr",
     "br",
+    "figure",
+    "figcaption",
+    "table",
+    "caption",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "dl",
+    "dt",
+    "dd",
 ];
 
 /// Tags that introduce a visual block; the text extractor separates them with spaces.
@@ -98,6 +111,19 @@ const BLOCK_TAGS: &[&str] = &[
     "pre",
     "hr",
     "br",
+    "figure",
+    "figcaption",
+    "table",
+    "caption",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "dl",
+    "dt",
+    "dd",
 ];
 
 /// Meta names that carry an author byline.
@@ -127,7 +153,8 @@ pub fn extract_html(body: &[u8], base_url: &str) -> Result<Extracted, ExtractErr
     let base = parse_base(base_url)?;
     let site = base.host_str().map(ToOwned::to_owned);
 
-    let doc = Html::parse_document(&html);
+    let mut doc = Html::parse_document(&html);
+    images::resolve_sources(&mut doc);
     let byline = extract_byline(&doc);
     let description = extract_description(&doc);
 
@@ -290,8 +317,8 @@ fn fallback_title(doc: &Html) -> String {
 }
 
 /// The sanitizer for one page: the structural allowlist, resolving relative URLs against
-/// `base`. `width` and `height` pass through only so the pixel pass can see them; they are
-/// removed again before the result is returned.
+/// `base`. An image's `width` and `height` are kept: the pixel pass reads them, and the
+/// reader reserves the image's space with them before it loads.
 fn sanitizer(base: &Url) -> Builder<'static> {
     let tags = ALLOWED_TAGS.iter().copied().collect::<HashSet<_>>();
 
@@ -314,7 +341,8 @@ fn sanitizer(base: &Url) -> Builder<'static> {
     builder
 }
 
-/// Remove tracking pixels: images whose `src` path mentions "tracking" or that are 1×1.
+/// Remove tracking pixels: images whose `src` path mentions "tracking" (unless they declare
+/// a picture's size) or that are 1×1.
 ///
 /// Only needed when `src` paths can mention "tracking"; see [`sanitize`].
 fn remove_tracking_pixels(html: &str) -> String {
@@ -341,7 +369,17 @@ fn is_tracking_pixel(el: &ElementRef<'_>) -> bool {
     let tracked = el
         .attr("src")
         .is_some_and(|src| src.to_ascii_lowercase().contains("tracking"));
-    one_by_one || tracked
+    one_by_one || (tracked && !declares_picture_size(el))
+}
+
+/// Whether both declared dimensions are too large for a tracking pixel, as on a screenshot
+/// of a "time-tracking" page.
+fn declares_picture_size(el: &ElementRef<'_>) -> bool {
+    ["width", "height"].into_iter().all(|name| {
+        el.attr(name)
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .is_some_and(|size| size >= 32)
+    })
 }
 
 /// Case-insensitive substring test that does not allocate.
@@ -356,8 +394,7 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// noise, then drop tracking pixels and build the plain text from the cleaned tree.
 ///
 /// Returns `(sanitized html, plain text)`. The cleaned output is parsed once; that tree
-/// is edited (1x1 pixels detached, the helper `width`/`height` attributes removed),
-/// serialized, and walked for text, so no second parse or serialize is needed.
+/// is edited (1x1 pixels detached), serialized, and walked for text, so no second parse or serialize is needed.
 ///
 /// A tracking image is recognised by its raw `src`, which ammonia can strip or rewrite
 /// before the tree is seen. Only when the fragment mentions "tracking" at all is the
@@ -373,7 +410,6 @@ fn sanitize(html: &str, base: &Url) -> (String, String) {
 
     let mut doc = Html::parse_fragment(&cleaned);
     let mut detach = Vec::new();
-    let mut strip = Vec::new();
     for node in doc.tree.nodes() {
         let Node::Element(el) = node.value() else {
             continue;
@@ -383,21 +419,11 @@ fn sanitize(html: &str, base: &Url) -> (String, String) {
         }
         if el.attr("width") == Some("1") && el.attr("height") == Some("1") {
             detach.push(node.id());
-        } else if el.attr("width").is_some() || el.attr("height").is_some() {
-            strip.push(node.id());
         }
     }
     for id in detach {
         if let Some(mut node) = doc.tree.get_mut(id) {
             node.detach();
-        }
-    }
-    for id in strip {
-        if let Some(mut node) = doc.tree.get_mut(id) {
-            if let Node::Element(el) = node.value() {
-                el.attrs
-                    .retain(|(name, _)| &*name.local != "width" && &*name.local != "height");
-            }
         }
     }
 

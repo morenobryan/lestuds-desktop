@@ -1,8 +1,8 @@
 //! Convert stored article HTML into an inert, UI-free reader document.
 //!
 //! The document keeps only structural text: scripts and styles are dropped,
-//! link actions are limited to absolute HTTP(S) targets, and images are
-//! represented by placeholders whose sources are never fetched. Plain text is
+//! link actions and image sources are limited to absolute HTTP(S) targets.
+//! Nothing is fetched here: the front end loads pictures itself. Plain text is
 //! retained as data, so markup in the source can never execute in the reader.
 
 use std::sync::Arc;
@@ -70,15 +70,33 @@ pub enum Block {
         /// The literal code text, with formatting preserved.
         text: String,
     },
-    /// A standalone image placeholder.
+    /// A standalone picture.
     Image {
         /// The image source, only when it is an absolute HTTP(S) URL.
         src: Option<String>,
         /// Alternative text supplied by the source.
         alt: String,
+        /// The width the page declared, to reserve space before the picture loads.
+        width: Option<u32>,
+        /// The height the page declared.
+        height: Option<u32>,
+    },
+    /// A data table. Tables that only lay out other blocks are unwrapped instead.
+    Table {
+        /// The rows, top to bottom.
+        rows: Vec<TableRow>,
     },
     /// A horizontal rule.
     Rule,
+}
+
+/// One row of a [`Block::Table`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TableRow {
+    /// Whether every cell is a heading (`<th>`).
+    pub header: bool,
+    /// Each cell's inline content.
+    pub cells: Vec<Vec<Inline>>,
 }
 
 /// One inline element of a paragraph or heading.
@@ -99,12 +117,17 @@ pub enum Inline {
         /// The validated HTTP(S) target.
         href: String,
     },
-    /// An inline image placeholder.
+    /// An inline image: an icon, or a picture with no usable source. Pictures inside a
+    /// paragraph become [`Block::Image`] of their own.
     Image {
         /// The image source, only when it is an absolute HTTP(S) URL.
         src: Option<String>,
         /// Alternative text supplied by the source.
         alt: String,
+        /// The width the page declared.
+        width: Option<u32>,
+        /// The height the page declared.
+        height: Option<u32>,
     },
 }
 
@@ -140,6 +163,7 @@ impl Block {
                     None
                 }
             }
+            Self::Table { .. } if !self.has_visible_content() => None,
             Self::CodeBlock { text, .. } if text.trim().is_empty() => None,
             Self::CodeBlock { language, text } => Some(Self::CodeBlock { language, text }),
             other => Some(other),
@@ -158,6 +182,10 @@ impl Block {
             Self::Blockquote(blocks) => blocks.iter().any(Self::has_visible_content),
             Self::CodeBlock { text, .. } => !text.trim().is_empty(),
             Self::Image { .. } => true,
+            Self::Table { rows } => rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .any(|cell| inline_has_content(cell)),
             Self::Rule => false,
         }
     }
@@ -209,6 +237,7 @@ const BLOCK_TAGS: &[&str] = &[
     "aside",
     "nav",
     "table",
+    "caption",
     "thead",
     "tbody",
     "tfoot",
@@ -285,14 +314,93 @@ fn flush_paragraph(inline: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
     }
     let content = trim_inline_edges(finish_inlines(std::mem::take(inline)));
     if !content.is_empty() {
-        blocks.push(Block::Paragraph(content));
+        blocks.extend(paragraphs(content));
     }
+}
+
+/// Split inline content into paragraphs and the pictures between them.
+///
+/// Pages wrap pictures in links, emphasis and paragraphs; each one becomes a block of its
+/// own so the reader can draw it, and the text around it keeps its styling.
+fn paragraphs(inlines: Vec<Inline>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for piece in split_pictures(inlines, &|run| run) {
+        match piece {
+            Piece::Text(run) => {
+                let run = trim_inline_edges(run);
+                if !run.is_empty() {
+                    blocks.push(Block::Paragraph(run));
+                }
+            }
+            Piece::Picture(block) => blocks.push(block),
+        }
+    }
+    blocks
+}
+
+/// A run of inline content, or a picture lifted out of it.
+enum Piece {
+    Text(Vec<Inline>),
+    Picture(Block),
+}
+
+/// Lift the pictures out of `inlines`, passing each run of what is left through `wrap`.
+fn split_pictures(inlines: Vec<Inline>, wrap: &dyn Fn(Vec<Inline>) -> Vec<Inline>) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let mut run = Vec::new();
+    for inline in inlines {
+        let inner = match inline {
+            Inline::Image {
+                src: Some(src),
+                alt,
+                width,
+                height,
+            } if !is_icon(width, height) => vec![Piece::Picture(Block::Image {
+                src: Some(src),
+                alt,
+                width,
+                height,
+            })],
+            Inline::Emphasis(children) => {
+                split_pictures(children, &|run| vec![Inline::Emphasis(run)])
+            }
+            Inline::Strong(children) => split_pictures(children, &|run| vec![Inline::Strong(run)]),
+            Inline::Link { children, href } => split_pictures(children, &|run| {
+                vec![Inline::Link {
+                    children: run,
+                    href: href.clone(),
+                }]
+            }),
+            other => vec![Piece::Text(vec![other])],
+        };
+        for piece in inner {
+            match piece {
+                Piece::Text(text) => run.extend(text),
+                Piece::Picture(_) => {
+                    if !run.is_empty() {
+                        pieces.push(Piece::Text(wrap(std::mem::take(&mut run))));
+                    }
+                    pieces.push(piece);
+                }
+            }
+        }
+    }
+    if !run.is_empty() {
+        pieces.push(Piece::Text(wrap(run)));
+    }
+    pieces
+}
+
+/// Whether the declared size is an icon's or emoji's, which belongs in its line of text.
+const fn is_icon(width: Option<u32>, height: Option<u32>) -> bool {
+    matches!((width, height), (Some(width), Some(height)) if width <= 32 && height <= 32)
 }
 
 fn block_from_element(element: ElementRef<'_>) -> Vec<Block> {
     let name = element.value().name();
     match name {
-        "p" | "figcaption" => vec![Block::Paragraph(trim_inline_edges(inline_nodes(element)))],
+        "p" | "figcaption" => paragraphs(inline_nodes(element)),
+        "table" => table_blocks(element),
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
             let level = name
                 .strip_prefix('h')
@@ -346,7 +454,79 @@ fn image_block(element: ElementRef<'_>) -> Block {
     Block::Image {
         src: http_target(value.attr("src")),
         alt: value.attr("alt").unwrap_or_default().trim().to_owned(),
+        width: declared_size(value.attr("width")),
+        height: declared_size(value.attr("height")),
     }
+}
+
+/// A `width` or `height` attribute in pixels; percentages and zero say nothing useful.
+fn declared_size(value: Option<&str>) -> Option<u32> {
+    let value = value?.trim();
+    value
+        .strip_suffix("px")
+        .unwrap_or(value)
+        .parse()
+        .ok()
+        .filter(|size| *size > 0)
+}
+
+/// A data table as one block, after its caption; a layout table as the blocks inside it.
+fn table_blocks(element: ElementRef<'_>) -> Vec<Block> {
+    let Some(rows) = data_rows(element) else {
+        return blocks_from_children(element);
+    };
+    let mut blocks: Vec<Block> = element
+        .children()
+        .filter_map(ElementRef::wrap)
+        .filter(|child| child.value().name() == "caption")
+        .flat_map(blocks_from_children)
+        .collect();
+    blocks.push(Block::Table { rows });
+    blocks
+}
+
+/// The table's rows, or `None` when it has a single column or a cell holds more than text.
+fn data_rows(table: ElementRef<'_>) -> Option<Vec<TableRow>> {
+    let mut rows = Vec::new();
+    for child in table.children().filter_map(ElementRef::wrap) {
+        match child.value().name() {
+            "tr" => rows.push(table_row(child)?),
+            "thead" | "tbody" | "tfoot" => {
+                for row in child.children().filter_map(ElementRef::wrap) {
+                    if row.value().name() == "tr" {
+                        rows.push(table_row(row)?);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    rows.retain(|row| !row.cells.is_empty());
+    rows.iter().any(|row| row.cells.len() > 1).then_some(rows)
+}
+
+fn table_row(row: ElementRef<'_>) -> Option<TableRow> {
+    let mut header = true;
+    let mut cells = Vec::new();
+    for cell in row.children().filter_map(ElementRef::wrap) {
+        match cell.value().name() {
+            "th" => {}
+            "td" => header = false,
+            _ => continue,
+        }
+        let mut content = Vec::new();
+        for block in blocks_from_children(cell) {
+            let Block::Paragraph(inlines) = block else {
+                return None;
+            };
+            if !content.is_empty() {
+                content.push(Inline::Text(" ".to_owned()));
+            }
+            content.extend(inlines);
+        }
+        cells.push(content);
+    }
+    Some(TableRow { header, cells })
 }
 
 /// Collect the inline content of an element's children.
@@ -387,6 +567,8 @@ fn inline_from_element(element: ElementRef<'_>) -> Vec<Inline> {
             vec![Inline::Image {
                 src: http_target(value.attr("src")),
                 alt: value.attr("alt").unwrap_or_default().trim().to_owned(),
+                width: declared_size(value.attr("width")),
+                height: declared_size(value.attr("height")),
             }]
         }
         "br" => vec![Inline::Text(" ".to_owned())],
@@ -408,7 +590,7 @@ fn finish_inlines(inline: Vec<Inline>) -> Vec<Inline> {
                 href,
             },
             Inline::Code(text) => Inline::Code(text.trim().to_owned()),
-            Inline::Image { src, alt } => Inline::Image { src, alt },
+            image @ Inline::Image { .. } => image,
         })
         .collect()
 }
@@ -524,6 +706,11 @@ enum BlockWire<'a> {
     Image {
         src: &'a Option<String>,
         alt: &'a str,
+        width: Option<u32>,
+        height: Option<u32>,
+    },
+    Table {
+        rows: &'a [TableRow],
     },
     Rule,
 }
@@ -572,7 +759,18 @@ impl Serialize for Block {
             },
             Self::Blockquote(children) => BlockWire::Blockquote { children },
             Self::CodeBlock { language, text } => BlockWire::CodeBlock { language, text },
-            Self::Image { src, alt } => BlockWire::Image { src, alt },
+            Self::Image {
+                src,
+                alt,
+                width,
+                height,
+            } => BlockWire::Image {
+                src,
+                alt,
+                width: *width,
+                height: *height,
+            },
+            Self::Table { rows } => BlockWire::Table { rows },
             Self::Rule => BlockWire::Rule,
         }
         .serialize(serializer)
@@ -587,7 +785,7 @@ impl Serialize for Inline {
             Self::Strong(children) => InlineWire::Strong { children },
             Self::Code(value) => InlineWire::Code { value },
             Self::Link { children, href } => InlineWire::Link { children, href },
-            Self::Image { src, alt } => InlineWire::Image { src, alt },
+            Self::Image { src, alt, .. } => InlineWire::Image { src, alt },
         }
         .serialize(serializer)
     }

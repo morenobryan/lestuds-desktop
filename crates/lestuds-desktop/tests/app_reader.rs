@@ -871,3 +871,32 @@ fn a_frame_that_failed_to_encode_does_not_count_as_delivered_blocks() {
         "blocks were never delivered"
     );
 }
+
+#[test]
+fn o_opens_the_article_being_read_in_the_browser_and_leaves_it_open() {
+    let (mut h, seed) = reader_harness();
+    open_via_palette(&mut h, &seed.article.title);
+    let url = seed.article.url.clone().expect("the article has a link");
+    assert_eq!(
+        h.state.view_state().reader.unwrap().original_url,
+        Some(url.clone())
+    );
+
+    h.effects.clear();
+    key(&mut h, "o");
+    assert!(
+        matches!(h.effects.as_slice(), [Effect::OpenUrl { url: opened }] if *opened == url),
+        "{:?}",
+        h.effects
+    );
+    assert_eq!(h.state.controller().view(), View::Reader);
+
+    // A held key must not open a tab per repeat.
+    h.effects.clear();
+    h.send(Command::Key(KeyInput {
+        key: "o".to_owned(),
+        modifiers: Modifiers::default(),
+        repeat: true,
+    }));
+    assert!(h.effects.is_empty());
+}

@@ -61,6 +61,12 @@ fn block_text(block: &Block) -> String {
         Block::Blockquote(blocks) => blocks.iter().map(block_text).collect::<Vec<_>>().join(" "),
         Block::CodeBlock { text, .. } => text.clone(),
         Block::Image { alt, .. } => format!("[image:{alt}]"),
+        Block::Table { rows } => rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .map(|cell| plain(cell))
+            .collect::<Vec<_>>()
+            .join(" "),
         Block::Rule => String::new(),
     }
 }
@@ -184,31 +190,106 @@ fn only_http_links_become_link_actions() {
     assert!(plain(inlines).contains("relative"));
 }
 
+fn picture(block: &Block) -> (Option<&str>, &str, Option<u32>, Option<u32>) {
+    let Block::Image {
+        src,
+        alt,
+        width,
+        height,
+    } = block
+    else {
+        panic!("expected an image block, got {block:?}");
+    };
+    (src.as_deref(), alt, *width, *height)
+}
+
 #[test]
-fn images_become_placeholders_and_are_never_resolved() {
+fn a_picture_inside_a_paragraph_becomes_its_own_block() {
     let doc = document(
-        "<p>see <img src=\"https://example.test/pic.png\" alt=\"A picture\"> now</p>\
-         <img src=\"data:image/png;base64,AAAA\" alt=\"inline data\">",
+        "<p>see <a href=\"https://example.test/full\">before <img \
+         src=\"https://example.test/pic.png\" alt=\"A picture\" width=\"640\" height=\"480\"> \
+         after</a> now</p>\
+         <img src=\"data:image/png;base64,AAAA\" alt=\"inline data\" width=\"50%\">",
     );
+    assert_eq!(doc.blocks.len(), 4, "{:?}", doc.blocks);
+    assert_eq!(block_text(&doc.blocks[0]), "see before ");
+    assert_eq!(
+        picture(&doc.blocks[1]),
+        (
+            Some("https://example.test/pic.png"),
+            "A picture",
+            Some(640),
+            Some(480)
+        )
+    );
+    // The text on both sides keeps its link.
+    for index in [0, 2] {
+        let Block::Paragraph(inlines) = &doc.blocks[index] else {
+            panic!("expected paragraph");
+        };
+        let mut found = Vec::new();
+        links(inlines, &mut found);
+        assert_eq!(found, ["https://example.test/full"]);
+    }
+    assert_eq!(
+        picture(&doc.blocks[3]),
+        (None, "inline data", None, None),
+        "non-http sources and relative sizes are not kept"
+    );
+}
 
-    let Block::Paragraph(inlines) = &doc.blocks[0] else {
-        panic!("expected paragraph, got {:?}", doc.blocks[0]);
-    };
-    let image = inlines
-        .iter()
-        .find_map(|inline| match inline {
-            Inline::Image { src, alt } => Some((src.clone(), alt.clone())),
-            _ => None,
-        })
-        .expect("inline image placeholder");
-    assert_eq!(image.0.as_deref(), Some("https://example.test/pic.png"));
-    assert_eq!(image.1, "A picture");
+#[test]
+fn icons_stay_in_their_line_of_text() {
+    let doc = document(
+        "<p>nice <img src=\"https://example.test/e.png\" alt=\"smile\" width=\"16\" height=\"16\"> work</p>",
+    );
+    assert_eq!(doc.blocks.len(), 1);
+    assert_eq!(block_text(&doc.blocks[0]), "nice [image:smile] work");
+}
 
-    let Block::Image { src, alt } = &doc.blocks[1] else {
-        panic!("expected image block, got {:?}", doc.blocks[1]);
+#[test]
+fn a_figure_is_its_picture_then_its_caption() {
+    let doc = document(
+        "<figure><a href=\"https://example.test/i\"><img src=\"https://example.test/i.png\"></a>\
+         <figcaption>How it fits</figcaption></figure>",
+    );
+    assert_eq!(doc.blocks.len(), 2, "{:?}", doc.blocks);
+    assert_eq!(
+        picture(&doc.blocks[0]).0,
+        Some("https://example.test/i.png")
+    );
+    assert_eq!(block_text(&doc.blocks[1]), "How it fits");
+}
+
+#[test]
+fn data_tables_keep_rows_and_cells() {
+    let doc = document(
+        "<table><caption>Layers</caption>\
+         <thead><tr><th>Layer</th><th>Artifact</th></tr></thead>\
+         <tbody><tr><td><p>1. Plan</p><p>first</p></td><td><code>plan.md</code></td></tr></tbody></table>",
+    );
+    assert_eq!(doc.blocks.len(), 2, "{:?}", doc.blocks);
+    assert_eq!(block_text(&doc.blocks[0]), "Layers");
+    let Block::Table { rows } = &doc.blocks[1] else {
+        panic!("expected a table, got {:?}", doc.blocks[1]);
     };
-    assert!(src.is_none(), "non-http image sources are not kept");
-    assert_eq!(alt, "inline data");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].header && !rows[1].header);
+    assert_eq!(plain(&rows[1].cells[0]), "1. Plan first");
+    assert_eq!(rows[1].cells[1], vec![Inline::Code("plan.md".to_owned())]);
+}
+
+#[test]
+fn layout_tables_are_unwrapped_into_their_blocks() {
+    let single = document("<table><tr><td>Only</td></tr><tr><td>column</td></tr></table>");
+    assert_eq!(single.blocks.len(), 2);
+    assert!(matches!(single.blocks[0], Block::Paragraph(_)));
+
+    let nested = document(
+        "<table><tr><td><img src=\"https://example.test/i.png\"></td><td><ul><li>a</li></ul></td></tr></table>",
+    );
+    assert!(matches!(nested.blocks[0], Block::Image { .. }));
+    assert!(matches!(nested.blocks[1], Block::List { .. }));
 }
 
 #[test]

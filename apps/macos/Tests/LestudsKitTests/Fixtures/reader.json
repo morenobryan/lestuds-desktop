@@ -97,6 +97,10 @@
           "key": "s"
         },
         {
+          "action": "open original",
+          "key": "o"
+        },
+        {
           "action": "delete",
           "key": "⌫"
         },
@@ -121,6 +125,8 @@
       "laneColour": 0,
       "lineHeight": 27.540000915527344,
       "metaLine": "Article · 3 min · 0% read",
+      "openOriginalLabel": "Open original",
+      "originalUrl": "https://example.test/Read-me",
       "progress": 0.0,
       "progressLabel": "0% read",
       "restore": null,

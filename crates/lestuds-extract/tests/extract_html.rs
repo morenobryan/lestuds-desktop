@@ -8,7 +8,7 @@
 )]
 
 use lestuds_core::reading_minutes;
-use lestuds_extract::{extract_html, ExtractError};
+use lestuds_extract::{extract_html, ExtractError, Extracted};
 
 const ARTICLE: &[u8] = include_bytes!("fixtures/article.html");
 const EMPTY: &[u8] = include_bytes!("fixtures/empty.html");
@@ -201,4 +201,58 @@ fn keeps_paragraphs_split_across_sibling_containers() {
     );
     let e = extract_html(html.as_bytes(), BASE_URL).expect("extract");
     assert!(e.text.contains("Trailing paragraph sibling"), "{}", e.text);
+}
+
+fn article(body: &str) -> Extracted {
+    let long = "A long enough paragraph, with commas, to be the article body. ".repeat(12);
+    let html = format!("<html><body><article><p>{long}</p>{body}</article></body></html>");
+    extract_html(html.as_bytes(), "https://example.com/post").unwrap()
+}
+
+#[test]
+fn tables_and_figures_keep_their_structure() {
+    let e = article(
+        "<table><thead><tr><th>Layer</th><th>Artifact</th></tr></thead>\
+         <tbody><tr><td>1. Plan</td><td><code>plan.md</code></td></tr></tbody></table>\
+         <figure><img src=\"/a.png\" alt=\"a\"><figcaption>The caption</figcaption></figure>",
+    );
+    assert!(
+        e.html
+            .contains("<tr><td>1. Plan</td><td><code>plan.md</code></td></tr>"),
+        "{}",
+        e.html
+    );
+    assert!(e.html.contains("<figcaption>The caption</figcaption>"));
+    // Cells are separate words for search and the word count.
+    assert!(
+        e.text.contains("Layer Artifact 1. Plan plan.md"),
+        "{}",
+        e.text
+    );
+}
+
+#[test]
+fn lazy_images_get_their_real_source_and_keep_their_size() {
+    let e = article(
+        "<p><img src=\"data:image/gif;base64,R0\" data-src=\"/lazy.png\" width=\"640\" height=\"480\"></p>\
+         <p><img alt=\"set\" srcset=\"/s.png 300w, /l.png 900w\"></p>\
+         <p><picture><source srcset=\"/p,q.webp 1x\"><img alt=\"pic\"></picture></p>",
+    );
+    assert!(
+        e.html.contains("src=\"https://example.com/lazy.png\""),
+        "{}",
+        e.html
+    );
+    assert!(e.html.contains("width=\"640\"") && e.html.contains("height=\"480\""));
+    assert!(e.html.contains("src=\"https://example.com/l.png\""));
+    assert!(e.html.contains("src=\"https://example.com/p,q.webp\""));
+}
+
+#[test]
+fn a_picture_sized_image_is_not_taken_for_a_tracking_pixel() {
+    let e = article(
+        "<p><img src=\"/time-tracking.png\" width=\"800\" height=\"600\"><img src=\"/tracking.gif\"></p>",
+    );
+    assert!(e.html.contains("time-tracking.png"), "{}", e.html);
+    assert!(!e.html.contains("tracking.gif"));
 }
