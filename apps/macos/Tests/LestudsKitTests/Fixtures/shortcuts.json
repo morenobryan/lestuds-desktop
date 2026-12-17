@@ -413,6 +413,10 @@
         {
           "rows": [
             {
+              "action": "Open the original in your browser",
+              "keys": "o"
+            },
+            {
               "action": "Mark done",
               "keys": "x"
             },

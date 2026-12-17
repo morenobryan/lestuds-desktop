@@ -74,6 +74,14 @@ impl Controller {
         self.reader.as_ref().map(|reader| reader.snapshot.item.id)
     }
 
+    /// The open article's address, the target of "Open original".
+    #[must_use]
+    pub fn reader_url(&self) -> Option<&str> {
+        self.reader
+            .as_ref()
+            .and_then(|reader| reader.snapshot.item.url.as_deref())
+    }
+
     /// The reader body text size.
     #[must_use]
     pub const fn reader_font_size(&self) -> ReaderFontSize {

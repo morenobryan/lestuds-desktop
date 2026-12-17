@@ -178,6 +178,10 @@ pub(super) fn dispatch(state: &mut AppState, action: KeyAction, now: OffsetDateT
         KeyAction::ToggleFocus => state.toggle_focus(now),
         KeyAction::TriageBatch(section) => state.triage_batch(section, false, now),
         KeyAction::OpenDetailExternal => state.detail_open_external(),
+        KeyAction::OpenReaderOriginal => {
+            let url = state.controller.reader_url().map(ToOwned::to_owned);
+            url.map_or_else(Output::default, |url| state.open_link(&url))
+        }
         KeyAction::MarkDetailConsumed => state.detail_mark_consumed(now),
         KeyAction::SaveDetailField => state.detail_save(now),
         KeyAction::ReviewAccept => {

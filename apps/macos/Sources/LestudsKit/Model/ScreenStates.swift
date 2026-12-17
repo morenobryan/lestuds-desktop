@@ -356,13 +356,20 @@ indirect enum BlockState: Hashable, Sendable {
     case list(ordered: Bool, items: [[BlockState]])
     case blockquote([BlockState])
     case codeBlock(language: String?, text: String)
-    case image(src: String?, alt: String)
+    /// `width` and `height` are what the page declared, to reserve space before it loads.
+    case image(src: String?, alt: String, width: Int? = nil, height: Int? = nil)
+    case table([TableRowState])
     case rule
+}
+
+struct TableRowState: Codable, Hashable, Sendable {
+    let header: Bool
+    let cells: [[InlineState]]
 }
 
 extension BlockState: Codable {
     private enum Keys: String, CodingKey {
-        case type, children, level, ordered, items, language, text, src, alt
+        case type, children, level, ordered, items, language, text, src, alt, width, height, rows
     }
 
     init(from decoder: any Decoder) throws {
@@ -385,7 +392,10 @@ extension BlockState: Codable {
         case "image":
             self = .image(
                 src: try c.decodeIfPresent(String.self, forKey: .src),
-                alt: try c.decode(String.self, forKey: .alt))
+                alt: try c.decode(String.self, forKey: .alt),
+                width: try c.decodeIfPresent(Int.self, forKey: .width),
+                height: try c.decodeIfPresent(Int.self, forKey: .height))
+        case "table": self = .table(try c.decode([TableRowState].self, forKey: .rows))
         case "rule": self = .rule
         case let other:
             throw DecodingError.dataCorruptedError(
@@ -414,10 +424,15 @@ extension BlockState: Codable {
             try c.encode("codeBlock", forKey: .type)
             try c.encode(language, forKey: .language)
             try c.encode(text, forKey: .text)
-        case .image(let src, let alt):
+        case .image(let src, let alt, let width, let height):
             try c.encode("image", forKey: .type)
             try c.encode(src, forKey: .src)
             try c.encode(alt, forKey: .alt)
+            try c.encodeIfPresent(width, forKey: .width)
+            try c.encodeIfPresent(height, forKey: .height)
+        case .table(let rows):
+            try c.encode("table", forKey: .type)
+            try c.encode(rows, forKey: .rows)
         case .rule:
             try c.encode("rule", forKey: .type)
         }
@@ -480,6 +495,9 @@ struct ReaderState: Codable, Hashable, Sendable {
     let restore: RestoreState?
     let hints: [HintState]
     let backLabel: String
+    /// The article's address; nil when the item has none, which hides Open original.
+    let originalUrl: String?
+    let openOriginalLabel: String
     let doneLabel: String
     let doneHint: HintState
     let delete: DeleteControlState

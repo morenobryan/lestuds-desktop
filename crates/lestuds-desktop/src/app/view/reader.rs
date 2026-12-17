@@ -67,6 +67,10 @@ pub struct ReaderView {
     pub hints: Vec<Hint>,
     /// `"← Bench"`.
     pub back_label: String,
+    /// The article's address, for the Open original chip; absent when the item has none.
+    pub original_url: Option<String>,
+    /// `"Open original"`.
+    pub open_original_label: String,
     /// `"Mark done"`, the chip's full name.
     pub done_label: String,
     /// `x mark done`, the top bar's and the end-of-article chip.
@@ -174,6 +178,16 @@ impl AppState {
             .to_owned()
         });
         let delete = self.delete_control(DeleteScope::Reader, snapshot.item.id);
+        let mut hints = vec![Hint::new("x", "mark done"), Hint::new("s", "snooze")];
+        if snapshot.item.url.is_some() {
+            hints.push(Hint::new("o", "open original"));
+        }
+        hints.extend([
+            Hint::new("⌫", "delete"),
+            Hint::new("−/+", "text size"),
+            Hint::new("[/]", "width"),
+            Hint::new("Esc / ⌘←", "back"),
+        ]);
         Some(ReaderView {
             id: snapshot.item.id.to_string(),
             meta_line,
@@ -201,15 +215,10 @@ impl AppState {
             font_options: font_segments(font, false),
             width_options: width_segments(width, true),
             restore: self.reader_restore(),
-            hints: vec![
-                Hint::new("x", "mark done"),
-                Hint::new("s", "snooze"),
-                Hint::new("⌫", "delete"),
-                Hint::new("−/+", "text size"),
-                Hint::new("[/]", "width"),
-                Hint::new("Esc / ⌘←", "back"),
-            ],
+            hints,
             back_label: super::back_label(self.controller.back_list()),
+            original_url: snapshot.item.url.clone(),
+            open_original_label: "Open original".to_owned(),
             done_label: "Mark done".to_owned(),
             done_hint: Hint::new("x", "mark done"),
             delete_hint: Hint::new("⌫", &delete_action(&delete.label)),

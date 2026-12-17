@@ -15,6 +15,7 @@
 
 mod fetch;
 mod html;
+mod images;
 mod pdf;
 mod readable;
 mod worker;

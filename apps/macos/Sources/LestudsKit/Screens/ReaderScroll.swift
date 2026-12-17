@@ -305,7 +305,9 @@ struct ReaderBlockMap: Equatable, Sendable {
         case .list(_, let items): items.reduce(0) { $0 + $1.reduce(0) { $0 + textLength($1) + Int(floor) } }
         case .blockquote(let inner): inner.reduce(0) { $0 + textLength($1) }
         case .codeBlock(_, let text): text.utf8.count
-        case .image(_, let alt): alt.utf8.count + 200
+        case .image(_, let alt, _, _): alt.utf8.count + 200
+        case .table(let rows):
+            rows.reduce(0) { $0 + $1.cells.reduce(0) { $0 + inlineLength($1) } + Int(floor) }
         case .rule: 0
         }
     }

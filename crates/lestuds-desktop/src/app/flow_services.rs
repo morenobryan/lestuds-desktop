@@ -662,7 +662,7 @@ impl AppState {
     // --- links and detail --------------------------------------------------
 
     /// Reader and Review links: validated here, opened by the front end.
-    fn open_link(&mut self, url: &str) -> Output {
+    pub(super) fn open_link(&mut self, url: &str) -> Output {
         let mut output = Output::changed();
         if let Some(url) = self.controller.open_link_target(url) {
             output.effects.push(Effect::OpenUrl { url });

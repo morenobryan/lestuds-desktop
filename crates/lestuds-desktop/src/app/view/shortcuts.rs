@@ -71,6 +71,7 @@ const LIBRARY: &[(&str, &str)] = &[
     ("Esc", "Back to the Bench"),
 ];
 const READER: &[(&str, &str)] = &[
+    ("o", "Open the original in your browser"),
     ("x", "Mark done"),
     ("s", "Snooze"),
     ("⌫ ⌫", "Delete (press twice)"),
