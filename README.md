@@ -197,7 +197,8 @@ manage. Titles and the reader use Newsreader and the interface uses Instrument S
 ### App icon
 
 The sage and bronze lamp in `crates/lestuds-desktop/assets/icon/Lestuds.icon/Assets/lamp.png`
-is the 1024 px master. Run `scripts/render-icons.sh` after changing it and commit
+is the 1024 px master, rendered from `crates/lestuds-desktop/assets/icon/lamp-source.svg`
+(full-bleed artwork; the squircle is applied later). Run `scripts/render-icons.sh` after changing it and commit
 the generated dev layer, fallback PNGs and Chrome icons. Dev retains its striped tape.
 The bundle script compiles the native Icon Composer package with Xcode and builds
 the fallback `AppIcon.icns` with iconutil.
