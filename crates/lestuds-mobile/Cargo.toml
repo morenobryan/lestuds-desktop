@@ -1,0 +1,22 @@
+[package]
+name = "lestuds-mobile"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The iPhone app's Rust core: request and response over the shared desktop service layer."
+
+[dependencies]
+lestuds-core = { path = "../lestuds-core", version = "0.1.0" }
+lestuds-desktop = { path = "../lestuds-desktop", version = "0.1.0" }
+lestuds-extract = { path = "../lestuds-extract", version = "0.1.0" }
+lestuds-store = { path = "../lestuds-store", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

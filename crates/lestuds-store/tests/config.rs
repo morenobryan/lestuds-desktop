@@ -105,6 +105,7 @@ fn config_round_trips_through_disk() {
         reader_line_width: ReaderLineWidth::Wide,
         calendar_awareness: true,
         bench_guide_seen: true,
+        widget_minutes: 30,
     };
     config.save(home).expect("save");
 
@@ -139,6 +140,19 @@ fn allow_review_actions_defaults_false_and_round_trips_true() {
     let raw = fs::read_to_string(Config::path(home)).expect("read config");
     let document: serde_json::Value = serde_json::from_str(&raw).expect("config json");
     assert_eq!(document["allow_review_actions"], true);
+}
+
+#[test]
+fn widget_minutes_default_to_fifteen_for_an_older_config() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let home = directory.path();
+    fs::create_dir_all(home).expect("create home");
+    fs::write(Config::path(home), r#"{"port":7000}"#).expect("write old config");
+    assert_eq!(
+        Config::load(home).expect("load").widget_minutes,
+        lestuds_store::config::DEFAULT_WIDGET_MINUTES
+    );
+    assert_eq!(Config::default().widget_minutes, 15);
 }
 
 #[test]

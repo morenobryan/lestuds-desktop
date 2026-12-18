@@ -104,7 +104,9 @@ fn count_line(count: usize) -> Option<String> {
     }
 }
 
-fn sub_line(item: &Item) -> Option<String> {
+/// The muted line under a library title: the site, else the byline.
+#[must_use]
+pub fn site_line(item: &Item) -> Option<String> {
     [item.site.as_deref(), item.byline.as_deref()]
         .into_iter()
         .flatten()
@@ -123,7 +125,7 @@ impl AppState {
             .map(|item| LibraryRow {
                 id: item.id.to_string(),
                 title: item.title.clone(),
-                sub: sub_line(item),
+                sub: site_line(item),
                 lane: item
                     .section_id
                     .and_then(|id| {

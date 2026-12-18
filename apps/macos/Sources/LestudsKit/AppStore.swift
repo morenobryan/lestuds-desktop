@@ -1,6 +1,7 @@
 // The main-actor store: the latest `ViewState`, command sending, one-shot effects.
 import AppKit
 import Foundation
+import LestudsSync
 import Observation
 import os
 
@@ -25,6 +26,17 @@ final class AppStore {
     /// Called with each push that decoded, just before it is applied.
     @ObservationIgnored var onPush: (Push) -> Void = { _ in }
     private static let log = Logger(subsystem: "dev.lestuds.Lestuds", category: "bridge")
+
+    /// The Mac's iCloud sync host (nil in tests). It starts after the first push.
+    @ObservationIgnored var sync: SyncHost?
+    @ObservationIgnored private var firstPushSeen = false
+    /// A command went to the core and no push has followed it yet.
+    @ObservationIgnored private var commandAwaitsPush = false
+    /// How long after a push (or a remote write) the store waits before nudging sync or the
+    /// core, so a burst becomes one call.
+    @ObservationIgnored var syncDelay: Duration = .milliseconds(400)
+    @ObservationIgnored private var nudgeTask: Task<Void, Never>?
+    @ObservationIgnored private var remoteRefreshTask: Task<Void, Never>?
 
     /// Opt-in latency log (LESTUDS_PERF_LOG=1); nil, and free, otherwise.
     @ObservationIgnored var perf: PerfProbe? = PerfProbe.isEnabled ? PerfProbe() : nil
@@ -54,6 +66,7 @@ final class AppStore {
             let json = try command.encoded()
             perf?.sent(json)
             bridge.send(json)
+            commandAwaitsPush = true
         } catch {
             droppedCommands += 1
             report("command dropped: \(Self.reason(error))")
@@ -100,6 +113,34 @@ final class AppStore {
                 report("push dropped: \(Self.reason(error))")
             }
         }
+        if commandAwaitsPush {
+            commandAwaitsPush = false
+            nudgeSync()
+        }
+    }
+
+    /// A command's result has reached the screen, so the rows it wrote are in the outbox: hand
+    /// them to the sync engine now instead of at the next poll (S4). One call per burst.
+    private func nudgeSync() {
+        guard let sync else { return }
+        nudgeTask?.cancel()
+        let delay = syncDelay
+        nudgeTask = Task {
+            try? await Task.sleep(for: delay)
+            if !Task.isCancelled { sync.localChangesMayExist() }
+        }
+    }
+
+    /// Sync wrote rows through its own store handle, which the core's change inbox does not
+    /// see: ask the core to read them (S1). One refresh per burst.
+    func remoteChangesApplied() {
+        guard remoteRefreshTask == nil else { return }
+        let delay = syncDelay
+        remoteRefreshTask = Task {
+            try? await Task.sleep(for: delay)
+            remoteRefreshTask = nil
+            send(.refresh)
+        }
     }
 
     func apply(_ push: Push) {
@@ -109,6 +150,11 @@ final class AppStore {
             for problem in heldRows.resolve(&state) { report(problem) }
             self.state = state
             for effect in effects { run(effect) }
+            if !firstPushSeen {
+                // The core has migrated the database: a second handle can open now.
+                firstPushSeen = true
+                sync?.storeIsReady()
+            }
         case .fatal(let message):
             fatal = message
             onFatal(message)

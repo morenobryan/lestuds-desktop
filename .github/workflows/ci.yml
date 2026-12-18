@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "m1-*", "m2-*", "m3-*"]
+    branches: [main, "m1-*", "m2-*", "m3-*", "m10-*"]
   pull_request:
 
 env:
@@ -56,8 +56,44 @@ jobs:
       - name: Swift build and test
         run: cd apps/macos && swift build && swift test
 
+      - name: Shared Swift package tests (LestudsSync, no iCloud needed)
+        run: cd apps/shared && swift test
+
       - name: Swift generated sources are current
         run: cargo test -p lestuds-desktop --test swift_generated
 
       - name: Bundle dev app
         run: scripts/bundle.sh dev
+
+  ios:
+    name: iPhone app (build and package tests)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain and iOS targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build the Rust core for iOS (XCFramework)
+        run: scripts/build-ios-ffi.sh
+
+      - name: Build the app, share extension and widget (unsigned)
+        run: >
+          xcodebuild -project apps/ios/Lestuds.xcodeproj -scheme Lestuds
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios-dd
+          CODE_SIGNING_ALLOWED=NO LESTUDS_CLOUD_CONTAINER= build
+
+      - name: Pick an iPhone simulator
+        id: simulator
+        run: |
+          xcrun simctl list devices available
+          echo "destination=$(scripts/ios-sim-destination.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Package tests on the simulator
+        run: >
+          cd apps/ios/LestudsMobileKit &&
+          xcodebuild -scheme LestudsMobileKit-Package
+          -destination '${{ steps.simulator.outputs.destination }}'
+          -derivedDataPath ../../../target/ios-dd-pkg test

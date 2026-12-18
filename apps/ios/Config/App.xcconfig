@@ -1,0 +1,21 @@
+#include "Base.xcconfig"
+
+PRODUCT_NAME = Lestuds
+PRODUCT_BUNDLE_IDENTIFIER = $(LESTUDS_BUNDLE_PREFIX)
+INFOPLIST_FILE = Config/App-Info.plist
+GENERATE_INFOPLIST_FILE = YES
+
+// iCloud and push entitlements only when a CloudKit container is set: a build with a team but no
+// container would otherwise ask automatic signing for an iCloud container named "" and fail.
+// An empty LESTUDS_CLOUD_CONTAINER picks App-Local.entitlements (the App Group only); a name
+// picks App.entitlements. (`default=` fills in for an empty or undefined setting.)
+LESTUDS_CLOUD_KEY = $(LESTUDS_CLOUD_CONTAINER:default=NONE)
+LESTUDS_ENTITLEMENTS_NONE = Config/App-Local.entitlements
+CODE_SIGN_ENTITLEMENTS = $(LESTUDS_ENTITLEMENTS_$(LESTUDS_CLOUD_KEY:identifier):default=Config/App.entitlements)
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+INFOPLIST_KEY_CFBundleDisplayName = Lestuds
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity

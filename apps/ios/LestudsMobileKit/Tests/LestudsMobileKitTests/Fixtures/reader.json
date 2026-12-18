@@ -1,0 +1,182 @@
+{
+  "blocks": [
+    {
+      "children": [
+        {
+          "type": "text",
+          "value": "Why it matters"
+        }
+      ],
+      "level": 2,
+      "type": "heading"
+    },
+    {
+      "children": [
+        {
+          "type": "text",
+          "value": "Borrowing is "
+        },
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "the"
+            }
+          ],
+          "type": "emphasis"
+        },
+        {
+          "type": "text",
+          "value": " idea; see "
+        },
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "the book"
+            }
+          ],
+          "href": "https://example.com/book",
+          "type": "link"
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "read it"
+            }
+          ],
+          "type": "strong"
+        },
+        {
+          "type": "text",
+          "value": " with "
+        },
+        {
+          "type": "code",
+          "value": "cargo doc"
+        },
+        {
+          "type": "text",
+          "value": "."
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "Memory safety without a collector."
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "type": "blockquote"
+    },
+    {
+      "items": [
+        [
+          {
+            "children": [
+              {
+                "type": "text",
+                "value": "Move"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        [
+          {
+            "children": [
+              {
+                "type": "text",
+                "value": "Borrow"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ]
+      ],
+      "ordered": false,
+      "type": "list"
+    },
+    {
+      "items": [
+        [
+          {
+            "children": [
+              {
+                "type": "text",
+                "value": "Compile"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        [
+          {
+            "children": [
+              {
+                "type": "text",
+                "value": "Run"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ]
+      ],
+      "ordered": true,
+      "type": "list"
+    },
+    {
+      "language": "rust",
+      "text": "let s = String::new();",
+      "type": "codeBlock"
+    },
+    {
+      "alt": "A diagram",
+      "src": "https://example.com/a.png",
+      "type": "image"
+    },
+    {
+      "type": "rule"
+    },
+    {
+      "children": [
+        {
+          "type": "text",
+          "value": "Done."
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "emptyMessage": null,
+  "endLine": "End of article",
+  "hasContent": true,
+  "id": "2a55a44a-3266-4b40-99ee-0362197f35a6",
+  "lane": "Rust",
+  "laneColour": 0,
+  "metaLine": "Article · 12 min",
+  "restoreFraction": 0.0,
+  "settings": {
+    "columnPoints": 680.0,
+    "fontPoints": 17.0,
+    "fontSize": "m",
+    "lineHeightFactor": 1.62,
+    "lineWidth": "medium"
+  },
+  "state": "reading",
+  "title": "Ownership, from first principles",
+  "type": "reader",
+  "url": "https://example.invalid/ownership"
+}

@@ -1,5 +1,7 @@
 import AppKit
+import CloudKit
 import Foundation
+import LestudsSync
 import Testing
 
 @testable import LestudsKit
@@ -238,5 +240,96 @@ private func makeStore(
         _ = buffer.push(fatal)
         _ = buffer.push(plain2)
         #expect(buffer.drain() == [plain, fatal, plain2])
+    }
+}
+
+/// A sync store that is on, has nothing pending, and counts `pending_ids` reads.
+private final class CountingStore: SyncStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+    var pendingReads: Int { lock.withLock { reads } }
+    func call(_ request: SyncRequest) async throws -> SyncResponse {
+        switch request {
+        case .status: return .status(SyncStoreStatus(enabled: true))
+        case .pendingIDs:
+            lock.withLock { reads += 1 }
+            return .pendingIDs([])
+        case .pending: return .pending([])
+        case .loadState: return .state(nil)
+        default: return .ok
+        }
+    }
+}
+
+private struct QuietControl: SyncEngineControl {
+    var pendingChanges: [PendingChange] { [] }
+    func add(_ changes: [PendingChange]) {}
+    func remove(_ changes: [PendingChange]) {}
+    func ensureZone(_ zoneID: CKRecordZone.ID) {}
+    func fetchChanges() async throws {}
+    func sendChanges() async throws {}
+}
+
+private struct QuietBackend: SyncBackend {
+    func makeEngine(stateData: Data?, handler: SyncEventHandler) throws -> any SyncEngineControl { QuietControl() }
+    func accountStatus() async -> AccountStatus { .available }
+}
+
+@MainActor @Suite struct SyncNudgeTests {
+    private func fixtureText(_ name: String) throws -> String {
+        try String(
+            contentsOf: #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")),
+            encoding: .utf8)
+    }
+
+    private func readyStore(_ counting: CountingStore, bridge: FakeBridge) async throws -> AppStore {
+        let host = SyncHost(
+            configuration: SyncConfiguration(containerIdentifier: "iCloud.dev.lestuds"), backend: QuietBackend(),
+            interval: .seconds(60), openStore: { counting })
+        let store = AppStore(bridge: bridge)
+        store.syncDelay = .milliseconds(20)
+        store.sync = host
+        store.receive([try fixtureText("bench")])
+        for _ in 0..<300 where !host.isReady || counting.pendingReads == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+        return store
+    }
+
+    /// S4: a command's result reaches sync's outbox without waiting for the poll.
+    @Test func aPushAfterACommandNudgesSyncOnce() async throws {
+        let counting = CountingStore()
+        let store = try await readyStore(counting, bridge: FakeBridge())
+        let baseline = counting.pendingReads
+        store.send(.refresh)
+        store.receive([try fixtureText("bench")])
+        store.receive([try fixtureText("bench")])
+        for _ in 0..<300 where counting.pendingReads == baseline { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(counting.pendingReads == baseline + 1)
+    }
+
+    @Test func aPushWithNoCommandBeforeItDoesNotNudge() async throws {
+        let counting = CountingStore()
+        let store = try await readyStore(counting, bridge: FakeBridge())
+        let baseline = counting.pendingReads
+        store.receive([try fixtureText("bench")])
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(counting.pendingReads == baseline)
+    }
+
+    /// S1: rows sync wrote reach the screen by asking the core to refresh, once per burst.
+    @Test func remoteWritesAskTheCoreToRefreshOncePerBurst() async throws {
+        let bridge = FakeBridge()
+        let store = AppStore(bridge: bridge)
+        store.syncDelay = .milliseconds(20)
+        store.remoteChangesApplied()
+        store.remoteChangesApplied()
+        store.remoteChangesApplied()
+        for _ in 0..<200 where bridge.sent.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(bridge.sent == [#"{"type":"refresh"}"#])
+        store.remoteChangesApplied()
+        for _ in 0..<200 where bridge.sent.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(bridge.sent.count == 2)
     }
 }

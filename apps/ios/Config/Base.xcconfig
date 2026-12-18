@@ -1,0 +1,17 @@
+#include "Signing.xcconfig"
+
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+SDKROOT = iphoneos
+TARGETED_DEVICE_FAMILY = 1
+SWIFT_VERSION = 6.0
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+GCC_TREAT_WARNINGS_AS_ERRORS = YES
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+CODE_SIGN_STYLE = Automatic
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+LESTUDS_BUNDLE_PREFIX = dev.lestuds.ios
+LESTUDS_APP_GROUP = group.dev.lestuds.Lestuds
+
+// The Rust library ships an Apple-silicon simulator slice only (scripts/build-ios-ffi.sh).
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64

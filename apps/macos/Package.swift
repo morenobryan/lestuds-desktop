@@ -11,11 +11,14 @@ let package = Package(
     products: [
         .executable(name: "Lestuds", targets: ["Lestuds"]),
     ],
+    dependencies: [
+        .package(path: "../shared"),
+    ],
     targets: [
         .target(name: "CLestuds"),
         .target(
             name: "LestudsKit",
-            dependencies: ["CLestuds"],
+            dependencies: ["CLestuds", .product(name: "LestudsSync", package: "shared")],
             resources: [.copy("Resources/Fonts"), .copy("Resources/Icons")],
             swiftSettings: [.treatAllWarnings(as: .error)],
             linkerSettings: [
@@ -35,7 +38,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LestudsKitTests",
-            dependencies: ["LestudsKit"],
+            dependencies: ["LestudsKit", .product(name: "LestudsSync", package: "shared")],
             resources: [.copy("Fixtures")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
