@@ -50,6 +50,20 @@ import Testing
         KeyEventInfo(key: name, modifiers: Modifiers(command: command, shift: shift))
     }
 
+    @Test func onlyTheFourthMouseButtonIsBack() {
+        #expect(KeyMap.isBackButton(3))
+        for other in [0, 1, 2, 4] { #expect(!KeyMap.isBackButton(other)) }
+    }
+
+    @Test func commandBracketGoesBackOutsideFields() {
+        #expect(KeyMap.alias(key("[", command: true), editing: nil) == KeyMap.back)
+        #expect(KeyMap.forward(KeyMap.back, editing: nil))
+        let inField = KeyMap.alias(key("[", command: true), editing: .search)
+        #expect(inField == key("[", command: true))
+        #expect(KeyMap.alias(key("["), editing: nil) == key("["))
+        #expect(KeyMap.alias(key("[", command: true, shift: true), editing: nil).key == "[")
+    }
+
     @Test func commandKAndCommaAlwaysForward() {
         for editing in [nil, FieldId.add(.title), .search, .port] {
             #expect(KeyMap.forward(key("k", command: true), editing: editing))

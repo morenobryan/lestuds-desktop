@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let core: RustCore?
     private(set) var window: NSWindow?
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
     private var gate = TerminationGate()
     private let snapshotPath: String?
 
@@ -114,6 +115,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let swallowed = MainActor.assumeIsolated { self?.route(event) ?? false }
             return swallowed ? nil : event
         }
+        // The mouse's back button goes back like ⌘←, even with a text field focused.
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) {
+            [weak self] event in
+            nonisolated(unsafe) let event = event
+            let swallowed = MainActor.assumeIsolated { self?.routeMouse(event) ?? false }
+            return swallowed ? nil : event
+        }
+    }
+
+    private func routeMouse(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, window.attachedSheet == nil,
+            KeyMap.isBackButton(event.buttonNumber)
+        else { return false }
+        store.goBack()
+        return true
     }
 
     /// True when the event is swallowed.
@@ -133,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 alt: flags.contains(.option), shift: flags.contains(.shift)),
             isRepeat: event.isARepeat)
         let editing: FieldId? = responder is NSText ? (store.state?.focus ?? KeyMap.anyField) : nil
-        return store.handle(key: info, editing: editing)
+        return store.handle(key: KeyMap.alias(info, editing: editing), editing: editing)
     }
 }
 

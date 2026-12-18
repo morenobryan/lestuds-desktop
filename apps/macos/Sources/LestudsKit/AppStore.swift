@@ -147,6 +147,12 @@ final class AppStore {
     /// Route one key from the shell's monitor. True when the key is swallowed.
     /// F4: outside a field ⌘V reads the pasteboard and sends `paste`; in a field the
     /// native paste applies.
+    /// The mouse's back button: ⌘←, which Rust ignores outside the reader and item screens.
+    func goBack() {
+        let back = KeyMap.back
+        send(.key(KeyInput(key: back.key, modifiers: back.modifiers)))
+    }
+
     func handle(key: KeyEventInfo, editing: FieldId?) -> Bool {
         // The Reader's scroll keys. A selectable-text responder is not one of Rust's fields
         // (`focus` is nil), so it does not count as editing here.
