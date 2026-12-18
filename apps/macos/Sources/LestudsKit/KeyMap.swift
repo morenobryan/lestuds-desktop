@@ -53,6 +53,26 @@ enum KeyMap {
     /// The mouse's back side button: AppKit numbers it 3 (left 0, right 1, middle 2).
     static func isBackButton(_ buttonNumber: Int) -> Bool { buttonNumber == 3 }
 
+    /// A page swipe goes back when it moves right: Logi Options+ "Back" and the trackpad's
+    /// page swipe arrive as `.swipe` events with `deltaX` 1, a forward swipe with -1.
+    static func isSwipeBack(deltaX: CGFloat) -> Bool { deltaX > 0 }
+
+    /// Where a two-finger scroll gesture stands: undecided until it first moves.
+    enum ScrollSwipe: Equatable {
+        case idle, undecided, horizontal, vertical
+
+        /// The next state after a scroll event's phase and deltas; `.horizontal` once is
+        /// the moment to start swipe tracking.
+        func next(began: Bool, ended: Bool, deltaX: CGFloat, deltaY: CGFloat) -> Self {
+            if ended { return .idle }
+            let current = began ? Self.undecided : self
+            guard current == .undecided, deltaX != 0 || deltaY != 0 else {
+                return current == .horizontal ? .vertical : current
+            }
+            return abs(deltaX) > abs(deltaY) ? .horizontal : .vertical
+        }
+    }
+
     /// ⌘[ outside a text field is the macOS back shortcut; it becomes ⌘← (Rust decides).
     /// Many mouse utilities send it for the back button.
     static func alias(_ key: KeyEventInfo, editing: FieldId?) -> KeyEventInfo {

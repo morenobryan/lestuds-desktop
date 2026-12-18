@@ -55,6 +55,26 @@ import Testing
         for other in [0, 1, 2, 4] { #expect(!KeyMap.isBackButton(other)) }
     }
 
+    @Test func aRightwardSwipeIsBack() {
+        #expect(KeyMap.isSwipeBack(deltaX: 1))
+        #expect(!KeyMap.isSwipeBack(deltaX: -1))
+        #expect(!KeyMap.isSwipeBack(deltaX: 0))
+    }
+
+    @Test func aScrollGestureDecidesItsDirectionOnItsFirstMovement() {
+        typealias S = KeyMap.ScrollSwipe
+        let began = S.idle.next(began: true, ended: false, deltaX: 0, deltaY: 0)
+        #expect(began == .undecided)
+        #expect(began.next(began: false, ended: false, deltaX: 6, deltaY: 1) == .horizontal)
+        #expect(began.next(began: false, ended: false, deltaX: 1, deltaY: 6) == .vertical)
+        // Horizontal fires once; later movement in the same gesture does not re-trigger.
+        #expect(S.horizontal.next(began: false, ended: false, deltaX: 6, deltaY: 0) == .vertical)
+        #expect(S.vertical.next(began: false, ended: false, deltaX: 9, deltaY: 0) == .vertical)
+        #expect(S.vertical.next(began: false, ended: true, deltaX: 0, deltaY: 0) == .idle)
+        // Momentum and plain wheel events never start one.
+        #expect(S.idle.next(began: false, ended: false, deltaX: 9, deltaY: 0) == .idle)
+    }
+
     @Test func commandBracketGoesBackOutsideFields() {
         #expect(KeyMap.alias(key("[", command: true), editing: nil) == KeyMap.back)
         #expect(KeyMap.forward(KeyMap.back, editing: nil))
