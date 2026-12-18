@@ -148,6 +148,9 @@ final class AppStore {
     /// F4: outside a field ⌘V reads the pasteboard and sends `paste`; in a field the
     /// native paste applies.
     /// The mouse's back button: ⌘←, which Rust ignores outside the reader and item screens.
+    /// Whether a back gesture has somewhere to go: the reader or an item screen.
+    var canGoBack: Bool { state?.view == .reader || state?.view == .detail }
+
     func goBack() {
         let back = KeyMap.back
         send(.key(KeyInput(key: back.key, modifiers: back.modifiers)))

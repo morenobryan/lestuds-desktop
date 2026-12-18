@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var window: NSWindow?
     private var keyMonitor: Any?
     private var mouseMonitor: Any?
+    private var scrollSwipe = KeyMap.ScrollSwipe.idle
     private var gate = TerminationGate()
     private let snapshotPath: String?
 
@@ -115,8 +116,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let swallowed = MainActor.assumeIsolated { self?.route(event) ?? false }
             return swallowed ? nil : event
         }
-        // The mouse's back button goes back like ⌘←, even with a text field focused.
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) {
+        // The mouse's back button and page swipes go back like ⌘←, even with a text field
+        // focused. Logi Options+ sends its Back button as a swipe.
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.otherMouseDown, .swipe, .scrollWheel]
+        ) {
             [weak self] event in
             nonisolated(unsafe) let event = event
             let swallowed = MainActor.assumeIsolated { self?.routeMouse(event) ?? false }
@@ -124,12 +128,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// True when the event is swallowed.
     private func routeMouse(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, window.attachedSheet == nil,
-            KeyMap.isBackButton(event.buttonNumber)
-        else { return false }
+        guard let window, event.window === window, window.attachedSheet == nil else { return false }
+        switch event.type {
+        case .otherMouseDown:
+            guard KeyMap.isBackButton(event.buttonNumber) else { return false }
+        case .swipe:
+            guard KeyMap.isSwipeBack(deltaX: event.deltaX) else { return false }
+        case .scrollWheel:
+            trackScrollSwipe(event)
+            return false
+        default:
+            return false
+        }
         store.goBack()
         return true
+    }
+
+    /// The two-finger page swipe, when System Settings turns it on: a horizontal scroll
+    /// that starts on the reader or an item screen is tracked as a swipe; right goes back.
+    private func trackScrollSwipe(_ event: NSEvent) {
+        let previous = scrollSwipe
+        scrollSwipe = previous.next(
+            began: event.phase == .began, ended: event.phase == .ended || event.phase == .cancelled,
+            deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY)
+        guard scrollSwipe == .horizontal, previous != .horizontal, event.phase != [],
+            NSEvent.isSwipeTrackingFromScrollEventsEnabled, store.canGoBack
+        else { return }
+        event.trackSwipeEvent(
+            options: [.lockDirection, .clampGestureAmount], dampenAmountThresholdMin: 0, max: 1
+        ) { [weak self] amount, _, isComplete, _ in
+            guard isComplete, amount > 0 else { return }
+            MainActor.assumeIsolated { self?.store.goBack() }
+        }
     }
 
     /// True when the event is swallowed.
