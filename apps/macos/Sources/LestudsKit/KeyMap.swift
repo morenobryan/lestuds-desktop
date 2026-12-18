@@ -47,6 +47,22 @@ enum KeyMap {
         return !(0xF700...0xF8FF).contains(scalar.value)
     }
 
+    /// ⌘←, which Rust routes back to the list from the reader or an item screen.
+    static let back = KeyEventInfo(key: "left", modifiers: Modifiers(command: true))
+
+    /// The mouse's back side button: AppKit numbers it 3 (left 0, right 1, middle 2).
+    static func isBackButton(_ buttonNumber: Int) -> Bool { buttonNumber == 3 }
+
+    /// ⌘[ outside a text field is the macOS back shortcut; it becomes ⌘← (Rust decides).
+    /// Many mouse utilities send it for the back button.
+    static func alias(_ key: KeyEventInfo, editing: FieldId?) -> KeyEventInfo {
+        let modifiers = key.modifiers
+        guard editing == nil, key.key == "[", modifiers.command, !modifiers.shift,
+            !modifiers.alt, !modifiers.control
+        else { return key }
+        return KeyEventInfo(key: back.key, modifiers: back.modifiers, isRepeat: key.isRepeat)
+    }
+
     /// Whether the monitor forwards (and swallows) the key. `editing` is the focused native
     /// field, or nil when no text field is first responder.
     static func forward(_ key: KeyEventInfo, editing: FieldId?) -> Bool {
